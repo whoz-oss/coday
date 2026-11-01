@@ -5,6 +5,7 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.ObservationEscalationPolicy
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
+import io.whozoss.factory.casegit.CaseGitOperations
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -151,6 +152,11 @@ class CapabilityExecutionService(
     private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
     /** Factory-authoritative PR file scope used by scoped review agents. */
     private val pullRequestReviewScopeResolver: PullRequestReviewScopeResolver? = null,
+    /**
+     * Factory-owned Git steps (`create-case-branch`, `open-pull-request`) done in code in the run's root case
+     * through AgentOS app tool calls. `null` (pure unit tests) refuses those steps.
+     */
+    private val caseGit: CaseGitOperations? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -199,6 +205,12 @@ class CapabilityExecutionService(
         step: WorkflowStepDefinition,
         repoRoot: Path,
     ): CapabilityExecution {
+        if (step.responsibility.name in CaseGitOperations.OPERATIONS) {
+            return when (val outcome = resolveCaseGit(scope, namespaceId, workflowId, step)) {
+                is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
+                else -> CapabilityExecution(outcome)
+            }
+        }
         val modifiedFiles = acceptedFrontendModifiedFiles(scope, namespaceId, workflowId, step)
         val outcome = resolver.resolve(
             step = step,
@@ -213,6 +225,82 @@ class CapabilityExecutionService(
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
             is CapabilityOutcome.BranchPrepared -> newTransaction { recordBranchPreparation(scope, namespaceId, workflowId, step, outcome) }
             else -> CapabilityExecution(outcome)
+        }
+    }
+
+    /**
+     * `create-case-branch` / `open-pull-request`: Git in the run's root case, in code. The branch is the one
+     * Factory already selects for Gitay ([expectedFactoryBranch]); the commit message, PR title and body come
+     * from the persisted ticket, run title and the summaries of the passing agent steps. The call log is
+     * the step's stdout (code-verification evidence), the opened PR's URL included.
+     */
+    private fun resolveCaseGit(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+    ): CapabilityOutcome {
+        val operation = step.responsibility.name ?: ""
+        val operations = caseGit
+            ?: return CapabilityOutcome.CodeRefused(step.id, operation, CASE_GIT_UNAVAILABLE, "Case Git operations are not wired.")
+        val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        val rootCaseId = instance?.rootCaseId
+            ?: return CapabilityOutcome.CodeRefused(
+                step.id, operation, CASE_GIT_UNAVAILABLE,
+                "The run has no root case yet: '$operation' must come after the entry agent step.",
+            )
+        val ticket = trustedWorkflowTicket(scope, namespaceId, workflowId)
+        val branch = expectedFactoryBranch(scope, namespaceId, ticket, workflowId)
+        val title = (instance.instance["title"] as? String)?.takeIf { it.isNotBlank() } ?: workflowId
+        val started = System.currentTimeMillis()
+        val run = when (operation) {
+            CaseGitOperations.CREATE_CASE_BRANCH -> operations.ensureBranch(namespaceId, rootCaseId, branch)
+            else -> operations.openPullRequest(
+                namespaceId, rootCaseId, branch,
+                commitMessage = listOfNotNull(ticket, title).distinct().joinToString(": ").take(MAX_COMMIT_SUBJECT),
+                title = if (ticket != null && !title.contains(ticket)) "[$ticket] $title" else title,
+                body = pullRequestBody(scope, namespaceId, workflowId, ticket, (instance.projection["workflowType"] ?: instance.instance["workflowType"]) as? String),
+            )
+        }
+        return CapabilityOutcome.CodeExecuted(
+            stepId = step.id,
+            verificationName = operation,
+            command = "agentos-app:GIT ($operation) in case $rootCaseId on $branch",
+            timeoutMs = 0,
+            exitCode = if (run.passed) 0 else 1,
+            timedOut = false,
+            durationMs = System.currentTimeMillis() - started,
+            stdout = run.log,
+            stderr = run.failure.orEmpty(),
+            cwd = "agentos-case:$rootCaseId",
+        )
+    }
+
+    /** The draft PR description: what each passing agent step concluded, then where it comes from. */
+    private fun pullRequestBody(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        ticket: String?,
+        workflowType: String?,
+    ): String {
+        val names = projectedSteps(scope, namespaceId, workflowId).associate { it.id to it.name }
+        val summaries = evidenceRepository.list(scope, namespaceId, workflowId)
+            .filter { it.kind == AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" }
+            .mapNotNull { evidence ->
+                val summary = ((evidence.facts["outputs"] as? Map<*, *>)?.get("summary") as? String)?.trim()
+                summary?.takeIf { it.isNotEmpty() }?.let { evidence.stepId to it }
+            }
+            .associate { it }
+        return buildString {
+            ticket?.let { appendLine("Ticket: $it").appendLine() }
+            summaries.forEach { (stepId, summary) ->
+                appendLine("### ${names[stepId] ?: stepId}")
+                appendLine(summary.take(MAX_SUMMARY_CHARS))
+                appendLine()
+            }
+            append("Opened as a draft by Factory workflow `$workflowId`${workflowType?.let { " ($it)" } ?: ""}. ")
+            append("A human reviews and merges it.")
         }
     }
 
@@ -1794,6 +1882,9 @@ class CapabilityExecutionService(
     companion object {
         /** Evidence kind carrying the durable, structured outputs of an agent step. */
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
+        const val CASE_GIT_UNAVAILABLE = "CASE_GIT_UNAVAILABLE"
+        private const val MAX_COMMIT_SUBJECT = 120
+        private const val MAX_SUMMARY_CHARS = 3000
         private const val RUN_BRIEF_KIND = "run-brief"
         private const val GITAY_AGENT = "Gitay"
         private const val A11Y_REVIEWER_AGENT = "A11yReviewer"

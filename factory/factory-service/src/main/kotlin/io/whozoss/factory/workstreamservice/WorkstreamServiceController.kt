@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.factory.agentattempt.domain.toDto
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
+import io.whozoss.factory.casegit.CaseGitOperations
 import io.whozoss.factory.config.SessionProperties
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.web.AuthenticatedUser
@@ -14,6 +15,7 @@ import io.whozoss.factory.web.factoryError
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.web.WorkflowDataEnvelope
@@ -58,6 +60,8 @@ class WorkstreamServiceController(
     private val workstreamService: WorkstreamService,
     private val createWorkflowRunService: CreateWorkflowRunService,
     private val sessionProperties: SessionProperties,
+    /** Reads the pull request recorded by an `open-pull-request` code step (null in narrow unit tests). */
+    private val evidenceRepository: WorkflowEvidenceRepository? = null,
 ) {
 
     private val retryLocks = ConcurrentHashMap<String, Any>()
@@ -141,9 +145,18 @@ class WorkstreamServiceController(
                     .map { mapOf("type" to it.type, "stepId" to it.stepId, "expectedRevision" to it.expectedRevision) },
                 "attempts" to attempts.take(MAX_ITEMS).map { it.toDto() },
                 "attemptsTruncated" to (attempts.size > MAX_ITEMS),
+                "pullRequest" to pullRequestOf(caller.scope, namespace, id),
             ),
         )
     }
+
+    /**
+     * The draft pull request opened by the run's Factory `open-pull-request` code step (passing evidence, its
+     * log carries GitHub's `Opened pull request #n: url`), so a caller such as coday-durable learns it from the
+     * workflow itself. `null` while there is none.
+     */
+    private fun pullRequestOf(scope: TenantScope, namespaceId: String, workflowId: String): Map<String, Any?>? =
+        evidenceRepository?.let { CaseGitOperations.pullRequestOf(it.list(scope, namespaceId, workflowId)) }
 
     @GetMapping("/workflows/{workflowId}/attempts", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(operationId = "get_step_attempts", summary = "List the durable attempts of a workflow, optionally of one step.")

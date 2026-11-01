@@ -74,6 +74,13 @@ factory:
     jira-api-token: ${JIRA_API_TOKEN:}
   proxy:
     agentos-url: ${AGENTOS_URL:http://localhost:8124}
+  apps:
+    # Factory as an AgentOS app (POST /api/apps/tool-calls): the create-case-branch and open-pull-request
+    # code steps run the GIT integration in the run's root case. Same secret as AGENTOS_APP_FACTORY_KEY in
+    # AgentOS; blank refuses those steps.
+    agentos-key: ${FACTORY_AGENTOS_APP_KEY:}
+    # Identity header of the calls, for an AgentOS in auth mode (the user owning the run's cases).
+    acting-user: ${FACTORY_AGENTOS_APP_USER:}
   outbox:
     # Background drain of the transactional outbox (`result_submitted` →
     # sequencer continuation). Enabled in production; the shared integration
