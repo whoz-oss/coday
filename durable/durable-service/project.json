@@ -1,0 +1,36 @@
+{
+  "name": "durable-service",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "durable/durable-service/src",
+  "implicitDependencies": ["durable-cockpit"],
+  "targets": {
+    "bootRun": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "./gradlew :durable-service:bootRun",
+        "cwd": "durable"
+      }
+    },
+    "bootJar": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{projectRoot}/build/libs"],
+      "options": {
+        "command": "./gradlew :durable-service:bootJar",
+        "cwd": "durable"
+      },
+      "dependsOn": ["durable-cockpit:build"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "./gradlew :durable-service:test",
+        "cwd": "durable"
+      }
+    }
+  },
+  "tags": ["type:app", "platform:jvm-durable", "scope:service"]
+}

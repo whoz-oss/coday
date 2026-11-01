@@ -1,0 +1,70 @@
+server:
+  port: ${DURABLE_PORT:8142}
+  address: ${DURABLE_BIND_HOST:127.0.0.1}
+
+spring:
+  application:
+    name: durable-service
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+  # `neo4j` persistence mode only (standalone server). The embedded engine builds its own driver.
+  neo4j:
+    uri: ${DURABLE_NEO4J_URI:bolt://localhost:7687}
+    authentication:
+      username: ${DURABLE_NEO4J_USERNAME:neo4j}
+      password: ${DURABLE_NEO4J_PASSWORD:}
+
+logging:
+  level:
+    org.springframework.data.neo4j.cypher: WARN
+    org.springframework.data.neo4j.cypher.unrecognized: ERROR
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  # Health of the Neo4j driver is covered by the startup schema check.
+  health:
+    neo4j:
+      enabled: false
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+
+durable:
+  persistence:
+    # Dedicated database, like Factory: `embedded-neo4j` (default, in-process) or `neo4j`.
+    mode: ${DURABLE_PERSISTENCE_MODE:embedded-neo4j}
+    data-dir: ${DURABLE_PERSISTENCE_DATA_DIR:${user.home}/.coday/durable/data/database}
+    embedded-bolt-host: ${DURABLE_EMBEDDED_BOLT_HOST:localhost}
+    embedded-bolt-port: ${DURABLE_EMBEDDED_BOLT_PORT:0}
+  datadog:
+    site: ${DURABLE_DATADOG_SITE:datadoghq.com}
+    api-key: ${DURABLE_DATADOG_API_KEY:}
+    app-key: ${DURABLE_DATADOG_APP_KEY:}
+  judge:
+    # Any OpenAI-compatible endpoint, base URL including /v1 (e.g. https://router.requesty.ai/v1).
+    base-url: ${DURABLE_JUDGE_BASE_URL:}
+    api-key: ${DURABLE_JUDGE_API_KEY:}
+    model: ${DURABLE_JUDGE_MODEL:}
+    input-usd-per-million: ${DURABLE_JUDGE_INPUT_USD_PER_MILLION:0}
+    output-usd-per-million: ${DURABLE_JUDGE_OUTPUT_USD_PER_MILLION:0}
+    max-calls-per-sweep: ${DURABLE_JUDGE_MAX_CALLS_PER_SWEEP:60}
+  slack:
+    bot-token: ${DURABLE_SLACK_BOT_TOKEN:}
+  agentos:
+    url: ${AGENTOS_URL:http://localhost:8124}
+    agent-config-id: ${DURABLE_AGENTOS_AGENT_CONFIG_ID:}
+    bearer-token: ${DURABLE_AGENTOS_BEARER_TOKEN:}
+  factory:
+    url: ${FACTORY_URL:http://localhost:8141}
+    bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
+  security:
+    api-token: ${DURABLE_API_TOKEN:}
+  sweep:
+    max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
+    first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}

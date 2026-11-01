@@ -1,0 +1,228 @@
+package io.whozoss.durable.pipeline
+
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
+import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.datadog.LogEvent
+import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.DashboardTarget
+import io.whozoss.durable.domain.IncidentCategory
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.LogSource
+import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.SweepPhase
+import io.whozoss.durable.domain.SweepStatus
+import io.whozoss.durable.domain.SweepTrigger
+import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WatchActions
+import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WatchRules
+import io.whozoss.durable.domain.WatchSchedule
+import io.whozoss.durable.domain.WatchStatus
+import io.whozoss.durable.factory.WorkflowState
+import io.whozoss.durable.support.FakeDatadog
+import io.whozoss.durable.support.FakeFactory
+import io.whozoss.durable.support.FakeJudge
+import io.whozoss.durable.support.InMemoryCheckpointRepository
+import io.whozoss.durable.support.InMemoryIncidentRepository
+import io.whozoss.durable.support.InMemoryJudgeLedger
+import io.whozoss.durable.support.InMemorySweepRepository
+import io.whozoss.durable.support.InMemoryWatchRepository
+import io.whozoss.durable.support.MutableClock
+import io.whozoss.durable.support.RecordingNotifier
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class SweepServiceTest {
+    private val start = Instant.parse("2026-01-01T10:00:00Z")
+    private val clock = MutableClock(start)
+    private val watches = InMemoryWatchRepository()
+    private val sweeps = InMemorySweepRepository()
+    private val incidents = InMemoryIncidentRepository()
+    private val checkpoints = InMemoryCheckpointRepository()
+    private val ledger = InMemoryJudgeLedger()
+    private val datadog = FakeDatadog()
+    private val judge = FakeJudge(
+        criticalityByService = mapOf("api" to 0.9, "batch" to 0.3),
+        categoryByService = mapOf("api" to IncidentCategory.CODE),
+    )
+    private val notifier = RecordingNotifier()
+    private val factory = FakeFactory()
+    private val mapper = jacksonObjectMapper().registerModule(JavaTimeModule())
+
+    private val service = SweepService(
+        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, mapper, clock, DurableProperties(),
+    )
+
+    private val watch = Watch(
+        id = "w1", name = "Prod API", namespaceId = "ns",
+        dashboard = DashboardTarget("abc-def-ghi", "API errors"),
+        sources = listOf(LogSource(id = "1", widgetId = "1", title = "errors", query = "env:prod")),
+        schedule = WatchSchedule(everyMinutes = 15),
+        rules = WatchRules(minOccurrences = 3, criticalScore = 0.7),
+        actions = WatchActions(mode = WatchMode.FIX, jiraProjectKey = "BUG", slackChannel = "#alerts"),
+        status = WatchStatus.ACTIVE,
+        createdAt = start, updatedAt = start,
+    )
+
+    private fun events(service: String, message: String, count: Int, at: Instant) = (1..count).map { i ->
+        LogEvent(
+            id = "$service-$message-$i-$at", timestamp = at.plusSeconds(i.toLong()), service = service, status = "error",
+            host = "h", message = "$message for user $i", errorKind = "BoomException", errorMessage = "$message for user $i",
+        )
+    }
+
+    @BeforeTest
+    fun setUp() {
+        watches.save(watch)
+        datadog.events = events("api", "Order failed", 5, start.minusSeconds(600)) +
+            events("batch", "Job slow", 4, start.minusSeconds(600)) +
+            events("api", "Rare glitch", 1, start.minusSeconds(600))
+    }
+
+    @Test
+    fun `a sweep groups, gates, judges, records incidents and plans the agent actions`() {
+        val run = service.run("w1", SweepTrigger.AGENT)
+
+        assertFalse(run.alreadySwept)
+        assertEquals(SweepStatus.RUNNING, run.sweep.status)
+        assertTrue(run.sweep.phases.all { it.status == PhaseStatus.DONE })
+        assertEquals(10, run.sweep.counts.events)
+        assertEquals(3, run.sweep.counts.groups)
+        assertEquals(2, run.sweep.counts.gated) // "Rare glitch" is under minOccurrences
+        assertEquals(1, run.sweep.counts.critical)
+
+        val api = incidents.items.values.single { it.service == "api" }
+        assertTrue(api.critical)
+        assertEquals(IncidentCategory.CODE, api.category)
+        assertEquals(5, api.occurrences)
+        assertTrue(api.samples.none { "user" !in it.message })
+        val batch = incidents.items.values.single { it.service == "batch" }
+        assertFalse(batch.critical)
+
+        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), run.actions.map { it.kind })
+        val ticket = run.actions.first()
+        assertEquals("BUG", ticket.jiraProjectKey)
+        assertNotNull(ticket.ticketBody)
+        assertTrue("untrusted log content" in ticket.ticketBody!!)
+        assertEquals("durable-${api.fingerprint}-0", run.actions[1].idempotencyKey)
+
+        // Slack got the detection, cursors moved to the window end.
+        assertTrue(notifier.messages.single().second.contains("1 critical incident"))
+        assertEquals(start, watches.findById("w1")!!.sources.single().cursor)
+    }
+
+    @Test
+    fun `a slot is swept once, and complete_sweep audits the reported actions`() {
+        val first = service.run("w1", SweepTrigger.AGENT)
+        val incidentId = first.actions.first().incidentId
+
+        // Retried delivery of the same slot before the actions are done: the same actions come back.
+        val replay = service.run("w1", SweepTrigger.AGENT)
+        assertEquals(first.sweep.id, replay.sweep.id)
+        assertEquals(2, replay.actions.size)
+
+        service.recordTicket(incidentId, "BUG-42")
+        assertEquals(IncidentStatus.TICKETED, incidents.findById(incidentId)!!.status)
+        service.recordWorkflow(incidentId, "wf-1")
+        val done = service.complete(first.sweep.id, "ok")
+        assertEquals(SweepStatus.COMPLETED, done.status)
+        assertTrue(done.audit.missing.isEmpty())
+        assertEquals(IncidentStatus.FIXING, incidents.findById(incidentId)!!.status)
+
+        val again = service.run("w1", SweepTrigger.AGENT)
+        assertTrue(again.alreadySwept)
+        assertTrue("Already swept" in again.message)
+    }
+
+    @Test
+    fun `complete_sweep with unreported actions stalls, the next sweep plans them again`() {
+        val first = service.run("w1", SweepTrigger.AGENT)
+        val stalled = service.complete(first.sweep.id, null)
+        assertEquals(SweepStatus.STALLED, stalled.status)
+        assertTrue(stalled.audit.missing.any { it.startsWith("create_ticket:") })
+
+        clock.now = start.plus(Duration.ofMinutes(15))
+        datadog.events = emptyList()
+        val next = service.run("w1", SweepTrigger.AGENT)
+        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), next.actions.map { it.kind })
+    }
+
+    @Test
+    fun `an analysed sweep left RUNNING by a dead agent is marked stalled by the next slot`() {
+        val first = service.run("w1", SweepTrigger.AGENT)
+        clock.now = start.plus(Duration.ofMinutes(15))
+        service.run("w1", SweepTrigger.AGENT)
+        val old = sweeps.findById(first.sweep.id)!!
+        assertEquals(SweepStatus.STALLED, old.status)
+        assertTrue(old.error!!.contains("before complete_sweep"))
+    }
+
+    @Test
+    fun `a failed phase resumes from its checkpoint without re-reading Datadog`() {
+        // RECONCILE ok, GATHER fails on Datadog.
+        datadog.failNext = true
+        val failed = service.run("w1", SweepTrigger.AGENT)
+        assertEquals(SweepStatus.FAILED, failed.sweep.status)
+        assertEquals(PhaseStatus.FAILED, failed.sweep.phase(SweepPhase.GATHER).status)
+
+        val resumed = service.run("w1", SweepTrigger.AGENT)
+        assertEquals(failed.sweep.id, resumed.sweep.id)
+        assertTrue(resumed.sweep.phases.all { it.status == PhaseStatus.DONE })
+        assertEquals(1, datadog.queries.size)
+    }
+
+    @Test
+    fun `known incidents reuse their verdicts, a fixed incident that comes back is reopened`() {
+        val first = service.run("w1", SweepTrigger.AGENT)
+        val incidentId = first.actions.first().incidentId
+        service.recordTicket(incidentId, "BUG-42")
+        service.recordWorkflow(incidentId, "wf-1")
+        service.complete(first.sweep.id, null)
+        val callsAfterFirst = judge.calls
+
+        // Factory opened the PR: the next sweep reconciles it.
+        factory.states["wf-1"] = WorkflowState(true, "completed", "https://github.com/acme/api/pull/7", 7)
+        clock.now = start.plus(Duration.ofMinutes(15))
+        datadog.events = emptyList()
+        service.complete(service.run("w1", SweepTrigger.AGENT).sweep.id, null)
+        val inReview = incidents.findById(incidentId)!!
+        assertEquals(IncidentStatus.IN_REVIEW, inReview.status)
+        assertEquals(7, inReview.pullRequestNumber)
+        assertTrue(notifier.messages.any { "PR <https://github.com/acme/api/pull/7|#7>" in it.second })
+
+        // Quiet for a day → resolved; then the same error again → reopened with a regression flag.
+        clock.now = start.plus(Duration.ofHours(25))
+        service.complete(service.run("w1", SweepTrigger.AGENT).sweep.id, null)
+        assertEquals(IncidentStatus.RESOLVED, incidents.findById(incidentId)!!.status)
+
+        clock.now = start.plus(Duration.ofHours(26))
+        datadog.events = events("api", "Order failed", 5, clock.now.minusSeconds(300))
+        val regression = service.run("w1", SweepTrigger.AGENT)
+        val reopened = incidents.findById(incidentId)!!
+        assertEquals(IncidentStatus.DETECTED, reopened.status)
+        assertEquals(1, reopened.reopenCount)
+        assertEquals("durable-${reopened.fingerprint}-1", regression.actions.single { it.kind == ActionKind.START_WORKFLOW }.idempotencyKey)
+        // Criticality and category were reused, not judged again.
+        assertEquals(callsAfterFirst, judge.calls)
+    }
+
+    @Test
+    fun `a paused watch does nothing for the agent, a manual sweep without actions closes itself`() {
+        watches.save(watch.copy(status = WatchStatus.PAUSED))
+        val paused = service.run("w1", SweepTrigger.AGENT)
+        assertTrue(paused.alreadySwept)
+        assertTrue(sweeps.items.isEmpty())
+
+        watches.save(watch.copy(actions = watch.actions.copy(mode = WatchMode.ALERT)))
+        val manual = service.run("w1", SweepTrigger.MANUAL)
+        assertEquals(SweepStatus.COMPLETED, manual.sweep.status)
+        assertTrue(manual.sweep.audit.missing.isEmpty())
+    }
+}

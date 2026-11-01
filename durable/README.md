@@ -1,0 +1,79 @@
+# coday-durable
+
+Durable Datadog log sweeps for Coday, built on the principles of
+[pi-durable-news-agent](https://github.com/disler/pi-durable-news-agent): a deterministic,
+checkpointed pipeline does the work, a small judge answers short versioned questions on what the
+rules let through, and the agent only performs the actions the pipeline planned.
+
+```
+AgentOS ScheduledPrompt (MINUTE interval, one per watch)
+  └─► agent Durablay ──► CODAY_DURABLE.run_log_sweep(watchId)          (HTTP_API)
+                            │  RECONCILE → GATHER → GATE → DEDUPE → RANK → TRIAGE → PLAN → NOTIFY
+                            │  (dashboard log queries, fingerprints, rules, judge, Neo4j, Slack)
+                            ▼
+                         actions: CREATE_TICKET / START_WORKFLOW
+     ├─► ATLASSIAN: Jira Bug with the evidence brief ──► record_ticket
+     ├─► FACTORY_WORKSTREAM.start_workflow(ticket, Idempotency-Key) ──► record_workflow
+     └─► complete_sweep (audit: unreported actions → STALLED, planned again next slot)
+
+next sweeps: RECONCILE reads the Factory workflow → PR found → Slack "PR #n ready" → IN_REVIEW
+             quiet 24 h → RESOLVED; seen again → reopened (regression), new ticket + workflow
+```
+
+## Principles kept from pi-durable
+
+| pi-durable | coday-durable |
+|---|---|
+| cron → agent → `run_news_sweep` | AgentOS ScheduledPrompt (no scheduler of our own) → agent → `run_log_sweep` |
+| gather / gate / dedupe / rank in code, checkpointed | same phases, each output stored as a `DurableCheckpoint`; a failed sweep resumes after its last done phase without re-reading Datadog |
+| jev commands, priced, `jev_calls` | `criticality`, `same-incident`, `fixability` (versioned), every call priced in `DurableJudgeCall`; reused verdicts for known incidents; per-sweep call budget |
+| "Already swept this slot" | `(watchId, slot)` unique constraint; a retried delivery replays the same sweep |
+| audit → `stalled` | expected = run_log_sweep + every action + complete_sweep; missing → `STALLED`; the next sweep re-plans from incident state (self-healing) |
+| cards | Slack (sent by code), Jira ticket, cockpit |
+
+## Running
+
+```bash
+cd durable
+./gradlew :durable-service:bootRun          # http://127.0.0.1:8142/durable/
+```
+
+Dedicated Neo4j, like Factory: embedded by default (`~/.coday/durable/data/database`), or a
+standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USERNAME/PASSWORD`.
+
+| Variable | Purpose |
+|---|---|
+| `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog (dashboards read + logs read) |
+| `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`, `DURABLE_JUDGE_MODEL` | OpenAI-compatible endpoint for the judge (blank = rules only) |
+| `DURABLE_JUDGE_INPUT_USD_PER_MILLION`, `DURABLE_JUDGE_OUTPUT_USD_PER_MILLION` | pricing of the ledger |
+| `DURABLE_SLACK_BOT_TOKEN` | Slack bot with `chat:write` (blank = messages only logged) |
+| `AGENTOS_URL`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` | AgentOS and the Durablay AgentConfig id |
+| `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode) |
+| `DURABLE_API_TOKEN` | optional bearer token on `/api/...` |
+| `DURABLE_PORT` (8142), `DURABLE_BIND_HOST` (127.0.0.1) | listen address |
+
+## AgentOS setup
+
+1. AgentOS with the `MINUTE` / `HOUR` recurrence units (commit "add MINUTE and HOUR interval units").
+2. Integration `CODAY_DURABLE`: [`agentos-config/integrations/CODAY_DURABLE.yaml`](agentos-config/integrations/CODAY_DURABLE.yaml).
+3. Agent `Durablay`: [`agentos-config/agents/Durablay.yaml`](agentos-config/agents/Durablay.yaml), as a
+   **simple** agent (unattended runs: the HTTP_API write tools ask for confirmation only in the advanced
+   agent) with the tool allowlists shown. Put its AgentConfig id in `DURABLE_AGENTOS_AGENT_CONFIG_ID`.
+4. In the cockpit: new watch → paste the dashboard URL → pick the widgets → interval → Start.
+   Start creates (or re-enables) the ScheduledPrompt in the watch's namespace, for the creator only.
+
+## Safety
+
+- Log text is scrubbed in code (emails, IPs, tokens, JWTs, card-like digit runs) before it is stored,
+  judged or written into a ticket; samples are fenced and labelled as untrusted in the ticket.
+- The judge's system prompt treats log content as data; its answers are strict JSON.
+- Caps: workflows per sweep and per day, storm threshold (more critical incidents than N in one sweep
+  → alert only), judge calls per sweep.
+- Factory's human step stays mandatory before delivery; coday-durable never merges anything.
+
+## Not done yet
+
+- The Factory `bug-fix` workflow definition and a real `DeliveryPullRequestAdapter` (Factory side);
+  until then the PR is opened by an agent step and found in the workflow document by URL, or reported
+  with `POST /api/durable/incidents/{id}/pull-request`.
+- Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.

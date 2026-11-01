@@ -1,0 +1,218 @@
+package io.whozoss.durable.store
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
+import io.whozoss.durable.domain.Incident
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.JudgeCall
+import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.Watch
+import org.springframework.data.neo4j.core.Neo4jClient
+import org.springframework.stereotype.Repository
+import java.time.Instant
+
+/*
+ * Storage model: every aggregate is one node carrying its full JSON document (`doc`) plus the
+ * scalar properties needed for lookups, and the graph edges that make the history queryable:
+ *
+ *   (:DurableSweep)-[:OF_WATCH]->(:DurableWatch)
+ *   (:DurableIncident)-[:OF_WATCH]->(:DurableWatch)
+ *   (:DurableIncident)-[:SEEN_IN]->(:DurableSweep)
+ *   (:DurableJudgeCall)-[:IN_SWEEP]->(:DurableSweep)
+ *
+ * The document keeps nested value lists (sources, phases, samples, verdicts) without one node per
+ * value; the edges carry the relations worth traversing.
+ */
+
+@Repository
+class Neo4jWatchRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : WatchRepository {
+    override fun save(watch: Watch): Watch {
+        client.query(
+            """
+            MERGE (w:DurableWatch {id: ${'$'}id})
+            SET w.doc = ${'$'}doc, w.name = ${'$'}name, w.status = ${'$'}status, w.namespaceId = ${'$'}namespaceId
+            """.trimIndent(),
+        ).bindAll(
+            mapOf(
+                "id" to watch.id,
+                "doc" to mapper.writeValueAsString(watch),
+                "name" to watch.name,
+                "status" to watch.status.name,
+                "namespaceId" to watch.namespaceId,
+            ),
+        ).run()
+        return watch
+    }
+
+    override fun findById(id: String): Watch? =
+        client.query("MATCH (w:DurableWatch {id: ${'$'}id}) RETURN w.doc AS doc")
+            .bind(id).to("id")
+            .fetchAs(String::class.java).one().map { mapper.readValue<Watch>(it) }.orElse(null)
+
+    override fun findAll(): List<Watch> =
+        client.query("MATCH (w:DurableWatch) RETURN w.doc AS doc ORDER BY w.name")
+            .fetchAs(String::class.java).all().map { mapper.readValue<Watch>(it) }
+
+    override fun delete(id: String) {
+        // Sweeps, incidents and judge calls stay: they are the history and can be purged separately.
+        client.query("MATCH (w:DurableWatch {id: ${'$'}id}) DETACH DELETE w").bind(id).to("id").run()
+    }
+}
+
+@Repository
+class Neo4jSweepRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : SweepRepository {
+    override fun save(sweep: Sweep): Sweep {
+        client.query(
+            """
+            MERGE (s:DurableSweep {id: ${'$'}id})
+            SET s.doc = ${'$'}doc, s.watchId = ${'$'}watchId, s.slot = ${'$'}slot, s.status = ${'$'}status,
+                s.createdAt = ${'$'}createdAt
+            WITH s
+            OPTIONAL MATCH (w:DurableWatch {id: ${'$'}watchId})
+            FOREACH (_ IN CASE WHEN w IS NULL THEN [] ELSE [1] END | MERGE (s)-[:OF_WATCH]->(w))
+            """.trimIndent(),
+        ).bindAll(
+            mapOf(
+                "id" to sweep.id,
+                "doc" to mapper.writeValueAsString(sweep),
+                "watchId" to sweep.watchId,
+                "slot" to sweep.slot,
+                "status" to sweep.status.name,
+                "createdAt" to sweep.createdAt.toString(),
+            ),
+        ).run()
+        return sweep
+    }
+
+    override fun findById(id: String): Sweep? =
+        client.query("MATCH (s:DurableSweep {id: ${'$'}id}) RETURN s.doc AS doc")
+            .bind(id).to("id")
+            .fetchAs(String::class.java).one().map { mapper.readValue<Sweep>(it) }.orElse(null)
+
+    override fun findBySlot(watchId: String, slot: String): Sweep? =
+        client.query("MATCH (s:DurableSweep {watchId: ${'$'}watchId, slot: ${'$'}slot}) RETURN s.doc AS doc")
+            .bindAll(mapOf("watchId" to watchId, "slot" to slot))
+            .fetchAs(String::class.java).one().map { mapper.readValue<Sweep>(it) }.orElse(null)
+
+    override fun findByWatch(watchId: String, limit: Int): List<Sweep> =
+        client.query(
+            "MATCH (s:DurableSweep {watchId: ${'$'}watchId}) RETURN s.doc AS doc ORDER BY s.createdAt DESC LIMIT ${'$'}limit",
+        ).bindAll(mapOf("watchId" to watchId, "limit" to limit.toLong()))
+            .fetchAs(String::class.java).all().map { mapper.readValue<Sweep>(it) }
+}
+
+@Repository
+class Neo4jIncidentRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : IncidentRepository {
+    override fun save(incident: Incident): Incident {
+        client.query(
+            """
+            MERGE (i:DurableIncident {id: ${'$'}id})
+            SET i.doc = ${'$'}doc, i.watchId = ${'$'}watchId, i.fingerprint = ${'$'}fingerprint,
+                i.status = ${'$'}status, i.category = ${'$'}category, i.lastSeen = ${'$'}lastSeen
+            WITH i
+            OPTIONAL MATCH (w:DurableWatch {id: ${'$'}watchId})
+            FOREACH (_ IN CASE WHEN w IS NULL THEN [] ELSE [1] END | MERGE (i)-[:OF_WATCH]->(w))
+            """.trimIndent(),
+        ).bindAll(
+            mapOf(
+                "id" to incident.id,
+                "doc" to mapper.writeValueAsString(incident),
+                "watchId" to incident.watchId,
+                "fingerprint" to incident.fingerprint,
+                "status" to incident.status.name,
+                "category" to incident.category.name,
+                "lastSeen" to incident.lastSeen.toString(),
+            ),
+        ).run()
+        return incident
+    }
+
+    override fun findById(id: String): Incident? =
+        client.query("MATCH (i:DurableIncident {id: ${'$'}id}) RETURN i.doc AS doc")
+            .bind(id).to("id")
+            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+
+    override fun findByFingerprint(watchId: String, fingerprint: String): Incident? =
+        client.query(
+            "MATCH (i:DurableIncident {watchId: ${'$'}watchId, fingerprint: ${'$'}fingerprint}) RETURN i.doc AS doc",
+        ).bindAll(mapOf("watchId" to watchId, "fingerprint" to fingerprint))
+            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+
+    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =
+        client.query(
+            """
+            MATCH (i:DurableIncident {watchId: ${'$'}watchId})
+            WHERE ${'$'}statuses IS NULL OR i.status IN ${'$'}statuses
+            RETURN i.doc AS doc ORDER BY i.lastSeen DESC
+            """.trimIndent(),
+        ).bindAll(mapOf("watchId" to watchId, "statuses" to statuses?.map { it.name }))
+            .fetchAs(String::class.java).all().map { mapper.readValue<Incident>(it) }
+
+    override fun linkToSweep(incidentId: String, sweepId: String) {
+        client.query(
+            """
+            MATCH (i:DurableIncident {id: ${'$'}incidentId}), (s:DurableSweep {id: ${'$'}sweepId})
+            MERGE (i)-[:SEEN_IN]->(s)
+            """.trimIndent(),
+        ).bindAll(mapOf("incidentId" to incidentId, "sweepId" to sweepId)).run()
+    }
+}
+
+@Repository
+class Neo4jJudgeLedger(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : JudgeLedger {
+    override fun record(call: JudgeCall) {
+        client.query(
+            """
+            CREATE (c:DurableJudgeCall {id: ${'$'}id, doc: ${'$'}doc, sweepId: ${'$'}sweepId, at: ${'$'}at})
+            WITH c
+            OPTIONAL MATCH (s:DurableSweep {id: ${'$'}sweepId})
+            FOREACH (_ IN CASE WHEN s IS NULL THEN [] ELSE [1] END | MERGE (c)-[:IN_SWEEP]->(s))
+            """.trimIndent(),
+        ).bindAll(
+            mapOf(
+                "id" to call.id,
+                "doc" to mapper.writeValueAsString(call),
+                "sweepId" to call.sweepId,
+                "at" to call.at.toString(),
+            ),
+        ).run()
+    }
+
+    override fun findBySweep(sweepId: String): List<JudgeCall> =
+        client.query("MATCH (c:DurableJudgeCall {sweepId: ${'$'}sweepId}) RETURN c.doc AS doc ORDER BY c.at")
+            .bind(sweepId).to("sweepId")
+            .fetchAs(String::class.java).all().map { mapper.readValue<JudgeCall>(it) }
+
+    override fun countSince(since: Instant): Int =
+        client.query("MATCH (c:DurableJudgeCall) WHERE c.at >= ${'$'}since RETURN count(c) AS n")
+            .bind(since.toString()).to("since")
+            .fetchAs(Long::class.java).one().orElse(0L).toInt()
+}
+
+@Repository
+class Neo4jCheckpointRepository(
+    private val client: Neo4jClient,
+) : CheckpointRepository {
+    override fun save(sweepId: String, phase: String, payloadJson: String) {
+        client.query(
+            "MERGE (c:DurableCheckpoint {sweepId: ${'$'}sweepId, phase: ${'$'}phase}) SET c.payload = ${'$'}payload",
+        ).bindAll(mapOf("sweepId" to sweepId, "phase" to phase, "payload" to payloadJson)).run()
+    }
+
+    override fun find(sweepId: String, phase: String): String? =
+        client.query("MATCH (c:DurableCheckpoint {sweepId: ${'$'}sweepId, phase: ${'$'}phase}) RETURN c.payload AS p")
+            .bindAll(mapOf("sweepId" to sweepId, "phase" to phase))
+            .fetchAs(String::class.java).one().orElse(null)
+}

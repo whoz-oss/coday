@@ -1,0 +1,150 @@
+openapi: 3.0.3
+info:
+  title: coday-durable agent API
+  version: 0.1.0
+  description: >-
+    The tools of the coday-durable agent, exposed to AgentOS as an HTTP_API integration
+    (CODAY_DURABLE). A scheduled run calls run_log_sweep once, performs each returned action with
+    the Jira (ATLASSIAN) and FACTORY_WORKSTREAM integrations, reports each one, then calls
+    complete_sweep. Bind with allowMutations true and an allowlist of exactly these operations.
+servers:
+  - url: http://localhost:8142
+paths:
+  /api/durable/agent/sweeps:
+    post:
+      operationId: run_log_sweep
+      summary: Run (or resume) the log sweep of a watch for the current slot and get the required actions.
+      description: >-
+        Deterministic and checkpointed: gathers the dashboard log queries since the last sweep, groups
+        them by fingerprint, applies the rules and the judge, updates incidents and plans the actions.
+        If alreadySwept is true there is nothing to do and complete_sweep must not be called. Otherwise
+        perform every action, then call complete_sweep with the returned sweepId.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [watchId]
+              properties:
+                watchId: { type: string, description: The watch id given in the scheduled prompt. }
+      responses:
+        '200':
+          description: Sweep result and the actions to perform.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SweepRun' }
+  /api/durable/agent/incidents/{incidentId}/ticket:
+    post:
+      operationId: record_ticket
+      summary: Report the Jira ticket created for a CREATE_TICKET action.
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jiraKey]
+              properties:
+                jiraKey: { type: string, description: 'Key of the created ticket, e.g. BUG-123.' }
+      responses:
+        '200': { description: Recorded. }
+  /api/durable/agent/incidents/{incidentId}/workflow:
+    post:
+      operationId: record_workflow
+      summary: Report the Factory workflow started for a START_WORKFLOW action.
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowId]
+              properties:
+                workflowId: { type: string, description: Id returned by FACTORY_WORKSTREAM start_workflow. }
+      responses:
+        '200': { description: Recorded. }
+  /api/durable/agent/incidents/{incidentId}/skip:
+    post:
+      operationId: skip_action
+      summary: Report that an action could not or should not be done, with the reason.
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, reason]
+              properties:
+                kind: { type: string, enum: [CREATE_TICKET, START_WORKFLOW] }
+                reason: { type: string }
+      responses:
+        '200': { description: Recorded. }
+  /api/durable/agent/sweeps/{sweepId}/complete:
+    post:
+      operationId: complete_sweep
+      summary: Close the sweep once every action is reported. Unreported actions mark it STALLED.
+      parameters:
+        - name: sweepId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, description: One short sentence about the run. }
+      responses:
+        '200': { description: Final sweep status and the audit's missing steps. }
+components:
+  parameters:
+    IncidentId:
+      name: incidentId
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    SweepRun:
+      type: object
+      properties:
+        sweepId: { type: string }
+        slot: { type: string }
+        status: { type: string }
+        alreadySwept: { type: boolean }
+        message: { type: string, description: What to do next. }
+        summary: { type: string }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/Action' }
+    Action:
+      type: object
+      properties:
+        incidentId: { type: string }
+        kind:
+          type: string
+          enum: [CREATE_TICKET, START_WORKFLOW]
+          description: >-
+            CREATE_TICKET: create a Jira Bug in jiraProjectKey with title and ticketBody, then record_ticket.
+            START_WORKFLOW: call FACTORY_WORKSTREAM start_workflow with workflowType, title and ticket=jiraKey
+            (the key you just recorded if the ticket was created in this run), Idempotency-Key=idempotencyKey,
+            then record_workflow.
+        title: { type: string }
+        service: { type: string }
+        category: { type: string }
+        criticality: { type: number }
+        occurrences: { type: integer }
+        jiraProjectKey: { type: string }
+        jiraKey: { type: string }
+        ticketBody: { type: string, description: Markdown body of the ticket (evidence from scrubbed logs). }
+        workflowType: { type: string }
+        idempotencyKey: { type: string }
+        datadogUrl: { type: string }

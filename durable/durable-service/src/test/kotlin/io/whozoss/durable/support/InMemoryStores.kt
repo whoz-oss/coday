@@ -1,0 +1,68 @@
+package io.whozoss.durable.support
+
+import io.whozoss.durable.domain.Incident
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.JudgeCall
+import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.store.CheckpointRepository
+import io.whozoss.durable.store.IncidentRepository
+import io.whozoss.durable.store.JudgeLedger
+import io.whozoss.durable.store.SweepRepository
+import io.whozoss.durable.store.WatchRepository
+import java.time.Instant
+
+class InMemoryWatchRepository : WatchRepository {
+    val items = linkedMapOf<String, Watch>()
+    override fun save(watch: Watch): Watch = watch.also { items[it.id] = it }
+    override fun findById(id: String): Watch? = items[id]
+    override fun findAll(): List<Watch> = items.values.sortedBy { it.name }
+    override fun delete(id: String) {
+        items.remove(id)
+    }
+}
+
+class InMemorySweepRepository : SweepRepository {
+    val items = linkedMapOf<String, Sweep>()
+    override fun save(sweep: Sweep): Sweep {
+        val clash = items.values.firstOrNull { it.id != sweep.id && it.watchId == sweep.watchId && it.slot == sweep.slot }
+        check(clash == null) { "slot uniqueness violated" }
+        items[sweep.id] = sweep
+        return sweep
+    }
+    override fun findById(id: String): Sweep? = items[id]
+    override fun findBySlot(watchId: String, slot: String): Sweep? = items.values.firstOrNull { it.watchId == watchId && it.slot == slot }
+    override fun findByWatch(watchId: String, limit: Int): List<Sweep> =
+        items.values.filter { it.watchId == watchId }.sortedByDescending { it.createdAt }.take(limit)
+}
+
+class InMemoryIncidentRepository : IncidentRepository {
+    val items = linkedMapOf<String, Incident>()
+    val links = mutableSetOf<Pair<String, String>>()
+    override fun save(incident: Incident): Incident = incident.also { items[it.id] = it }
+    override fun findById(id: String): Incident? = items[id]
+    override fun findByFingerprint(watchId: String, fingerprint: String): Incident? =
+        items.values.firstOrNull { it.watchId == watchId && it.fingerprint == fingerprint }
+    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =
+        items.values.filter { it.watchId == watchId && (statuses == null || it.status in statuses) }.sortedByDescending { it.lastSeen }
+    override fun linkToSweep(incidentId: String, sweepId: String) {
+        links += incidentId to sweepId
+    }
+}
+
+class InMemoryJudgeLedger : JudgeLedger {
+    val calls = mutableListOf<JudgeCall>()
+    override fun record(call: JudgeCall) {
+        calls += call
+    }
+    override fun findBySweep(sweepId: String): List<JudgeCall> = calls.filter { it.sweepId == sweepId }
+    override fun countSince(since: Instant): Int = calls.count { it.at >= since }
+}
+
+class InMemoryCheckpointRepository : CheckpointRepository {
+    val items = mutableMapOf<Pair<String, String>, String>()
+    override fun save(sweepId: String, phase: String, payloadJson: String) {
+        items[sweepId to phase] = payloadJson
+    }
+    override fun find(sweepId: String, phase: String): String? = items[sweepId to phase]
+}
