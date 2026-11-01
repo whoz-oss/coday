@@ -35,6 +35,7 @@ import java.time.Instant
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -226,5 +227,28 @@ class SweepServiceTest {
         assertTrue(manual.sweep.audit.missing.isEmpty())
         // No agent behind a manual sweep: complete_sweep is neither expected nor counted as done.
         assertEquals(manual.sweep.audit.expected, manual.sweep.audit.done)
+    }
+
+    @Test
+    fun `the PR step declares its PR by ticket once, Slack gets the number and the summary`() {
+        val run = service.run("w1", SweepTrigger.AGENT)
+        val incidentId = run.actions.first().incidentId
+        service.recordTicket(incidentId, "BUG-42")
+        service.recordWorkflow(incidentId, "wf-1")
+        notifier.messages.clear()
+
+        val url = "https://github.com/acme/api/pull/17"
+        val declared = service.recordPullRequestForTicket("BUG-42", url, 17, "Null order id on retry; guard added + regression test.")
+        assertEquals(IncidentStatus.IN_REVIEW, declared.status)
+        assertEquals(17, declared.pullRequestNumber)
+        val (channel, text) = notifier.messages.single()
+        assertEquals("#alerts", channel)
+        assertTrue("#17" in text && url in text && "ticket BUG-42" in text && "regression test" in text)
+
+        // Retried tool call: nothing changes, no second message.
+        service.recordPullRequestForTicket("BUG-42", url, 17, "again")
+        assertEquals(1, notifier.messages.size)
+
+        assertFailsWith<NotFoundException> { service.recordPullRequestForTicket("NOPE-1", url, 17, null) }
     }
 }

@@ -43,6 +43,8 @@ class InMemoryIncidentRepository : IncidentRepository {
     override fun findById(id: String): Incident? = items[id]
     override fun findByFingerprint(watchId: String, fingerprint: String): Incident? =
         items.values.firstOrNull { it.watchId == watchId && it.fingerprint == fingerprint }
+    override fun findByJiraKey(jiraKey: String): Incident? =
+        items.values.filter { it.jiraKey == jiraKey }.maxByOrNull { it.lastSeen }
     override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =
         items.values.filter { it.watchId == watchId && (statuses == null || it.status in statuses) }.sortedByDescending { it.lastSeen }
     override fun linkToSweep(incidentId: String, sweepId: String) {

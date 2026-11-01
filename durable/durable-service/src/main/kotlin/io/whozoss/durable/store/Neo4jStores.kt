@@ -117,7 +117,8 @@ class Neo4jIncidentRepository(
             """
             MERGE (i:DurableIncident {id: ${'$'}id})
             SET i.doc = ${'$'}doc, i.watchId = ${'$'}watchId, i.fingerprint = ${'$'}fingerprint,
-                i.status = ${'$'}status, i.category = ${'$'}category, i.lastSeen = ${'$'}lastSeen
+                i.status = ${'$'}status, i.category = ${'$'}category, i.lastSeen = ${'$'}lastSeen,
+                i.jiraKey = ${'$'}jiraKey
             WITH i
             OPTIONAL MATCH (w:DurableWatch {id: ${'$'}watchId})
             FOREACH (_ IN CASE WHEN w IS NULL THEN [] ELSE [1] END | MERGE (i)-[:OF_WATCH]->(w))
@@ -131,6 +132,7 @@ class Neo4jIncidentRepository(
                 "status" to incident.status.name,
                 "category" to incident.category.name,
                 "lastSeen" to incident.lastSeen.toString(),
+                "jiraKey" to incident.jiraKey,
             ),
         ).run()
         return incident
@@ -145,6 +147,12 @@ class Neo4jIncidentRepository(
         client.query(
             "MATCH (i:DurableIncident {watchId: ${'$'}watchId, fingerprint: ${'$'}fingerprint}) RETURN i.doc AS doc",
         ).bindAll(mapOf("watchId" to watchId, "fingerprint" to fingerprint))
+            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+
+    override fun findByJiraKey(jiraKey: String): Incident? =
+        client.query(
+            "MATCH (i:DurableIncident {jiraKey: ${'$'}jiraKey}) RETURN i.doc AS doc ORDER BY i.lastSeen DESC LIMIT 1",
+        ).bind(jiraKey).to("jiraKey")
             .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
 
     override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =

@@ -36,11 +36,17 @@ object SlackMessages {
     }
 
     fun pullRequest(watch: Watch, incident: Incident, state: WorkflowState): String =
-        ":sparkles: *coday-durable · ${watch.name}* — PR ${link(state.pullRequestUrl, "#${state.pullRequestNumber ?: "?"}")} " +
+        pullRequest(watch, incident, state.pullRequestUrl, state.pullRequestNumber, summary = null)
+
+    /** PR number + link, the incident, and the fix summary when the PR author gave one. */
+    fun pullRequest(watch: Watch, incident: Incident, url: String?, number: Int?, summary: String?): String =
+        ":sparkles: *coday-durable · ${watch.name}* — PR ${link(url, "#${number ?: "?"}")} " +
             "ready for review for ${label(incident)}" +
             (incident.jiraKey?.let { " (ticket $it)" } ?: "") +
             "\n${incident.occurrences} occurrences since ${incident.firstSeen} · ${incident.category}" +
-            (incident.verdicts.lastOrNull { it.command == "fixability" }?.reason?.let { " — $it" } ?: "")
+            (summary?.let { "\n>${it.replace("\n", "\n>")}" }
+                ?: incident.verdicts.lastOrNull { it.command == "fixability" }?.reason?.let { " — $it" }
+                ?: "")
 
     fun workflowFailed(watch: Watch, incident: Incident, status: String?): String =
         ":x: *coday-durable · ${watch.name}* — Factory workflow ${incident.workflowId} $status for ${label(incident)}" +

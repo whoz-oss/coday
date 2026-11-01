@@ -26,6 +26,9 @@ interface IncidentRepository {
     fun save(incident: Incident): Incident
     fun findById(id: String): Incident?
     fun findByFingerprint(watchId: String, fingerprint: String): Incident?
+
+    /** The most recently seen incident carrying this Jira key (the key a Factory workflow runs for). */
+    fun findByJiraKey(jiraKey: String): Incident?
     fun findByWatch(watchId: String, statuses: Set<IncidentStatus>? = null): List<Incident>
     /** Links the incident to a sweep that saw it (graph edge `SEEN_IN`). */
     fun linkToSweep(incidentId: String, sweepId: String)

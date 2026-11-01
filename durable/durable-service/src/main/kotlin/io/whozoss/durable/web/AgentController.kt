@@ -18,6 +18,7 @@ data class TicketReport(val jiraKey: String)
 data class WorkflowReport(val workflowId: String)
 data class SkipReport(val kind: ActionKind, val reason: String)
 data class CompleteRequest(val note: String? = null)
+data class PullRequestReport(val ticket: String, val url: String, val number: Int? = null, val summary: String? = null)
 
 /**
  * The agent-facing API, exposed to AgentOS as an HTTP_API integration (CODAY_DURABLE) whose
@@ -52,12 +53,23 @@ class AgentController(private val sweepService: SweepService) {
         return mapOf("incidentId" to id, "skipped" to report.kind.name)
     }
 
+    @PostMapping("/pull-requests")
+    fun pullRequest(@RequestBody report: PullRequestReport): AgentIncidentAck {
+        require(JIRA_KEY.matches(report.ticket)) { "ticket must look like ABC-123" }
+        val match = requireNotNull(PR_URL.matchEntire(report.url.trim())) { "url must be a GitHub pull request URL" }
+        val number = report.number ?: match.groupValues[1].toInt()
+        val summary = report.summary?.trim()?.takeIf { it.isNotEmpty() }?.take(SUMMARY_MAX)
+        return AgentIncidentAck.of(sweepService.recordPullRequestForTicket(report.ticket, report.url.trim(), number, summary))
+    }
+
     @PostMapping("/sweeps/{id}/complete")
     fun complete(@PathVariable id: String, @RequestBody(required = false) request: CompleteRequest?): AgentSweepAck =
         AgentSweepAck.of(sweepService.complete(id, request?.note?.take(500)))
 
     companion object {
         private val JIRA_KEY = Regex("^[A-Z][A-Z0-9_]+-\\d+$")
+        private val PR_URL = Regex("^https://github\\.com/[\\w.-]+/[\\w.-]+/pull/(\\d+)/?$")
+        private const val SUMMARY_MAX = 1000
     }
 }
 

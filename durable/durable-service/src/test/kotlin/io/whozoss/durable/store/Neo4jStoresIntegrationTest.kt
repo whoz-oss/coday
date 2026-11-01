@@ -105,6 +105,9 @@ class Neo4jStoresIntegrationTest {
         assertEquals("i1", repo.findByFingerprint("w1", "fp1")!!.id)
         assertEquals(listOf("i1"), repo.findByWatch("w1", setOf(IncidentStatus.DETECTED)).map { it.id })
         assertEquals(2, repo.findByWatch("w1", null).size)
+        assertEquals(null, repo.findByJiraKey("BUG-1"))
+        repo.save(repo.findById("i2")!!.copy(jiraKey = "BUG-1"))
+        assertEquals("i2", repo.findByJiraKey("BUG-1")!!.id)
         repo.linkToSweep("i1", "s1")
         repo.linkToSweep("i1", "s1")
         val seen = driver.session().use {

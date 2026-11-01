@@ -86,9 +86,38 @@ log samples, categories, configuration) and incident page (verdicts, samples, hi
   → alert only), judge calls per sweep.
 - Factory's human step stays mandatory before delivery; coday-durable never merges anything.
 
+## Factory `bug-fix` workflow
+
+Bundled in factory-service (`sessions/bug-fix-1.0.0.json`, seeded like the other definitions); started
+by Durablay with `ticket` = the incident's Jira key, so every agent step gets that key in its brief.
+
+| Step | Responsibility | What happens |
+|---|---|---|
+| `analyse` | agent `BugAnalyst` | reads the ticket (coday-durable evidence), root cause + smallest fix, run-brief |
+| `prepare-branch` | agent `Gitay` | creates `factory/<TICKET>` in the AgentOS workspace (Factory's Gitay contract) |
+| `fix` | agent `BugFixer` | regression test, then the minimal fix |
+| `build` | code `build` | the repository's declared build |
+| `tests` | code `tests` | the repository's declared tests |
+| `review` | agent `BugReviewer` | read-only adversarial review |
+| `open-pr` | agent `PrOpener` | commit, push, **draft** PR, `record_pull_request` → incident IN_REVIEW + Slack |
+| `human-review` | human `Reviewer` | a human reviews and merges outside Factory |
+
+Setup:
+- Agents: [`BugAnalyst`](agentos-config/agents/BugAnalyst.yaml), [`BugFixer`](agentos-config/agents/BugFixer.yaml),
+  [`BugReviewer`](agentos-config/agents/BugReviewer.yaml), [`PrOpener`](agentos-config/agents/PrOpener.yaml), plus the
+  existing `Gitay`, in the namespace the workflows run in; each needs `FACTORY_WORKER` (step results).
+- The fixed repository declares `build` and `tests` in `factory/verification.json`, otherwise those steps
+  are refused (`VERIFICATION_NOT_DECLARED`):
+  `{ "schemaVersion": "1", "verifications": { "build": { "command": "..." }, "tests": { "command": "...", "timeoutMs": 900000 } } }`
+- `PrOpener` gets `CODAY_DURABLE` with only `record_pull_request`.
+
+Why the PR is declared rather than discovered: Factory's `get_workflow` returns attempt ids, not their
+results, so a PR URL never appears there; the reconcile phase keeps that lookup as a fallback only.
+No Factory delivery step: the `DeliveryPullRequestAdapter` is a stub and merging stays human.
+
 ## Not done yet
 
-- The Factory `bug-fix` workflow definition and a real `DeliveryPullRequestAdapter` (Factory side);
-  until then the PR is opened by an agent step and found in the workflow document by URL, or reported
-  with `POST /api/durable/incidents/{id}/pull-request`.
+- A real Factory `DeliveryPullRequestAdapter` (the PR is opened by the `open-pr` agent step meanwhile; it
+  can also be declared by hand with `POST /api/durable/incidents/{id}/pull-request`).
+- An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack.
 - Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.

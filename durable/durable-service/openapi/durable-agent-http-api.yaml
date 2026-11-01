@@ -86,6 +86,28 @@ paths:
                 reason: { type: string }
       responses:
         '200': { description: Recorded. }
+  /api/durable/agent/pull-requests:
+    post:
+      operationId: record_pull_request
+      summary: Declare the pull request opened for a coday-durable Jira ticket (used by the Factory bug-fix workflow).
+      description: >-
+        Called once the draft PR fixing the ticket exists. coday-durable moves the incident to review and
+        posts the PR number, link and summary to the watch's Slack channel. Idempotent on the same URL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket, url]
+              properties:
+                ticket: { type: string, description: 'The Jira key the workflow runs for, e.g. API-123.' }
+                url: { type: string, description: 'https://github.com/<owner>/<repo>/pull/<number>' }
+                number: { type: integer, description: Optional; read from the URL when absent. }
+                summary: { type: string, maxLength: 1000, description: 'Two or three sentences: root cause and fix.' }
+      responses:
+        '200': { description: Recorded. }
+        '404': { description: No coday-durable incident carries this ticket. }
   /api/durable/agent/sweeps/{sweepId}/complete:
     post:
       operationId: complete_sweep

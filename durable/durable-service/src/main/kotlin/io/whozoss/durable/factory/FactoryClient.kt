@@ -52,8 +52,9 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
         private val PR_URL = Regex("https://github\\.com/[\\w.-]+/[\\w.-]+/pull/(\\d+)")
 
         /**
-         * The PR is opened by an agent step (Git integration) and surfaces in the attempts' results:
-         * take the last GitHub pull-request URL found anywhere in the workflow document.
+         * Fallback only: get_workflow carries attempt ids, not their results, so the PR is normally
+         * declared by the bug-fix workflow's PR step through record_pull_request. Takes the last GitHub
+         * pull-request URL found anywhere in the workflow document.
          */
         fun findPullRequest(node: JsonNode): Pair<String, Int>? =
             PR_URL.findAll(node.toString()).lastOrNull()?.let { it.value to it.groupValues[1].toInt() }

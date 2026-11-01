@@ -529,6 +529,20 @@ class SweepService(
         )
     }
 
+    /**
+     * The PR author (the Factory bug-fix workflow's PR step) declares the PR for the ticket the
+     * workflow runs for. Idempotent: the same URL again changes nothing and sends no second message.
+     */
+    fun recordPullRequestForTicket(jiraKey: String, url: String, number: Int?, summary: String?): Incident {
+        val incident = incidents.findByJiraKey(jiraKey) ?: throw NotFoundException("No incident with ticket $jiraKey")
+        if (incident.pullRequestUrl == url) return incident
+        val updated = recordPullRequest(incident.id, url, number)
+        watches.findById(incident.watchId)?.let { watch ->
+            notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, updated, url, number, summary))
+        }
+        return updated
+    }
+
     fun skipAction(incidentId: String, kind: ActionKind, reason: String) {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         settle(incident.watchId, incidentId, kind, skippedReason = reason)
