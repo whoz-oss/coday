@@ -38,6 +38,12 @@ data class AppProperties(
         val tools: List<String> = emptyList(),
         /** Namespaces the app may act in; empty = any namespace the calling user can read. */
         val namespaces: List<UUID> = emptyList(),
+        /**
+         * Whether the app may read where a case family's Git worktree is on disk
+         * (`GET /api/apps/case-workspaces/{caseId}`). Only for an app sharing AgentOS' filesystem that runs
+         * commands in the worktree itself, such as Factory's build and test steps.
+         */
+        val caseWorkspaces: Boolean = false,
     )
 
     /** The registration whose key matches, compared in constant time; `null` for a blank or unknown key. */

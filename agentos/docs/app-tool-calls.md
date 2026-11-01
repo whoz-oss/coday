@@ -57,6 +57,30 @@ case, where its agent steps worked. A worktree still being prepared, or failed, 
         tools: [GIT__git_status, GIT__git_create_branch, GIT__git_commit, GIT__git_push, GIT__git_create_pull_request]
 ```
 
+## Where a case's worktree is
+
+`GET /api/apps/case-workspaces/{caseId}` (same `X-AgentOS-App-Key`) tells an app that runs commands in a
+case family's worktree itself — Factory's `build` and `tests` code steps, on the same host as AgentOS —
+where that worktree is. The public `GET /api/cases/{caseId}/workspace` view carries no filesystem path;
+this one does, so it needs `caseWorkspaces: true` on the registration (403 otherwise) and a caller who
+can read the case and the family's owner case.
+
+```json
+{ "caseId": "…", "equipped": true, "rootCaseId": "…", "status": "READY",
+  "repositoryPath": "/data/exchange/…/repo", "branchName": "factory/BUG-7", "baseSha": "…", "failureReason": null }
+```
+
+`repositoryPath` is set only while `status` is `READY`: a caller must wait on `REQUESTED` / `PREPARING`
+and fail on anything else, never fall back to another directory. `equipped: false` for a family without
+a Git workspace, or when `agentos.git.workspaces.enabled` is off.
+
+```yaml
+      - name: factory
+        key: ${AGENTOS_APP_FACTORY_KEY:}
+        tools: [GIT__git_status, …]
+        case-workspaces: true
+```
+
 ## Credentials, never interactive
 
 There is nobody to answer an authorization question, so the credential is resolved before anything runs:

@@ -328,6 +328,8 @@ agentos:
           - GIT__git_commit
           - GIT__git_push
           - GIT__git_create_pull_request
+        # Factory's build and test code steps run in that worktree, on the same host: it reads its path.
+        case-workspaces: true
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.

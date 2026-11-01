@@ -577,6 +577,30 @@ paths:
           description: OK
       tags:
       - ai-provider-controller
+  /api/apps/case-workspaces/{caseId}:
+    get:
+      operationId: getAppCaseWorkspace
+      parameters:
+      - in: header
+        name: X-AgentOS-App-Key
+        required: false
+        schema:
+          type: string
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppCaseWorkspace"
+          description: OK
+      tags:
+      - app-case-workspace-controller
   /api/apps/tool-calls:
     post:
       operationId: callAppToolCall
@@ -4491,6 +4515,37 @@ components:
       required:
       - authType
       - name
+    AppCaseWorkspace:
+      type: object
+      properties:
+        baseSha:
+          type: string
+        branchName:
+          type: string
+        caseId:
+          type: string
+          format: uuid
+        equipped:
+          type: boolean
+        failureReason:
+          type: string
+        repositoryPath:
+          type: string
+        rootCaseId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - PREPARING
+          - READY
+          - FAILED
+          - DELETING
+          - REMOVED
+      required:
+      - caseId
+      - equipped
     AppToolCallRequest:
       type: object
       properties:
