@@ -224,5 +224,7 @@ class SweepServiceTest {
         val manual = service.run("w1", SweepTrigger.MANUAL)
         assertEquals(SweepStatus.COMPLETED, manual.sweep.status)
         assertTrue(manual.sweep.audit.missing.isEmpty())
+        // No agent behind a manual sweep: complete_sweep is neither expected nor counted as done.
+        assertEquals(manual.sweep.audit.expected, manual.sweep.audit.done)
     }
 }

@@ -84,6 +84,8 @@ class CockpitWebConfiguration : WebMvcConfigurer {
     override fun addViewControllers(registry: ViewControllerRegistry) {
         registry.addRedirectViewController("/", "/durable/")
         registry.addRedirectViewController("/durable", "/durable/")
+        // The empty path never reaches the resource resolver below.
+        registry.addViewController("/durable/").setViewName("forward:/durable/index.html")
     }
 
     override fun addResourceHandlers(registry: ResourceHandlerRegistry) {

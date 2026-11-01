@@ -30,7 +30,7 @@ class HttpDatadogClient(
         }
         RestClient.builder()
             .requestFactory(factory)
-            .baseUrl("https://api.${props.site}")
+            .baseUrl(props.baseUrl)
             .defaultHeader("DD-API-KEY", props.apiKey)
             .defaultHeader("DD-APPLICATION-KEY", props.appKey)
             .build()

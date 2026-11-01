@@ -44,6 +44,7 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | Variable | Purpose |
 |---|---|
 | `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog (dashboards read + logs read) |
+| `DURABLE_DATADOG_API_URL` | optional API base URL override (proxy, tests); default `https://api.<site>` |
 | `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`, `DURABLE_JUDGE_MODEL` | OpenAI-compatible endpoint for the judge (blank = rules only) |
 | `DURABLE_JUDGE_INPUT_USD_PER_MILLION`, `DURABLE_JUDGE_OUTPUT_USD_PER_MILLION` | pricing of the ledger |
 | `DURABLE_SLACK_BOT_TOKEN` | Slack bot with `chat:write` (blank = messages only logged) |
@@ -51,6 +52,20 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode) |
 | `DURABLE_API_TOKEN` | optional bearer token on `/api/...` |
 | `DURABLE_PORT` (8142), `DURABLE_BIND_HOST` (127.0.0.1) | listen address |
+
+## Cockpit
+
+`apps/durable-cockpit` (Angular, no UI library), served by the service on `/durable/` once built:
+
+```
+npx nx build durable-cockpit          # → apps/durable-cockpit/dist/browser, packed into the jar
+npx nx serve durable-cockpit          # dev on :4310, /api proxied to :8142
+```
+
+Watches (start / stop / sweep now), watch form (dashboard URL → Vérifier → widgets, interval, days,
+rules, actions), watch detail (incidents with filters, sweeps with phases / audit / judge ledger,
+log samples, categories, configuration) and incident page (verdicts, samples, history, Jira / workflow
+/ PR, mute / resolve / reopen, declare a PR by hand while the factory delivery adapter is a stub).
 
 ## AgentOS setup
 

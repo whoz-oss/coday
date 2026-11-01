@@ -26,11 +26,15 @@ data class DurableProperties(
     data class Datadog(
         /** Datadog site, e.g. `datadoghq.com` or `datadoghq.eu`. */
         val site: String = "datadoghq.com",
+        /** API base URL override (proxy, tests); blank = `https://api.<site>`. */
+        val apiUrl: String = "",
         val apiKey: String = "",
         val appKey: String = "",
         val timeoutSeconds: Long = 30,
     ) {
         val configured: Boolean get() = apiKey.isNotBlank() && appKey.isNotBlank()
+
+        val baseUrl: String get() = apiUrl.trimEnd('/').ifBlank { "https://api.$site" }
     }
 
     /** OpenAI-compatible chat endpoint used by the judge (jev-style short verdicts). */

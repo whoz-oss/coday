@@ -102,7 +102,7 @@ data class Sweep(
             val done = buildList {
                 if (phases.all { it.status == PhaseStatus.DONE }) add("run_log_sweep")
                 actions.filter { it.settled }.forEach { add("${it.kind.name.lowercase()}:${it.incidentId}") }
-                if (status == SweepStatus.COMPLETED) add("complete_sweep")
+                if (trigger == SweepTrigger.AGENT && status == SweepStatus.COMPLETED) add("complete_sweep")
             }
             return SweepAudit(expected = expected, done = done, missing = expected - done.toSet())
         }

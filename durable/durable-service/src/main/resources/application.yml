@@ -44,6 +44,7 @@ durable:
     embedded-bolt-port: ${DURABLE_EMBEDDED_BOLT_PORT:0}
   datadog:
     site: ${DURABLE_DATADOG_SITE:datadoghq.com}
+    api-url: ${DURABLE_DATADOG_API_URL:}
     api-key: ${DURABLE_DATADOG_API_KEY:}
     app-key: ${DURABLE_DATADOG_APP_KEY:}
   judge:
