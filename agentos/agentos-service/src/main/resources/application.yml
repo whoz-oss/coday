@@ -305,6 +305,19 @@ agentos:
     #        to x-forwarded-email; requires the User to be pre-registered.
     # Override with env var: AGENTOS_SECURITY_MODE
     mode: ${AGENTOS_SECURITY_MODE:local}
+  apps:
+    # Apps allowed to call integration tools directly (POST /api/apps/tool-calls), without an agent run.
+    # Each registration: name, key (shared secret sent in X-AgentOS-App-Key; blank = disabled), the exact
+    # tools it may call, optionally the namespaces it may act in. Calls always run for the authenticated
+    # user, with that user's integrations and stored credentials, in a namespace the user can read.
+    registrations:
+      - name: coday-durable
+        # Override with env var: AGENTOS_APP_CODAY_DURABLE_KEY
+        key: ${AGENTOS_APP_CODAY_DURABLE_KEY:}
+        tools:
+          - ATLASSIAN__createJiraIssue
+          - ATLASSIAN__searchJiraIssuesUsingJql
+          - ATLASSIAN__getAccessibleAtlassianResources
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.

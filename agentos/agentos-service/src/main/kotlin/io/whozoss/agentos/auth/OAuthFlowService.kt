@@ -52,8 +52,21 @@ class OAuthFlowService(
         agentName: String,
         emitEvent: (CaseEvent) -> CaseEvent,
     ): Credential? {
-        val authSettingId = authSetting.metadata.id
         logger.debug { "[OAuth] resolveOAuthCredential: authSetting=${authSetting.name} (${authSetting.authType}), userId=$userId" }
+        return resolveStoredOAuthCredential(userId, authSetting)
+            ?: runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
+    }
+
+    /**
+     * The non-interactive half of [resolveOAuthCredential]: the user's stored credential when it is still
+     * valid, else a refreshed one (stored again), else `null`. Never asks the user anything, so it is what a
+     * caller with nobody to answer an authorization question (an app tool call) uses.
+     */
+    fun resolveStoredOAuthCredential(
+        userId: UUID,
+        authSetting: AuthSetting,
+    ): Credential? {
+        val authSettingId = authSetting.metadata.id
 
         val existing = credentialService.resolve(userId, authSettingId)
         if (existing != null && !isExpired(existing)) {
@@ -68,7 +81,7 @@ class OAuthFlowService(
                 val endpoints = resolveEndpoints(authSetting)
                 if (endpoints == null) {
                     logger.warn {
-                        "[OAuth] resolveOAuthCredential: endpoint resolution failed for ${authSetting.name}, cannot refresh — falling through to interactive flow"
+                        "[OAuth] resolveOAuthCredential: endpoint resolution failed for ${authSetting.name}, cannot refresh — no stored credential usable"
                     }
                 } else {
                     // For MCP discoverable, check for stored dynamic client credentials
@@ -83,20 +96,19 @@ class OAuthFlowService(
                         return credentialService.store(buildCredential(userId, authSettingId, kept, dynamicInfo))
                     } else {
                         logger.warn {
-                            "[OAuth] resolveOAuthCredential: token refresh failed for ${authSetting.name}, falling through to interactive flow"
+                            "[OAuth] resolveOAuthCredential: token refresh failed for ${authSetting.name}, no stored credential usable"
                         }
                     }
                 }
             } else {
                 logger.debug {
-                    "[OAuth] resolveOAuthCredential: no refresh token for ${authSetting.name}, falling through to interactive flow"
+                    "[OAuth] resolveOAuthCredential: no refresh token for ${authSetting.name}, no stored credential usable"
                 }
             }
         } else {
             logger.debug { "[OAuth] resolveOAuthCredential: no existing credential for ${authSetting.name}" }
         }
-
-        return runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
+        return null
     }
 
     private suspend fun runInteractiveFlow(

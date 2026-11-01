@@ -1,0 +1,185 @@
+package io.whozoss.agentos.app
+
+import com.fasterxml.jackson.databind.JsonNode
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.whozoss.agentos.auth.AuthService
+import io.whozoss.agentos.auth.AuthServiceFactory
+import io.whozoss.agentos.auth.OAuthFlowService
+import io.whozoss.agentos.auth.StaticCredentialFactory
+import io.whozoss.agentos.authSetting.ApiKeyAuthSetting
+import io.whozoss.agentos.authSetting.OAuthMcpDiscoverableAuthSetting
+import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
+import io.whozoss.agentos.integrationConfig.IntegrationConfig
+import io.whozoss.agentos.integrationConfig.IntegrationConfigService
+import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
+import io.whozoss.agentos.sdk.credential.Credential
+import io.whozoss.agentos.sdk.credential.CredentialType
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.tool.ToolRegistryService
+import io.whozoss.agentos.tool.ToolResolverService
+import io.whozoss.agentos.user.User
+import org.pf4j.PluginManager
+import java.util.UUID
+
+class AppToolCallServiceSpec :
+    StringSpec({
+        val namespaceId = UUID.randomUUID()
+        val user = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "alice@example.com")
+
+        class Recorder {
+            val provided = mutableListOf<String>()
+            var executedWith: Pair<String?, ToolContext>? = null
+        }
+
+        fun tool(
+            name: String,
+            recorder: Recorder,
+        ): StandardTool<Nothing> =
+            object : StandardTool<Nothing> {
+                override val name = name
+                override val description = name
+                override val inputSchema = """{"type":"object"}"""
+                override val version = "1.0.0"
+                override val paramType: Class<Nothing>? = null
+
+                override suspend fun execute(
+                    input: Nothing?,
+                    context: ToolContext,
+                ) = ToolExecutionResult.success("ok")
+
+                override suspend fun executeWithJson(
+                    json: String?,
+                    context: ToolContext,
+                ): ToolExecutionResult {
+                    recorder.executedWith = json to context
+                    return ToolExecutionResult.success("created ${context.credentialProvider?.invoke()?.data?.get("accessToken")}")
+                }
+            }
+
+        fun plugin(
+            type: String,
+            recorder: Recorder,
+            vararg toolNames: String,
+        ): ToolPlugin =
+            object : ToolPlugin {
+                override val integrationType = type
+                override val configSchema: JsonNode? = null
+
+                override fun provideTools(
+                    config: JsonNode?,
+                    configName: String?,
+                    context: ToolContext?,
+                ): List<StandardTool<*>> {
+                    recorder.provided += configName.orEmpty()
+                    return toolNames.map { tool(it, recorder) }
+                }
+            }
+
+        fun resolver(plugins: List<ToolPlugin>): ToolResolverService {
+            val pluginManager = mockk<PluginManager>(relaxed = true)
+            every { pluginManager.getExtensions(ToolPlugin::class.java) } returns plugins
+            every { pluginManager.whichPlugin(any()) } returns null
+            val registry = ToolRegistryService(pluginManager, mockk<IntegrationTypeRegistry>(relaxed = true), ExchangeToolsConfigProperties())
+            registry.initialize()
+            return ToolResolverService(registry)
+        }
+
+        val jira =
+            IntegrationConfig(namespaceId = namespaceId, name = "ATLASSIAN", integrationType = "MCP_HTTP", authSettingName = "ATLASSIAN")
+        val other = IntegrationConfig(namespaceId = namespaceId, name = "OTHER", integrationType = "OTHER_TYPE", autoGrant = true)
+        val oauth = OAuthMcpDiscoverableAuthSetting(name = "ATLASSIAN", resourceUrl = "https://mcp.example")
+        val stored =
+            Credential(userId = user.id, authSettingId = oauth.metadata.id, credentialType = CredentialType.OAUTH_TOKENS, data = mapOf("accessToken" to "t0k"))
+
+        class Fixture(
+            val service: AppToolCallService,
+            val recorder: Recorder,
+            val oAuthFlowService: OAuthFlowService,
+        )
+
+        fun fixture(
+            storedCredential: Credential?,
+            setting: io.whozoss.agentos.authSetting.AuthSetting = oauth,
+        ): Fixture {
+            val recorder = Recorder()
+            val authService =
+                mockk<AuthService> {
+                    every { resolveAuthSetting("ATLASSIAN") } returns setting
+                    every { resolveCredential(any()) } returns null
+                }
+            val oAuthFlowService = mockk<OAuthFlowService> { every { resolveStoredOAuthCredential(any(), any()) } returns storedCredential }
+            val service =
+                AppToolCallService(
+                    integrationConfigService = mockk<IntegrationConfigService> { every { findEffective(any(), any()) } returns listOf(jira, other) },
+                    toolResolverService =
+                        resolver(
+                            listOf(
+                                plugin("MCP_HTTP", recorder, "ATLASSIAN__createJiraIssue", "ATLASSIAN__deleteEverything"),
+                                plugin("OTHER_TYPE", recorder, "OTHER__x"),
+                            ),
+                        ),
+                    authServiceFactory = mockk<AuthServiceFactory> { every { create(namespaceId, user.id) } returns authService },
+                    oAuthFlowService = oAuthFlowService,
+                    staticCredentialFactory =
+                        mockk<StaticCredentialFactory> {
+                            every { fromAuthSetting(any(), any()) } answers {
+                                Credential(userId = user.id, authSettingId = UUID.randomUUID(), credentialType = CredentialType.API_KEY, data = mapOf("accessToken" to "static"))
+                            }
+                        },
+                )
+            return Fixture(service, recorder, oAuthFlowService)
+        }
+
+        "runs the tool with the user's stored OAuth token, instantiating only its integration" {
+            val f = fixture(stored)
+
+            val result = f.service.call("coday-durable", namespaceId, user, "ATLASSIAN__createJiraIssue", """{"summary":"boom"}""")
+
+            result.success shouldBe true
+            result.output shouldBe "created t0k"
+            f.recorder.provided shouldBe listOf("ATLASSIAN")
+            val (json, context) = f.recorder.executedWith!!
+            json shouldBe """{"summary":"boom"}"""
+            context.userId shouldBe user.id
+            context.agentName shouldBe "app:coday-durable"
+        }
+
+        "never starts an interactive flow: no stored token is AUTHORIZATION_REQUIRED and nothing runs" {
+            val f = fixture(storedCredential = null)
+
+            val result = f.service.call("coday-durable", namespaceId, user, "ATLASSIAN__createJiraIssue", "{}")
+
+            result.success shouldBe false
+            result.errorType shouldBe AppToolCallService.AUTHORIZATION_REQUIRED
+            result.errorMessage!! shouldContain "authorize integration 'ATLASSIAN'"
+            f.recorder.executedWith shouldBe null
+            f.recorder.provided shouldBe emptyList()
+            verify(exactly = 1) { f.oAuthFlowService.resolveStoredOAuthCredential(user.id, oauth) }
+        }
+
+        "a key setting falls back to its static secret" {
+            val f = fixture(storedCredential = null, setting = ApiKeyAuthSetting(name = "ATLASSIAN", apiKey = "k"))
+
+            val result = f.service.call("coday-durable", namespaceId, user, "ATLASSIAN__createJiraIssue", null)
+
+            result.output shouldBe "created static"
+            verify(exactly = 0) { f.oAuthFlowService.resolveStoredOAuthCredential(any(), any()) }
+        }
+
+        "an unknown integration or tool is TOOL_NOT_AVAILABLE" {
+            val f = fixture(stored)
+
+            f.service.call("a", namespaceId, user, "NOPE__x", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
+            f.service.call("a", namespaceId, user, "noPrefix", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
+            f.service.call("a", namespaceId, user, "ATLASSIAN__missing", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
+        }
+    })

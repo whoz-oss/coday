@@ -577,6 +577,30 @@ paths:
           description: OK
       tags:
       - ai-provider-controller
+  /api/apps/tool-calls:
+    post:
+      operationId: callAppToolCall
+      parameters:
+      - in: header
+        name: X-AgentOS-App-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppToolCallRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppToolCallResponse"
+          description: OK
+      tags:
+      - app-tool-call-controller
   /api/auth-settings:
     get:
       description: |-
@@ -4467,6 +4491,41 @@ components:
       required:
       - authType
       - name
+    AppToolCallRequest:
+      type: object
+      properties:
+        namespaceId:
+          type: string
+          format: uuid
+        payload:
+          $ref: "#/components/schemas/JsonNode"
+        toolName:
+          type: string
+      required:
+      - namespaceId
+      - toolName
+    AppToolCallResponse:
+      type: object
+      properties:
+        app:
+          type: string
+        errorMessage:
+          type: string
+        errorType:
+          type: string
+        output:
+          type: string
+        structuredOutput:
+          $ref: "#/components/schemas/JsonNode"
+        success:
+          type: boolean
+        toolName:
+          type: string
+      required:
+      - app
+      - output
+      - success
+      - toolName
     AuthSettingDto:
       type: object
       discriminator:
