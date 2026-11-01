@@ -1,0 +1,62 @@
+{
+  "name": "durable-cockpit",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "prefix": "dc",
+  "sourceRoot": "apps/durable-cockpit/src",
+  "tags": ["platform:npm", "scope:durable-cockpit"],
+  "targets": {
+    "build": {
+      "executor": "@angular/build:application",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "outputPath": "{projectRoot}/dist",
+        "baseHref": "/durable/",
+        "browser": "apps/durable-cockpit/src/main.ts",
+        "polyfills": [],
+        "tsConfig": "apps/durable-cockpit/tsconfig.app.json",
+        "assets": [{ "glob": "**/*", "input": "apps/durable-cockpit/public" }],
+        "styles": ["apps/durable-cockpit/src/styles.css"]
+      },
+      "configurations": {
+        "production": {
+          "budgets": [
+            { "type": "initial", "maximumWarning": "600kb", "maximumError": "1mb" },
+            { "type": "anyComponentStyle", "maximumWarning": "8kb", "maximumError": "20kb" }
+          ],
+          "outputHashing": "all"
+        },
+        "development": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true
+        }
+      }
+    },
+    "serve": {
+      "continuous": true,
+      "executor": "@angular/build:dev-server",
+      "defaultConfiguration": "development",
+      "options": {
+        "port": 4310,
+        "host": "localhost",
+        "proxyConfig": "apps/durable-cockpit/proxy.conf.json"
+      },
+      "configurations": {
+        "production": { "buildTarget": "durable-cockpit:build:production" },
+        "development": { "buildTarget": "durable-cockpit:build:development" }
+      }
+    },
+    "test": {
+      "options": { "passWithNoTests": true }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/durable-cockpit",
+        "command": "eslint ."
+      }
+    }
+  }
+}
