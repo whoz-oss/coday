@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1",
+  "steps": [
+    {
+      "dependsOn": [],
+      "id": "analyse",
+      "name": "BugAnalyst reads the Jira ticket and its production log evidence, locates the root cause in the code and frames the smallest fix",
+      "responsibility": {
+        "kind": "agent",
+        "name": "BugAnalyst"
+      }
+    },
+    {
+      "dependsOn": ["analyse"],
+      "id": "prepare-branch",
+      "name": "Gitay prepares the Factory-selected branch in the existing AgentOS case-family workspace",
+      "responsibility": {
+        "kind": "agent",
+        "name": "Gitay"
+      }
+    },
+    {
+      "dependsOn": ["prepare-branch"],
+      "id": "fix",
+      "name": "BugFixer adds a regression test reproducing the failure, then the minimal fix of the root cause",
+      "responsibility": {
+        "kind": "agent",
+        "name": "BugFixer"
+      }
+    },
+    {
+      "dependsOn": ["fix"],
+      "id": "build",
+      "name": "Factory runs the build declared by the repository",
+      "responsibility": {
+        "kind": "code",
+        "name": "build"
+      }
+    },
+    {
+      "dependsOn": ["build"],
+      "id": "tests",
+      "name": "Factory runs the tests declared by the repository",
+      "responsibility": {
+        "kind": "code",
+        "name": "tests"
+      }
+    },
+    {
+      "dependsOn": ["tests"],
+      "id": "review",
+      "name": "BugReviewer checks read-only that the change fixes the root cause, is covered by the regression test and has no side effect",
+      "responsibility": {
+        "kind": "agent",
+        "name": "BugReviewer"
+      }
+    },
+    {
+      "dependsOn": ["review"],
+      "id": "open-pr",
+      "name": "PrOpener commits and pushes the branch, opens a draft pull request linked to the ticket and declares it to coday-durable",
+      "responsibility": {
+        "kind": "agent",
+        "name": "PrOpener"
+      }
+    },
+    {
+      "dependsOn": ["open-pr"],
+      "id": "human-review",
+      "name": "Human reviews the draft pull request; merging stays outside Factory",
+      "responsibility": {
+        "kind": "human",
+        "name": "Reviewer"
+      }
+    }
+  ],
+  "title": "Production bug fix from a coday-durable incident, up to a reviewed draft pull request",
+  "version": "1.0.0",
+  "workflowType": "bug-fix"
+}
