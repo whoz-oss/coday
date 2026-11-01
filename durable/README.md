@@ -107,40 +107,56 @@ Factory Idempotency-Key.
 
 ## Factory `bug-fix` workflow
 
-Bundled in factory-service (`sessions/bug-fix-1.0.0.json`, seeded like the other definitions); started
-by Durablay with `ticket` = the incident's Jira key, so every agent step gets that key in its brief.
+Bundled in factory-service (`sessions/bug-fix-1.1.0.json`, seeded like the other definitions); started
+by coday-durable with `ticket` = the incident's Jira key, so every agent step gets that key in its brief.
 
 | Step | Responsibility | What happens |
 |---|---|---|
 | `analyse` | agent `BugAnalyst` | reads the ticket (coday-durable evidence), root cause + smallest fix, run-brief |
-| `prepare-branch` | agent `Gitay` | creates `factory/<TICKET>` in the AgentOS workspace (Factory's Gitay contract) |
-| `fix` | agent `BugFixer` | regression test, then the minimal fix |
+| `prepare-branch` | code `create-case-branch` | `factory/<TICKET>` in the run's worktree, by Factory itself |
+| `fix` | agent `BugFixer` | regression test, then the minimal fix (no git) |
 | `build` | code `build` | the repository's declared build |
 | `tests` | code `tests` | the repository's declared tests |
 | `review` | agent `BugReviewer` | read-only adversarial review |
-| `open-pr` | agent `PrOpener` | commit, push, **draft** PR, `record_pull_request` → incident IN_REVIEW + Slack |
+| `open-pr` | code `open-pull-request` | commit, push, **draft** PR, by Factory itself; `get_workflow` then returns `pullRequest` |
 | `human-review` | human `Reviewer` | a human reviews and merges outside Factory |
+
+The two Git steps are code, not agents: Factory calls AgentOS' `GIT` tools through the app tool call
+endpoint ([`agentos/docs/app-tool-calls.md`](../agentos/docs/app-tool-calls.md)) **in the run's root
+case**, so they act in the same worktree the agent steps worked in, with the run owner's GitHub
+credentials. Branch name, commit message (`<TICKET>: <title>`), PR title (`[<TICKET>] <title>`) and
+body (the passing agent steps' summaries) are all known by Factory: no LLM involved. Each step's call
+log is kept as code-verification evidence.
 
 Setup:
 - Agents: [`BugAnalyst`](agentos-config/agents/BugAnalyst.yaml), [`BugFixer`](agentos-config/agents/BugFixer.yaml),
-  [`BugReviewer`](agentos-config/agents/BugReviewer.yaml), [`PrOpener`](agentos-config/agents/PrOpener.yaml), plus the
-  existing `Gitay`, in the namespace the workflows run in; each needs `FACTORY_WORKER` (step results).
+  [`BugReviewer`](agentos-config/agents/BugReviewer.yaml) in the namespace the workflows run in; each
+  needs `FACTORY_WORKER` (step results). Neither `Gitay` nor a PR agent is needed any more.
+- The Factory app: the same secret in AgentOS (`AGENTOS_APP_FACTORY_KEY`, registration `factory`, the five
+  `GIT__git_*` tools) and in Factory (`FACTORY_AGENTOS_APP_KEY`; `FACTORY_AGENTOS_APP_USER` = the user
+  the calls act for when Factory has no caller of its own). That user needs READ on the namespace and the
+  run's root case, and a GitHub credential on the `GIT` integration.
 - The fixed repository declares `build` and `tests` in `factory/verification.json`, otherwise those steps
   are refused (`VERIFICATION_NOT_DECLARED`):
   `{ "schemaVersion": "1", "verifications": { "build": { "command": "..." }, "tests": { "command": "...", "timeoutMs": 900000 } } }`
-- `PrOpener` gets `CODAY_DURABLE` with only `record_pull_request`.
 
-Why the PR is declared rather than discovered: Factory's `get_workflow` returns attempt ids, not their
-results, so a PR URL never appears there; the reconcile phase keeps that lookup as a fallback only.
-No Factory delivery step: the `DeliveryPullRequestAdapter` is a stub and merging stays human.
+The reconcile phase reads `data.pullRequest` from `get_workflow` (falls back to any GitHub PR URL in the
+document); the incident moves to IN_REVIEW and the PR is posted on Slack. A PR can still be declared
+by hand with `POST /api/durable/incidents/{id}/pull-request` or the `record_pull_request` tool.
+
+Known limits:
+- In a run started with `start_workflow` (no Factory `WorkEnvironment`), the `build` and `tests` code
+  steps run in Factory's `defaultRepoRoot`, not in the run's worktree: they verify nothing about the fix
+  until Factory runs code steps in the case worktree too.
+- `open-pull-request` is not idempotent: retried after GitHub opened the PR, it fails ("already exists").
+  The PR is there; declare it by hand if needed.
+- No merge, ever: Factory's `DeliveryPullRequestAdapter` stays unused.
 
 ## Not done yet
 
-- A real Factory `DeliveryPullRequestAdapter` (the PR is opened by the `open-pr` agent step meanwhile; it
-  can also be declared by hand with `POST /api/durable/incidents/{id}/pull-request`).
 - An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack (the Atlassian MCP tool names and
   payloads — `createJiraIssue`, `searchJiraIssuesUsingJql`, `cloudId`, `additional_fields.labels` — are
   configurable and not yet checked against the live server).
-- Factory side, same idea: branch preparation as the existing `prepare-work-branch` code step and the PR
-  opened by a real `DeliveryPullRequestAdapter` through the GitHub integration, instead of agent steps.
+- Factory code steps (`build`, `tests`) in the run's worktree, and an idempotent `open-pull-request`
+  (find the open PR of the branch before creating one).
 - Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.

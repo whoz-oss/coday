@@ -47,7 +47,7 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
             .body(JsonNode::class.java)
         val data = envelope?.path("data") ?: return WorkflowState(false, null, null, null)
         if (data.path("state").asText() != "existing") return WorkflowState(false, null, null, null)
-        val pr = findPullRequest(data)
+        val pr = pullRequestOf(data)
         return WorkflowState(
             exists = true,
             status = data.path("status").textValue(),
@@ -83,9 +83,24 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
         private val PR_URL = Regex("https://github\\.com/[\\w.-]+/[\\w.-]+/pull/(\\d+)")
 
         /**
-         * Fallback only: get_workflow carries attempt ids, not their results, so the PR is normally
-         * declared by the bug-fix workflow's PR step through record_pull_request. Takes the last GitHub
-         * pull-request URL found anywhere in the workflow document.
+         * The run's pull request: `data.pullRequest` (`{url, number}`), filled by Factory from the evidence of
+         * its `open-pull-request` code step (bug-fix 1.1.0); otherwise [findPullRequest].
+         */
+        fun pullRequestOf(data: JsonNode): Pair<String, Int>? {
+            val declared = data.path("pullRequest")
+            val url = declared.path("url").textValue()
+            if (!url.isNullOrBlank()) {
+                val number = declared.path("number").takeIf { it.isInt }?.intValue()
+                    ?: PR_URL.find(url)?.groupValues?.get(1)?.toInt()
+                if (number != null) return url to number
+            }
+            return findPullRequest(data)
+        }
+
+        /**
+         * Fallback only (runs whose PR is opened by an agent step, bug-fix 1.0.0): the last GitHub
+         * pull-request URL found anywhere in the workflow document; such runs normally declare it
+         * through record_pull_request.
          */
         fun findPullRequest(node: JsonNode): Pair<String, Int>? =
             PR_URL.findAll(node.toString()).lastOrNull()?.let { it.value to it.groupValues[1].toInt() }

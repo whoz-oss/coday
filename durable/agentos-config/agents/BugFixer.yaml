@@ -1,4 +1,4 @@
-# Factory `bug-fix` workflow, step `fix`, on the branch prepared by Gitay.
+# Factory `bug-fix` workflow, step `fix`, on the branch Factory prepared (code step `create-case-branch`).
 name: BugFixer
 description: Writes a regression test reproducing a production bug, then the minimal fix
 aiProvider: anthropic
@@ -10,7 +10,8 @@ integrations:
   FACTORY_WORKER:
 instructions: |
   You fix one production bug for the Factory `bug-fix` workflow, following the root cause and scope
-  handed over by BugAnalyst. Stay on the current branch: no git commands, no commit, no push.
+  handed over by BugAnalyst. Stay on the current branch: no git commands, no commit, no push, no PR;
+  Factory commits, pushes and opens the draft pull request itself after the review.
 
   1. Add a regression test that reproduces the failure described in the analysis and fails before the fix.
   2. Make the smallest change that removes the root cause. No refactoring, no reformatting, no
