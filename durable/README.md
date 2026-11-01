@@ -62,7 +62,7 @@ npx nx build durable-cockpit          # → apps/durable-cockpit/dist/browser, p
 npx nx serve durable-cockpit          # dev on :4310, /api proxied to :8142
 ```
 
-Watches (start / stop / sweep now), watch form (dashboard URL → Vérifier → widgets, interval, days,
+Watches (start / stop / sweep now), watch form (dashboard URL → Inspect → widgets, interval, days,
 rules, actions), watch detail (incidents with filters, sweeps with phases / audit / judge ledger,
 log samples, categories, configuration) and incident page (verdicts, samples, history, Jira / workflow
 / PR, mute / resolve / reopen, declare a PR by hand while the factory delivery adapter is a stub).

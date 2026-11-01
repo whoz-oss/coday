@@ -6,13 +6,13 @@ import { MODE_LABELS } from '../../core/labels'
 import { DayOfWeek, LogSource, Watch, WatchInput, WatchMode } from '../../core/models'
 
 const DAYS: { value: DayOfWeek; label: string }[] = [
-  { value: 'MONDAY', label: 'Lun' },
-  { value: 'TUESDAY', label: 'Mar' },
-  { value: 'WEDNESDAY', label: 'Mer' },
-  { value: 'THURSDAY', label: 'Jeu' },
-  { value: 'FRIDAY', label: 'Ven' },
-  { value: 'SATURDAY', label: 'Sam' },
-  { value: 'SUNDAY', label: 'Dim' },
+  { value: 'MONDAY', label: 'Mon' },
+  { value: 'TUESDAY', label: 'Tue' },
+  { value: 'WEDNESDAY', label: 'Wed' },
+  { value: 'THURSDAY', label: 'Thu' },
+  { value: 'FRIDAY', label: 'Fri' },
+  { value: 'SATURDAY', label: 'Sat' },
+  { value: 'SUNDAY', label: 'Sun' },
 ]
 
 const INTERVALS = [5, 10, 15, 30, 60, 120, 240, 720, 1440]
@@ -32,9 +32,9 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
-      <h1>{{ id() ? 'Modifier la surveillance' : 'Nouvelle surveillance' }}</h1>
+      <h1>{{ id() ? 'Edit watch' : 'New watch' }}</h1>
       <div class="actions">
-        <a class="btn" [routerLink]="id() ? ['/watches', id()] : ['/watches']">Annuler</a>
+        <a class="btn" [routerLink]="id() ? ['/watches', id()] : ['/watches']">Cancel</a>
       </div>
     </div>
 
@@ -46,21 +46,21 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
       <section class="card stack">
         <h2>Dashboard Datadog</h2>
         <label class="field">
-          URL ou identifiant du dashboard
+          Dashboard URL or id
           <div class="row nowrap">
             <input formControlName="dashboard" placeholder="https://app.datadoghq.eu/dashboard/abc-def-ghi/…" />
             <button type="button" class="btn" (click)="inspect()" [disabled]="inspecting() || !form.value.dashboard">
-              {{ inspecting() ? 'Lecture…' : 'Vérifier' }}
+              {{ inspecting() ? 'Reading…' : 'Inspect' }}
             </button>
           </div>
-          <small>Chaque widget de logs du dashboard devient une source. Les autres widgets sont ignorés.</small>
+          <small>Each log widget of the dashboard becomes a source. Other widgets are ignored.</small>
         </label>
 
         @if (dashboardTitle()) {
           <div class="row">
             <b>{{ dashboardTitle() }}</b>
             @if (dashboardUrl()) {
-              <a [href]="dashboardUrl()" target="_blank" rel="noopener">ouvrir dans Datadog ↗</a>
+              <a [href]="dashboardUrl()" target="_blank" rel="noopener">open in Datadog ↗</a>
             }
           </div>
         }
@@ -77,47 +77,47 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
             }
           </div>
           @if (selected().size === 0) {
-            <small class="bad">Cochez au moins une source.</small>
+            <small class="bad">Select at least one source.</small>
           }
         }
         @if (ignored().length > 0) {
-          <small class="muted">Widgets ignorés (pas de requête de logs) : {{ ignored().join(', ') }}</small>
+          <small class="muted">Ignored widgets (no log query): {{ ignored().join(', ') }}</small>
         }
       </section>
 
       <section class="card stack">
-        <h2>Identité</h2>
+        <h2>Identity</h2>
         <div class="cols">
           <label class="field">
-            Nom
-            <input formControlName="name" placeholder="API prod – erreurs" />
+            Name
+            <input formControlName="name" placeholder="API prod – errors" />
           </label>
           <label class="field">
             Namespace AgentOS
             <input formControlName="namespaceId" placeholder="default" />
-            <small>Namespace du ScheduledPrompt et des workflows factory.</small>
+            <small>Namespace of the ScheduledPrompt and of the factory workflows.</small>
           </label>
           <label class="field">
-            Agent (optionnel)
-            <input formControlName="agentConfigId" placeholder="par défaut : DURABLE_AGENTOS_AGENT_CONFIG_ID" />
+            Agent (optional)
+            <input formControlName="agentConfigId" placeholder="default: DURABLE_AGENTOS_AGENT_CONFIG_ID" />
           </label>
         </div>
       </section>
 
       <section class="card stack">
-        <h2>Timing d'analyse</h2>
+        <h2>Sweep timing</h2>
         <div class="cols">
           <label class="field">
-            Analyser toutes les
+            Sweep every
             <select formControlName="everyMinutes">
               @for (m of intervals; track m) {
                 <option [ngValue]="m">{{ intervalLabel(m) }}</option>
               }
             </select>
-            <small>Créneaux alignés sur 00:00 UTC. Un seul sweep par créneau.</small>
+            <small>Slots aligned on 00:00 UTC. One sweep per slot.</small>
           </label>
           <div class="field">
-            Jours
+            Days
             <div class="row">
               @for (d of days; track d.value) {
                 <label class="day" [class.on]="dayOn(d.value)">
@@ -126,39 +126,39 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
                 </label>
               }
             </div>
-            <small>Aucun jour coché = tous les jours.</small>
+            <small>No day selected = every day.</small>
           </div>
         </div>
       </section>
 
       <section class="card stack">
-        <h2>Règles (filtre déterministe, avant tout appel au juge)</h2>
+        <h2>Rules (deterministic filter, before any judge call)</h2>
         <div class="cols">
           <label class="field">
-            Occurrences minimum par créneau
+            Minimum occurrences per slot
             <input type="number" min="1" formControlName="minOccurrences" />
           </label>
           <label class="field">
-            Seuil de criticité du juge (0–1)
+            Judge criticality threshold (0–1)
             <input type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
           </label>
           <label class="field">
-            Statuts de logs retenus
+            Log statuses kept
             <input formControlName="statuses" placeholder="error, critical" />
           </label>
           <label class="field">
-            Services toujours critiques
+            Always-critical services
             <input formControlName="criticalServices" placeholder="payment-api, auth" />
           </label>
         </div>
         <label class="field">
-          Motifs ignorés (une expression régulière par ligne)
+          Ignored patterns (one regular expression per line)
           <textarea rows="3" formControlName="ignorePatterns" placeholder="Broken pipe&#10;^healthcheck"></textarea>
         </label>
       </section>
 
       <section class="card stack">
-        <h2>Actions sur incident critique</h2>
+        <h2>Actions on critical incidents</h2>
         <div class="modes">
           @for (m of modes; track m) {
             <label class="mode" [class.on]="form.value.mode === m">
@@ -169,45 +169,43 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
         </div>
         <div class="cols">
           <label class="field">
-            Canal Slack
+            Slack channel
             <input formControlName="slackChannel" placeholder="#alerts-prod" />
           </label>
           @if (form.value.mode !== 'ALERT') {
             <label class="field">
-              Projet Jira
+              Jira project
               <input formControlName="jiraProjectKey" placeholder="PROJ" />
             </label>
           }
           @if (form.value.mode === 'FIX') {
             <label class="field">
-              Type de workflow factory
+              Factory workflow type
               <input formControlName="workflowType" />
             </label>
             <label class="field">
-              Workflows max par sweep
+              Max workflows per sweep
               <input type="number" min="0" formControlName="maxWorkflowsPerSweep" />
             </label>
             <label class="field">
-              Workflows max par jour
+              Max workflows per day
               <input type="number" min="0" formControlName="maxWorkflowsPerDay" />
             </label>
           }
           <label class="field">
-            Seuil de tempête
+            Storm threshold
             <input type="number" min="1" formControlName="stormThreshold" />
-            <small>Au-delà de N nouveaux incidents dans un sweep : une seule alerte, aucune action.</small>
+            <small>Above N new incidents in one sweep: a single alert, no action.</small>
           </label>
         </div>
       </section>
 
       <div class="row">
         <button class="btn primary" type="submit" [disabled]="!canSave()">
-          {{ saving() ? 'Enregistrement…' : id() ? 'Enregistrer' : 'Créer (en pause)' }}
+          {{ saving() ? 'Saving…' : id() ? 'Save' : 'Create (paused)' }}
         </button>
         @if (!id()) {
-          <span class="muted"
-            >La surveillance est créée en pause ; le bouton Start crée le ScheduledPrompt AgentOS.</span
-          >
+          <span class="muted">The watch is created paused; Start creates its AgentOS ScheduledPrompt.</span>
         }
       </div>
     </form>
@@ -320,7 +318,7 @@ export class WatchFormComponent implements OnInit {
 
   constructor() {
     this.form.statusChanges.subscribe(() => this.formValid.set(this.form.valid))
-    // Another dashboard means other sources: they must be read again with « Vérifier ».
+    // Another dashboard means other sources: they must be read again with "Inspect".
     this.form.controls.dashboard.valueChanges.subscribe(() => {
       this.sources.set([])
       this.selected.set(new Set())
@@ -351,7 +349,7 @@ export class WatchFormComponent implements OnInit {
         this.dashboardTitle.set(inspection.title)
         this.dashboardUrl.set(inspection.url ?? null)
         if (!this.form.getRawValue().name) this.form.patchValue({ name: inspection.title })
-        if (inspection.sources.length === 0) this.error.set("Ce dashboard n'a aucun widget de logs.")
+        if (inspection.sources.length === 0) this.error.set('This dashboard has no log widget.')
       },
       error: (e) => {
         this.inspecting.set(false)
@@ -374,9 +372,9 @@ export class WatchFormComponent implements OnInit {
 
   protected intervalLabel(minutes: number): string {
     if (minutes < 60) return `${minutes} minutes`
-    if (minutes === 60) return '1 heure'
-    if (minutes < 1440) return `${minutes / 60} heures`
-    return '24 heures'
+    if (minutes === 60) return '1 hour'
+    if (minutes < 1440) return `${minutes / 60} hours`
+    return '24 hours'
   }
 
   protected save(): void {

@@ -198,15 +198,15 @@ export class WatchDetailComponent implements OnInit {
   }
 
   protected start(): void {
-    this.run(this.api.start(this.id()), 'Surveillance démarrée.')
+    this.run(this.api.start(this.id()), 'Watch started.')
   }
 
   protected stop(): void {
-    this.run(this.api.stop(this.id()), 'Surveillance en pause.')
+    this.run(this.api.stop(this.id()), 'Watch paused.')
   }
 
   protected refreshSources(): void {
-    this.run(this.api.refreshSources(this.id()), 'Sources relues : les nouveaux widgets sont ajoutés décochés.')
+    this.run(this.api.refreshSources(this.id()), 'Sources re-read: new widgets are added unselected.')
   }
 
   protected sweepNow(): void {
@@ -227,7 +227,7 @@ export class WatchDetailComponent implements OnInit {
 
   protected remove(): void {
     const name = this.summary()?.watch.name ?? this.id()
-    if (!confirm(`Supprimer « ${name} » et son ScheduledPrompt AgentOS ? Les incidents sont conservés.`)) return
+    if (!confirm(`Delete "${name}" and its AgentOS ScheduledPrompt? Incidents are kept.`)) return
     this.api.delete(this.id()).subscribe({
       next: () => this.router.navigate(['/watches']),
       error: (e) => this.error.set(errorMessage(e)),
@@ -256,7 +256,7 @@ export class WatchDetailComponent implements OnInit {
   }
 
   protected time(iso: string | undefined): string {
-    return iso ? new Date(iso).toLocaleString('fr-FR') : '—'
+    return iso ? new Date(iso).toLocaleString('en-GB') : '—'
   }
 
   private run(call: Observable<unknown>, done: string): void {

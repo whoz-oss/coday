@@ -46,7 +46,7 @@ export class CategoryComponent {
   readonly category = input.required<IncidentCategory>()
   readonly critical = input(false)
   protected readonly label = computed(
-    () => (CATEGORY_LABELS[this.category()] ?? this.category()) + (this.critical() ? ' · critique' : '')
+    () => (CATEGORY_LABELS[this.category()] ?? this.category()) + (this.critical() ? ' · critical' : '')
   )
   protected readonly tone = computed(() => (this.critical() ? 'pill bad' : 'pill'))
 }

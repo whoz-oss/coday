@@ -15,9 +15,9 @@ import { poll } from '../../shared/polling'
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
-      <h1>Surveillances</h1>
+      <h1>Watches</h1>
       <div class="actions">
-        <a class="btn primary" routerLink="/watches/new">+ Nouvelle surveillance</a>
+        <a class="btn primary" routerLink="/watches/new">+ New watch</a>
       </div>
     </div>
 
@@ -28,8 +28,8 @@ import { poll } from '../../shared/polling'
     @if (watches(); as list) {
       @if (list.length === 0) {
         <div class="card empty">
-          Aucune surveillance. Créez-en une à partir d'un dashboard Datadog : chaque widget de logs devient une source
-          analysée à intervalle régulier.
+          No watch yet. Create one from a Datadog dashboard: each log widget becomes a source swept on a regular
+          interval.
         </div>
       }
       <div class="grid">
@@ -38,36 +38,36 @@ import { poll } from '../../shared/polling'
             <div class="row">
               <a class="name" [routerLink]="['/watches', s.watch.id]">{{ s.watch.name }}</a>
               <span class="pill" [class.ok]="s.watch.status === 'ACTIVE'">
-                {{ s.watch.status === 'ACTIVE' ? 'Active' : 'En pause' }}
+                {{ s.watch.status === 'ACTIVE' ? 'Active' : 'Paused' }}
               </span>
             </div>
             <div class="muted">
-              {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }} · {{ enabledSources(s) }} source(s) ·
-              toutes les {{ s.watch.schedule.everyMinutes }} min
+              {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }} · {{ enabledSources(s) }} source(s) · every
+              {{ s.watch.schedule.everyMinutes }} min
               <br />
               {{ modeLabel(s) }}
             </div>
             <div class="stats">
               <div class="stat">
                 <b>{{ s.openIncidents }}</b>
-                <span>incidents ouverts</span>
+                <span>open incidents</span>
               </div>
               <div class="stat">
                 <b [class.crit]="s.criticalOpen > 0">{{ s.criticalOpen }}</b>
-                <span>critiques</span>
+                <span>critical</span>
               </div>
               <div class="stat">
                 <b>{{ s.costTodayUsd | number: '1.2-2' }} $</b>
-                <span>juge aujourd'hui</span>
+                <span>judge today</span>
               </div>
             </div>
             <div class="row muted">
-              Dernier sweep :
+              Last sweep:
               @if (s.lastSweep; as last) {
                 <dc-sweep-status [status]="last.sweep.status" />
                 {{ ago(last.sweep.createdAt) }}
               } @else {
-                jamais
+                never
               }
             </div>
             <div class="row">
@@ -81,15 +81,15 @@ import { poll } from '../../shared/polling'
                 </button>
               }
               <button class="btn" (click)="act(s, api.sweepNow(s.watch.id))" [disabled]="busy() === s.watch.id">
-                Analyser maintenant
+                Sweep now
               </button>
-              <a class="btn" [routerLink]="['/watches', s.watch.id]">Détail</a>
+              <a class="btn" [routerLink]="['/watches', s.watch.id]">Details</a>
             </div>
           </article>
         }
       </div>
     } @else if (!error()) {
-      <div class="empty">Chargement…</div>
+      <div class="empty">Loading…</div>
     }
   `,
   styles: `

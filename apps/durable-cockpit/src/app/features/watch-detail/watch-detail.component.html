@@ -1,11 +1,11 @@
 @if (summary(); as s) {
   <div class="head">
     <div>
-      <a routerLink="/watches" class="muted">← Surveillances</a>
+      <a routerLink="/watches" class="muted">← Watches</a>
       <div class="row">
         <h1>{{ s.watch.name }}</h1>
         <span class="pill" [class.ok]="s.watch.status === 'ACTIVE'">
-          {{ s.watch.status === 'ACTIVE' ? 'Active' : 'En pause' }}
+          {{ s.watch.status === 'ACTIVE' ? 'Active' : 'Paused' }}
         </span>
       </div>
       <div class="muted">
@@ -16,7 +16,7 @@
         } @else {
           {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }}
         }
-        · toutes les {{ s.watch.schedule.everyMinutes }} min · dernier sweep {{ ago(s.watch.lastSweepAt) }}
+        · every {{ s.watch.schedule.everyMinutes }} min · last sweep {{ ago(s.watch.lastSweepAt) }}
       </div>
     </div>
     <div class="actions">
@@ -26,9 +26,9 @@
         <button class="btn primary" (click)="start()" [disabled]="busy()">▶ Start</button>
       }
       <button class="btn" (click)="sweepNow()" [disabled]="busy()">
-        {{ busy() ? 'En cours…' : 'Analyser maintenant' }}
+        {{ busy() ? 'Running…' : 'Sweep now' }}
       </button>
-      <a class="btn" [routerLink]="['/watches', s.watch.id, 'edit']">Modifier</a>
+      <a class="btn" [routerLink]="['/watches', s.watch.id, 'edit']">Edit</a>
     </div>
   </div>
 
@@ -45,24 +45,24 @@
   <div class="card stats" style="margin: 16px 0">
     <div class="stat">
       <b>{{ s.openIncidents }}</b>
-      <span>incidents ouverts</span>
+      <span>open incidents</span>
     </div>
     <div class="stat">
       <b [style.color]="s.criticalOpen ? 'var(--bad)' : null">{{ s.criticalOpen }}</b>
-      <span>critiques ouverts</span>
+      <span>critical open</span>
     </div>
     <div class="stat">
       <b>{{ categories()?.total ?? 0 }}</b>
-      <span>incidents au total</span>
+      <span>incidents in total</span>
     </div>
     <div class="stat">
       <b>{{ s.costTodayUsd | number: '1.2-2' }} $</b>
-      <span>juge aujourd'hui</span>
+      <span>judge today</span>
     </div>
     @if (s.lastSweep; as last) {
       <div class="stat">
         <b><dc-sweep-status [status]="last.sweep.status" /></b>
-        <span>dernier sweep ({{ slot(last.sweep.slot) }})</span>
+        <span>last sweep ({{ slot(last.sweep.slot) }})</span>
       </div>
     }
   </div>
@@ -71,7 +71,7 @@
     <button [class.active]="tab() === 'incidents'" (click)="tab.set('incidents')">Incidents</button>
     <button [class.active]="tab() === 'sweeps'" (click)="tab.set('sweeps')">Sweeps</button>
     <button [class.active]="tab() === 'logs'" (click)="tab.set('logs')">Logs</button>
-    <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Catégories</button>
+    <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Categories</button>
     <button [class.active]="tab() === 'config'" (click)="tab.set('config')">Configuration</button>
   </nav>
 
@@ -79,36 +79,36 @@
     @case ('incidents') {
       <div class="row filters" style="margin-bottom: 12px">
         <select [value]="statusFilter()" (change)="setStatusFilter($any($event.target).value)">
-          <option value="open">Ouverts</option>
-          <option value="all">Tous les statuts</option>
+          <option value="open">Open</option>
+          <option value="all">All statuses</option>
           @for (o of statusOptions; track o[0]) {
             <option [value]="o[0]">{{ o[1] }}</option>
           }
         </select>
         <select [value]="categoryFilter()" (change)="setCategoryFilter($any($event.target).value)">
-          <option value="">Toutes catégories</option>
+          <option value="">All categories</option>
           @for (o of categoryOptions; track o[0]) {
             <option [value]="o[0]">{{ o[1] }}</option>
           }
         </select>
         <label class="row">
           <input type="checkbox" [checked]="criticalOnly()" (change)="setCriticalOnly($any($event.target).checked)" />
-          Critiques seulement
+          Critical only
         </label>
       </div>
       <div class="card table-wrap">
         @if (incidents().length === 0) {
-          <div class="empty">Aucun incident pour ces filtres.</div>
+          <div class="empty">No incident for these filters.</div>
         } @else {
           <table>
             <thead>
               <tr>
-                <th>Statut</th>
-                <th>Catégorie</th>
+                <th>Status</th>
+                <th>Category</th>
                 <th>Service</th>
-                <th>Motif</th>
+                <th>Pattern</th>
                 <th>Occ.</th>
-                <th>Vu</th>
+                <th>Seen</th>
                 <th>Ticket / PR</th>
               </tr>
             </thead>
@@ -153,18 +153,18 @@
     @case ('sweeps') {
       <div class="card table-wrap">
         @if (sweeps().length === 0) {
-          <div class="empty">Aucun sweep pour l'instant.</div>
+          <div class="empty">No sweep yet.</div>
         } @else {
           <table>
             <thead>
               <tr>
-                <th>Créneau</th>
-                <th>Statut</th>
+                <th>Slot</th>
+                <th>Status</th>
                 <th>Phases</th>
-                <th>Événements</th>
-                <th>Nouveaux</th>
-                <th>Critiques</th>
-                <th>Coût</th>
+                <th>Events</th>
+                <th>New</th>
+                <th>Critical</th>
+                <th>Cost</th>
               </tr>
             </thead>
             <tbody>
@@ -173,7 +173,7 @@
                   <td>
                     {{ slot(v.sweep.slot) }}
                     <br />
-                    <span class="muted">{{ v.sweep.trigger === 'MANUAL' ? 'manuel' : 'agent' }}</span>
+                    <span class="muted">{{ v.sweep.trigger === 'MANUAL' ? 'manual' : 'agent' }}</span>
                   </td>
                   <td><dc-sweep-status [status]="v.sweep.status" /></td>
                   <td>
@@ -202,29 +202,27 @@
                             <div class="alert">{{ o.sweep.error }}</div>
                           }
                           <dl>
-                            <dt>Fenêtre</dt>
+                            <dt>Window</dt>
                             <dd>{{ time(o.sweep.windowFrom) }} → {{ time(o.sweep.windowTo) }}</dd>
-                            <dt>Groupes</dt>
+                            <dt>Groups</dt>
                             <dd>
-                              {{ o.sweep.counts.groups }} groupes, {{ o.sweep.counts.gated }} retenus par les règles,
-                              {{ o.sweep.counts.duplicates }} déjà connus
+                              {{ o.sweep.counts.groups }} groups, {{ o.sweep.counts.gated }} kept by the rules,
+                              {{ o.sweep.counts.duplicates }} already known
                               @if (o.sweep.counts.truncatedSources) {
                                 ·
-                                <span class="pill warn"
-                                  >{{ o.sweep.counts.truncatedSources }} source(s) tronquée(s)</span
-                                >
+                                <span class="pill warn">{{ o.sweep.counts.truncatedSources }} truncated source(s)</span>
                               }
                             </dd>
                             <dt>Audit</dt>
                             <dd>
-                              {{ o.audit.done.length }} / {{ o.audit.expected.length }} actions faites
+                              {{ o.audit.done.length }} / {{ o.audit.expected.length }} actions done
                               @if (o.audit.missing.length) {
-                                · manquantes : <code>{{ o.audit.missing.join(', ') }}</code>
+                                · missing: <code>{{ o.audit.missing.join(', ') }}</code>
                               }
                             </dd>
-                            <dt>Juge</dt>
+                            <dt>Judge</dt>
                             <dd>
-                              {{ o.sweep.cost.judgeCalls }} appels · {{ o.sweep.cost.tokensIn }} →
+                              {{ o.sweep.cost.judgeCalls }} calls · {{ o.sweep.cost.tokensIn }} →
                               {{ o.sweep.cost.tokensOut }} tokens · {{ o.sweep.cost.judgeUsd | number: '1.4-4' }} $
                             </dd>
                           </dl>
@@ -232,9 +230,9 @@
                             <table>
                               <thead>
                                 <tr>
-                                  <th>Commande</th>
-                                  <th>Modèle</th>
-                                  <th>Réponse</th>
+                                  <th>Command</th>
+                                  <th>Model</th>
+                                  <th>Answer</th>
                                   <th>$</th>
                                 </tr>
                               </thead>
@@ -269,8 +267,8 @@
     @case ('logs') {
       <div class="card">
         <p class="muted" style="margin-top: 0">
-          Échantillons de logs des incidents affichés (filtres de l'onglet Incidents), nettoyés des secrets et données
-          personnelles avant stockage.
+          Log samples of the listed incidents (Incidents tab filters), scrubbed of secrets and personal data before they
+          are stored.
         </p>
         @for (l of logs(); track $index) {
           <div class="log" [class.critical]="l.critical">
@@ -285,7 +283,7 @@
             </div>
           </div>
         } @empty {
-          <div class="empty">Aucun log.</div>
+          <div class="empty">No log.</div>
         }
       </div>
     }
@@ -294,7 +292,7 @@
       @if (categories(); as c) {
         <div class="grid">
           <section class="card">
-            <h2>Par catégorie</h2>
+            <h2>By category</h2>
             <div class="bars">
               @for (r of byCategory(); track r.key) {
                 <span>{{ categoryLabels[r.key] || r.key }}</span>
@@ -304,7 +302,7 @@
             </div>
           </section>
           <section class="card">
-            <h2>Par statut</h2>
+            <h2>By status</h2>
             <div class="bars">
               @for (r of byStatus(); track r.key) {
                 <span>{{ statusLabels[r.key] || r.key }}</span>
@@ -314,7 +312,7 @@
             </div>
           </section>
           <section class="card">
-            <h2>Par service</h2>
+            <h2>By service</h2>
             <div class="bars">
               @for (r of byService(); track r.key) {
                 <span class="mono">{{ r.key }}</span>
@@ -335,18 +333,18 @@
           <h2>Sources</h2>
           @for (src of s.watch.sources; track src.id) {
             <div style="margin-bottom: 8px">
-              <span class="pill" [class.ok]="src.enabled">{{ src.enabled ? 'suivie' : 'ignorée' }}</span>
+              <span class="pill" [class.ok]="src.enabled">{{ src.enabled ? 'watched' : 'ignored' }}</span>
               <b>{{ src.title }}</b>
               <br />
               <code class="muted">{{ src.query || '*' }}</code>
               <br />
-              <span class="muted">curseur : {{ time(src.cursor) }}</span>
+              <span class="muted">cursor: {{ time(src.cursor) }}</span>
             </div>
           }
-          <button class="btn small" (click)="refreshSources()" [disabled]="busy()">Relire le dashboard</button>
+          <button class="btn small" (click)="refreshSources()" [disabled]="busy()">Re-read the dashboard</button>
         </section>
         <section class="card">
-          <h2>Règles et actions</h2>
+          <h2>Rules and actions</h2>
           <dl>
             <dt>Mode</dt>
             <dd>{{ modeLabels[s.watch.actions.mode] }}</dd>
@@ -357,17 +355,17 @@
             <dt>Workflow</dt>
             <dd>
               {{ s.watch.actions.workflowType }} · max {{ s.watch.actions.maxWorkflowsPerSweep }}/sweep,
-              {{ s.watch.actions.maxWorkflowsPerDay }}/jour
+              {{ s.watch.actions.maxWorkflowsPerDay }}/day
             </dd>
-            <dt>Tempête</dt>
-            <dd>≥ {{ s.watch.actions.stormThreshold }} nouveaux incidents</dd>
-            <dt>Seuils</dt>
-            <dd>≥ {{ s.watch.rules.minOccurrences }} occurrences · criticité ≥ {{ s.watch.rules.criticalScore }}</dd>
-            <dt>Statuts</dt>
+            <dt>Storm</dt>
+            <dd>≥ {{ s.watch.actions.stormThreshold }} new incidents</dd>
+            <dt>Thresholds</dt>
+            <dd>≥ {{ s.watch.rules.minOccurrences }} occurrences · criticality ≥ {{ s.watch.rules.criticalScore }}</dd>
+            <dt>Statuses</dt>
             <dd>{{ s.watch.rules.statuses.join(', ') || '—' }}</dd>
-            <dt>Services critiques</dt>
+            <dt>Critical services</dt>
             <dd>{{ s.watch.rules.criticalServices.join(', ') || '—' }}</dd>
-            <dt>Ignorés</dt>
+            <dt>Ignored</dt>
             <dd>
               @for (p of s.watch.rules.ignorePatterns; track p) {
                 <code>{{ p }}</code>
@@ -379,24 +377,22 @@
           </dl>
         </section>
         <section class="card">
-          <h2>Planification AgentOS</h2>
+          <h2>AgentOS schedule</h2>
           <dl>
-            <dt>Intervalle</dt>
+            <dt>Interval</dt>
             <dd>{{ s.watch.schedule.everyMinutes }} min</dd>
-            <dt>Jours</dt>
-            <dd>{{ s.watch.schedule.days.length ? s.watch.schedule.days.join(', ') : 'tous' }}</dd>
+            <dt>Days</dt>
+            <dd>{{ s.watch.schedule.days.length ? s.watch.schedule.days.join(', ') : 'every day' }}</dd>
             <dt>ScheduledPrompt</dt>
             <dd>
-              <code>{{ s.watch.scheduledPromptId || 'pas encore créé (Start)' }}</code>
+              <code>{{ s.watch.scheduledPromptId || 'not created yet (Start)' }}</code>
             </dd>
             <dt>Namespace</dt>
             <dd>{{ s.watch.namespaceId }}</dd>
             <dt>Agent</dt>
-            <dd>{{ s.watch.agentConfigId || 'par défaut' }}</dd>
+            <dd>{{ s.watch.agentConfigId || 'default' }}</dd>
           </dl>
-          <button class="btn small danger" style="margin-top: 12px" (click)="remove()">
-            Supprimer la surveillance
-          </button>
+          <button class="btn small danger" style="margin-top: 12px" (click)="remove()">Delete watch</button>
         </section>
       </div>
     }
@@ -404,5 +400,5 @@
 } @else if (error()) {
   <div class="alert">{{ error() }}</div>
 } @else {
-  <div class="empty">Chargement…</div>
+  <div class="empty">Loading…</div>
 }

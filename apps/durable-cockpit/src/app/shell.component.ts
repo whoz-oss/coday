@@ -17,13 +17,13 @@ import { ModuleManifest } from './core/models'
       @if (manifest(); as m) {
         <div class="config">
           @for (item of configItems(m); track item.label) {
-            <span class="pill" [class.ok]="item.ok" [title]="item.ok ? 'Configuré' : 'Non configuré'">
+            <span class="pill" [class.ok]="item.ok" [title]="item.ok ? 'Configured' : 'Not configured'">
               {{ item.label }}
             </span>
           }
         </div>
       } @else if (down()) {
-        <span class="pill bad">Service injoignable</span>
+        <span class="pill bad">Service unreachable</span>
       }
     </header>
     <main class="page">
@@ -83,7 +83,7 @@ export class ShellComponent {
   protected configItems(m: ModuleManifest): { label: string; ok: boolean }[] {
     return [
       { label: 'Datadog', ok: m.configured.datadog },
-      { label: 'Juge', ok: m.configured.judge },
+      { label: 'Judge', ok: m.configured.judge },
       { label: 'Slack', ok: m.configured.slack },
       { label: 'Agent', ok: m.configured.agentConfig },
     ]

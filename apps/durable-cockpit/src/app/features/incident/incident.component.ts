@@ -21,7 +21,7 @@ export function pullRequestNumber(url: string): number | undefined {
     @if (incident(); as i) {
       <div class="head">
         <div>
-          <a [routerLink]="['/watches', i.watchId]" class="muted">← Surveillance</a>
+          <a [routerLink]="['/watches', i.watchId]" class="muted">← Watch</a>
           <div class="row">
             <h1>{{ i.errorType || 'Incident' }}{{ i.service ? ' · ' + i.service : '' }}</h1>
             <dc-incident-status [status]="i.status" />
@@ -30,10 +30,10 @@ export function pullRequestNumber(url: string): number | undefined {
         </div>
         <div class="actions">
           @if (isOpen()) {
-            <button class="btn" (click)="act('resolve')" [disabled]="busy()">Marquer résolu</button>
-            <button class="btn" (click)="act('mute')" [disabled]="busy()">Mettre en sourdine</button>
+            <button class="btn" (click)="act('resolve')" [disabled]="busy()">Mark resolved</button>
+            <button class="btn" (click)="act('mute')" [disabled]="busy()">Mute</button>
           } @else {
-            <button class="btn" (click)="act('reopen')" [disabled]="busy()">Rouvrir</button>
+            <button class="btn" (click)="act('reopen')" [disabled]="busy()">Reopen</button>
           }
         </div>
       </div>
@@ -44,28 +44,28 @@ export function pullRequestNumber(url: string): number | undefined {
 
       <div class="grid">
         <section class="card">
-          <h2>Résumé</h2>
+          <h2>Summary</h2>
           <dl>
-            <dt>Motif</dt>
+            <dt>Pattern</dt>
             <dd>
               <code>{{ i.pattern }}</code>
             </dd>
             <dt>Occurrences</dt>
-            <dd>{{ i.occurrences }} (dernier créneau : {{ i.lastWindowOccurrences }})</dd>
-            <dt>Criticité</dt>
+            <dd>{{ i.occurrences }} (last slot: {{ i.lastWindowOccurrences }})</dd>
+            <dt>Criticality</dt>
             <dd>
               {{ (i.criticality ?? null) !== null ? (i.criticality | number: '1.2-2') : '—' }} · impact
               {{ i.impact | number: '1.1-1' }}
             </dd>
-            <dt>Première vue</dt>
+            <dt>First seen</dt>
             <dd>{{ time(i.firstSeen) }}</dd>
-            <dt>Dernière vue</dt>
+            <dt>Last seen</dt>
             <dd>{{ time(i.lastSeen) }}</dd>
             @if (i.reopenCount) {
-              <dt>Réouvertures</dt>
+              <dt>Reopened</dt>
               <dd>{{ i.reopenCount }}</dd>
             }
-            <dt>Empreinte</dt>
+            <dt>Fingerprint</dt>
             <dd>
               <code class="muted">{{ i.fingerprint }}</code>
             </dd>
@@ -73,7 +73,7 @@ export function pullRequestNumber(url: string): number | undefined {
         </section>
 
         <section class="card">
-          <h2>Suivi</h2>
+          <h2>Follow-up</h2>
           <dl>
             <dt>Datadog</dt>
             <dd>
@@ -83,15 +83,15 @@ export function pullRequestNumber(url: string): number | undefined {
                 —
               }
             </dd>
-            <dt>Ticket Jira</dt>
+            <dt>Jira ticket</dt>
             <dd>
               @if (i.jiraKey) {
                 <span class="pill info">{{ i.jiraKey }}</span>
               } @else {
-                <span class="muted">{{ i.critical ? 'en attente de l’agent' : 'non critique' }}</span>
+                <span class="muted">{{ i.critical ? 'waiting for the agent' : 'not critical' }}</span>
               }
             </dd>
-            <dt>Workflow factory</dt>
+            <dt>Factory workflow</dt>
             <dd>
               @if (i.workflowId) {
                 <code>{{ i.workflowId }}</code>
@@ -106,7 +106,7 @@ export function pullRequestNumber(url: string): number | undefined {
               } @else {
                 <form class="row" (submit)="declarePr($event, prUrl.value)">
                   <input #prUrl placeholder="https://github.com/…/pull/42" style="flex: 1; min-width: 180px" />
-                  <button class="btn small" type="submit" [disabled]="busy()">Déclarer</button>
+                  <button class="btn small" type="submit" [disabled]="busy()">Declare</button>
                 </form>
               }
             </dd>
@@ -115,16 +115,16 @@ export function pullRequestNumber(url: string): number | undefined {
       </div>
 
       <section class="card" style="margin-top: 16px">
-        <h2>Verdicts du juge</h2>
+        <h2>Judge verdicts</h2>
         @if (i.verdicts.length) {
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Commande</th>
+                  <th>Command</th>
                   <th>Verdict</th>
                   <th>Score</th>
-                  <th>Raison</th>
+                  <th>Reason</th>
                   <th>Date</th>
                 </tr>
               </thead>
@@ -146,12 +146,12 @@ export function pullRequestNumber(url: string): number | undefined {
             </table>
           </div>
         } @else {
-          <div class="muted">Aucun appel au juge (incident écarté ou classé par les règles).</div>
+          <div class="muted">No judge call (incident decided by the rules alone).</div>
         }
       </section>
 
       <section class="card" style="margin-top: 16px">
-        <h2>Échantillons de logs</h2>
+        <h2>Log samples</h2>
         @for (l of i.samples; track $index) {
           <div class="sample">
             <div class="muted mono">
@@ -163,12 +163,12 @@ export function pullRequestNumber(url: string): number | undefined {
             <pre>{{ l.message }}</pre>
           </div>
         } @empty {
-          <div class="muted">Aucun échantillon.</div>
+          <div class="muted">No sample.</div>
         }
       </section>
 
       <section class="card" style="margin-top: 16px">
-        <h2>Historique</h2>
+        <h2>History</h2>
         <ol class="history">
           @for (h of history(); track $index) {
             <li>
@@ -184,7 +184,7 @@ export function pullRequestNumber(url: string): number | undefined {
     } @else if (error()) {
       <div class="alert">{{ error() }}</div>
     } @else {
-      <div class="empty">Chargement…</div>
+      <div class="empty">Loading…</div>
     }
   `,
   styles: `
@@ -258,7 +258,7 @@ export class IncidentComponent implements OnInit {
     event.preventDefault()
     const trimmed = url.trim()
     if (!/^https?:\/\//.test(trimmed)) {
-      this.error.set('URL de PR invalide.')
+      this.error.set('Invalid PR URL.')
       return
     }
     this.busy.set(true)
@@ -276,6 +276,6 @@ export class IncidentComponent implements OnInit {
   }
 
   protected time(iso: string): string {
-    return new Date(iso).toLocaleString('fr-FR')
+    return new Date(iso).toLocaleString('en-GB')
   }
 }
