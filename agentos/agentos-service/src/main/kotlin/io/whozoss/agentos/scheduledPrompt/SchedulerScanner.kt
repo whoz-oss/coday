@@ -343,7 +343,11 @@ class SchedulerScanner(
         }
 
         // Always advance nextRunAt — auto-repairing even on duplicate or skip.
-        val nextSlot = nextRunCalculatorService.nextAfter(recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning, after = slot)
+        // Interval units (MINUTE / HOUR) coalesce missed slots: after downtime the next slot is
+        // computed from now, so the prompt fires once instead of replaying every missed slot one
+        // tick after the other. Calendar units keep advancing slot by slot.
+        val advanceFrom = if (scheduledPrompt.recurrence.unit.isInterval) maxOf(slot, Instant.now(clock)) else slot
+        val nextSlot = nextRunCalculatorService.nextAfter(recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning, after = advanceFrom)
         val advanced = scheduledPromptRepository.advanceNextRunAt(scheduledPrompt.id, slot, nextSlot)
         if (advanced) {
             logger.debug { "[SchedulerScanner] Advanced sp=${scheduledPrompt.id} nextRunAt=$nextSlot" }

@@ -56,6 +56,8 @@ data class ScheduledPromptNode(
     val unit: String,
     val days: List<String> = emptyList(),
     val timeUtc: LocalTime,
+    /** Interval length for the MINUTE / HOUR units; null for WEEK / MONTH (and for nodes written before it existed). */
+    val every: Int? = null,
     // --- Planning fields (flattened) ---
     val startDate: LocalDate,
     val endType: String,
@@ -95,6 +97,7 @@ data class ScheduledPromptNode(
                 unit = SchedulerUnit.valueOf(unit),
                 days = days.map { DayOfWeek.valueOf(it) },
                 timeUtc = timeUtc,
+                every = every,
             ),
             planning = Planning(
                 startDate = startDate,
@@ -129,6 +132,7 @@ data class ScheduledPromptNode(
                 unit = scheduledPrompt.recurrence.unit.name,
                 days = scheduledPrompt.recurrence.days.map { it.name },
                 timeUtc = scheduledPrompt.recurrence.timeUtc,
+                every = scheduledPrompt.recurrence.every,
                 startDate = scheduledPrompt.planning.startDate,
                 endType = scheduledPrompt.planning.endType.name,
                 endDate = scheduledPrompt.planning.endDate,

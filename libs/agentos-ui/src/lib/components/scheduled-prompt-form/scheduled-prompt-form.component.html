@@ -111,6 +111,24 @@
           </select>
         </div>
 
+        @if (isInterval()) {
+          <div class="scheduled-prompt-form__field">
+            <label class="scheduled-prompt-form__label" for="sp-every"> Every <span aria-hidden="true">*</span> </label>
+            <input
+              id="sp-every"
+              class="scheduled-prompt-form__input scheduled-prompt-form__input--number"
+              [class.scheduled-prompt-form__input--invalid]="form.hasError('everyRequired') && everyControl.touched"
+              type="number"
+              min="1"
+              step="1"
+              [formControl]="everyControl"
+            />
+            @if (form.hasError('everyRequired') && everyControl.touched) {
+              <span class="scheduled-prompt-form__field-error">A whole number of at least 1 is required.</span>
+            }
+          </div>
+        }
+
         @if (showDayFilter()) {
           <div class="scheduled-prompt-form__field">
             <span class="scheduled-prompt-form__label">Days of week</span>
@@ -133,7 +151,7 @@
 
         <div class="scheduled-prompt-form__field">
           <label class="scheduled-prompt-form__label" for="sp-time">
-            Time (UTC) <span aria-hidden="true">*</span>
+            {{ isInterval() ? 'Start time (UTC)' : 'Time (UTC)' }} <span aria-hidden="true">*</span>
           </label>
           <div class="scheduled-prompt-form__time-wrapper">
             <input
@@ -144,6 +162,11 @@
             />
             <span class="scheduled-prompt-form__utc-badge">UTC</span>
           </div>
+          @if (isInterval()) {
+            <span class="scheduled-prompt-form__field-hint"
+              >Anchor of the interval grid, e.g. every 15 min from 00:05.</span
+            >
+          }
           @if (timeUtcControl.invalid && timeUtcControl.touched) {
             <span class="scheduled-prompt-form__field-error">Valid time is required (HH:mm).</span>
           }

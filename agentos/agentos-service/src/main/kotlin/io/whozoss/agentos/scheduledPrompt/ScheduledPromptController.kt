@@ -257,6 +257,8 @@ internal fun RecurrenceDto.toDomain(): Recurrence = Recurrence(
     unit = unit,
     days = days,
     timeUtc = timeUtc,
+    // Calendar units carry no interval: a client-sent `every: 1` is normalised away.
+    every = every.takeIf { unit.isInterval },
 )
 
 internal fun PlanningDto.toDomain(): Planning = Planning(
@@ -279,6 +281,7 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
             unit = entity.recurrence.unit,
             days = entity.recurrence.days,
             timeUtc = entity.recurrence.timeUtc,
+            every = entity.recurrence.every,
         ),
         planning = PlanningDto(
             startDate = entity.planning.startDate,

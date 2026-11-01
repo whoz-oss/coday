@@ -41,13 +41,14 @@ class NextRunCalculatorServiceUnitSpec : StringSpec({
         endType: SchedulerEndType = SchedulerEndType.NEVER,
         endDate: LocalDate? = null,
         maxOccurrenceCount: Int? = null,
+        every: Int? = null,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         namespaceId = null,
         agentConfigId = agentId,
         promptTemplateId = promptId,
         name = "test",
-        recurrence = Recurrence(unit = unit, days = days, timeUtc = timeUtc),
+        recurrence = Recurrence(unit = unit, days = days, timeUtc = timeUtc, every = every),
         planning = Planning(
             startDate = startDate,
             endType = endType,
@@ -257,5 +258,69 @@ class NextRunCalculatorServiceUnitSpec : StringSpec({
         val farPastMonday = LocalDate.of(2020, 1, 6)
         laterCalculator.compute(scheduledPrompt = sp(startDate = farPastMonday, unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(8, 0))) shouldBe
             Instant.parse("2026-01-05T08:00:00Z")
+    }
+
+    // =========================================================================
+    // MINUTE / HOUR — interval units on a grid anchored at startDate@timeUtc
+    // =========================================================================
+
+    "MINUTE every 15: anchor in the future → fires at the anchor" {
+        // now=07:00, anchor=08:00 today
+        calculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 15)) shouldBe
+            Instant.parse("2026-01-01T08:00:00Z")
+    }
+
+    "MINUTE every 15: anchor in the past → next grid slot at or after now" {
+        // anchor=00:00, now=07:00 → 07:00 is on the grid
+        calculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 15, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-01T07:00:00Z")
+        // now=07:01:30 → 07:15
+        calculatorAt(Instant.parse("2026-01-01T07:01:30Z"))
+            .compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 15, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-01T07:15:00Z")
+    }
+
+    "MINUTE: grid anchor offset is kept (every 10 anchored at 00:03)" {
+        calculatorAt(Instant.parse("2026-01-01T07:04:00Z"))
+            .compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 10, timeUtc = LocalTime.of(0, 3))) shouldBe
+            Instant.parse("2026-01-01T07:13:00Z")
+    }
+
+    "MINUTE: sub-second remainder rounds up to the next slot" {
+        calculatorAt(Instant.parse("2026-01-01T07:15:00.250Z"))
+            .compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 15, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-01T07:30:00Z")
+    }
+
+    "HOUR every 2 anchored at 00:30, startDate years ago → direct jump" {
+        calculatorAt(Instant.parse("2026-01-01T07:00:00Z"))
+            .compute(scheduledPrompt = sp(startDate = LocalDate.of(2020, 1, 1), unit = SchedulerUnit.HOUR, every = 2, timeUtc = LocalTime.of(0, 30))) shouldBe
+            Instant.parse("2026-01-01T08:30:00Z")
+    }
+
+    "HOUR every 1 crosses midnight" {
+        calculatorAt(Instant.parse("2026-01-01T23:10:00Z"))
+            .compute(scheduledPrompt = sp(unit = SchedulerUnit.HOUR, every = 1, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-02T00:00:00Z")
+    }
+
+    "MINUTE with day filter: Friday evening → next Monday's first slot" {
+        // Weekdays only, every 30 min anchored at 00:00; now = Friday 2026-01-02 23:50
+        val weekdays = listOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY)
+        calculatorAt(Instant.parse("2026-01-02T23:50:00Z"))
+            .compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, every = 30, days = weekdays, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-05T00:00:00Z")
+    }
+
+    "MINUTE nextAfter: strictly after the given slot" {
+        val p = sp(unit = SchedulerUnit.MINUTE, every = 15, timeUtc = LocalTime.MIDNIGHT)
+        calculator.nextAfter(recurrence = p.recurrence, planning = p.planning, after = Instant.parse("2026-01-01T07:15:00Z")) shouldBe
+            Instant.parse("2026-01-01T07:30:00Z")
+    }
+
+    "HOUR nextAfter: anchor offset not on the hour" {
+        val p = sp(unit = SchedulerUnit.HOUR, every = 1, timeUtc = LocalTime.of(0, 45))
+        calculator.nextAfter(recurrence = p.recurrence, planning = p.planning, after = Instant.parse("2026-01-01T07:45:00Z")) shouldBe
+            Instant.parse("2026-01-01T08:45:00Z")
     }
 })

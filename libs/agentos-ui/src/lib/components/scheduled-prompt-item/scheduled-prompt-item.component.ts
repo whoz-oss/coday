@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core'
 import { Router } from '@angular/router'
-import { DAY_OF_WEEK_FULL_LABELS, ScheduledPrompt, SchedulerUnit } from '@whoz-oss/agentos-api-client'
+import { formatScheduleLabel, ScheduledPrompt } from '@whoz-oss/agentos-api-client'
 import { IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 
 /**
@@ -47,20 +47,10 @@ export class ScheduledPromptItemComponent {
    *   "Every week at 09:00 UTC"
    *   "Every week (Monday, Wednesday) at 09:00 UTC"
    *   "Every month at 09:00 UTC"
+   *   "Every 15 minutes from 00:00 UTC"
    */
   protected get scheduleLabel(): string {
-    const { recurrence } = this.definition()
-    const unit = recurrence.unit
-    const time = recurrence.timeUtc
-
-    const unitLabel = unit === SchedulerUnit.WEEK ? 'week' : 'month'
-
-    const dayFilter =
-      unit === SchedulerUnit.WEEK && recurrence.days?.length
-        ? ` (${recurrence.days.map((d) => DAY_OF_WEEK_FULL_LABELS[d] ?? d).join(', ')})`
-        : ''
-
-    return `Every ${unitLabel}${dayFilter} at ${time} UTC`
+    return formatScheduleLabel(this.definition().recurrence)
   }
 
   /**

@@ -26,6 +26,11 @@ import java.time.temporal.TemporalAdjusters
  * - Fires every week on the same day-of-week as `startDate`.
  * - If [Recurrence.days] is non-empty, fires on those specific days of the week instead.
  *
+ * **MINUTE / HOUR** (interval units):
+ * - Fires every [Recurrence.every] minutes / hours on a grid anchored at `startDate@timeUtc`
+ *   (slot = anchor + k × step, k >= 0).
+ * - If [Recurrence.days] is non-empty, only the slots falling on those days of the week fire.
+ *
  * **MONTH**:
  * - Fires every month on the same day-of-month as `startDate`.
  * - If the target month is shorter than `startDate.dayOfMonth`, the last day of that month is used.
@@ -54,9 +59,55 @@ class NextRunCalculatorService(
         val candidate = if (startDateTime.isAfter(now)) startDateTime else now
 
         return when (scheduledPrompt.recurrence.unit) {
+            SchedulerUnit.MINUTE, SchedulerUnit.HOUR -> computeInterval(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
             SchedulerUnit.WEEK -> computeWeek(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
             SchedulerUnit.MONTH -> computeMonth(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
         }.toInstant(ZoneOffset.UTC)
+    }
+
+    // -------------------------------------------------------------------------
+    // MINUTE / HOUR
+    // -------------------------------------------------------------------------
+
+    /**
+     * Interval units: the first grid slot `anchor + k × step` (k >= 0) at or after [candidate].
+     *
+     * Jumps straight to the right k by integer division (no per-slot loop, the gap between
+     * anchor and candidate is unbounded). With a day-of-week filter, a slot on an excluded day
+     * moves the search to the next midnight; at most [MAX_SEARCH_DAYS] days are searched.
+     */
+    private fun computeInterval(candidate: LocalDateTime, recurrence: Recurrence, planning: Planning): LocalDateTime {
+        val stepMinutes = intervalMinutes(recurrence)
+        val anchor = planning.startDate.atTime(recurrence.timeUtc)
+        val allowedDays = recurrence.days.toSet()
+
+        var from = if (candidate.isBefore(anchor)) anchor else candidate
+        repeat(MAX_SEARCH_DAYS + 1) {
+            val slot = firstSlotAtOrAfter(anchor = anchor, stepMinutes = stepMinutes, from = from)
+            if (allowedDays.isEmpty() || slot.dayOfWeek in allowedDays) return slot
+            from = slot.toLocalDate().plusDays(1).atStartOfDay()
+        }
+        // Fallback: unreachable with a non-empty days list (every day is reached within a week).
+        return firstSlotAtOrAfter(anchor = anchor, stepMinutes = stepMinutes, from = from)
+    }
+
+    private fun firstSlotAtOrAfter(anchor: LocalDateTime, stepMinutes: Long, from: LocalDateTime): LocalDateTime {
+        // Seconds, not minutes: `from` may carry seconds (nextAfter adds one) and must round up;
+        // a sub-second remainder rounds up to the next whole second for the same reason.
+        val fromSecond = if (from.nano > 0) from.withNano(0).plusSeconds(1) else from
+        val elapsedSeconds = ChronoUnit.SECONDS.between(anchor, fromSecond)
+        if (elapsedSeconds <= 0) return anchor
+        val stepSeconds = stepMinutes * 60
+        val steps = (elapsedSeconds + stepSeconds - 1) / stepSeconds
+        return anchor.plusMinutes(steps * stepMinutes)
+    }
+
+    private fun intervalMinutes(recurrence: Recurrence): Long {
+        val every = (recurrence.every ?: 1).coerceAtLeast(1).toLong()
+        return when (recurrence.unit) {
+            SchedulerUnit.HOUR -> every * 60
+            else -> every
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -203,6 +254,7 @@ class NextRunCalculatorService(
         val candidate = if (startDateTime.isAfter(candidateLdt)) startDateTime else candidateLdt
 
         return when (recurrence.unit) {
+            SchedulerUnit.MINUTE, SchedulerUnit.HOUR -> computeInterval(candidate = candidate, recurrence = recurrence, planning = planning)
             SchedulerUnit.WEEK -> computeWeek(candidate = candidate, recurrence = recurrence, planning = planning)
             SchedulerUnit.MONTH -> computeMonth(candidate = candidate, recurrence = recurrence, planning = planning)
         }.toInstant(ZoneOffset.UTC)

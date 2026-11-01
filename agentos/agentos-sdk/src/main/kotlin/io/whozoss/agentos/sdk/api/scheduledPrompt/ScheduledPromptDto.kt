@@ -19,8 +19,24 @@ import java.util.UUID
 // Enums
 // ---------------------------------------------------------------------------
 
-/** Recurrence unit. */
-enum class SchedulerUnit { WEEK, MONTH }
+/**
+ * Recurrence unit.
+ *
+ * [MINUTE] and [HOUR] are interval units: the prompt fires every [RecurrenceDto.every]
+ * minutes or hours, on a grid anchored at `startDate@timeUtc`. [WEEK] and [MONTH] are
+ * calendar units: the prompt fires once per matching day at `timeUtc`.
+ */
+enum class SchedulerUnit {
+    MINUTE,
+    HOUR,
+    WEEK,
+    MONTH,
+    ;
+
+    /** True for the interval units ([MINUTE], [HOUR]), which use [RecurrenceDto.every]. */
+    val isInterval: Boolean
+        get() = this == MINUTE || this == HOUR
+}
 
 /** Controls when a scheduled prompt stops executing. */
 enum class SchedulerEndType {
@@ -39,11 +55,15 @@ enum class SchedulerEndType {
 /**
  * Recurrence schedule: how often and at what time the scheduled prompt fires.
  *
- * [unit] is either WEEK or MONTH.
- * [days] is an optional filter on days of the week (Java [DayOfWeek]); only meaningful
- * for WEEK — ignored for MONTH. An empty list means no day filter (fires on the same
- * day-of-week as startDate every week).
- * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson.
+ * [unit] is MINUTE, HOUR, WEEK or MONTH.
+ * [every] is the interval length for MINUTE and HOUR (required, >= 1): the prompt fires every
+ * [every] minutes or hours, on a grid anchored at `startDate@timeUtc`. It must be absent (or 1)
+ * for WEEK and MONTH.
+ * [days] is an optional filter on days of the week (Java [DayOfWeek]); meaningful for WEEK,
+ * MINUTE and HOUR (an interval slot fires only on those days) — ignored for MONTH. An empty
+ * list means no day filter (WEEK fires on the same day-of-week as startDate every week).
+ * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson. For the interval
+ * units it is the anchor of the grid (e.g. HOUR every 1 at 00:15 fires at hh:15).
  */
 @Schema(name = "Recurrence")
 data class RecurrenceDto(
@@ -53,7 +73,15 @@ data class RecurrenceDto(
     @field:NotNull(message = "timeUtc must not be null")
     @field:JsonFormat(pattern = "HH:mm")
     val timeUtc: LocalTime,
-)
+    @field:Positive(message = "every must be > 0")
+    @field:Schema(types = ["integer", "null"], description = "Interval length for MINUTE and HOUR units")
+    val every: Int? = null,
+) {
+    @get:AssertTrue(message = "every is required (>= 1) for MINUTE and HOUR, and must be absent or 1 for WEEK and MONTH")
+    @get:JsonIgnore
+    val isEveryValidForUnit: Boolean
+        get() = if (unit.isInterval) every != null && every >= 1 else every == null || every == 1
+}
 
 /**
  * Planning window: when the schedule starts and when (if ever) it ends.

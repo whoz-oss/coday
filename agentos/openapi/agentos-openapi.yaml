@@ -6348,11 +6348,19 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
+        every:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Interval length for MINUTE and HOUR units
         timeUtc:
           type: string
         unit:
           type: string
           enum:
+          - MINUTE
+          - HOUR
           - WEEK
           - MONTH
       required:

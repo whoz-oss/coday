@@ -14,6 +14,23 @@ Execution is split into two phases handled by `SchedulerScanner` and `ScheduledP
   a Case per user, injects the prompt, and monitors the launch. This loop runs
   independently of the claim tick and is kept alive by a watchdog (see below).
 
+## Recurrence units
+
+| Unit | Fires | `every` | `days` filter |
+|---|---|---|---|
+| `MINUTE` | every `every` minutes on a grid anchored at `startDate@timeUtc` | required, >= 1 | optional: only slots on those days fire |
+| `HOUR` | every `every` hours on the same grid | required, >= 1 | optional, same as `MINUTE` |
+| `WEEK` | once a day at `timeUtc`, every week (same weekday as `startDate`, or each day in `days`) | absent or 1 | optional |
+| `MONTH` | once a month at `timeUtc`, on the day-of-month of `startDate` (clamped) | absent or 1 | ignored |
+
+The claim tick runs every `tick-interval-ms` (60 s by default), so a slot fires up to one tick late
+and `MINUTE` below that interval has no practical meaning.
+
+**Missed slots.** After downtime, calendar units (`WEEK`, `MONTH`) advance slot by slot, one per
+tick. Interval units coalesce: the due slot fires once and the next one is computed from now, so a
+15-minute prompt that was down for three hours runs once, not twelve times. Coalesced slots create
+no run and do not count towards `maxOccurrenceCount`.
+
 ## UserRun lifecycle
 
 ```

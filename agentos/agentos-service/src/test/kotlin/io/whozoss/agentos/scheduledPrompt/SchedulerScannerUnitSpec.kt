@@ -157,6 +157,8 @@ class SchedulerScannerUnitSpec : StringSpec() {
         endDate: LocalDate? = null,
         maxOccurrenceCount: Int? = null,
         namespaceId: UUID? = defaultNamespaceId,
+        unit: SchedulerUnit = SchedulerUnit.WEEK,
+        every: Int? = null,
     ): ScheduledPrompt {
         val scheduledPrompt = ScheduledPrompt(
             metadata = EntityMetadata(id = UUID.randomUUID()),
@@ -164,7 +166,7 @@ class SchedulerScannerUnitSpec : StringSpec() {
             agentConfigId = agentId,
             promptTemplateId = promptId,
             name = "sp-${UUID.randomUUID().toString().take(6)}",
-            recurrence = Recurrence(unit = SchedulerUnit.WEEK, timeUtc = timeUtc),
+            recurrence = Recurrence(unit = unit, timeUtc = timeUtc, every = every),
             planning = Planning(
                 startDate = startDate,
                 endType = endType,
@@ -223,6 +225,41 @@ class SchedulerScannerUnitSpec : StringSpec() {
             scanner(scheduledPromptRepo, runRepo).tickClaim()
             val updated = scheduledPromptRepo.findById(scheduledPrompt.id)!!
             updated.nextRunAt shouldBe Instant.parse("2026-01-08T09:00:00Z")
+        }
+
+        "tickClaim MINUTE every 15 on time: nextRunAt advanced by one interval" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            val slot = Instant.parse("2026-01-01T09:00:00Z") // == now
+            val scheduledPrompt = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = slot, timeUtc = LocalTime.MIDNIGHT, unit = SchedulerUnit.MINUTE, every = 15,
+            )
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            scheduledPromptRepo.findById(scheduledPrompt.id)!!.nextRunAt shouldBe Instant.parse("2026-01-01T09:15:00Z")
+        }
+
+        "tickClaim MINUTE every 15 after downtime: missed slots coalesced into one run" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            // Service was down: the due slot is 3 hours old (12 slots missed), now = 09:00
+            val staleSlot = Instant.parse("2026-01-01T06:00:00Z")
+            val scheduledPrompt = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = staleSlot, timeUtc = LocalTime.MIDNIGHT, unit = SchedulerUnit.MINUTE, every = 15,
+            )
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            runRepo.all() shouldHaveSize 1
+            scheduledPromptRepo.findById(scheduledPrompt.id)!!.nextRunAt shouldBe Instant.parse("2026-01-01T09:15:00Z")
+        }
+
+        "tickClaim WEEK after downtime: still advances slot by slot (no coalescing)" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            // startDate two weeks ago (Thursday), slot of two weeks ago still pending
+            val scheduledPrompt = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = Instant.parse("2025-12-18T08:00:00Z"), startDate = LocalDate.of(2025, 12, 18),
+            )
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            scheduledPromptRepo.findById(scheduledPrompt.id)!!.nextRunAt shouldBe Instant.parse("2025-12-25T08:00:00Z")
         }
 
         "tickClaim with 1 due prompt: run scheduled for the claimed slot" {

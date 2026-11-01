@@ -19,6 +19,7 @@ import {
   ScheduledPrompt,
   SchedulerEndType,
   SchedulerUnit,
+  isIntervalUnit,
 } from '@whoz-oss/agentos-api-client'
 import { catchError, forkJoin, of, Observable } from 'rxjs'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
@@ -79,6 +80,7 @@ export class ScheduledPromptFormComponent implements OnInit {
         validators: [Validators.required],
       }),
       days: new FormControl<DayOfWeek[]>([], { nonNullable: true }),
+      every: new FormControl<number | null>(null),
       timeUtc: new FormControl<string>('09:00', {
         nonNullable: true,
         validators: [Validators.required, Validators.pattern(/^([01]\d|2[0-3]):[0-5]\d$/)],
@@ -105,7 +107,7 @@ export class ScheduledPromptFormComponent implements OnInit {
         validators: [jsonValidator],
       }),
     },
-    { validators: [endDateRequiredValidator, occurrenceCountRequiredValidator] }
+    { validators: [endDateRequiredValidator, occurrenceCountRequiredValidator, everyRequiredValidator] }
   )
 
   protected get nameControl() {
@@ -122,6 +124,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   }
   protected get unitControl() {
     return this.form.controls.unit
+  }
+  protected get everyControl() {
+    return this.form.controls.every
   }
   protected get daysControl() {
     return this.form.controls.days
@@ -162,6 +167,8 @@ export class ScheduledPromptFormComponent implements OnInit {
   protected readonly SchedulerEndType = SchedulerEndType
 
   protected readonly schedulerUnits: { value: SchedulerUnit; label: string }[] = [
+    { value: SchedulerUnit.MINUTE, label: 'Minute(s)' },
+    { value: SchedulerUnit.HOUR, label: 'Hour(s)' },
     { value: SchedulerUnit.WEEK, label: 'Week(s)' },
     { value: SchedulerUnit.MONTH, label: 'Month(s)' },
   ]
@@ -179,7 +186,8 @@ export class ScheduledPromptFormComponent implements OnInit {
   private readonly unitSignal = toSignal(this.unitControl.valueChanges.pipe(startWith(this.unitControl.value)))
   private readonly endTypeSignal = toSignal(this.endTypeControl.valueChanges.pipe(startWith(this.endTypeControl.value)))
 
-  protected readonly showDayFilter = computed(() => this.unitSignal() === SchedulerUnit.WEEK)
+  protected readonly isInterval = computed(() => isIntervalUnit(this.unitSignal() ?? SchedulerUnit.WEEK))
+  protected readonly showDayFilter = computed(() => this.unitSignal() !== SchedulerUnit.MONTH)
   protected readonly showEndDate = computed(() => this.endTypeSignal() === SchedulerEndType.ON_DATE)
   protected readonly showOccurrenceCount = computed(() => this.endTypeSignal() === SchedulerEndType.OCCURRENCES)
 
@@ -245,6 +253,7 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.promptContentControl.setValue(def.promptContent)
     this.unitControl.setValue(def.recurrence.unit)
     this.daysControl.setValue(def.recurrence.days ?? [])
+    this.everyControl.setValue(def.recurrence.every ?? null)
     this.timeUtcControl.setValue(def.recurrence.timeUtc)
     this.startDateControl.setValue(def.planning.startDate)
     this.endTypeControl.setValue(def.planning.endType)
@@ -295,6 +304,7 @@ export class ScheduledPromptFormComponent implements OnInit {
         unit: this.unitControl.value,
         days: this.daysControl.value,
         timeUtc: this.timeUtcControl.value,
+        every: isIntervalUnit(this.unitControl.value) ? this.everyControl.value : null,
       },
       planning: {
         startDate: this.startDateControl.value,
@@ -350,6 +360,15 @@ function endDateRequiredValidator(group: AbstractControl): ValidationErrors | nu
   const endDate = group.get('endDate')?.value as string | null | undefined
   if (endType === SchedulerEndType.ON_DATE && !endDate) {
     return { endDateRequired: true }
+  }
+  return null
+}
+
+function everyRequiredValidator(group: AbstractControl): ValidationErrors | null {
+  const unit = group.get('unit')?.value as SchedulerUnit | undefined
+  const every = group.get('every')?.value as number | null | undefined
+  if (unit && isIntervalUnit(unit) && (every == null || every < 1 || !Number.isInteger(every))) {
+    return { everyRequired: true }
   }
   return null
 }
