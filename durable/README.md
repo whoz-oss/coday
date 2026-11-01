@@ -128,6 +128,11 @@ credentials. Branch name, commit message (`<TICKET>: <title>`), PR title (`[<TIC
 body (the passing agent steps' summaries) are all known by Factory: no LLM involved. Each step's call
 log is kept as code-verification evidence.
 
+The `build` and `tests` code steps run in that same worktree: Factory asks AgentOS where the root
+case's worktree is (`GET /api/apps/case-workspaces/{caseId}`, registration flag `caseWorkspaces`),
+waits while it is being prepared, and fails the step rather than running anywhere else when AgentOS
+cannot say. This needs Factory on the same host (filesystem) as AgentOS.
+
 Setup:
 - Agents: [`BugAnalyst`](agentos-config/agents/BugAnalyst.yaml), [`BugFixer`](agentos-config/agents/BugFixer.yaml),
   [`BugReviewer`](agentos-config/agents/BugReviewer.yaml) in the namespace the workflows run in; each
@@ -145,9 +150,6 @@ document); the incident moves to IN_REVIEW and the PR is posted on Slack. A PR c
 by hand with `POST /api/durable/incidents/{id}/pull-request` or the `record_pull_request` tool.
 
 Known limits:
-- In a run started with `start_workflow` (no Factory `WorkEnvironment`), the `build` and `tests` code
-  steps run in Factory's `defaultRepoRoot`, not in the run's worktree: they verify nothing about the fix
-  until Factory runs code steps in the case worktree too.
 - `open-pull-request` is not idempotent: retried after GitHub opened the PR, it fails ("already exists").
   The PR is there; declare it by hand if needed.
 - No merge, ever: Factory's `DeliveryPullRequestAdapter` stays unused.
@@ -157,6 +159,5 @@ Known limits:
 - An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack (the Atlassian MCP tool names and
   payloads — `createJiraIssue`, `searchJiraIssuesUsingJql`, `cloudId`, `additional_fields.labels` — are
   configurable and not yet checked against the live server).
-- Factory code steps (`build`, `tests`) in the run's worktree, and an idempotent `open-pull-request`
-  (find the open PR of the branch before creating one).
+- An idempotent `open-pull-request` (find the open PR of the branch before creating one).
 - Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.
