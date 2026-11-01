@@ -4,8 +4,16 @@ import io.whozoss.agentos.git.core.GitHubApi
 import io.whozoss.agentos.git.core.GitHubRepository
 import io.whozoss.agentos.git.core.GitRefNames
 import java.net.HttpURLConnection
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
-/** Open a GitHub pull request for the pushed current branch, as the user running the case. */
+/**
+ * Open a GitHub pull request for the pushed current branch, as the user running the case.
+ *
+ * Idempotent: when the branch already has an open pull request on the same base, that one is returned
+ * instead of asking GitHub for a duplicate it would refuse. A retried step (an agent's second attempt,
+ * a Factory code step replayed after a crash) then gets the same answer as the first call.
+ */
 internal class GitCreatePullRequestTool(
     prefix: String,
     private val workspace: GitWorkspace,
@@ -22,7 +30,8 @@ internal class GitCreatePullRequestTool(
     override val description: String =
         """
         Open a GitHub pull request from the current branch, which must be pushed first. It targets the main
-        branch unless another base is given, and is opened with your own GitHub account.
+        branch unless another base is given, and is opened with your own GitHub account. If the branch
+        already has an open pull request on that base, it is returned instead of opening another one.
         """.trimIndent()
 
     override val paramType: Class<Input> = Input::class.java
@@ -54,9 +63,11 @@ internal class GitCreatePullRequestTool(
         if (workspace.trackedCommit(branch) != head) {
             throw GitToolException("Push '$branch' before opening its pull request: the remote branch is not at $head")
         }
+        val token = access.token().secret
+        openPullRequest(repository, branch, base, token)?.let { (number, url) -> return "Pull request #$number is already open: $url" }
         val response = gitHub.post(
             "repos/${repository.fullName}/pulls",
-            access.token().secret,
+            token,
             mapOf("title" to title, "head" to branch, "base" to base, "body" to input.body, "draft" to (input.draft == true)),
         )
         val pull = response.body
@@ -67,6 +78,23 @@ internal class GitCreatePullRequestTool(
             throw GitToolException("GitHub refused the pull request (HTTP ${response.status}): ${reason.take(MAX_REASON)}")
         }
         return "Opened pull request #${pull.path("number").asInt()}: ${pull.path("html_url").asText()}"
+    }
+
+    /**
+     * The open pull request of [branch] into [base], as `number to html_url`; null when there is none or
+     * GitHub cannot list them (creation then reports GitHub's own answer).
+     */
+    private fun openPullRequest(repository: GitHubRepository, branch: String, base: String, token: String): Pair<Int, String>? {
+        fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8)
+        val response = gitHub.get(
+            "repos/${repository.fullName}/pulls?state=open&head=${encode("${repository.owner}:$branch")}&base=${encode(base)}",
+            token,
+        )
+        if (response.status != HttpURLConnection.HTTP_OK) return null
+        val pull = response.body?.takeIf { it.isArray }?.firstOrNull() ?: return null
+        val number = pull.path("number").takeIf { it.isInt }?.asInt() ?: return null
+        val url = pull.path("html_url").asText().takeIf { it.isNotBlank() } ?: return null
+        return number to url
     }
 
     private companion object {

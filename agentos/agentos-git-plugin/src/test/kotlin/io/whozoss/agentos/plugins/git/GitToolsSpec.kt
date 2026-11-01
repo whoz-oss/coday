@@ -477,6 +477,33 @@ class GitToolsSpec :
             refused.output shouldNotContain "synthetic-user-token"
         }
 
+        "a branch that already has an open pull request gets it back, without a duplicate" {
+            val fixture = managed(repositoryUrl = "https://github.com/whoz-oss/coday.git")
+            val tools = tools(fixture)
+            answer = { call ->
+                when {
+                    call.path == "/user" -> 200 to """{"login":"octocat","id":42}"""
+                    call.method == "GET" && call.path.startsWith("/repos/whoz-oss/coday/pulls?") ->
+                        200 to """[{"number":12,"html_url":"https://github.com/whoz-oss/coday/pull/12"}]"""
+                    call.method == "POST" -> 422 to """{"message":"Validation Failed"}"""
+                    else -> 404 to ""
+                }
+            }
+            tools.call("git_create_branch", GitCreateBranchTool.Input("factory/BUG-7"))
+            fixture.worktree.resolve("again.txt").writeText("again\n")
+            tools.call("git_commit", GitCommitTool.Input("Again"))
+            git(fixture.common, "update-ref", "refs/remotes/origin/factory/BUG-7", git(fixture.worktree, "rev-parse", "HEAD"))
+
+            val again = tools.call("git_create_pull_request", GitCreatePullRequestTool.Input(title = "Again", draft = true))
+
+            again.success shouldBe true
+            again.output shouldBe "Pull request #12 is already open: https://github.com/whoz-oss/coday/pull/12"
+            calls.none { it.method == "POST" } shouldBe true
+            val lookup = calls.single { it.method == "GET" && it.path.startsWith("/repos/") }
+            lookup.path shouldBe "/repos/whoz-oss/coday/pulls?state=open&head=whoz-oss%3Afactory%2FBUG-7&base=main"
+            lookup.authorization shouldBe "Bearer synthetic-user-token"
+        }
+
         "pull requests are refused for repositories outside github.com" {
             val fixture = managed()
             tools(fixture).call("git_create_pull_request", GitCreatePullRequestTool.Input(title = "Fix")).output shouldContain
