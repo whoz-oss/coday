@@ -1,0 +1,126 @@
+# coday-durable — checklist du premier vrai test
+
+Branche `feat/coday-durable` (dépôt my_coday). Tout passe en tests automatiques, mais rien n'a encore
+tourné contre un vrai AgentOS, Factory, Jira, GitHub, Slack, Datadog ou jev. Ce fichier liste quoi
+paramétrer, quoi vérifier et dans quel ordre tester.
+
+Ports par défaut : AgentOS `8124`, Factory `8141`, coday-durable `8142` (cockpit sur `/durable/`).
+
+## 1. Paramétrage
+
+### Secrets partagés (à générer, une valeur par app)
+
+| Valeur | Côté AgentOS | Côté app |
+|---|---|---|
+| clé de coday-durable | `AGENTOS_APP_CODAY_DURABLE_KEY` | `DURABLE_AGENTOS_APP_KEY` |
+| clé de Factory | `AGENTOS_APP_FACTORY_KEY` | `FACTORY_AGENTOS_APP_KEY` |
+
+Une clé vide désactive l'app : coday-durable ne crée pas de ticket, Factory refuse ses étapes git
+(`CASE_GIT_UNAVAILABLE`) et garde l'ancien dossier pour build/tests.
+
+### AgentOS
+
+- [ ] `AGENTOS_GIT_WORKSPACES_ENABLED=true` (sinon pas de worktree par case, donc pas de branche ni de PR).
+- [ ] Les deux clés ci-dessus.
+- [ ] Le namespace des workflows est associé au dépôt GitHub à corriger (intégration `GIT`).
+- [ ] Rien à changer dans `application.yml` : l'enregistrement `factory` a déjà les 5 outils `GIT__git_*`
+      et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils ATLASSIAN.
+
+### Factory
+
+- [ ] `AGENTOS_URL` (si AgentOS n'est pas sur `http://localhost:8124`).
+- [ ] `FACTORY_AGENTOS_APP_KEY`.
+- [ ] `FACTORY_AGENTOS_APP_USER` = l'utilisateur pour qui Factory agit, **seulement** si AgentOS est en
+      mode `auth` et que Factory n'a pas d'appelant à lui.
+- [ ] Factory tourne **sur la même machine** qu'AgentOS : il exécute build et tests directement dans le
+      dossier du worktree renvoyé par AgentOS.
+- [ ] `FACTORY_WORKSPACE_ENABLED` reste à `true` (valeur par défaut).
+
+### Le dépôt à corriger
+
+- [ ] Il déclare `build` et `tests` dans `factory/verification.json`, sinon ces étapes sont refusées
+      (`VERIFICATION_NOT_DECLARED`) :
+      ```json
+      { "schemaVersion": "1", "verifications": {
+          "build": { "command": "..." },
+          "tests": { "command": "...", "timeoutMs": 900000 } } }
+      ```
+
+### L'utilisateur pour qui les apps agissent
+
+- [ ] Droit de lecture sur le namespace et sur les cases des runs Factory.
+- [ ] Une connexion GitHub sur l'intégration `GIT` (compte qui pousse et ouvre les PR).
+- [ ] Atlassian autorisé **une fois** depuis un chat agent du namespace. Les appels d'app ne lancent
+      jamais l'OAuth eux-mêmes : sans token stocké, la réponse est `AUTHORIZATION_REQUIRED`.
+
+### Agents AgentOS (yaml dans `durable/agentos-config/agents/`)
+
+- [ ] `BugAnalyst`, `BugFixer`, `BugReviewer` dans le namespace, chacun avec `FACTORY_WORKER`.
+- [ ] `Durablay` avec l'intégration `CODAY_DURABLE` (`run_log_sweep` suffit en mode `direct`).
+- [ ] Plus besoin de `Gitay` ni de `PrOpener` (supprimé).
+
+### coday-durable
+
+- [ ] `AGENTOS_URL`, `FACTORY_URL` (si pas les valeurs par défaut).
+- [ ] `DURABLE_AGENTOS_APP_KEY`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` (id de l'agent Durablay).
+- [ ] `DURABLE_FACTORY_BEARER_TOKEN` si Factory n'est pas en sécurité `local`.
+- [ ] `DURABLE_ACTIONS_EXECUTOR=direct` (valeur par défaut).
+- [ ] Jira : `DURABLE_JIRA_CLOUD_ID` (cloud id ou `acme.atlassian.net`), `DURABLE_JIRA_ISSUE_TYPE` (défaut `Bug`).
+- [ ] Datadog : `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY`, `DURABLE_DATADOG_SITE`.
+- [ ] Slack : `DURABLE_SLACK_BOT_TOKEN` (sans token, les messages sont seulement écrits dans les logs).
+- [ ] Juge jev : `DURABLE_JUDGE_PROVIDER=jev`, `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`,
+      `DURABLE_JUDGE_MODEL`. Via Requesty : URL `https://router.requesty.ai/v1/chat/completions`,
+      modèle `typesafe/jev-1.14.0`. Sans URL, le tri se fait par règles uniquement.
+
+## 2. Points jamais vérifiés contre le réel
+
+À regarder en premier : ce sont les endroits où un nom ou un format a été supposé.
+
+- [ ] **Outils Atlassian** : `ATLASSIAN__createJiraIssue`, `ATLASSIAN__searchJiraIssuesUsingJql`,
+      les champs `cloudId` et `additional_fields.labels`. Si le serveur MCP les nomme autrement :
+      `durable.jira.create-tool` / `durable.jira.search-tool` côté durable **et** la liste `tools` de
+      l'enregistrement `coday-durable` côté AgentOS.
+- [ ] **Réponses jev** : elles sont validées strictement. Une réponse refusée fait retomber sur les
+      règles (visible dans le ledger du sweep).
+- [ ] **Texte de `GIT__git_status`** : Factory lit « On branch X at SHA », « HEAD is detached at SHA »,
+      « The branch matches the last pushed or fetched commit », « No local changes ». Un autre texte
+      fait échouer `create-case-branch` (« could not read the worktree status »).
+- [ ] **Chemin du worktree** : `GET /api/apps/case-workspaces/{caseId}` doit renvoyer un
+      `repositoryPath` que Factory peut lire et où il peut exécuter des commandes.
+
+## 3. Tests, dans l'ordre
+
+Chaque étape isole une brique ; ne passer à la suivante que si elle marche.
+
+1. **Appel d'app Jira, à la main.**
+   ```
+   curl -X POST http://localhost:8124/api/apps/tool-calls \
+     -H 'X-AgentOS-App-Key: <clé coday-durable>' -H 'Content-Type: application/json' \
+     -d '{"namespaceId":"<ns>","toolName":"ATLASSIAN__getAccessibleAtlassianResources","payload":{}}'
+   ```
+   Attendu : `success: true`. Sinon : `AUTHORIZATION_REQUIRED` (autoriser Atlassian dans un chat),
+   401 (mauvaise clé), 403 (outil non accordé ou pas de droit de lecture sur le namespace).
+2. **Worktree d'un case**, sur un case existant du namespace :
+   `GET /api/apps/case-workspaces/<caseId>` avec la clé Factory → `equipped`, `status`, `repositoryPath`.
+3. **Sweep sans action** : une watch en mode `ALERT` sur un vrai dashboard Datadog, « Sweep now »
+   dans le cockpit. Vérifier les sources lues, les incidents, le coût du juge, le message Slack.
+4. **Ticket Jira** : passer la watch en mode `TICKET`. Vérifier le ticket (label
+   `durable-<empreinte>-<n>`), puis relancer un sweep : **pas** de second ticket.
+5. **Workflow bug-fix** : passer en mode `FIX` sur un incident simple et reproductible. Suivre dans
+   Factory : `analyse` → `prepare-branch` (branche `factory/<TICKET>`) → `fix` → `build` / `tests`
+   (vérifier dans la trace que `cwd` est bien le worktree du case, pas le dépôt par défaut) →
+   `review` → `open-pr` (PR **brouillon**) → `human-review`.
+6. **Retour dans coday-durable** : au sweep suivant, l'incident passe en IN_REVIEW avec l'URL de la PR
+   (lue dans `pullRequest` de `get_workflow`), et le message Slack donne le numéro de PR.
+7. **Rejeu** : relancer l'étape `open-pr` → elle doit passer avec « Pull request #N is already open »,
+   sans seconde PR.
+8. **Cas d'échec** :
+   - mettre une mauvaise clé Factory → `build` échoue avec `CODE_WORKTREE_RESOLUTION_FAILED`, rien ne
+     s'exécute ;
+   - casser un test du dépôt → `tests` échoue, `review` et `open-pr` sont bloquées.
+
+## 4. Rappels
+
+- Jamais de merge automatique : la PR reste un brouillon, un humain relit et merge.
+- Ne jamais pousser sur `origin` (whoz-oss/coday) : seulement sur `backup` (Benji147/my_coday).
+- Détails de conception : `durable/README.md` et `agentos/docs/app-tool-calls.md`.
