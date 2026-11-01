@@ -62,7 +62,8 @@ class CaseGitOperations(private val tools: AppTools) {
 
     /**
      * `open-pull-request`: commits what the agents left uncommitted, pushes the branch and opens a **draft**
-     * pull request. Never on another branch than [branch], never merges.
+     * pull request. Never on another branch than [branch], never merges. Safe to replay: a branch already
+     * committed and pushed goes straight to the PR tool, which returns the branch's open pull request.
      */
     fun openPullRequest(
         namespaceId: String,
@@ -131,8 +132,11 @@ class CaseGitOperations(private val tools: AppTools) {
             return mapOf("url" to match.groupValues[2], "number" to match.groupValues[1].toInt(), "stepId" to item.stepId)
         }
 
-        /** GitCreatePullRequestTool's answer: `Opened pull request #<n>: <html_url>`. */
-        val OPENED = Regex("Opened pull request #(\\d+): (\\S+)")
+        /**
+         * GitCreatePullRequestTool's answer: `Opened pull request #<n>: <html_url>`, or
+         * `Pull request #<n> is already open: <html_url>` when a retried step finds the one it opened.
+         */
+        val OPENED = Regex("(?:Opened pull request|Pull request) #(\\d+)(?: is already open)?: (\\S+)")
         private const val MAX_TITLE = 200
         private const val MAX_LOGGED = 2000
     }

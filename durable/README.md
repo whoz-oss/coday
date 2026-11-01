@@ -149,9 +149,9 @@ The reconcile phase reads `data.pullRequest` from `get_workflow` (falls back to 
 document); the incident moves to IN_REVIEW and the PR is posted on Slack. A PR can still be declared
 by hand with `POST /api/durable/incidents/{id}/pull-request` or the `record_pull_request` tool.
 
-Known limits:
-- `open-pull-request` is not idempotent: retried after GitHub opened the PR, it fails ("already exists").
-  The PR is there; declare it by hand if needed.
+Notes:
+- `open-pull-request` is safe to replay: AgentOS' `git_create_pull_request` returns the branch's open
+  pull request on the same base instead of asking GitHub for a duplicate.
 - No merge, ever: Factory's `DeliveryPullRequestAdapter` stays unused.
 
 ## Not done yet
@@ -159,5 +159,4 @@ Known limits:
 - An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack (the Atlassian MCP tool names and
   payloads — `createJiraIssue`, `searchJiraIssuesUsingJql`, `cloudId`, `additional_fields.labels` — are
   configurable and not yet checked against the live server).
-- An idempotent `open-pull-request` (find the open PR of the branch before creating one).
 - Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.

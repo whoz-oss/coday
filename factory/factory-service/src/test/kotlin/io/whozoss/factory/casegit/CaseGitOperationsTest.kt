@@ -94,6 +94,23 @@ class CaseGitOperationsTest {
     }
 
     @Test
+    fun `a replayed step gets back the pull request it already opened`() {
+        val tools = ScriptedTools(
+            mapOf(
+                "GIT__git_status" to mutableListOf(onBranch(pushed = true, changes = false)),
+                "GIT__git_create_pull_request" to mutableListOf(ok("Pull request #42 is already open: https://github.com/acme/api/pull/42")),
+            ),
+        )
+
+        val run = CaseGitOperations(tools).openPullRequest("ns", "c", "factory/BUG-7", "m", "t", "b")
+
+        assertTrue(run.passed)
+        assertEquals(42, run.pullRequestNumber)
+        assertEquals("https://github.com/acme/api/pull/42", run.pullRequestUrl)
+        assertEquals(listOf("GIT__git_status", "GIT__git_create_pull_request"), tools.calls.map { it.second })
+    }
+
+    @Test
     fun `a refusal stops the step with its reason, nothing after it runs`() {
         val tools = ScriptedTools(
             mapOf(
