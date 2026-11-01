@@ -48,7 +48,10 @@ durable:
     api-key: ${DURABLE_DATADOG_API_KEY:}
     app-key: ${DURABLE_DATADOG_APP_KEY:}
   judge:
-    # Any OpenAI-compatible endpoint, base URL including /v1 (e.g. https://router.requesty.ai/v1).
+    # jev (default): full endpoint, https://api.typesafe.ai/v1/systemone or
+    #   https://router.requesty.ai/v1/chat/completions with model typesafe/jev-1.14.0.
+    # openai: any OpenAI-compatible base URL including /v1 (e.g. https://router.requesty.ai/v1).
+    provider: ${DURABLE_JUDGE_PROVIDER:jev}
     base-url: ${DURABLE_JUDGE_BASE_URL:}
     api-key: ${DURABLE_JUDGE_API_KEY:}
     model: ${DURABLE_JUDGE_MODEL:}

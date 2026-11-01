@@ -9,6 +9,7 @@ import io.whozoss.durable.domain.JudgeVerdict
 import io.whozoss.durable.pipeline.LogGroup
 import io.whozoss.durable.store.JudgeLedger
 import mu.KLogging
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.MediaType
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Component
@@ -22,9 +23,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Judge backed by any OpenAI-compatible `/v1/chat/completions` endpoint (Requesty, OpenRouter,
  * vLLM, OpenAI…), with a small model. Without configuration it is disabled and every method
- * returns the rules-only default, so the pipeline still runs.
+ * returns the rules-only default, so the pipeline still runs. Selected with
+ * `durable.judge.provider=openai`; the default judge is [JevJudge].
  */
 @Component
+@ConditionalOnProperty(prefix = "durable.judge", name = ["provider"], havingValue = "openai")
 class OpenAiCompatibleJudge(
     properties: DurableProperties,
     private val mapper: ObjectMapper,

@@ -37,8 +37,14 @@ data class DurableProperties(
         val baseUrl: String get() = apiUrl.trimEnd('/').ifBlank { "https://api.$site" }
     }
 
-    /** OpenAI-compatible chat endpoint used by the judge (jev-style short verdicts). */
+    /** The judge: jev (default) or any OpenAI-compatible chat model. */
     data class Judge(
+        /** `jev` (TypeSafe System One, pi-durable's judge) or `openai` (generic chat completions). */
+        val provider: String = "jev",
+        /**
+         * jev: the full endpoint URL, `https://api.typesafe.ai/v1/systemone` or a gateway's
+         * `.../chat/completions` (Requesty). openai: the base URL including `/v1`.
+         */
         val baseUrl: String = "",
         val apiKey: String = "",
         val model: String = "",
