@@ -34,8 +34,8 @@ class RunWorktreeResolver(
      * The `repoRoot` a code step must run against for [workflowId]: the run's
      * validated worktree, or [fallbackRepoRoot] when no workspace is requested.
      */
-    fun resolve(scope: TenantScope, workflowId: String, fallbackRepoRoot: Path): Path {
-        val facts = waiter.awaitWorkspaceReady(scope, workflowId) ?: return fallbackRepoRoot
+    fun resolve(scope: TenantScope, workflowId: String, fallbackRepoRoot: Path, namespaceId: String? = null): Path {
+        val facts = waiter.awaitWorkspaceReady(scope, workflowId, namespaceId = namespaceId) ?: return fallbackRepoRoot
         val worktreeRoot = Path.of(facts.worktreePath)
         if (worktreeRoot != fallbackRepoRoot) {
             logger.info {

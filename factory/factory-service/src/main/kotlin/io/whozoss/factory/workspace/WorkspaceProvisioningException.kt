@@ -14,6 +14,9 @@ object WorkspaceProvisioningCodes {
 
     /** The workspace is `READY` but carries no worktree path: the run cannot be bound to a directory. */
     const val WORKSPACE_PATH_MISSING = "WORKSPACE_PATH_MISSING"
+
+    /** AgentOS could not say where the run's root-case worktree is (refused, unreachable): no code step runs. */
+    const val WORKSPACE_STATE_UNAVAILABLE = "WORKSPACE_STATE_UNAVAILABLE"
 }
 
 /**
@@ -33,7 +36,9 @@ class WorkspaceProvisioningException(
     companion object {
         private fun statusFor(code: String): Int = when (code) {
             WorkspaceProvisioningCodes.WORKSPACE_PREPARING_TIMEOUT -> 504
-            WorkspaceProvisioningCodes.WORKSPACE_PROVISIONING_FAILED -> 502
+            WorkspaceProvisioningCodes.WORKSPACE_PROVISIONING_FAILED,
+            WorkspaceProvisioningCodes.WORKSPACE_STATE_UNAVAILABLE,
+            -> 502
             else -> 422
         }
     }

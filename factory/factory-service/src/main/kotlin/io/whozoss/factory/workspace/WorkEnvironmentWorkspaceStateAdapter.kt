@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component
  *
  * The Factory persists the run's `worktreePath` on its
  * [io.whozoss.factory.environment.domain.WorkEnvironment]; this is the
- * authoritative, available source of the run workspace. AgentOS'
- * `CaseResourceBinding` persists a comparable status but exposes no read
- * endpoint, so it cannot be consumed here.
+ * authoritative source of the run workspace when one was provisioned. Runs
+ * without one read the AgentOS workspace of their root case instead
+ * ([RunWorkspaceStateAdapter], the primary port).
  *
  * Mapping:
  *  - `provisioning` -> [WorkspaceStatus.PREPARING];

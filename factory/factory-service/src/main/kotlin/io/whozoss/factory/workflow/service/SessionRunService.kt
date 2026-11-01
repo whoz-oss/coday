@@ -297,7 +297,7 @@ class SessionRunService(
                 // worktree or throws — it never silently uses another directory.
                 if (step.responsibility.kind == ResponsibilityKind.CODE) {
                     val resolvedRoot = try {
-                        runWorktreeResolver?.resolve(scope, workflowId, effectiveRepoRoot) ?: effectiveRepoRoot
+                        runWorktreeResolver?.resolve(scope, workflowId, effectiveRepoRoot, namespaceId) ?: effectiveRepoRoot
                     } catch (error: Exception) {
                         // Root resolution is part of the code step, not runner infrastructure.
                         // Claim first so the failure has one authoritative owner, then persist the

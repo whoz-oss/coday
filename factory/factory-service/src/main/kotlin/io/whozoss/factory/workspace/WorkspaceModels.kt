@@ -96,4 +96,11 @@ interface WorkspaceStatePort {
 
     /** The latest workspace snapshot of [workflowId], or `null` when none was requested. */
     fun latestForWorkflow(scope: TenantScope, workflowId: String): WorkspaceSnapshot?
+
+    /**
+     * Same, when the run's namespace is known: lets a source that needs the workflow instance (its root
+     * case) find it. Defaults to the namespace-free lookup.
+     */
+    fun latestForWorkflow(scope: TenantScope, namespaceId: String?, workflowId: String): WorkspaceSnapshot? =
+        latestForWorkflow(scope, workflowId)
 }

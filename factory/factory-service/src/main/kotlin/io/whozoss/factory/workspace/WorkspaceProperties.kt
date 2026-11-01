@@ -16,9 +16,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * | required agents available   | `GET /api/agent-configs/by-parentId/{id}`                  | yes       |
  * | auto worktree for root cases| **no AgentOS read API** — this Factory policy is the source | documented |
  *
- * AgentOS exposes **no** read endpoint for `autoWorktreeForRootCases`, nor for a
- * case's `CaseResourceBinding` status/worktree path (the binding is only
- * persisted, never served). Those values are therefore NOT invented: the
+ * AgentOS exposes **no** read endpoint for `autoWorktreeForRootCases` (a case's
+ * workspace status and worktree path are served to registered apps by
+ * `GET /api/apps/case-workspaces/{caseId}`, see [RunWorkspaceStateAdapter]).
+ * That flag is therefore NOT invented: the
  * pre-check consults this Factory policy for the auto-worktree flag and records
  * every unavailable check as *unverified* in the report instead of assuming it is
  * satisfied.

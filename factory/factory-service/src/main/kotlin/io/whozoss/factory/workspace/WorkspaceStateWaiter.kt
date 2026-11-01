@@ -23,11 +23,10 @@ import org.springframework.stereotype.Service
  * different directory. It either returns the proven worktree path or throws.
  *
  * ## Source of truth
- * The run worktree is read from the Factory-owned
- * [io.whozoss.factory.environment.domain.WorkEnvironment] (via
- * [WorkspaceStatePort]). AgentOS persists a `CaseResourceBinding` per family but
- * exposes **no** read endpoint for its status or worktree path, so the Factory
- * cannot poll AgentOS directly; this is a documented gap, not an invented API.
+ * The run worktree is read through [WorkspaceStatePort]: the Factory-owned
+ * [io.whozoss.factory.environment.domain.WorkEnvironment] when the run has one,
+ * otherwise the AgentOS workspace of the run's root case
+ * ([RunWorkspaceStateAdapter], `GET /api/apps/case-workspaces/{caseId}`).
  */
 @Service
 class WorkspaceStateWaiter(
@@ -47,9 +46,10 @@ class WorkspaceStateWaiter(
         workflowId: String,
         timeoutMs: Long = properties.readyTimeoutMs,
         pollIntervalMs: Long = properties.readyPollIntervalMs,
+        namespaceId: String? = null,
     ): WorkspaceReadyFacts? {
         if (!properties.enabled) return null
-        return poll(scope, workflowId, timeoutMs, pollIntervalMs, System::currentTimeMillis, { Thread.sleep(it) })
+        return poll(scope, workflowId, timeoutMs, pollIntervalMs, System::currentTimeMillis, { Thread.sleep(it) }, namespaceId)
     }
 
     /** Testable core: the clock and the sleep are injected so the loop is deterministic. */
@@ -60,10 +60,11 @@ class WorkspaceStateWaiter(
         pollIntervalMs: Long,
         now: () -> Long,
         sleep: (Long) -> Unit,
+        namespaceId: String? = null,
     ): WorkspaceReadyFacts? {
         val deadline = now() + timeoutMs
         while (true) {
-            val snapshot = statePort.latestForWorkflow(scope, workflowId) ?: return null
+            val snapshot = statePort.latestForWorkflow(scope, namespaceId, workflowId) ?: return null
             when (snapshot.status) {
                 WorkspaceStatus.READY -> {
                     val path = snapshot.worktreePath?.takeIf { it.isNotBlank() }
