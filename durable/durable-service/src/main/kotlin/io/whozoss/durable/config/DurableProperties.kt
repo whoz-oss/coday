@@ -13,6 +13,8 @@ data class DurableProperties(
     val factory: Factory = Factory(),
     val security: Security = Security(),
     val sweep: Sweep = Sweep(),
+    val actions: Actions = Actions(),
+    val jira: Jira = Jira(),
 ) {
     data class Persistence(
         /** `embedded-neo4j` (default, in-process engine) or `neo4j` (standalone, configure spring.neo4j.*). */
@@ -74,6 +76,8 @@ data class DurableProperties(
         val bearerToken: String = "",
         /** Header carrying the end-user identity when AgentOS runs in `auth` mode. */
         val userHeader: String = "X-External-User-Id",
+        /** coday-durable's key in AgentOS `agentos.apps.registrations` (app tool calls: Jira tickets). */
+        val appKey: String = "",
     )
 
     data class Factory(
@@ -97,5 +101,26 @@ data class DurableProperties(
         val staleRunningMinutes: Long = 30,
         /** Lookback of the very first sweep of a watch (no cursor yet). */
         val firstLookbackMinutes: Long = 60,
+    )
+
+    /** Who performs the planned actions (Jira ticket, Factory workflow). */
+    data class Actions(
+        /**
+         * `direct` (default): coday-durable itself, through AgentOS app tool calls (Jira) and the Factory
+         * API; the sweep closes on its own. `agent`: handed to the Durablay agent, which reports each one
+         * back and closes the sweep with complete_sweep.
+         */
+        val executor: String = "direct",
+    ) {
+        val direct: Boolean get() = !executor.equals("agent", ignoreCase = true)
+    }
+
+    /** Jira through the namespace's Atlassian integration in AgentOS (app tool calls). */
+    data class Jira(
+        /** Atlassian cloud id or site host (e.g. `acme.atlassian.net`) passed to the Atlassian MCP tools. */
+        val cloudId: String = "",
+        val issueType: String = "Bug",
+        val createTool: String = "ATLASSIAN__createJiraIssue",
+        val searchTool: String = "ATLASSIAN__searchJiraIssuesUsingJql",
     )
 }

@@ -10,7 +10,13 @@ enum class SweepStatus { RUNNING, COMPLETED, STALLED, FAILED }
 enum class SweepTrigger { AGENT, MANUAL }
 
 /** The checkpointed phases of a sweep, in order. */
-enum class SweepPhase { RECONCILE, GATHER, GATE, DEDUPE, RANK, TRIAGE, PLAN, NOTIFY }
+enum class SweepPhase { RECONCILE, GATHER, GATE, DEDUPE, RANK, TRIAGE, PLAN, ACT, NOTIFY }
+
+/**
+ * Who performs the planned actions: coday-durable itself (Jira through an AgentOS app tool call, Factory
+ * API) and the sweep closes on its own, or the agent, which reports each one and calls complete_sweep.
+ */
+enum class ActionExecutor { DIRECT, AGENT }
 
 enum class PhaseStatus { PENDING, RUNNING, DONE, FAILED }
 
@@ -30,9 +36,11 @@ enum class ActionKind { CREATE_TICKET, START_WORKFLOW }
 data class RequiredAction(
     val incidentId: String,
     val kind: ActionKind,
-    /** Filled when the agent reports the action (ticket key, workflow id) or skips it. */
+    /** Filled when the action is done (ticket key, workflow id) or skipped. */
     val doneRef: String? = null,
     val skippedReason: String? = null,
+    /** Last failure of a direct attempt; the action stays unsettled and is planned again next sweep. */
+    val error: String? = null,
 ) {
     @get:JsonIgnore
     val settled: Boolean get() = doneRef != null || skippedReason != null
@@ -75,6 +83,8 @@ data class Sweep(
     /** `yyyyMMdd'T'HHmm` of the slot start (UTC). */
     val slot: String,
     val trigger: SweepTrigger = SweepTrigger.AGENT,
+    /** Sweeps stored before the direct executor existed were all agent-executed. */
+    val executor: ActionExecutor = ActionExecutor.AGENT,
     val status: SweepStatus = SweepStatus.RUNNING,
     val phases: List<PhaseState> = SweepPhase.entries.map { PhaseState(it) },
     val counts: SweepCounts = SweepCounts(),
@@ -97,17 +107,22 @@ data class Sweep(
             val expected = buildList {
                 add("run_log_sweep")
                 actions.forEach { add("${it.kind.name.lowercase()}:${it.incidentId}") }
-                if (trigger == SweepTrigger.AGENT) add("complete_sweep")
+                if (closedByAgent) add("complete_sweep")
             }
             val done = buildList {
                 if (phases.all { it.status == PhaseStatus.DONE }) add("run_log_sweep")
                 actions.filter { it.settled }.forEach { add("${it.kind.name.lowercase()}:${it.incidentId}") }
-                if (trigger == SweepTrigger.AGENT && status == SweepStatus.COMPLETED) add("complete_sweep")
+                if (closedByAgent && status == SweepStatus.COMPLETED) add("complete_sweep")
             }
             return SweepAudit(expected = expected, done = done, missing = expected - done.toSet())
         }
 
-    fun phase(phase: SweepPhase): PhaseState = phases.first { it.phase == phase }
+    /** Only an agent-executed sweep started by the agent waits for complete_sweep. */
+    @get:JsonIgnore
+    val closedByAgent: Boolean get() = trigger == SweepTrigger.AGENT && executor == ActionExecutor.AGENT
+
+    /** A sweep stored before a phase existed reads it as pending. */
+    fun phase(phase: SweepPhase): PhaseState = phases.firstOrNull { it.phase == phase } ?: PhaseState(phase)
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

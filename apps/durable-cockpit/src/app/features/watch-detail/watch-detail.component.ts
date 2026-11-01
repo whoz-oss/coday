@@ -3,7 +3,15 @@ import { DecimalPipe } from '@angular/common'
 import { Router, RouterLink } from '@angular/router'
 import { Observable } from 'rxjs'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
-import { CATEGORY_LABELS, MODE_LABELS, PHASE_LABELS, STATUS_LABELS, relativeTime, slotLabel } from '../../core/labels'
+import {
+  ACTION_LABELS,
+  CATEGORY_LABELS,
+  MODE_LABELS,
+  PHASE_LABELS,
+  STATUS_LABELS,
+  relativeTime,
+  slotLabel,
+} from '../../core/labels'
 import {
   CategoryBreakdown,
   Incident,
@@ -143,6 +151,7 @@ export class WatchDetailComponent implements OnInit {
   protected readonly categoryLabels = CATEGORY_LABELS as Record<string, string>
   protected readonly statusLabels = STATUS_LABELS as Record<string, string>
   protected readonly phaseLabels = PHASE_LABELS
+  protected readonly actionLabels = ACTION_LABELS
   protected readonly modeLabels = MODE_LABELS
 
   protected readonly logs = computed(() => logLines(this.incidents()))

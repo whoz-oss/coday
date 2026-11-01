@@ -8,13 +8,14 @@ rules let through, and the agent only performs the actions the pipeline planned.
 ```
 AgentOS ScheduledPrompt (MINUTE interval, one per watch)
   └─► agent Durablay ──► CODAY_DURABLE.run_log_sweep(watchId)          (HTTP_API)
-                            │  RECONCILE → GATHER → GATE → DEDUPE → RANK → TRIAGE → PLAN → NOTIFY
+                            │  RECONCILE → GATHER → GATE → DEDUPE → RANK → TRIAGE → PLAN → ACT → NOTIFY
                             │  (dashboard log queries, fingerprints, rules, judge, Neo4j, Slack)
                             ▼
-                         actions: CREATE_TICKET / START_WORKFLOW
-     ├─► ATLASSIAN: Jira Bug with the evidence brief ──► record_ticket
-     ├─► FACTORY_WORKSTREAM.start_workflow(ticket, Idempotency-Key) ──► record_workflow
-     └─► complete_sweep (audit: unreported actions → STALLED, planned again next slot)
+                ACT (direct executor, default) — code, no LLM:
+     ├─► AgentOS POST /api/apps/tool-calls, as the watch owner:
+     │     ATLASSIAN__searchJiraIssuesUsingJql (occurrence label) → ATLASSIAN__createJiraIssue (evidence brief)
+     ├─► Factory start_workflow(bug-fix, ticket, Idempotency-Key)
+     └─► sweep closes itself (failed action → STALLED with its reason, planned again next slot)
 
 next sweeps: RECONCILE reads the Factory workflow → PR found → Slack "PR #n ready" → IN_REVIEW
              quiet 24 h → RESOLVED; seen again → reopened (regression), new ticket + workflow
@@ -24,7 +25,7 @@ next sweeps: RECONCILE reads the Factory workflow → PR found → Slack "PR #n 
 
 | pi-durable | coday-durable |
 |---|---|
-| cron → agent → `run_news_sweep` | AgentOS ScheduledPrompt (no scheduler of our own) → agent → `run_log_sweep` |
+| cron → agent → `run_news_sweep` | AgentOS ScheduledPrompt (no scheduler of our own) → agent → `run_log_sweep`; the actions themselves are code (ACT), the agent only triggers |
 | gather / gate / dedupe / rank in code, checkpointed | same phases, each output stored as a `DurableCheckpoint`; a failed sweep resumes after its last done phase without re-reading Datadog |
 | jev commands, priced, `jev_calls` | jev itself (TypeSafe System One): `criticality` (score, 5 levels), `same-incident` (noul), `fixability` (choice), versioned JSON in `resources/jev/`; code applies each command's policy thresholds; every call priced in `DurableJudgeCall` with the resolved model; reused verdicts for known incidents; per-sweep call budget |
 | "Already swept this slot" | `(watchId, slot)` unique constraint; a retried delivery replays the same sweep |
@@ -50,6 +51,9 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | `DURABLE_JUDGE_INPUT_USD_PER_MILLION`, `DURABLE_JUDGE_OUTPUT_USD_PER_MILLION` | pricing of the ledger when the provider reports no cost (jev unset: catalog $0.042 / M input) |
 | `DURABLE_SLACK_BOT_TOKEN` | Slack bot with `chat:write` (blank = messages only logged) |
 | `AGENTOS_URL`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` | AgentOS and the Durablay AgentConfig id |
+| `DURABLE_AGENTOS_APP_KEY` | coday-durable's key in AgentOS `agentos.apps.registrations` (= `AGENTOS_APP_CODAY_DURABLE_KEY` there) |
+| `DURABLE_ACTIONS_EXECUTOR` | `direct` (default: ticket + workflow done in code) or `agent` (Durablay does them and reports back) |
+| `DURABLE_JIRA_CLOUD_ID`, `DURABLE_JIRA_ISSUE_TYPE` | Atlassian cloud id or site host (`acme.atlassian.net`) for the Atlassian MCP tools; issue type (`Bug`) |
 | `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode) |
 | `DURABLE_API_TOKEN` | optional bearer token on `/api/...` |
 | `DURABLE_PORT` (8142), `DURABLE_BIND_HOST` (127.0.0.1) | listen address |
@@ -70,13 +74,27 @@ log samples, categories, configuration) and incident page (verdicts, samples, hi
 
 ## AgentOS setup
 
-1. AgentOS with the `MINUTE` / `HOUR` recurrence units (commit "add MINUTE and HOUR interval units").
-2. Integration `CODAY_DURABLE`: [`agentos-config/integrations/CODAY_DURABLE.yaml`](agentos-config/integrations/CODAY_DURABLE.yaml).
-3. Agent `Durablay`: [`agentos-config/agents/Durablay.yaml`](agentos-config/agents/Durablay.yaml), as a
+1. AgentOS with the `MINUTE` / `HOUR` recurrence units (commit "add MINUTE and HOUR interval units") and
+   app tool calls (commit "app tool calls without an agent run", [`agentos/docs/app-tool-calls.md`](../agentos/docs/app-tool-calls.md)).
+2. App registration: AgentOS ships a `coday-durable` registration granted the Jira search / create tools;
+   set the same secret in `AGENTOS_APP_CODAY_DURABLE_KEY` (AgentOS) and `DURABLE_AGENTOS_APP_KEY` (here).
+3. The watch owner authorizes the namespace's `ATLASSIAN` integration **once** from any agent chat: app
+   calls never prompt, they reuse (and refresh) that stored token, and report `AUTHORIZATION_REQUIRED`
+   in the sweep (STALLED, shown in the cockpit) until it exists.
+4. Integration `CODAY_DURABLE`: [`agentos-config/integrations/CODAY_DURABLE.yaml`](agentos-config/integrations/CODAY_DURABLE.yaml).
+5. Agent `Durablay`: [`agentos-config/agents/Durablay.yaml`](agentos-config/agents/Durablay.yaml), as a
    **simple** agent (unattended runs: the HTTP_API write tools ask for confirmation only in the advanced
-   agent) with the tool allowlists shown. Put its AgentConfig id in `DURABLE_AGENTOS_AGENT_CONFIG_ID`.
-4. In the cockpit: new watch → paste the dashboard URL → pick the widgets → interval → Start.
+   agent). With the direct executor it only needs `run_log_sweep`. Put its AgentConfig id in
+   `DURABLE_AGENTOS_AGENT_CONFIG_ID`.
+6. In the cockpit: new watch → paste the dashboard URL → pick the widgets → interval → Start.
    Start creates (or re-enables) the ScheduledPrompt in the watch's namespace, for the creator only.
+
+Why the actions are code: the ticket content (evidence brief), its project and the workflow inputs are all
+decided by the pipeline, so an LLM filling the forms only adds cost and a way to forget a report. The
+Jira ticket goes through Coday's own Atlassian integration (the owner's credentials, the tools AgentOS
+grants the app), never a separate Jira token. Idempotent: every ticket carries a per-occurrence label
+(`durable-<fingerprint>-<reopenCount>`) searched before creating, and the workflow start reuses the
+Factory Idempotency-Key.
 
 ## Safety
 
@@ -120,5 +138,9 @@ No Factory delivery step: the `DeliveryPullRequestAdapter` is a stub and merging
 
 - A real Factory `DeliveryPullRequestAdapter` (the PR is opened by the `open-pr` agent step meanwhile; it
   can also be declared by hand with `POST /api/durable/incidents/{id}/pull-request`).
-- An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack.
+- An end-to-end run with real AgentOS, Factory, Jira, GitHub and Slack (the Atlassian MCP tool names and
+  payloads — `createJiraIssue`, `searchJiraIssuesUsingJql`, `cloudId`, `additional_fields.labels` — are
+  configurable and not yet checked against the live server).
+- Factory side, same idea: branch preparation as the existing `prepare-work-branch` code step and the PR
+  opened by a real `DeliveryPullRequestAdapter` through the GitHub integration, instead of agent steps.
 - Runtime module toggle: `GET /api/durable/module` is the manifest a future Coday module registry can use.

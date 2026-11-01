@@ -5,15 +5,20 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.durable.datadog.DatadogClient
 import io.whozoss.durable.datadog.LogEvent
 import io.whozoss.durable.datadog.LogPage
+import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeVerdict
+import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.factory.FactoryWorkflows
+import io.whozoss.durable.factory.WorkflowStart
 import io.whozoss.durable.factory.WorkflowState
 import io.whozoss.durable.judge.Judge
 import io.whozoss.durable.judge.JudgeScope
 import io.whozoss.durable.judge.Judged
 import io.whozoss.durable.notify.Notifier
 import io.whozoss.durable.pipeline.LogGroup
+import io.whozoss.durable.tracker.TicketOutcome
+import io.whozoss.durable.tracker.TicketTracker
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -86,6 +91,27 @@ class RecordingNotifier : Notifier {
 
 class FakeFactory : FactoryWorkflows {
     val states = mutableMapOf<String, WorkflowState>()
+    /** (workflowType, ticket, idempotencyKey) of every start. */
+    val starts = mutableListOf<Triple<String, String, String>>()
+    var startError: String? = null
+
     override fun get(namespaceId: String, workflowId: String): WorkflowState =
         states[workflowId] ?: WorkflowState(true, "running", null, null)
+
+    override fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart {
+        startError?.let { return WorkflowStart(null, it) }
+        starts += Triple(workflowType, ticket, idempotencyKey)
+        return WorkflowStart("wf-${starts.size}")
+    }
+}
+
+class FakeTickets : TicketTracker {
+    var error: String? = null
+    val created = mutableListOf<String>()
+
+    override fun ensureTicket(watch: Watch, incident: Incident): TicketOutcome {
+        error?.let { return TicketOutcome(null, it) }
+        created += incident.id
+        return TicketOutcome("${watch.actions.jiraProjectKey}-${created.size}")
+    }
 }

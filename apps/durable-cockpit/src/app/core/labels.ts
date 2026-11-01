@@ -32,6 +32,11 @@ export const MODE_LABELS: Record<WatchMode, string> = {
   FIX: 'Alert + ticket + factory workflow',
 }
 
+export const ACTION_LABELS: Record<string, string> = {
+  CREATE_TICKET: 'Jira ticket',
+  START_WORKFLOW: 'Factory workflow',
+}
+
 export const PHASE_LABELS: Record<string, string> = {
   RECONCILE: 'Reconcile',
   GATHER: 'Gather',
@@ -40,6 +45,7 @@ export const PHASE_LABELS: Record<string, string> = {
   RANK: 'Rank',
   TRIAGE: 'Triage',
   PLAN: 'Plan',
+  ACT: 'Act',
   NOTIFY: 'Notify',
 }
 

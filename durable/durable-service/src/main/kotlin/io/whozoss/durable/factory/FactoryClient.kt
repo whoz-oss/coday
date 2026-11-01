@@ -2,8 +2,10 @@ package io.whozoss.durable.factory
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.config.DurableProperties
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientResponseException
 
 /** What coday-durable needs to know about a Factory workflow it did not start itself. */
 data class WorkflowState(
@@ -14,13 +16,19 @@ data class WorkflowState(
     val pullRequestNumber: Int?,
 )
 
+/** Either the started workflow's id, or why it did not start (the action stays planned). */
+data class WorkflowStart(val workflowId: String?, val error: String? = null)
+
 interface FactoryWorkflows {
     fun get(namespaceId: String, workflowId: String): WorkflowState
+
+    /** `start_workflow`; the same [idempotencyKey] replays the same run instead of starting a second one. */
+    fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart
 }
 
 /**
- * Read-only Factory access (`get_workflow` of the workstream HTTP API). The workflow is started by
- * the agent through FACTORY_WORKSTREAM; coday-durable only reconciles its state on each sweep.
+ * Factory workstream HTTP API: `start_workflow` (direct executor) and `get_workflow` (reconcile on
+ * each sweep).
  */
 @Component
 class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
@@ -46,6 +54,29 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
             pullRequestUrl = pr?.first,
             pullRequestNumber = pr?.second,
         )
+    }
+
+    override fun start(
+        namespaceId: String,
+        workflowType: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+    ): WorkflowStart = try {
+        val envelope = rest.post()
+            .uri("/api/factory/workstream-service/workflows?namespaceId={ns}", namespaceId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("Idempotency-Key", idempotencyKey)
+            .body(mapOf("workflowType" to workflowType, "title" to title.take(200), "ticket" to ticket))
+            .retrieve()
+            .body(JsonNode::class.java)
+        envelope?.path("data")?.path("workflowId")?.textValue()?.takeIf { it.isNotBlank() }
+            ?.let { WorkflowStart(it) }
+            ?: WorkflowStart(null, "Factory returned no workflowId")
+    } catch (e: RestClientResponseException) {
+        WorkflowStart(null, "Factory start_workflow ${e.statusCode.value()}: ${e.responseBodyAsString.take(300)}")
+    } catch (e: Exception) {
+        WorkflowStart(null, "Factory unreachable: ${e.message}")
     }
 
     companion object {

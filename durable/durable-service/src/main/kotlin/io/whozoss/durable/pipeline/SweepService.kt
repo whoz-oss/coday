@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.datadog.DatadogClient
+import io.whozoss.durable.domain.ActionExecutor
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
@@ -12,6 +13,7 @@ import io.whozoss.durable.domain.JudgeVerdict
 import io.whozoss.durable.domain.LogSample
 import io.whozoss.durable.domain.PhaseState
 import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.RequiredAction
 import io.whozoss.durable.domain.StatusChange
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.SweepCost
@@ -29,6 +31,8 @@ import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.JudgeLedger
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
+import io.whozoss.durable.tracker.TicketOutcome
+import io.whozoss.durable.tracker.TicketTracker
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -89,11 +93,13 @@ class SweepService(
     private val judge: Judge,
     private val notifier: Notifier,
     private val factory: FactoryWorkflows,
+    private val tickets: TicketTracker,
     private val mapper: ObjectMapper,
     private val clock: Clock,
     properties: DurableProperties,
 ) {
     private val sweepProps = properties.sweep
+    private val executor = if (properties.actions.direct) ActionExecutor.DIRECT else ActionExecutor.AGENT
 
     // ---------------------------------------------------------------------------------------
     // run_log_sweep
@@ -123,6 +129,7 @@ class SweepService(
                     watchId = watch.id,
                     slot = slot,
                     trigger = trigger,
+                    executor = executor,
                     windowTo = now,
                     createdAt = now,
                     updatedAt = now,
@@ -145,6 +152,12 @@ class SweepService(
             sweep.status == SweepStatus.COMPLETED -> SweepRun(
                 sweep, true,
                 "Already swept this ${watch.schedule.everyMinutes} minute slot (${sweep.slot}): nothing to do.",
+                emptyList(),
+            )
+            // Direct sweeps close themselves; undone actions are planned again by the next slot.
+            phasesDone && !sweep.closedByAgent -> SweepRun(
+                sweep, true,
+                "Sweep ${sweep.slot} already ran (${sweep.status.name.lowercase()}): nothing to do, do not call complete_sweep.",
                 emptyList(),
             )
             phasesDone && sweep.actions.any { !it.settled } -> SweepRun(
@@ -178,6 +191,7 @@ class SweepService(
                     SweepPhase.RANK -> rank(watch, sweep)
                     SweepPhase.TRIAGE -> triage(watch, sweep, scope).also { sweep = it.first }.second
                     SweepPhase.PLAN -> plan(watch, sweep).also { sweep = it.first }.second
+                    SweepPhase.ACT -> act(watch, sweep).also { sweep = it.first }.second
                     SweepPhase.NOTIFY -> notifyDetected(watch, sweep)
                 }
                 sweep = sweeps.save(sweep.withPhase(phase, PhaseStatus.DONE, note).copy(cost = costOf(sweep.id)))
@@ -195,8 +209,20 @@ class SweepService(
         }
 
         watches.save(watch.copy(lastSweepAt = clock.instant()))
-        if (sweep.actions.isEmpty() && sweep.trigger == SweepTrigger.MANUAL) {
-            sweep = finish(watch, sweep, SweepStatus.COMPLETED, null)
+        if (!sweep.closedByAgent) {
+            val undone = sweep.actions.filterNot { it.settled }
+            // Agent executor + manual trigger: nobody performs actions, they wait for the next agent sweep.
+            val waiting = sweep.executor == ActionExecutor.AGENT && undone.isNotEmpty()
+            if (!waiting) {
+                sweep = finish(
+                    watch, sweep,
+                    if (undone.isEmpty()) SweepStatus.COMPLETED else SweepStatus.STALLED,
+                    undone.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.kind.name.lowercase()}:${it.incidentId}: ${it.error}" },
+                )
+            }
+            if (sweep.executor == ActionExecutor.DIRECT) {
+                return SweepRun(sweep, false, "Sweep done by coday-durable (${sweep.summary}): nothing else to do, do not call complete_sweep.", emptyList())
+            }
         }
         val briefs = briefs(watch, sweep)
         val message = when {
@@ -487,6 +513,59 @@ class SweepService(
         return sweep.copy(actions = plan.actions, summary = summary) to notes
     }
 
+    /**
+     * Direct executor: performs the planned actions in code, in plan order (a ticket before its
+     * workflow). A failed action keeps its error and stays unsettled: the sweep ends STALLED and the
+     * next one plans it again from the incident's state. Agent executor: nothing to do here.
+     */
+    private fun act(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
+        if (sweep.executor == ActionExecutor.AGENT) {
+            return sweep to if (sweep.actions.isEmpty()) "no action" else "${sweep.actions.size} action(s) handed to the agent"
+        }
+        val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) }
+        val failed = done.filter { !it.settled }
+        val note = "${done.count { it.doneRef != null }} done, ${failed.size} failed" +
+            failed.firstOrNull()?.error?.let { " (first: ${it.take(120)})" }.orEmpty()
+        return sweep.copy(actions = done) to note
+    }
+
+    private fun perform(watch: Watch, action: RequiredAction): RequiredAction {
+        val incident = incidents.findById(action.incidentId) ?: return action.copy(skippedReason = "incident deleted")
+        val now = clock.instant()
+        return when (action.kind) {
+            ActionKind.CREATE_TICKET -> {
+                if (incident.jiraKey != null) return action.copy(doneRef = incident.jiraKey, error = null)
+                val outcome = runCatching { tickets.ensureTicket(watch, incident) }
+                    .getOrElse { TicketOutcome(null, "Jira: ${it.message}") }
+                outcome.key?.let { key ->
+                    incidents.save(withTicket(incident, key, now))
+                    action.copy(doneRef = key, error = null)
+                } ?: action.copy(error = outcome.error)
+            }
+            ActionKind.START_WORKFLOW -> {
+                if (incident.workflowId != null) return action.copy(doneRef = incident.workflowId, error = null)
+                val ticket = incident.jiraKey ?: return action.copy(error = "no Jira ticket yet")
+                val started = factory.start(
+                    watch.namespaceId, watch.actions.workflowType, EvidenceBrief.title(incident), ticket, idempotencyKey(incident),
+                )
+                started.workflowId?.let { id ->
+                    incidents.save(withWorkflow(incident, id, now))
+                    action.copy(doneRef = id, error = null)
+                } ?: action.copy(error = started.error)
+            }
+        }
+    }
+
+    private fun withTicket(incident: Incident, jiraKey: String, now: Instant): Incident =
+        incident.copy(jiraKey = jiraKey).let {
+            if (it.status == IncidentStatus.DETECTED) it.withStatus(IncidentStatus.TICKETED, now, jiraKey) else it
+        }
+
+    private fun withWorkflow(incident: Incident, workflowId: String, now: Instant): Incident =
+        incident.copy(workflowId = workflowId).withStatus(IncidentStatus.FIXING, now, "workflow $workflowId")
+
+    private fun idempotencyKey(incident: Incident) = "durable-${incident.fingerprint}-${incident.reopenCount}"
+
     private fun notifyDetected(watch: Watch, sweep: Sweep): String {
         val fresh = sweep.incidentIds.mapNotNull { incidents.findById(it) }.filter { incident ->
             incident.critical && incident.status.open && incident.updatedAt >= sweep.createdAt &&
@@ -503,20 +582,14 @@ class SweepService(
 
     fun recordTicket(incidentId: String, jiraKey: String): Incident {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
-        val updated = incidents.save(
-            incident.copy(jiraKey = jiraKey).let {
-                if (it.status == IncidentStatus.DETECTED) it.withStatus(IncidentStatus.TICKETED, clock.instant(), jiraKey) else it
-            },
-        )
+        val updated = incidents.save(withTicket(incident, jiraKey, clock.instant()))
         settle(incident.watchId, incidentId, ActionKind.CREATE_TICKET, doneRef = jiraKey)
         return updated
     }
 
     fun recordWorkflow(incidentId: String, workflowId: String): Incident {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
-        val updated = incidents.save(
-            incident.copy(workflowId = workflowId).withStatus(IncidentStatus.FIXING, clock.instant(), "workflow $workflowId"),
-        )
+        val updated = incidents.save(withWorkflow(incident, workflowId, clock.instant()))
         settle(incident.watchId, incidentId, ActionKind.START_WORKFLOW, doneRef = workflowId)
         return updated
     }
@@ -626,7 +699,7 @@ class SweepService(
             jiraKey = incident.jiraKey,
             ticketBody = if (action.kind == ActionKind.CREATE_TICKET) EvidenceBrief.body(incident, watch) else null,
             workflowType = if (action.kind == ActionKind.START_WORKFLOW) watch.actions.workflowType else null,
-            idempotencyKey = if (action.kind == ActionKind.START_WORKFLOW) "durable-${incident.fingerprint}-${incident.reopenCount}" else null,
+            idempotencyKey = if (action.kind == ActionKind.START_WORKFLOW) idempotencyKey(incident) else null,
             datadogUrl = incident.datadogUrl,
         )
     }
@@ -645,7 +718,8 @@ class SweepService(
     private fun Sweep.withPhase(phase: SweepPhase, status: PhaseStatus, note: String? = null): Sweep {
         val now = clock.instant()
         return copy(
-            phases = phases.map {
+            // Built from the enum so a sweep stored before a phase existed gains it.
+            phases = SweepPhase.entries.map { phase(it) }.map {
                 if (it.phase != phase) {
                     it
                 } else {

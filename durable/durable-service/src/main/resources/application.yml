@@ -64,11 +64,20 @@ durable:
     url: ${AGENTOS_URL:http://localhost:8124}
     agent-config-id: ${DURABLE_AGENTOS_AGENT_CONFIG_ID:}
     bearer-token: ${DURABLE_AGENTOS_BEARER_TOKEN:}
+    # coday-durable's key in AgentOS agentos.apps.registrations (AGENTOS_APP_CODAY_DURABLE_KEY there).
+    app-key: ${DURABLE_AGENTOS_APP_KEY:}
   factory:
     url: ${FACTORY_URL:http://localhost:8141}
     bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
   security:
     api-token: ${DURABLE_API_TOKEN:}
+  actions:
+    # direct (default): coday-durable creates the Jira ticket (AgentOS app tool call) and starts the
+    # Factory workflow itself. agent: the Durablay agent does both and reports back.
+    executor: ${DURABLE_ACTIONS_EXECUTOR:direct}
+  jira:
+    cloud-id: ${DURABLE_JIRA_CLOUD_ID:}
+    issue-type: ${DURABLE_JIRA_ISSUE_TYPE:Bug}
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}

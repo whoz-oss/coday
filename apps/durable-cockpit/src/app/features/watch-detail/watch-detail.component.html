@@ -213,9 +213,37 @@
                                 <span class="pill warn">{{ o.sweep.counts.truncatedSources }} truncated source(s)</span>
                               }
                             </dd>
+                            @if (o.sweep.actions.length) {
+                              <dt>Actions</dt>
+                              <dd>
+                                <ul class="action-list">
+                                  @for (a of o.sweep.actions; track a.incidentId + a.kind) {
+                                    <li>
+                                      <a [routerLink]="['/incidents', a.incidentId]">{{ actionLabels[a.kind] }}</a>
+                                      @if (a.doneRef) {
+                                        <span class="pill ok">{{ a.doneRef }}</span>
+                                      } @else if (a.skippedReason) {
+                                        <span class="pill">skipped: {{ a.skippedReason }}</span>
+                                      } @else if (a.error) {
+                                        <span class="pill bad">failed</span> <span class="muted">{{ a.error }}</span>
+                                      } @else {
+                                        <span class="pill warn">pending</span>
+                                      }
+                                    </li>
+                                  }
+                                </ul>
+                                <span class="muted">
+                                  {{
+                                    o.sweep.executor === 'AGENT'
+                                      ? 'performed by the agent'
+                                      : 'performed by coday-durable'
+                                  }}
+                                </span>
+                              </dd>
+                            }
                             <dt>Audit</dt>
                             <dd>
-                              {{ o.audit.done.length }} / {{ o.audit.expected.length }} actions done
+                              {{ o.audit.done.length }} / {{ o.audit.expected.length }} steps done
                               @if (o.audit.missing.length) {
                                 · missing: <code>{{ o.audit.missing.join(', ') }}</code>
                               }

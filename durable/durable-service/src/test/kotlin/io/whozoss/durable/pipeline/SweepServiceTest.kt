@@ -23,6 +23,7 @@ import io.whozoss.durable.factory.WorkflowState
 import io.whozoss.durable.support.FakeDatadog
 import io.whozoss.durable.support.FakeFactory
 import io.whozoss.durable.support.FakeJudge
+import io.whozoss.durable.support.FakeTickets
 import io.whozoss.durable.support.InMemoryCheckpointRepository
 import io.whozoss.durable.support.InMemoryIncidentRepository
 import io.whozoss.durable.support.InMemoryJudgeLedger
@@ -57,8 +58,17 @@ class SweepServiceTest {
     private val factory = FakeFactory()
     private val mapper = jacksonObjectMapper().registerModule(JavaTimeModule())
 
+    private val tickets = FakeTickets()
+
+    /** Agent executor: Durablay performs the actions and reports them. */
     private val service = SweepService(
-        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, mapper, clock, DurableProperties(),
+        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, tickets, mapper, clock,
+        DurableProperties(actions = DurableProperties.Actions(executor = "agent")),
+    )
+
+    /** Direct executor (default): coday-durable creates the ticket and starts the workflow itself. */
+    private val direct = SweepService(
+        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, tickets, mapper, clock, DurableProperties(),
     )
 
     private val watch = Watch(
@@ -250,5 +260,62 @@ class SweepServiceTest {
         assertEquals(1, notifier.messages.size)
 
         assertFailsWith<NotFoundException> { service.recordPullRequestForTicket("NOPE-1", url, 17, null) }
+    }
+
+    @Test
+    fun `the direct executor creates the ticket, starts the workflow and closes the sweep itself`() {
+        val run = direct.run("w1", SweepTrigger.AGENT)
+
+        assertEquals(SweepStatus.COMPLETED, run.sweep.status)
+        assertTrue(run.actions.isEmpty())
+        assertTrue("do not call complete_sweep" in run.message)
+        assertTrue(run.sweep.audit.missing.isEmpty())
+        assertFalse("complete_sweep" in run.sweep.audit.expected)
+        assertEquals(PhaseStatus.DONE, run.sweep.phase(SweepPhase.ACT).status)
+        assertEquals("2 done, 0 failed", run.sweep.phase(SweepPhase.ACT).note)
+
+        val api = incidents.items.values.single { it.service == "api" }
+        assertEquals("BUG-1", api.jiraKey)
+        assertEquals("wf-1", api.workflowId)
+        assertEquals(IncidentStatus.FIXING, api.status)
+        assertEquals(listOf(Triple("bug-fix", "BUG-1", "durable-${api.fingerprint}-0")), factory.starts)
+        assertTrue(notifier.messages.any { "BUG-1" in it.second })
+
+        // Retried delivery of the slot: nothing runs twice.
+        val replay = direct.run("w1", SweepTrigger.AGENT)
+        assertTrue(replay.alreadySwept)
+        assertEquals(1, tickets.created.size)
+        assertEquals(1, factory.starts.size)
+    }
+
+    @Test
+    fun `a direct action that fails stalls the sweep with its reason, the next slot does it`() {
+        tickets.error = "Jira create failed (AUTHORIZATION_REQUIRED): authorize integration 'ATLASSIAN'"
+        val first = direct.run("w1", SweepTrigger.AGENT)
+
+        assertEquals(SweepStatus.STALLED, first.sweep.status)
+        assertTrue("AUTHORIZATION_REQUIRED" in first.sweep.error!!)
+        val (ticket, workflow) = first.sweep.actions
+        assertEquals(false, ticket.settled)
+        assertEquals("no Jira ticket yet", workflow.error)
+        assertTrue(factory.starts.isEmpty())
+        val api = incidents.items.values.single { it.service == "api" }
+        assertEquals(IncidentStatus.DETECTED, api.status)
+
+        // Authorized in the meantime: the next sweep plans both actions again from state and does them.
+        tickets.error = null
+        clock.now = start.plus(Duration.ofMinutes(15))
+        datadog.events = emptyList()
+        val next = direct.run("w1", SweepTrigger.AGENT)
+        assertEquals(SweepStatus.COMPLETED, next.sweep.status)
+        assertEquals(IncidentStatus.FIXING, incidents.findById(api.id)!!.status)
+    }
+
+    @Test
+    fun `a sweep stored before the ACT phase existed still reads and resumes`() {
+        val run = service.run("w1", SweepTrigger.AGENT)
+        val legacy = run.sweep.copy(phases = run.sweep.phases.filter { it.phase != SweepPhase.ACT })
+        assertEquals(PhaseStatus.PENDING, legacy.phase(SweepPhase.ACT).status)
+        assertTrue(legacy.phases.all { it.status == PhaseStatus.DONE })
     }
 }
