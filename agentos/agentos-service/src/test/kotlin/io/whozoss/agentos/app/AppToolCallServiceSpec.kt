@@ -7,12 +7,16 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.agent.AgentExecutionContext
+import io.whozoss.agentos.agent.RunIntegrationCustomizer
 import io.whozoss.agentos.auth.AuthService
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
 import io.whozoss.agentos.authSetting.ApiKeyAuthSetting
 import io.whozoss.agentos.authSetting.OAuthMcpDiscoverableAuthSetting
+import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
@@ -106,6 +110,17 @@ class AppToolCallServiceSpec :
             val oAuthFlowService: OAuthFlowService,
         )
 
+        val case = Case(namespaceId = namespaceId, title = "Factory run")
+        val foreignCase = Case(namespaceId = UUID.randomUUID(), title = "elsewhere")
+        val seenContexts = mutableListOf<AgentExecutionContext>()
+
+        /** Stands for GitToolsRunIntegration: rebinds ATLASSIAN's parameters to the case it runs in. */
+        val customizer =
+            RunIntegrationCustomizer { configs, context ->
+                seenContexts += context
+                configs.map { if (it.name == "ATLASSIAN" && context.caseId != null) it.copy(description = "bound to ${context.caseId}") else it }
+            }
+
         fun fixture(
             storedCredential: Credential?,
             setting: io.whozoss.agentos.authSetting.AuthSetting = oauth,
@@ -135,6 +150,12 @@ class AppToolCallServiceSpec :
                                 Credential(userId = user.id, authSettingId = UUID.randomUUID(), credentialType = CredentialType.API_KEY, data = mapOf("accessToken" to "static"))
                             }
                         },
+                    caseService =
+                        mockk<CaseService> {
+                            every { findById(case.id, false) } returns case
+                            every { findById(foreignCase.id, false) } returns foreignCase
+                        },
+                    runIntegrationCustomizers = listOf(customizer),
                 )
             return Fixture(service, recorder, oAuthFlowService)
         }
@@ -181,5 +202,27 @@ class AppToolCallServiceSpec :
             f.service.call("a", namespaceId, user, "NOPE__x", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
             f.service.call("a", namespaceId, user, "noPrefix", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
             f.service.call("a", namespaceId, user, "ATLASSIAN__missing", null).errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
+        }
+    
+        "with a case, integrations are adjusted as for an agent run of that case" {
+            val f = fixture(stored)
+            seenContexts.clear()
+
+            val result = f.service.call("factory", namespaceId, user, "ATLASSIAN__createJiraIssue", "{}", case.id)
+
+            result.success shouldBe true
+            val context = seenContexts.single()
+            context.caseId shouldBe case.id
+            context.userId shouldBe user.id
+            context.caseCreatedAt shouldBe case.metadata.created
+        }
+
+        "a case of another namespace is refused before anything runs" {
+            val f = fixture(stored)
+
+            val result = f.service.call("factory", namespaceId, user, "ATLASSIAN__createJiraIssue", "{}", foreignCase.id)
+
+            result.errorType shouldBe AppToolCallService.TOOL_NOT_AVAILABLE
+            f.recorder.executedWith shouldBe null
         }
     })

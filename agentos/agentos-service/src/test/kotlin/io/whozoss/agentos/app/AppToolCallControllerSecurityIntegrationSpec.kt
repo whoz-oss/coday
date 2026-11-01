@@ -65,13 +65,17 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
     private fun call(
         key: String?,
         tool: String = "ATLASSIAN__createJiraIssue",
+        caseId: UUID? = null,
     ): ResultActions {
         val actions =
             mockMvc.perform(
                 post("/api/apps/tool-calls")
                     .contentType(MediaType.APPLICATION_JSON)
                     .apply { key?.let { header(AppToolCallController.APP_KEY_HEADER, it) } }
-                    .content("""{ "namespaceId": "$namespaceId", "toolName": "$tool", "payload": { "summary": "boom" } }"""),
+                    .content(
+                        """{ "namespaceId": "$namespaceId", "toolName": "$tool", "payload": { "summary": "boom" }""" +
+                            (caseId?.let { """, "caseId": "$it" }""" } ?: " }"),
+                    ),
             )
         val result = actions.andReturn()
         return if (result.request.isAsyncStarted) mockMvc.perform(asyncDispatch(result)) else actions
@@ -79,7 +83,7 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
 
     init {
         beforeEach {
-            coEvery { appToolCallService.call(any(), any(), any(), any(), any()) } returns ToolExecutionResult.success("PROJ-1")
+            coEvery { appToolCallService.call(any(), any(), any(), any(), any(), any()) } returns ToolExecutionResult.success("PROJ-1")
         }
 
         "a granted call runs for the caller, with the payload as JSON" {
@@ -92,7 +96,7 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.output").value("PROJ-1"))
 
             coVerify(exactly = 1) {
-                appToolCallService.call("coday-durable", namespaceId, caller, "ATLASSIAN__createJiraIssue", """{"summary":"boom"}""")
+                appToolCallService.call("coday-durable", namespaceId, caller, "ATLASSIAN__createJiraIssue", """{"summary":"boom"}""", null)
             }
         }
 
@@ -102,7 +106,7 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
             call(null).andExpect(status().isUnauthorized)
             call("guess").andExpect(status().isUnauthorized)
 
-            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any(), any()) }
         }
 
         "a tool outside the app's grant is 403" {
@@ -110,7 +114,7 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
 
             call("durable-secret", tool = "GIT__git").andExpect(status().isForbidden)
 
-            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any(), any()) }
         }
 
         "a caller who cannot read the namespace is refused, even with the right key" {
@@ -118,7 +122,17 @@ class AppToolCallControllerSecurityIntegrationSpec : StringSpec() {
 
             call("durable-secret").andExpect(status().isForbidden)
 
-            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any(), any()) }
+        }
+
+        "a case the caller cannot read is refused" {
+            canRead(true)
+            val caseId = UUID.randomUUID()
+            every { permissionService.hasPermission(caller.id.toString(), EntityType.CASE, caseId.toString(), Action.READ) } returns false
+
+            call("durable-secret", caseId = caseId).andExpect(status().isForbidden)
+
+            coVerify(exactly = 0) { appToolCallService.call(any(), any(), any(), any(), any(), any()) }
         }
     }
 }

@@ -10,7 +10,7 @@ POST /api/apps/tool-calls
 X-AgentOS-App-Key: <app secret>
 <the usual identity headers of the user the app acts for>
 
-{ "namespaceId": "…", "toolName": "ATLASSIAN__createJiraIssue", "payload": { … } }
+{ "namespaceId": "…", "toolName": "ATLASSIAN__createJiraIssue", "payload": { … }, "caseId": null }
 ```
 
 ```json
@@ -26,7 +26,7 @@ All three are required:
 |---|---|
 | `X-AgentOS-App-Key` matches a registration in `agentos.apps.registrations` (constant-time compare) | 401 |
 | `toolName` is in that registration's `tools`, and `namespaceId` in its `namespaces` when set | 403 |
-| the authenticated caller can READ the namespace (the right that lets them run an agent there) | 403 |
+| the authenticated caller can READ the namespace (the right that lets them run an agent there), and the case when `caseId` is given | 403 |
 
 The call runs **for the caller**: their effective integration configs (platform → namespace → user
 overlays) and their credentials. An app never gets more than what that user's agents could already do,
@@ -40,6 +40,21 @@ agentos:
         key: ${AGENTOS_APP_CODAY_DURABLE_KEY:}     # blank = registration disabled
         tools: [ATLASSIAN__createJiraIssue, ATLASSIAN__searchJiraIssuesUsingJql]
         namespaces: []                            # empty = any namespace the user can read
+```
+
+## Running in a case
+
+With an optional `caseId` (the caller must be able to READ that case, which must belong to the namespace),
+the integrations are adjusted exactly as for an agent run of that case: the same `RunIntegrationCustomizer`
+chain. A `GIT` integration then works in the case family's worktree, with the repository and main branch
+recorded when the family was equipped, and the write check on that workspace still applies. This is how
+Factory creates the work branch and opens the pull request of a workflow run in code, in the run's root
+case, where its agent steps worked. A worktree still being prepared, or failed, answers `TOOL_NOT_AVAILABLE`.
+
+```yaml
+      - name: factory
+        key: ${AGENTOS_APP_FACTORY_KEY:}
+        tools: [GIT__git_status, GIT__git_create_branch, GIT__git_commit, GIT__git_push, GIT__git_create_pull_request]
 ```
 
 ## Credentials, never interactive

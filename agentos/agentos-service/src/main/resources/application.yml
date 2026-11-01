@@ -318,6 +318,16 @@ agentos:
           - ATLASSIAN__createJiraIssue
           - ATLASSIAN__searchJiraIssuesUsingJql
           - ATLASSIAN__getAccessibleAtlassianResources
+      - name: factory
+        # Factory's branch and pull-request code steps, run in the workflow's root case (its worktree).
+        # Override with env var: AGENTOS_APP_FACTORY_KEY
+        key: ${AGENTOS_APP_FACTORY_KEY:}
+        tools:
+          - GIT__git_status
+          - GIT__git_create_branch
+          - GIT__git_commit
+          - GIT__git_push
+          - GIT__git_create_pull_request
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.

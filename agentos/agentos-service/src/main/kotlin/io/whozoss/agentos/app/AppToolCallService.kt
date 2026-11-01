@@ -1,9 +1,12 @@
 package io.whozoss.agentos.app
 
+import io.whozoss.agentos.agent.AgentExecutionContext
+import io.whozoss.agentos.agent.RunIntegrationCustomizer
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
 import io.whozoss.agentos.authSetting.AuthType
+import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.sdk.credential.Credential
@@ -36,19 +39,42 @@ class AppToolCallService(
     private val authServiceFactory: AuthServiceFactory,
     private val oAuthFlowService: OAuthFlowService,
     private val staticCredentialFactory: StaticCredentialFactory,
+    private val caseService: CaseService,
+    /** The same per-run adjustments as an agent run in [caseId]'s case (e.g. GIT bound to the family worktree). */
+    private val runIntegrationCustomizers: List<RunIntegrationCustomizer> = emptyList(),
 ) {
+    /**
+     * @param caseId optional case the call runs in: integrations are adjusted exactly as for an agent run of
+     *   that case, so a `GIT` integration works in the case family's worktree. The caller has already been
+     *   checked for READ on it; the case must belong to [namespaceId].
+     */
     suspend fun call(
         app: String,
         namespaceId: UUID,
         user: User,
         toolName: String,
         payloadJson: String?,
+        caseId: UUID? = null,
     ): ToolExecutionResult {
         val integrationName = toolName.substringBefore("__", missingDelimiterValue = "")
+        val case =
+            caseId?.let { id ->
+                caseService.findById(id, false)?.takeIf { it.namespaceId == namespaceId }
+                    ?: return failure(TOOL_NOT_AVAILABLE, "No case $id in namespace $namespaceId")
+            }
+        val runContext = AgentExecutionContext(namespaceId = namespaceId, caseId = case?.id, caseCreatedAt = case?.metadata?.created, userId = user.id)
+        val effective =
+            try {
+                runIntegrationCustomizers.fold(integrationConfigService.findEffective(namespaceId = namespaceId, userId = user.id)) { configs, customizer ->
+                    customizer.customize(configs, runContext)
+                }
+            } catch (e: Exception) {
+                // e.g. the case family's worktree is still being prepared or failed.
+                return failure(TOOL_NOT_AVAILABLE, "Integrations unavailable for case $caseId: ${e.message}")
+            }
         val config =
-            integrationName.takeIf { it.isNotBlank() }?.let { name ->
-                integrationConfigService.findEffective(namespaceId = namespaceId, userId = user.id).firstOrNull { it.name == name }
-            } ?: return failure(TOOL_NOT_AVAILABLE, "No integration '$integrationName' in namespace $namespaceId for this user")
+            integrationName.takeIf { it.isNotBlank() }?.let { name -> effective.firstOrNull { it.name == name } }
+                ?: return failure(TOOL_NOT_AVAILABLE, "No integration '$integrationName' in namespace $namespaceId for this user")
 
         val credential =
             when (val resolved = resolveCredential(config, namespaceId, user.id)) {
@@ -75,7 +101,7 @@ class AppToolCallService(
                 ).firstOrNull { it.name == toolName }
                 ?: return failure(TOOL_NOT_AVAILABLE, "Integration '${config.name}' provides no tool '$toolName'")
 
-        logger.info { "[AppToolCall] app=$app user=${user.id} namespace=$namespaceId tool=$toolName" }
+        logger.info { "[AppToolCall] app=$app user=${user.id} namespace=$namespaceId case=$caseId tool=$toolName" }
         val result =
             try {
                 tool.executeWithJson(payloadJson, context)

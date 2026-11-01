@@ -23,7 +23,8 @@ import java.util.UUID
  * 1. the app key ([APP_KEY_HEADER]) matches a registration of [AppProperties] (401 otherwise);
  * 2. the tool is listed in that registration, and the namespace is allowed by it (403 otherwise);
  * 3. the authenticated caller — the user the app acts for, resolved like any other request — can read
- *    the namespace, the same right that lets them run an agent there (403 otherwise).
+ *    the namespace, the same right that lets them run an agent there, and the case when one is given
+ *    (403 otherwise).
  *
  * The tool's own outcome comes back as 200 with `success` / `errorType` (including
  * [AppToolCallService.AUTHORIZATION_REQUIRED] and [AppToolCallService.TOOL_NOT_AVAILABLE]), so the app
@@ -37,7 +38,10 @@ class AppToolCallController(
     private val objectMapper: ObjectMapper,
 ) {
     @PostMapping("/tool-calls", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#request.namespaceId, 'Namespace', 'READ')")
+    @PreAuthorize(
+        "hasPermission(#request.namespaceId, 'Namespace', 'READ') and " +
+            "(#request.caseId == null or hasPermission(#request.caseId, 'Case', 'READ'))",
+    )
     suspend fun call(
         @RequestHeader(APP_KEY_HEADER, required = false) appKey: String?,
         @AuthenticationPrincipal user: User,
@@ -55,7 +59,7 @@ class AppToolCallController(
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "App '${app.name}' may not act in namespace ${request.namespaceId}")
         }
         val payload = request.payload?.takeUnless { it.isNull }?.let { objectMapper.writeValueAsString(it) }
-        val result = appToolCallService.call(app.name, request.namespaceId, user, request.toolName, payload)
+        val result = appToolCallService.call(app.name, request.namespaceId, user, request.toolName, payload, request.caseId)
         return AppToolCallResponse(
             app = app.name,
             toolName = request.toolName,
@@ -76,11 +80,14 @@ class AppToolCallController(
  * @param namespaceId Namespace whose integrations (and the user's overlay on them) are used.
  * @param toolName Exact tool name, `INTEGRATION__tool` (e.g. `ATLASSIAN__createJiraIssue`).
  * @param payload The tool's input as a JSON object (not a string), validated by the tool itself.
+ * @param caseId Optional case the call runs in (the caller must be able to read it): integrations are
+ *   adjusted as for an agent run of that case, e.g. `GIT` tools work in the case family's worktree.
  */
 data class AppToolCallRequest(
     val namespaceId: UUID,
     val toolName: String,
     val payload: JsonNode? = null,
+    val caseId: UUID? = null,
 )
 
 data class AppToolCallResponse(

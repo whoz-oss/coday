@@ -4494,6 +4494,9 @@ components:
     AppToolCallRequest:
       type: object
       properties:
+        caseId:
+          type: string
+          format: uuid
         namespaceId:
           type: string
           format: uuid
