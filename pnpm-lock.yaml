@@ -602,16 +602,6 @@ importers:
         specifier: workspace:*
         version: link:../server
 
-  libs/core/dist:
-    dependencies:
-      tslib:
-        specifier: 'catalog:'
-        version: 2.8.1
-    devDependencies:
-      typescript:
-        specifier: catalog:dev
-        version: 6.0.3
-
 packages:
 
   7zip-bin@5.2.0:
