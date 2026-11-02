@@ -310,6 +310,9 @@ agentos:
     # Each registration: name, key (shared secret sent in X-AgentOS-App-Key; blank = disabled), the exact
     # tools it may call, optionally the namespaces it may act in. Calls always run for the authenticated
     # user, with that user's integrations and stored credentials, in a namespace the user can read.
+    # require-key false (trials): an app is recognised by its name in X-AgentOS-App-Name, no key needed.
+    # Override with env var: AGENTOS_APPS_REQUIRE_KEY
+    require-key: ${AGENTOS_APPS_REQUIRE_KEY:false}
     registrations:
       - name: coday-durable
         # Override with env var: AGENTOS_APP_CODAY_DURABLE_KEY

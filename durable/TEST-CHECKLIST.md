@@ -8,20 +8,24 @@ Ports par défaut : AgentOS `8124`, Factory `8141`, coday-durable `8142` (cockpi
 
 ## 1. Paramétrage
 
-### Secrets partagés (à générer, une valeur par app)
+### Secrets partagés (désactivés pour les essais)
+
+Par défaut `AGENTOS_APPS_REQUIRE_KEY=false` : AgentOS reconnaît l'app à son nom
+(`X-AgentOS-App-Name`, envoyé d'office par coday-durable et Factory), aucune clé à configurer.
+Les outils autorisés, les namespaces et les droits de l'utilisateur restent vérifiés.
+Pour réactiver les clés : `AGENTOS_APPS_REQUIRE_KEY=true` et les valeurs ci-dessous.
 
 | Valeur | Côté AgentOS | Côté app |
 |---|---|---|
 | clé de coday-durable | `AGENTOS_APP_CODAY_DURABLE_KEY` | `DURABLE_AGENTOS_APP_KEY` |
 | clé de Factory | `AGENTOS_APP_FACTORY_KEY` | `FACTORY_AGENTOS_APP_KEY` |
 
-Une clé vide désactive l'app : coday-durable ne crée pas de ticket, Factory refuse ses étapes git
-(`CASE_GIT_UNAVAILABLE`) et garde l'ancien dossier pour build/tests.
+Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté AgentOS).
 
 ### AgentOS
 
 - [ ] `AGENTOS_GIT_WORKSPACES_ENABLED=true` (sinon pas de worktree par case, donc pas de branche ni de PR).
-- [ ] Les deux clés ci-dessus.
+- [ ] (Seulement si `AGENTOS_APPS_REQUIRE_KEY=true`) les deux clés ci-dessus.
 - [ ] Le namespace des workflows est associé au dépôt GitHub à corriger (intégration `GIT`).
 - [ ] Rien à changer dans `application.yml` : l'enregistrement `factory` a déjà les 5 outils `GIT__git_*`
       et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils ATLASSIAN.

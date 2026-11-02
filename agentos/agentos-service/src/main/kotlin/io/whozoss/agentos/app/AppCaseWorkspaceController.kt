@@ -43,9 +43,10 @@ class AppCaseWorkspaceController(
         @RequestHeader(AppToolCallController.APP_KEY_HEADER, required = false) appKey: String?,
         @AuthenticationPrincipal user: User,
         @PathVariable caseId: UUID,
+        @RequestHeader(AppToolCallController.APP_NAME_HEADER, required = false) appName: String? = null,
     ): AppCaseWorkspace {
         val app =
-            appProperties.findByKey(appKey)
+            appProperties.resolve(appKey, appName)
                 ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unknown or missing ${AppToolCallController.APP_KEY_HEADER}")
         if (!app.caseWorkspaces) {
             logger.warn { "[AppCaseWorkspace] app=${app.name} refused case=$caseId: caseWorkspaces not granted" }

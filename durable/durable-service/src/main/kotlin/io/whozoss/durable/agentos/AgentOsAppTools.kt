@@ -40,13 +40,11 @@ class AgentOsAppTools(properties: DurableProperties) : AppTools {
     }
 
     override fun call(namespaceId: String, owner: String?, toolName: String, payload: Map<String, Any?>): AppToolResult {
-        if (props.appKey.isBlank()) {
-            return AppToolResult(false, "", errorType = NOT_CONFIGURED, errorMessage = "DURABLE_AGENTOS_APP_KEY is not set")
-        }
         return try {
             val body = rest.post().uri("/api/apps/tool-calls")
                 .contentType(MediaType.APPLICATION_JSON)
-                .header(APP_KEY_HEADER, props.appKey)
+                .header(APP_NAME_HEADER, APP_NAME)
+                .apply { if (props.appKey.isNotBlank()) header(APP_KEY_HEADER, props.appKey) }
                 .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
                 .body(mapOf("namespaceId" to namespaceId, "toolName" to toolName, "payload" to payload))
                 .retrieve()
@@ -68,6 +66,8 @@ class AgentOsAppTools(properties: DurableProperties) : AppTools {
 
     companion object {
         const val APP_KEY_HEADER = "X-AgentOS-App-Key"
+        const val APP_NAME_HEADER = "X-AgentOS-App-Name"
+        const val APP_NAME = "coday-durable"
         const val NOT_CONFIGURED = "NOT_CONFIGURED"
         const val REFUSED = "REFUSED"
         const val UNREACHABLE = "UNREACHABLE"

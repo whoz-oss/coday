@@ -46,9 +46,10 @@ class AppToolCallController(
         @RequestHeader(APP_KEY_HEADER, required = false) appKey: String?,
         @AuthenticationPrincipal user: User,
         @RequestBody request: AppToolCallRequest,
+        @RequestHeader(APP_NAME_HEADER, required = false) appName: String? = null,
     ): AppToolCallResponse {
         val app =
-            appProperties.findByKey(appKey)
+            appProperties.resolve(appKey, appName)
                 ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unknown or missing $APP_KEY_HEADER")
         if (request.toolName !in app.tools) {
             logger.warn { "[AppToolCall] app=${app.name} refused tool=${request.toolName}: not granted" }
@@ -73,6 +74,9 @@ class AppToolCallController(
 
     companion object : KLogging() {
         const val APP_KEY_HEADER = "X-AgentOS-App-Key"
+
+        /** App name, enough on its own when `agentos.apps.require-key` is false. */
+        const val APP_NAME_HEADER = "X-AgentOS-App-Name"
     }
 }
 

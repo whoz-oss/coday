@@ -41,13 +41,11 @@ class AgentOsAppTools(
     private val client = builder.clone().baseUrl(proxyProperties.agentosUrl.trimEnd('/')).build()
 
     override fun call(namespaceId: String, caseId: String?, toolName: String, payload: Map<String, Any?>): AppToolResult {
-        if (properties.agentosKey.isBlank()) {
-            return AppToolResult(false, "", NOT_CONFIGURED, "FACTORY_AGENTOS_APP_KEY is not set")
-        }
         return try {
             val body = client.post().uri("/api/apps/tool-calls")
                 .contentType(MediaType.APPLICATION_JSON)
-                .header(APP_KEY_HEADER, properties.agentosKey)
+                .header(APP_NAME_HEADER, APP_NAME)
+                .apply { if (properties.agentosKey.isNotBlank()) header(APP_KEY_HEADER, properties.agentosKey) }
                 .apply { if (properties.actingUser.isNotBlank()) header("X-External-User-Id", properties.actingUser) }
                 .body(mapOf("namespaceId" to namespaceId, "caseId" to caseId, "toolName" to toolName, "payload" to payload))
                 .retrieve()
@@ -68,6 +66,8 @@ class AgentOsAppTools(
 
     companion object {
         const val APP_KEY_HEADER = "X-AgentOS-App-Key"
+        const val APP_NAME_HEADER = "X-AgentOS-App-Name"
+        const val APP_NAME = "factory"
         const val NOT_CONFIGURED = "NOT_CONFIGURED"
         const val REFUSED = "REFUSED"
         const val UNREACHABLE = "UNREACHABLE"

@@ -41,10 +41,10 @@ class AgentOsCaseWorkspaces(
     private val client = builder.clone().baseUrl(proxyProperties.agentosUrl.trimEnd('/')).build()
 
     override fun lookup(caseId: String): CaseWorkspaceLookup {
-        if (properties.agentosKey.isBlank()) return CaseWorkspaceLookup.NotConfigured
         return try {
             val body = client.get().uri("/api/apps/case-workspaces/{caseId}", caseId)
-                .header(AgentOsAppTools.APP_KEY_HEADER, properties.agentosKey)
+                .header(AgentOsAppTools.APP_NAME_HEADER, AgentOsAppTools.APP_NAME)
+                .apply { if (properties.agentosKey.isNotBlank()) header(AgentOsAppTools.APP_KEY_HEADER, properties.agentosKey) }
                 .apply { if (properties.actingUser.isNotBlank()) header("X-External-User-Id", properties.actingUser) }
                 .retrieve()
                 .body(JsonNode::class.java)

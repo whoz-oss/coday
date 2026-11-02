@@ -28,6 +28,12 @@ import java.util.UUID
 @ConfigurationProperties(prefix = "agentos.apps")
 data class AppProperties(
     val registrations: List<Registration> = emptyList(),
+    /**
+     * When false (trials only), an app is recognised by its name in [AppToolCallController.APP_NAME_HEADER]
+     * without presenting its key, and a registration with a blank key is not disabled. Tool grants,
+     * namespaces and the user's permissions still apply.
+     */
+    val requireKey: Boolean = true,
 ) {
     data class Registration(
         /** Shown in logs and in the response; also what the caller is told it was recognised as. */
@@ -45,6 +51,14 @@ data class AppProperties(
          */
         val caseWorkspaces: Boolean = false,
     )
+
+    /**
+     * The calling app: the registration whose key matches; else, when [requireKey] is off, the one named
+     * [name]. `null` when nothing matches.
+     */
+    fun resolve(key: String?, name: String?): Registration? =
+        findByKey(key)
+            ?: name?.takeIf { !requireKey && it.isNotBlank() }?.let { n -> registrations.firstOrNull { it.name == n } }
 
     /** The registration whose key matches, compared in constant time; `null` for a blank or unknown key. */
     fun findByKey(key: String?): Registration? {
