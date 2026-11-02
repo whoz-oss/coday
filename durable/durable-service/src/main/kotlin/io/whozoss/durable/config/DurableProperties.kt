@@ -33,8 +33,27 @@ data class DurableProperties(
         val apiKey: String = "",
         val appKey: String = "",
         val timeoutSeconds: Long = 30,
+        /**
+         * `auto` (default): the REST API when both keys are set, else AgentOS. `api`: coday-durable's own
+         * keys. `agentos`: the namespace's Datadog MCP integration in AgentOS, with the watch owner's
+         * stored OAuth connection (app tool calls).
+         */
+        val mode: String = "auto",
+        /** Name of the Datadog MCP integration in the AgentOS namespace. */
+        val integration: String = "DATADOG",
+        val logsTool: String = "search_datadog_logs",
+        val dashboardTool: String = "get_datadog_dashboard",
+        /** Max events asked per MCP log search call. */
+        val mcpPageSize: Int = 200,
     ) {
         val configured: Boolean get() = apiKey.isNotBlank() && appKey.isNotBlank()
+
+        val useApi: Boolean
+            get() = when (mode.lowercase()) {
+                "api" -> true
+                "agentos" -> false
+                else -> configured
+            }
 
         val baseUrl: String get() = apiUrl.trimEnd('/').ifBlank { "https://api.$site" }
     }
@@ -122,5 +141,8 @@ data class DurableProperties(
         val issueType: String = "Bug",
         val createTool: String = "ATLASSIAN__createJiraIssue",
         val searchTool: String = "ATLASSIAN__searchJiraIssuesUsingJql",
-    )
+    ) {
+        /** The Atlassian integration's name in AgentOS, as its tools are prefixed. */
+        val integration: String get() = createTool.substringBefore("__")
+    }
 }

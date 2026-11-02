@@ -298,6 +298,28 @@ class OAuthFlowServiceUnitSpec :
             pkce.codeVerifier.length shouldBe 43
         }
 
+        "startAuthorization hands out the URL at once and stores the token when the callback arrives" {
+            val tokenJson = """{"access_token":"app-token","refresh_token":"rt","expires_in":3600}"""
+            val callback = CompletableFuture<String>()
+            every { credentialService.resolve(userId, authSettingId) } returns null
+            every { pendingRegistry.register(any(), userId) } returns callback
+            every { httpClient.newCall(any()) } returns mockCall(tokenJson)
+            val stored = CompletableFuture<Credential>()
+            every { credentialService.store(any()) } answers { firstArg<Credential>().also { stored.complete(it) } }
+
+            val url = runBlocking { service().startAuthorization(userId, registeredSetting()) }
+
+            url.shouldNotBeNull() shouldContain "https://provider.example.com/auth"
+            stored.isDone shouldBe false
+            callback.complete("auth-code")
+            stored.get(5, java.util.concurrent.TimeUnit.SECONDS).data["accessToken"] shouldBe "app-token"
+        }
+
+        "startAuthorization returns null when no flow can start" {
+            every { credentialService.resolve(userId, authSettingId) } returns null
+            runBlocking { service(redirectUri = "").startAuthorization(userId, registeredSetting()) }.shouldBeNull()
+        }
+
         "returns null when redirectUri is blank" {
             every { credentialService.resolve(userId, authSettingId) } returns null
             val result =

@@ -2,13 +2,17 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable } from 'rxjs'
 import {
+  AuthorizationStart,
   CategoryBreakdown,
+  ConnectionsView,
   DashboardInspection,
   Incident,
   IncidentCategory,
   IncidentStatus,
   ModuleManifest,
   SweepView,
+  ToolDescription,
+  ToolResult,
   Watch,
   WatchInput,
   WatchSummary,
@@ -25,8 +29,28 @@ export class DurableApiService {
     return this.http.get<ModuleManifest>(`${BASE}/module`)
   }
 
-  inspect(dashboard: string): Observable<DashboardInspection> {
-    return this.http.post<DashboardInspection>(`${BASE}/datadog/inspect`, { dashboard })
+  inspect(dashboard: string, namespaceId: string): Observable<DashboardInspection> {
+    return this.http.post<DashboardInspection>(`${BASE}/datadog/inspect`, { dashboard, namespaceId })
+  }
+
+  connections(namespaceId: string): Observable<ConnectionsView> {
+    return this.http.get<ConnectionsView>(`${BASE}/connections`, { params: { namespaceId } })
+  }
+
+  authorize(integration: string, namespaceId: string): Observable<AuthorizationStart> {
+    return this.http.post<AuthorizationStart>(`${BASE}/connections/${encodeURIComponent(integration)}/authorize`, {
+      namespaceId,
+    })
+  }
+
+  connectionTools(integration: string, namespaceId: string): Observable<ToolDescription[]> {
+    return this.http.get<ToolDescription[]>(`${BASE}/connections/${encodeURIComponent(integration)}/tools`, {
+      params: { namespaceId },
+    })
+  }
+
+  probe(namespaceId: string, tool: string, payload: Record<string, unknown>): Observable<ToolResult> {
+    return this.http.post<ToolResult>(`${BASE}/connections/probe`, { namespaceId, tool, payload })
   }
 
   watches(): Observable<WatchSummary[]> {

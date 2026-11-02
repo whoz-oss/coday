@@ -14,7 +14,11 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mu.KLogging
 import okhttp3.FormBody
@@ -43,6 +47,9 @@ class OAuthFlowService(
 ) {
     private val redirectUri: String get() = config.redirectUri
 
+    /** Flows started by [startAuthorization]: they outlive the request that started them. */
+    private val backgroundFlows = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     suspend fun resolveOAuthCredential(
         userId: UUID,
         authSetting: AuthSetting,
@@ -54,7 +61,45 @@ class OAuthFlowService(
     ): Credential? {
         logger.debug { "[OAuth] resolveOAuthCredential: authSetting=${authSetting.name} (${authSetting.authType}), userId=$userId" }
         return resolveStoredOAuthCredential(userId, authSetting)
-            ?: runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
+            ?: runInteractiveFlow(userId, authSetting) { authorizationUrl ->
+                emitEvent(
+                    QuestionEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        agentName = agentName,
+                        question = authorizationUrl,
+                        options = null,
+                        questionType = QuestionType.OAUTH_AUTHORIZE,
+                    ),
+                )
+            }
+    }
+
+    /**
+     * Starts an interactive authorization outside any agent run (an app's "Connect" button) and returns
+     * the provider's authorization URL to open in a popup, or `null` when no flow can start (no redirect
+     * URI, endpoints not discoverable, client registration failed).
+     *
+     * The flow itself goes on in the background exactly like a chat one: the provider redirects to the
+     * AgentOS callback page, which posts the code to `/api/oauth/callback` in the user's session, and the
+     * token is stored (and later refreshed) for [userId]. Callers poll the credential to see it arrive.
+     */
+    suspend fun startAuthorization(
+        userId: UUID,
+        authSetting: AuthSetting,
+    ): String? {
+        val url = CompletableDeferred<String?>()
+        backgroundFlows.launch {
+            try {
+                runInteractiveFlow(userId, authSetting) { url.complete(it) }
+            } catch (e: Exception) {
+                logger.warn(e) { "[OAuth] startAuthorization: flow failed for ${authSetting.name}" }
+            } finally {
+                url.complete(null) // no-op when the URL was already handed out
+            }
+        }
+        return url.await()
     }
 
     /**
@@ -111,14 +156,11 @@ class OAuthFlowService(
         return null
     }
 
+    /** [present] hands the authorization URL to whoever will open it (a chat question, an app popup). */
     private suspend fun runInteractiveFlow(
         userId: UUID,
         authSetting: AuthSetting,
-        namespaceId: UUID,
-        caseId: UUID,
-        agentId: UUID,
-        agentName: String,
-        emitEvent: (CaseEvent) -> CaseEvent,
+        present: (String) -> Unit,
     ): Credential? {
         logger.debug { "[OAuth] runInteractiveFlow: starting for ${authSetting.name}, userId=$userId" }
 
@@ -183,17 +225,7 @@ class OAuthFlowService(
                 resource = endpoints.resource,
             )
         val future = pendingRegistry.register(state, userId)
-        emitEvent(
-            QuestionEvent(
-                namespaceId = namespaceId,
-                caseId = caseId,
-                agentId = agentId,
-                agentName = agentName,
-                question = authorizationUrl,
-                options = null,
-                questionType = QuestionType.OAUTH_AUTHORIZE,
-            ),
-        )
+        present(authorizationUrl)
         logger.info { "[OAuth] Interactive flow started for user=$userId state=$state" }
 
         val code: String? =

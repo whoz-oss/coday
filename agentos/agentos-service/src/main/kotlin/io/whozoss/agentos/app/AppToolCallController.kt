@@ -51,7 +51,7 @@ class AppToolCallController(
         val app =
             appProperties.resolve(appKey, appName)
                 ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unknown or missing $APP_KEY_HEADER")
-        if (request.toolName !in app.tools) {
+        if (!app.grants(request.toolName)) {
             logger.warn { "[AppToolCall] app=${app.name} refused tool=${request.toolName}: not granted" }
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Tool '${request.toolName}' is not granted to app '${app.name}'")
         }

@@ -317,10 +317,16 @@ agentos:
       - name: coday-durable
         # Override with env var: AGENTOS_APP_CODAY_DURABLE_KEY
         key: ${AGENTOS_APP_CODAY_DURABLE_KEY:}
+        # Integration names as configured in the namespace: AGENTOS_APP_CODAY_DURABLE_JIRA (ATLASSIAN) and
+        # AGENTOS_APP_CODAY_DURABLE_DATADOG (DATADOG, the official Datadog MCP server; its URL needs
+        # ?toolsets=core,dashboards for get_datadog_dashboard).
         tools:
-          - ATLASSIAN__createJiraIssue
-          - ATLASSIAN__searchJiraIssuesUsingJql
-          - ATLASSIAN__getAccessibleAtlassianResources
+          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__createJiraIssue
+          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__searchJiraIssuesUsingJql
+          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__getAccessibleAtlassianResources
+          - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__search_datadog_logs
+          - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__get_datadog_dashboard
+          - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__search_datadog_dashboards
       - name: factory
         # Factory's branch and pull-request code steps, run in the workflow's root case (its worktree).
         # Override with env var: AGENTOS_APP_FACTORY_KEY

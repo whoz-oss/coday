@@ -5,6 +5,7 @@ import io.whozoss.agentos.agent.RunIntegrationCustomizer
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
+import io.whozoss.agentos.authSetting.AuthSetting
 import io.whozoss.agentos.authSetting.AuthType
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -113,6 +114,105 @@ class AppToolCallService(
         return result
     }
 
+    /**
+     * Where [app]'s integrations stand for [user] in [namespaceId]: one entry per integration its grants
+     * touch, so an app can show "connected / to authorize" and offer a Connect button.
+     */
+    fun connections(
+        app: AppProperties.Registration,
+        namespaceId: UUID,
+        user: User,
+    ): List<AppConnection> {
+        val effective = integrationConfigService.findEffective(namespaceId = namespaceId, userId = user.id)
+        return app.integrations.map { name ->
+            val config = effective.firstOrNull { it.name == name }
+            if (config == null) {
+                AppConnection(name, status = AppConnection.NOT_CONFIGURED, detail = "No integration '$name' in namespace $namespaceId for this user")
+            } else {
+                val setting = authSettingOf(config, namespaceId, user.id)
+                val base = AppConnection(name, authSettingName = config.authSettingName, authType = setting?.authType?.name)
+                when (val resolved = resolveCredential(config, namespaceId, user.id)) {
+                    CredentialResolution.NotNeeded -> base.copy(status = AppConnection.NOT_NEEDED)
+                    is CredentialResolution.Found ->
+                        base.copy(status = AppConnection.CONNECTED, expiresAt = resolved.credential.data["expiresAt"])
+                    is CredentialResolution.Missing ->
+                        base.copy(
+                            status = AppConnection.AUTHORIZATION_REQUIRED,
+                            detail = resolved.reason,
+                            canAuthorize = setting != null && setting.authType in OAUTH_AUTH_TYPES,
+                        )
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts the OAuth authorization of [integrationName] for [user] and returns the URL to open; the
+     * token lands in the user's stored credentials, the same ones agent runs and app calls use.
+     */
+    suspend fun authorize(
+        namespaceId: UUID,
+        user: User,
+        integrationName: String,
+    ): AuthorizationStart {
+        val config =
+            integrationConfigService.findEffective(namespaceId = namespaceId, userId = user.id).firstOrNull { it.name == integrationName }
+                ?: return AuthorizationStart(null, "No integration '$integrationName' in namespace $namespaceId for this user")
+        val setting =
+            authSettingOf(config, namespaceId, user.id)
+                ?: return AuthorizationStart(null, "Integration '$integrationName' has no usable auth setting")
+        if (setting.authType !in OAUTH_AUTH_TYPES) {
+            return AuthorizationStart(null, "Auth setting '${setting.name}' is ${setting.authType}: nothing to authorize, its secret is configured in AgentOS")
+        }
+        val url =
+            oAuthFlowService.startAuthorization(user.id, setting)
+                ?: return AuthorizationStart(
+                    null,
+                    "The authorization could not start for '${setting.name}' (AGENTOS_OAUTH_REDIRECT_URI set? provider discoverable?)",
+                )
+        logger.info { "[AppConnection] authorization started user=${user.id} integration=$integrationName" }
+        return AuthorizationStart(url, null)
+    }
+
+    /** The tools of [integrationName] that [app] may call, with their input schemas, as the provider exposes them. */
+    fun tools(
+        app: AppProperties.Registration,
+        namespaceId: UUID,
+        user: User,
+        integrationName: String,
+    ): List<AppToolDescription> {
+        val config =
+            integrationConfigService.findEffective(namespaceId = namespaceId, userId = user.id).firstOrNull { it.name == integrationName }
+                ?: return emptyList()
+        val credential = (resolveCredential(config, namespaceId, user.id) as? CredentialResolution.Found)?.credential
+        val context =
+            ToolContext(
+                namespaceId = namespaceId,
+                userId = user.id,
+                userExternalId = user.externalId,
+                caseEvents = emptyList(),
+                agentName = "app:${app.name}",
+                credentialProvider = credential?.let { found -> { found } },
+            )
+        return toolResolverService
+            .resolveToolsForRun(
+                agentIntegrations = mapOf(config.name to null),
+                context = context,
+                allIntegrationConfigs = listOf(config),
+                credentialProviderFactory = { _ -> context.credentialProvider },
+            ).filter { app.grants(it.name) }
+            .map { AppToolDescription(it.name, it.description, it.inputSchema) }
+    }
+
+    private fun authSettingOf(
+        config: IntegrationConfig,
+        namespaceId: UUID,
+        userId: UUID,
+    ): AuthSetting? {
+        val settingName = config.authSettingName?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { authServiceFactory.create(namespaceId, userId).resolveAuthSetting(settingName) }.getOrNull()
+    }
+
     private sealed interface CredentialResolution {
         data object NotNeeded : CredentialResolution
 
@@ -140,8 +240,8 @@ class AppToolCallService(
             }
         return credential?.let { CredentialResolution.Found(it) }
             ?: CredentialResolution.Missing(
-                "No usable '$settingName' credential for this user: authorize integration '${config.name}' once from an " +
-                    "agent chat in this namespace, later calls reuse (and refresh) the stored token",
+                "No usable '$settingName' credential for this user: authorize integration '${config.name}' once (the app's Connect " +
+                    "button or an agent chat in this namespace), later calls reuse (and refresh) the stored token",
             )
     }
 
@@ -164,3 +264,27 @@ class AppToolCallService(
             )
     }
 }
+
+/** One integration an app depends on, as seen by the calling user. */
+data class AppConnection(
+    val integration: String,
+    val status: String = NOT_CONFIGURED,
+    val authSettingName: String? = null,
+    val authType: String? = null,
+    /** Whether the Connect button can start an OAuth authorization for it. */
+    val canAuthorize: Boolean = false,
+    /** Expiry of the stored access token when known (it is refreshed on use). */
+    val expiresAt: String? = null,
+    val detail: String? = null,
+) {
+    companion object {
+        const val CONNECTED = "CONNECTED"
+        const val AUTHORIZATION_REQUIRED = "AUTHORIZATION_REQUIRED"
+        const val NOT_NEEDED = "NOT_NEEDED"
+        const val NOT_CONFIGURED = "NOT_CONFIGURED"
+    }
+}
+
+data class AuthorizationStart(val authorizationUrl: String?, val error: String?)
+
+data class AppToolDescription(val name: String, val description: String, val inputSchema: String)

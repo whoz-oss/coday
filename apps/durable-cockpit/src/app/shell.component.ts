@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
-import { RouterLink, RouterOutlet } from '@angular/router'
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
 import { DurableApiService } from './core/durable-api.service'
 import { ModuleManifest } from './core/models'
 
 /** Top bar + routed page. Shows which integrations the service is missing a configuration for. */
 @Component({
   selector: 'dc-root',
-  imports: [RouterOutlet, RouterLink],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -14,6 +14,10 @@ import { ModuleManifest } from './core/models'
         <img src="favicon.svg" alt="" width="22" height="22" />
         <span>coday-durable</span>
       </a>
+      <nav class="nav">
+        <a routerLink="/watches" routerLinkActive="active">Watches</a>
+        <a routerLink="/connections" routerLinkActive="active">Connections</a>
+      </nav>
       @if (manifest(); as m) {
         <div class="config">
           @for (item of configItems(m); track item.label) {
@@ -51,6 +55,21 @@ import { ModuleManifest } from './core/models'
       color: var(--text);
       text-decoration: none;
     }
+    .nav {
+      display: flex;
+      gap: 4px;
+    }
+    .nav a {
+      padding: 4px 10px;
+      border-radius: var(--radius);
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .nav a.active,
+    .nav a:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
     .config {
       display: flex;
       gap: 6px;
@@ -82,7 +101,7 @@ export class ShellComponent {
 
   protected configItems(m: ModuleManifest): { label: string; ok: boolean }[] {
     return [
-      { label: 'Datadog', ok: m.configured.datadog },
+      { label: m.configured.datadogMode === 'agentos' ? 'Datadog via AgentOS' : 'Datadog', ok: m.configured.datadog },
       { label: 'Judge', ok: m.configured.judge },
       { label: 'Slack', ok: m.configured.slack },
       { label: 'Agent', ok: m.configured.agentConfig },

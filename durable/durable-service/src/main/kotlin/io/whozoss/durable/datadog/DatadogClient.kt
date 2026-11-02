@@ -20,12 +20,19 @@ data class LogEvent(
 
 data class LogPage(val events: List<LogEvent>, val truncated: Boolean)
 
+/**
+ * For whom Datadog is read: the watch's namespace and owner. Ignored with coday-durable's own API keys;
+ * through AgentOS it selects the user whose Datadog connection (stored OAuth token) is used.
+ */
+data class DatadogAccess(val namespaceId: String, val owner: String?)
+
 /** Read-only Datadog access: dashboards and log search. */
 interface DatadogClient {
-    fun getDashboard(dashboardId: String): JsonNode
+    /** The dashboard definition, API v1 shape (`title`, `widgets`, `template_variables`). */
+    fun getDashboard(dashboardId: String, access: DatadogAccess): JsonNode
 
     /** Every event matching [query] in `[from, to)`, oldest first, at most [maxEvents]. */
-    fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int): LogPage
+    fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int, access: DatadogAccess): LogPage
 
     /** Log Explorer deep link for a query and window. */
     fun logExplorerUrl(query: String, from: Instant, to: Instant): String

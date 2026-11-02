@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.datadog.DashboardInspection
 import io.whozoss.durable.datadog.DashboardParser
+import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogClient
 import io.whozoss.durable.domain.DashboardTarget
 import io.whozoss.durable.domain.Watch
@@ -40,15 +41,15 @@ class WatchService(
     private val scheduler: AgentOsScheduler,
     private val clock: Clock,
 ) {
-    fun inspect(dashboard: String): DashboardInspection {
+    fun inspect(dashboard: String, access: DatadogAccess): DashboardInspection {
         val id = dashboardId(dashboard)
-        val inspection = DashboardParser.parse(datadog.getDashboard(id))
+        val inspection = DashboardParser.parse(datadog.getDashboard(id, access))
         return inspection.copy(url = inspection.url?.let { if (it.startsWith("http")) it else null } ?: datadog.dashboardUrl(id))
     }
 
     fun create(input: WatchInput, owner: String?): Watch {
         validate(input)
-        val inspection = inspect(input.dashboard)
+        val inspection = inspect(input.dashboard, DatadogAccess(input.namespaceId, owner))
         val now = clock.instant()
         return watches.save(
             Watch(
@@ -74,12 +75,12 @@ class WatchService(
         val current = get(id)
         val dashboardChanged = dashboardId(input.dashboard) != current.dashboard.dashboardId
         val sources = if (dashboardChanged) {
-            inspect(input.dashboard).sources
+            inspect(input.dashboard, DatadogAccess(input.namespaceId, current.owner)).sources
         } else {
             current.sources
         }.map { it.copy(enabled = input.sourceIds.isEmpty() || it.id in input.sourceIds) }
         val dashboard = if (dashboardChanged) {
-            inspect(input.dashboard).let { DashboardTarget(it.dashboardId, it.title, it.url) }
+            inspect(input.dashboard, DatadogAccess(input.namespaceId, current.owner)).let { DashboardTarget(it.dashboardId, it.title, it.url) }
         } else {
             current.dashboard
         }
@@ -101,7 +102,7 @@ class WatchService(
     /** Re-reads the dashboard: new widgets appear (disabled), cursors and choices of known ones are kept. */
     fun refreshSources(id: String): Watch {
         val current = get(id)
-        val fresh = inspect(current.dashboard.dashboardId)
+        val fresh = inspect(current.dashboard.dashboardId, DatadogAccess(current.namespaceId, current.owner))
         val known = current.sources.associateBy { it.id }
         val merged = fresh.sources.map { source ->
             known[source.id]?.let { source.copy(enabled = it.enabled, cursor = it.cursor) } ?: source.copy(enabled = false)

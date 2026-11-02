@@ -1,0 +1,363 @@
+import { SlicePipe } from '@angular/common'
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
+import { FormsModule } from '@angular/forms'
+import { DurableApiService, errorMessage } from '../../core/durable-api.service'
+import { Connection, ConnectionsView, ToolDescription, ToolResult } from '../../core/models'
+import { NamespaceStore } from '../../core/namespace'
+
+/** How long the page keeps checking for a connection after the popup opened (AgentOS waits 2 min by default). */
+const WAIT_MS = 150_000
+const CHECK_EVERY_MS = 2_000
+
+/**
+ * Datadog and Jira, connected once per user through AgentOS: the Connect button opens the provider's
+ * consent page, AgentOS stores the token and refreshes it, and every sweep and ticket reuses it.
+ * The tools section shows what the MCP servers expose and lets you run one to see its raw answer.
+ */
+@Component({
+  selector: 'dc-connections',
+  imports: [FormsModule, SlicePipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="head">
+      <h1>Connections</h1>
+    </div>
+
+    <section class="card stack ns">
+      <label class="field">
+        AgentOS namespace
+        <div class="row nowrap">
+          <input
+            [ngModel]="namespace()"
+            (ngModelChange)="draft.set($event)"
+            (keyup.enter)="useNamespace()"
+            placeholder="Namespace id (UUID)"
+          />
+          <button type="button" class="btn" (click)="useNamespace()" [disabled]="loading()">
+            {{ loading() ? 'Checking…' : 'Check' }}
+          </button>
+        </div>
+        <small>The namespace whose Atlassian and Datadog integrations coday-durable uses, as you (its user).</small>
+      </label>
+    </section>
+
+    @if (error()) {
+      <div class="alert">{{ error() }}</div>
+    }
+
+    @if (view(); as v) {
+      @if (v.datadogMode === 'api') {
+        <div class="note">
+          Datadog is read with coday-durable's own API keys (DURABLE_DATADOG_API_KEY / APP_KEY): the Datadog connection
+          below is not used. Unset the keys or set DURABLE_DATADOG_MODE=agentos to use it.
+        </div>
+      }
+      <div class="grid">
+        @for (c of v.connections; track c.integration) {
+          <article class="card stack">
+            <div class="row">
+              <b>{{ roleOf(v, c) }}</b>
+              <span class="pill" [class]="pillClass(c)">{{ statusLabel(c) }}</span>
+            </div>
+            <div class="muted">
+              Integration <span class="mono">{{ c.integration }}</span>
+              @if (c.authSettingName) {
+                · auth setting <span class="mono">{{ c.authSettingName }}</span>
+                @if (c.authType) {
+                  ({{ c.authType }})
+                }
+              }
+            </div>
+            @if (c.status === 'CONNECTED' && c.expiresAt) {
+              <div class="muted">Token valid until {{ c.expiresAt | slice: 0 : 16 }} UTC, refreshed on use.</div>
+            }
+            @if (c.status !== 'CONNECTED' && c.detail) {
+              <div class="muted">{{ c.detail }}</div>
+            }
+            @if (waiting() === c.integration) {
+              <div class="muted">Waiting for the consent in the popup…</div>
+            }
+            <div class="row">
+              @if (c.canAuthorize || (c.status === 'CONNECTED' && isOAuth(c))) {
+                <button
+                  class="btn"
+                  [class.primary]="c.status !== 'CONNECTED'"
+                  (click)="connect(c)"
+                  [disabled]="waiting() !== null"
+                >
+                  {{ c.status === 'CONNECTED' ? 'Reconnect' : 'Connect' }}
+                </button>
+              }
+              @if (c.status === 'CONNECTED' || c.status === 'NOT_NEEDED') {
+                <button class="btn" (click)="toggleTools(c)">
+                  {{ toolsOf() === c.integration ? 'Hide tools' : 'Tools' }}
+                </button>
+              }
+            </div>
+          </article>
+        }
+      </div>
+
+      @if (toolsOf(); as integration) {
+        <section class="card stack">
+          <h2>{{ integration }} tools</h2>
+          @if (tools().length === 0) {
+            <div class="muted">{{ toolsLoading() ? 'Loading…' : 'No granted tool listed.' }}</div>
+          }
+          @for (t of tools(); track t.name) {
+            <details>
+              <summary>
+                <span class="mono">{{ t.name }}</span>
+              </summary>
+              <p class="muted">{{ t.description }}</p>
+              <pre>{{ pretty(t.inputSchema) }}</pre>
+            </details>
+          }
+          @if (tools().length > 0) {
+            <h3>Try a tool</h3>
+            <label class="field">
+              Tool
+              <select [ngModel]="probeTool()" (ngModelChange)="probeTool.set($event)">
+                @for (t of tools(); track t.name) {
+                  <option [value]="t.name">{{ t.name }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">
+              Payload (JSON)
+              <textarea rows="4" [ngModel]="probePayload()" (ngModelChange)="probePayload.set($event)"></textarea>
+            </label>
+            <div class="row">
+              <button class="btn" (click)="probe()" [disabled]="probing()">{{ probing() ? 'Running…' : 'Run' }}</button>
+            </div>
+            @if (probeResult(); as r) {
+              <div class="row">
+                <span class="pill" [class.ok]="r.success" [class.bad]="!r.success">
+                  {{ r.success ? 'Success' : r.errorType || 'Failed' }}
+                </span>
+              </div>
+              <pre>{{ r.success ? r.output : r.errorMessage || r.output }}</pre>
+            }
+          }
+        </section>
+      }
+    }
+  `,
+  styles: `
+    .ns {
+      margin-bottom: 16px;
+    }
+    .ns .row input {
+      flex: 1;
+      min-width: 0;
+    }
+    .note {
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      background: var(--info-bg);
+      margin-bottom: 16px;
+    }
+    .grid {
+      margin-bottom: 16px;
+    }
+    pre {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--surface-2);
+      padding: 10px;
+      border-radius: var(--radius);
+      overflow-x: auto;
+      max-height: 420px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    summary {
+      cursor: pointer;
+      padding: 4px 0;
+    }
+    textarea {
+      font-family: var(--mono);
+    }
+  `,
+})
+export class ConnectionsComponent {
+  private readonly api = inject(DurableApiService)
+  private readonly store = inject(NamespaceStore)
+  private readonly destroyRef = inject(DestroyRef)
+
+  protected readonly namespace = this.store.namespaceId
+  protected readonly draft = signal(this.store.namespaceId())
+  protected readonly view = signal<ConnectionsView | null>(null)
+  protected readonly loading = signal(false)
+  protected readonly error = signal<string | null>(null)
+  protected readonly waiting = signal<string | null>(null)
+
+  protected readonly toolsOf = signal<string | null>(null)
+  protected readonly tools = signal<ToolDescription[]>([])
+  protected readonly toolsLoading = signal(false)
+  protected readonly probeTool = signal('')
+  protected readonly probePayload = signal('{}')
+  protected readonly probing = signal(false)
+  protected readonly probeResult = signal<ToolResult | null>(null)
+
+  private waitTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor() {
+    if (this.namespace()) this.load()
+    this.destroyRef.onDestroy(() => this.stopWaiting())
+  }
+
+  protected useNamespace(): void {
+    this.store.set(this.draft())
+    this.toolsOf.set(null)
+    this.load()
+  }
+
+  protected load(quiet = false): void {
+    const namespaceId = this.namespace()
+    if (!namespaceId) {
+      this.error.set('Enter the AgentOS namespace id first.')
+      return
+    }
+    if (!quiet) this.loading.set(true)
+    this.api.connections(namespaceId).subscribe({
+      next: (v) => {
+        this.loading.set(false)
+        this.error.set(null)
+        this.view.set(v)
+        const pending = this.waiting()
+        if (pending && v.connections.some((c) => c.integration === pending && c.status === 'CONNECTED'))
+          this.stopWaiting()
+      },
+      error: (e) => {
+        this.loading.set(false)
+        this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  /** The popup is opened before the request (in the click) so the browser does not block it. */
+  protected connect(c: Connection): void {
+    const popup = window.open('', 'durable-oauth', 'width=620,height=760')
+    this.error.set(null)
+    this.api.authorize(c.integration, this.namespace()).subscribe({
+      next: (start) => {
+        if (!start.authorizationUrl) {
+          popup?.close()
+          this.error.set(start.error ?? 'The authorization could not start.')
+          return
+        }
+        if (popup) popup.location.href = start.authorizationUrl
+        else window.open(start.authorizationUrl, '_blank')
+        this.startWaiting(c.integration)
+      },
+      error: (e) => {
+        popup?.close()
+        this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  private startWaiting(integration: string): void {
+    this.stopWaiting()
+    this.waiting.set(integration)
+    const until = Date.now() + WAIT_MS
+    this.waitTimer = setInterval(() => {
+      if (Date.now() > until) {
+        this.stopWaiting()
+        this.error.set(`No ${integration} connection received: the consent was not completed in time. Try again.`)
+        return
+      }
+      this.load(true)
+    }, CHECK_EVERY_MS)
+  }
+
+  private stopWaiting(): void {
+    if (this.waitTimer) clearInterval(this.waitTimer)
+    this.waitTimer = null
+    this.waiting.set(null)
+  }
+
+  protected toggleTools(c: Connection): void {
+    if (this.toolsOf() === c.integration) {
+      this.toolsOf.set(null)
+      return
+    }
+    this.toolsOf.set(c.integration)
+    this.tools.set([])
+    this.probeResult.set(null)
+    this.toolsLoading.set(true)
+    this.api.connectionTools(c.integration, this.namespace()).subscribe({
+      next: (tools) => {
+        this.toolsLoading.set(false)
+        this.tools.set(tools)
+        this.probeTool.set(tools[0]?.name ?? '')
+      },
+      error: (e) => {
+        this.toolsLoading.set(false)
+        this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  protected probe(): void {
+    let payload: Record<string, unknown>
+    try {
+      payload = JSON.parse(this.probePayload() || '{}')
+    } catch {
+      this.error.set('The payload is not valid JSON.')
+      return
+    }
+    this.probing.set(true)
+    this.probeResult.set(null)
+    this.api.probe(this.namespace(), this.probeTool(), payload).subscribe({
+      next: (r) => {
+        this.probing.set(false)
+        this.probeResult.set(r)
+      },
+      error: (e) => {
+        this.probing.set(false)
+        this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  protected roleOf(v: ConnectionsView, c: Connection): string {
+    if (c.integration === v.datadogIntegration) return 'Datadog — dashboards and log sweeps'
+    if (c.integration === v.jiraIntegration) return 'Jira — incident tickets'
+    return c.integration
+  }
+
+  protected statusLabel(c: Connection): string {
+    switch (c.status) {
+      case 'CONNECTED':
+        return 'Connected'
+      case 'AUTHORIZATION_REQUIRED':
+        return 'Not connected'
+      case 'NOT_NEEDED':
+        return 'No auth needed'
+      default:
+        return 'Not configured'
+    }
+  }
+
+  protected pillClass(c: Connection): string {
+    return c.status === 'CONNECTED' || c.status === 'NOT_NEEDED'
+      ? 'pill ok'
+      : c.status === 'NOT_CONFIGURED'
+        ? 'pill bad'
+        : 'pill warn'
+  }
+
+  protected isOAuth(c: Connection): boolean {
+    return (c.authType ?? '').startsWith('OAUTH')
+  }
+
+  protected pretty(schema: string): string {
+    try {
+      return JSON.stringify(JSON.parse(schema), null, 2)
+    } catch {
+      return schema
+    }
+  }
+}

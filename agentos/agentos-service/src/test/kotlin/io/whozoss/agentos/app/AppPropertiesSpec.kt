@@ -27,4 +27,17 @@ class AppPropertiesSpec :
             props.resolve(null, "unknown") shouldBe null
             props.resolve(null, null) shouldBe null
         }
+    
+        "grants: exact names and INTEGRATION__* wildcards; integrations in grant order" {
+            val app =
+                AppProperties.Registration(
+                    name = "coday-durable",
+                    tools = listOf("ATLASSIAN__createJiraIssue", "DATADOG__*", "ATLASSIAN__searchJiraIssuesUsingJql"),
+                )
+            app.grants("ATLASSIAN__createJiraIssue") shouldBe true
+            app.grants("ATLASSIAN__deleteJiraIssue") shouldBe false
+            app.grants("DATADOG__search_datadog_logs") shouldBe true
+            app.grants("DATADOGX__search") shouldBe false
+            app.integrations shouldBe listOf("ATLASSIAN", "DATADOG")
+        }
     })

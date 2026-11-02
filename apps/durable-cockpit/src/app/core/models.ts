@@ -231,7 +231,47 @@ export interface ModuleManifest {
   version: string
   status: string
   cockpitPath: string
-  configured: { datadog: boolean; judge: boolean; slack: boolean; agentConfig: boolean }
+  configured: { datadog: boolean; datadogMode: 'api' | 'agentos'; judge: boolean; slack: boolean; agentConfig: boolean }
+}
+
+export type ConnectionStatus = 'CONNECTED' | 'AUTHORIZATION_REQUIRED' | 'NOT_NEEDED' | 'NOT_CONFIGURED'
+
+/** One AgentOS integration coday-durable depends on, as AgentOS sees it for the current user. */
+export interface Connection {
+  integration: string
+  status: ConnectionStatus
+  authSettingName?: string | null
+  authType?: string | null
+  canAuthorize: boolean
+  expiresAt?: string | null
+  detail?: string | null
+}
+
+export interface ConnectionsView {
+  namespaceId: string
+  datadogMode: 'api' | 'agentos'
+  datadogIntegration: string
+  jiraIntegration: string
+  connections: Connection[]
+}
+
+export interface AuthorizationStart {
+  authorizationUrl?: string | null
+  error?: string | null
+}
+
+export interface ToolDescription {
+  name: string
+  description: string
+  inputSchema: string
+}
+
+export interface ToolResult {
+  success: boolean
+  output: string
+  structuredOutput?: unknown
+  errorType?: string | null
+  errorMessage?: string | null
 }
 
 export interface ApiError {
