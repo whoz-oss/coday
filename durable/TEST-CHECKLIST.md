@@ -28,7 +28,13 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 - [ ] (Seulement si `AGENTOS_APPS_REQUIRE_KEY=true`) les deux clés ci-dessus.
 - [ ] Le namespace des workflows est associé au dépôt GitHub à corriger (intégration `GIT`).
 - [ ] Rien à changer dans `application.yml` : l'enregistrement `factory` a déjà les 5 outils `GIT__git_*`
-      et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils ATLASSIAN.
+      et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils ATLASSIAN et DATADOG.
+- [ ] Si les intégrations du namespace ne s'appellent pas `ATLASSIAN` / `DATADOG` :
+      `AGENTOS_APP_CODAY_DURABLE_JIRA=<nom>` et `AGENTOS_APP_CODAY_DURABLE_DATADOG=<nom>`.
+- [ ] `AGENTOS_OAUTH_REDIRECT_URI` = la page de callback de l'UI AgentOS (`…/agentos/oauth/callback`),
+      sinon le bouton Connect ne peut pas lancer l'autorisation.
+- [ ] Intégration Datadog = serveur MCP officiel, URL avec `?toolsets=core,dashboards`
+      (sinon pas de `get_datadog_dashboard`, donc pas d'« Inspect »).
 
 ### Factory
 
@@ -54,8 +60,9 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 
 - [ ] Droit de lecture sur le namespace et sur les cases des runs Factory.
 - [ ] Une connexion GitHub sur l'intégration `GIT` (compte qui pousse et ouvre les PR).
-- [ ] Atlassian autorisé **une fois** depuis un chat agent du namespace. Les appels d'app ne lancent
-      jamais l'OAuth eux-mêmes : sans token stocké, la réponse est `AUTHORIZATION_REQUIRED`.
+- [ ] Atlassian et Datadog connectés **une fois** depuis le cockpit, page **Connections** (bouton
+      Connect, consentement dans la popup ; il faut être connecté à l'UI AgentOS dans ce navigateur).
+      AgentOS garde les tokens et les renouvelle. Un chat agent du namespace marche aussi.
 
 ### Agents AgentOS (yaml dans `durable/agentos-config/agents/`)
 
@@ -66,11 +73,15 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 ### coday-durable
 
 - [ ] `AGENTOS_URL`, `FACTORY_URL` (si pas les valeurs par défaut).
-- [ ] `DURABLE_AGENTOS_APP_KEY`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` (id de l'agent Durablay).
+- [ ] `DURABLE_AGENTOS_AGENT_CONFIG_ID` (id de l'agent Durablay).
 - [ ] `DURABLE_FACTORY_BEARER_TOKEN` si Factory n'est pas en sécurité `local`.
 - [ ] `DURABLE_ACTIONS_EXECUTOR=direct` (valeur par défaut).
 - [ ] Jira : `DURABLE_JIRA_CLOUD_ID` (cloud id ou `acme.atlassian.net`), `DURABLE_JIRA_ISSUE_TYPE` (défaut `Bug`).
-- [ ] Datadog : `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY`, `DURABLE_DATADOG_SITE`.
+- [ ] Datadog : rien sans clés API, il passe par AgentOS (connexion du cockpit). `DURABLE_DATADOG_SITE`
+      pour les liens (`datadoghq.eu`), `DURABLE_DATADOG_INTEGRATION` si l'intégration ne s'appelle pas
+      `DATADOG`. Avec `DURABLE_DATADOG_API_KEY` + `APP_KEY`, l'API REST est utilisée à la place
+      (`DURABLE_DATADOG_MODE=api|agentos` pour forcer).
+- [ ] Jira : `DURABLE_JIRA_INTEGRATION` si l'intégration ne s'appelle pas `ATLASSIAN`.
 - [ ] Slack : `DURABLE_SLACK_BOT_TOKEN` (sans token, les messages sont seulement écrits dans les logs).
 - [ ] Juge jev : `DURABLE_JUDGE_PROVIDER=jev`, `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`,
       `DURABLE_JUDGE_MODEL`. Via Requesty : URL `https://router.requesty.ai/v1/chat/completions`,
@@ -84,6 +95,10 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
       les champs `cloudId` et `additional_fields.labels`. Si le serveur MCP les nomme autrement :
       `durable.jira.create-tool` / `durable.jira.search-tool` côté durable **et** la liste `tools` de
       l'enregistrement `coday-durable` côté AgentOS.
+- [ ] **Outils Datadog MCP** : paramètres de `search_datadog_logs` / `get_datadog_dashboard` et format
+      des réponses supposés (lecture souple : JSON, YAML ou tableau, noms pris dans le schéma). Page
+      Connections → Datadog → Tools : voir les schémas, et « Run » pour voir la réponse brute. Si
+      Inspect ou un sweep échoue, l'erreur montre le début de la réponse de l'outil.
 - [ ] **Réponses jev** : elles sont validées strictement. Une réponse refusée fait retomber sur les
       règles (visible dans le ledger du sweep).
 - [ ] **Texte de `GIT__git_status`** : Factory lit « On branch X at SHA », « HEAD is detached at SHA »,
@@ -96,14 +111,16 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 
 Chaque étape isole une brique ; ne passer à la suivante que si elle marche.
 
+0. **Connexions** : cockpit → Connections, saisir le namespace, Connect sur Jira puis Datadog → les deux
+   « Connected ». Puis Datadog → Tools → Run `search_datadog_logs` avec `{"query":"status:error"}`.
 1. **Appel d'app Jira, à la main.**
    ```
    curl -X POST http://localhost:8124/api/apps/tool-calls \
-     -H 'X-AgentOS-App-Key: <clé coday-durable>' -H 'Content-Type: application/json' \
+     -H 'X-AgentOS-App-Name: coday-durable' -H 'Content-Type: application/json' \
      -d '{"namespaceId":"<ns>","toolName":"ATLASSIAN__getAccessibleAtlassianResources","payload":{}}'
    ```
-   Attendu : `success: true`. Sinon : `AUTHORIZATION_REQUIRED` (autoriser Atlassian dans un chat),
-   401 (mauvaise clé), 403 (outil non accordé ou pas de droit de lecture sur le namespace).
+   Attendu : `success: true`. Sinon : `AUTHORIZATION_REQUIRED` (Connect dans le cockpit),
+   401 (app non reconnue), 403 (outil non accordé ou pas de droit de lecture sur le namespace).
 2. **Worktree d'un case**, sur un case existant du namespace :
    `GET /api/apps/case-workspaces/<caseId>` avec la clé Factory → `equipped`, `status`, `repositoryPath`.
 3. **Sweep sans action** : une watch en mode `ALERT` sur un vrai dashboard Datadog, « Sweep now »

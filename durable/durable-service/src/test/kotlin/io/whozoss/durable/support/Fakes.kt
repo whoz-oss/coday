@@ -2,6 +2,7 @@ package io.whozoss.durable.support
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogClient
 import io.whozoss.durable.datadog.LogEvent
 import io.whozoss.durable.datadog.LogPage
@@ -37,9 +38,9 @@ class FakeDatadog : DatadogClient {
     var failNext = false
     val queries = mutableListOf<Triple<String, Instant, Instant>>()
 
-    override fun getDashboard(dashboardId: String): JsonNode = dashboard
+    override fun getDashboard(dashboardId: String, access: DatadogAccess): JsonNode = dashboard
 
-    override fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int): LogPage {
+    override fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int, access: DatadogAccess): LogPage {
         if (failNext) {
             failNext = false
             error("Datadog down")

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -185,6 +186,33 @@ class AppToolCallServiceSpec :
             f.recorder.executedWith shouldBe null
             f.recorder.provided shouldBe emptyList()
             verify(exactly = 1) { f.oAuthFlowService.resolveStoredOAuthCredential(user.id, oauth) }
+        }
+
+        val durable =
+            AppProperties.Registration(name = "coday-durable", tools = listOf("ATLASSIAN__createJiraIssue", "DATADOG__search_datadog_logs"))
+
+        "connections: one entry per granted integration, connected or to authorize" {
+            fixture(stored).service.connections(durable, namespaceId, user).map { it.integration to it.status } shouldBe
+                listOf("ATLASSIAN" to AppConnection.CONNECTED, "DATADOG" to AppConnection.NOT_CONFIGURED)
+
+            val missing = fixture(storedCredential = null).service.connections(durable, namespaceId, user).first()
+            missing.status shouldBe AppConnection.AUTHORIZATION_REQUIRED
+            missing.canAuthorize shouldBe true
+        }
+
+        "authorize starts the OAuth flow and returns its URL; a key setting has nothing to authorize" {
+            val f = fixture(storedCredential = null)
+            coEvery { f.oAuthFlowService.startAuthorization(user.id, oauth) } returns "https://provider/authorize?state=s"
+
+            f.service.authorize(namespaceId, user, "ATLASSIAN").authorizationUrl shouldBe "https://provider/authorize?state=s"
+            f.service.authorize(namespaceId, user, "NOPE").error!! shouldContain "No integration 'NOPE'"
+
+            val key = fixture(storedCredential = null, setting = ApiKeyAuthSetting(name = "ATLASSIAN", apiKey = "k"))
+            key.service.authorize(namespaceId, user, "ATLASSIAN").error!! shouldContain "nothing to authorize"
+        }
+
+        "tools lists only the granted tools of the integration, with their schemas" {
+            fixture(stored).service.tools(durable, namespaceId, user, "ATLASSIAN").map { it.name } shouldBe listOf("ATLASSIAN__createJiraIssue")
         }
 
         "a key setting falls back to its static secret" {

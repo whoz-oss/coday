@@ -3,6 +3,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms'
 import { Router, RouterLink } from '@angular/router'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
 import { MODE_LABELS } from '../../core/labels'
+import { NamespaceStore } from '../../core/namespace'
 import { DayOfWeek, LogSource, Watch, WatchInput, WatchMode } from '../../core/models'
 
 const DAYS: { value: DayOfWeek; label: string }[] = [
@@ -94,8 +95,11 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
           </label>
           <label class="field">
             Namespace AgentOS
-            <input formControlName="namespaceId" placeholder="default" />
-            <small>Namespace of the ScheduledPrompt and of the factory workflows.</small>
+            <input formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+            <small>
+              Namespace of the ScheduledPrompt, the factory workflows and the Datadog / Jira
+              <a routerLink="/connections">connections</a>. Set it before Inspect.
+            </small>
           </label>
           <label class="field">
             Agent (optional)
@@ -284,7 +288,7 @@ export class WatchFormComponent implements OnInit {
   protected readonly form = this.fb.nonNullable.group({
     dashboard: ['', Validators.required],
     name: ['', Validators.required],
-    namespaceId: ['default', Validators.required],
+    namespaceId: [inject(NamespaceStore).namespaceId() || 'default', Validators.required],
     agentConfigId: [''],
     everyMinutes: [15],
     minOccurrences: [5, [Validators.required, Validators.min(1)]],
@@ -340,7 +344,7 @@ export class WatchFormComponent implements OnInit {
   protected inspect(): void {
     this.inspecting.set(true)
     this.error.set(null)
-    this.api.inspect(this.form.getRawValue().dashboard).subscribe({
+    this.api.inspect(this.form.getRawValue().dashboard, this.form.getRawValue().namespaceId.trim()).subscribe({
       next: (inspection) => {
         this.inspecting.set(false)
         this.sources.set(inspection.sources)

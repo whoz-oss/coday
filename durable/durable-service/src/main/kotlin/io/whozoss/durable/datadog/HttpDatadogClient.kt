@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.durable.config.DurableProperties
 import org.springframework.http.MediaType
 import org.springframework.http.client.SimpleClientHttpRequestFactory
-import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 import org.springframework.web.util.UriUtils
 import java.nio.charset.StandardCharsets
@@ -16,7 +15,6 @@ import java.time.Instant
  * Datadog REST client (API v1 dashboards, API v2 logs search) authenticated with the
  * `DD-API-KEY` / `DD-APPLICATION-KEY` pair held by coday-durable itself.
  */
-@Component
 class HttpDatadogClient(
     properties: DurableProperties,
     private val mapper: ObjectMapper,
@@ -40,13 +38,13 @@ class HttpDatadogClient(
         check(props.configured) { "Datadog is not configured (DURABLE_DATADOG_API_KEY / DURABLE_DATADOG_APP_KEY)" }
     }
 
-    override fun getDashboard(dashboardId: String): JsonNode {
+    override fun getDashboard(dashboardId: String, access: DatadogAccess): JsonNode {
         requireConfigured()
         return rest.get().uri("/api/v1/dashboard/{id}", dashboardId).retrieve().body(JsonNode::class.java)
             ?: error("Empty dashboard response for $dashboardId")
     }
 
-    override fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int): LogPage {
+    override fun searchLogs(query: String, from: Instant, to: Instant, maxEvents: Int, access: DatadogAccess): LogPage {
         requireConfigured()
         val events = mutableListOf<LogEvent>()
         var cursor: String? = null

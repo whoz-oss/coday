@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogClient
 import io.whozoss.durable.domain.ActionExecutor
 import io.whozoss.durable.domain.ActionKind
@@ -287,7 +288,7 @@ class SweepService(
             if (sourceFrom < from) from = sourceFrom
             if (!sourceFrom.isBefore(to)) continue
             val query = withStatusFilter(source.query, watch.rules.statuses)
-            val page = datadog.searchLogs(query, sourceFrom, to, sweepProps.maxEventsPerSource)
+            val page = datadog.searchLogs(query, sourceFrom, to, sweepProps.maxEventsPerSource, DatadogAccess(watch.namespaceId, watch.owner))
             events += page.events.size
             if (page.truncated) truncated++
             for (event in page.events) {

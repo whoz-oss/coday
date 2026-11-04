@@ -40,7 +40,7 @@ data class AppProperties(
         val name: String = "",
         /** Shared secret sent in [AppToolCallController.APP_KEY_HEADER]. Blank disables the registration. */
         val key: String = "",
-        /** Exact tool names (`INTEGRATION__tool`) the app may call. Empty = nothing. */
+        /** Tool names (`INTEGRATION__tool`, or `INTEGRATION__*` for all of one integration) the app may call. Empty = nothing. */
         val tools: List<String> = emptyList(),
         /** Namespaces the app may act in; empty = any namespace the calling user can read. */
         val namespaces: List<UUID> = emptyList(),
@@ -50,7 +50,16 @@ data class AppProperties(
          * commands in the worktree itself, such as Factory's build and test steps.
          */
         val caseWorkspaces: Boolean = false,
-    )
+    ) {
+        fun grants(toolName: String): Boolean =
+            tools.any { granted ->
+                granted == toolName || (granted.endsWith("__*") && toolName.startsWith(granted.removeSuffix("*")))
+            }
+
+        /** The integrations the granted tools belong to, in grant order: what the app needs connected. */
+        val integrations: List<String>
+            get() = tools.map { it.substringBefore("__") }.filter { it.isNotBlank() }.distinct()
+    }
 
     /**
      * The calling app: the registration whose key matches; else, when [requireKey] is off, the one named

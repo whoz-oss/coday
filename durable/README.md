@@ -44,19 +44,30 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 
 | Variable | Purpose |
 |---|---|
-| `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog (dashboards read + logs read) |
+| `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog REST API (dashboards read + logs read); without the keys Datadog goes through AgentOS |
+| `DURABLE_DATADOG_MODE` (`auto`), `DURABLE_DATADOG_INTEGRATION` (`DATADOG`) | `auto`: REST API when both keys are set, else the namespace's Datadog MCP integration in AgentOS with the watch owner's connection (`api` / `agentos` force one) |
+| `DURABLE_JIRA_INTEGRATION` (`ATLASSIAN`) | name of the Atlassian integration in AgentOS |
 | `DURABLE_DATADOG_API_URL` | optional API base URL override (proxy, tests); default `https://api.<site>` |
 | `DURABLE_JUDGE_PROVIDER` | `jev` (default) or `openai` (generic chat model, prompt + JSON answer) |
 | `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`, `DURABLE_JUDGE_MODEL` | jev: full endpoint, `https://api.typesafe.ai/v1/systemone` + `jev-latest`, or Requesty `https://router.requesty.ai/v1/chat/completions` + `typesafe/jev-1.14.0`; openai: base URL with `/v1`. Blank = rules only |
 | `DURABLE_JUDGE_INPUT_USD_PER_MILLION`, `DURABLE_JUDGE_OUTPUT_USD_PER_MILLION` | pricing of the ledger when the provider reports no cost (jev unset: catalog $0.042 / M input) |
 | `DURABLE_SLACK_BOT_TOKEN` | Slack bot with `chat:write` (blank = messages only logged) |
 | `AGENTOS_URL`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` | AgentOS and the Durablay AgentConfig id |
-| `DURABLE_AGENTOS_APP_KEY` | coday-durable's key in AgentOS `agentos.apps.registrations` (= `AGENTOS_APP_CODAY_DURABLE_KEY` there) |
+| `DURABLE_AGENTOS_APP_KEY` | coday-durable's key in AgentOS `agentos.apps.registrations` (= `AGENTOS_APP_CODAY_DURABLE_KEY` there); not needed while AgentOS runs with `AGENTOS_APPS_REQUIRE_KEY=false` |
 | `DURABLE_ACTIONS_EXECUTOR` | `direct` (default: ticket + workflow done in code) or `agent` (Durablay does them and reports back) |
 | `DURABLE_JIRA_CLOUD_ID`, `DURABLE_JIRA_ISSUE_TYPE` | Atlassian cloud id or site host (`acme.atlassian.net`) for the Atlassian MCP tools; issue type (`Bug`) |
 | `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode) |
 | `DURABLE_API_TOKEN` | optional bearer token on `/api/...` |
 | `DURABLE_PORT` (8142), `DURABLE_BIND_HOST` (127.0.0.1) | listen address |
+
+## Connections
+
+Datadog and Jira are reached through AgentOS with the user's own OAuth connections (auth settings), no
+key in coday-durable: cockpit → **Connections**, namespace, **Connect** on each. AgentOS runs the OAuth
+flow (`POST /api/apps/connections/{integration}/authorize`, callback on the AgentOS UI page), stores and
+refreshes the token; every inspect, sweep and ticket reuses it for the watch owner. **Tools** lists the
+granted MCP tools with their schemas and runs one to show its raw answer. See
+[`agentos/docs/app-tool-calls.md`](../agentos/docs/app-tool-calls.md#connections-an-apps-connect-button).
 
 ## Cockpit
 

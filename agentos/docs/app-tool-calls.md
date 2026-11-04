@@ -89,8 +89,28 @@ There is nobody to answer an authorization question, so the credential is resolv
 - API key / bearer / basic settings: the user's credential row, else the setting's static secret.
 
 When none is usable the response is `success: false`, `errorType: AUTHORIZATION_REQUIRED`, and no
-integration is instantiated. The user authorizes the integration once from any agent chat in that
-namespace; later app calls reuse and refresh the stored token.
+integration is instantiated. The user authorizes the integration once — from the app's own Connect
+button (below) or from any agent chat in that namespace; later app calls reuse and refresh the stored
+token.
+
+## Connections (an app's Connect button)
+
+Same gates as a tool call (app, namespace READ), for the integrations the app's grants touch:
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/apps/connections?namespaceId=` | one entry per integration: `status` `CONNECTED` / `AUTHORIZATION_REQUIRED` / `NOT_NEEDED` / `NOT_CONFIGURED`, `authSettingName`, `authType`, `canAuthorize`, `expiresAt` |
+| `POST /api/apps/connections/{integration}/authorize` `{namespaceId}` | `{authorizationUrl}` (or `{error}`): open it in a popup |
+| `GET /api/apps/connections/{integration}/tools?namespaceId=` | the granted tools of that integration with their input schemas |
+
+`authorize` starts the same OAuth flow as a chat (`OAuthFlowService.startAuthorization`, PKCE, dynamic
+client registration for MCP servers) but hands the URL back instead of asking a question. The provider
+redirects to the AgentOS callback page (`AGENTOS_OAUTH_REDIRECT_URI`), which posts the code from the
+user's AgentOS session; the token is stored for that user. The flow waits `agentos.oauth.flow-timeout-minutes`
+(2 by default); the app polls `connections` to see the integration become `CONNECTED`.
+
+Grants accept `INTEGRATION__*` for every tool of one integration. With `agentos.apps.require-key: false`
+(`AGENTOS_APPS_REQUIRE_KEY`, the default for trials) an app is recognised by `X-AgentOS-App-Name` alone.
 
 ## Outcomes
 

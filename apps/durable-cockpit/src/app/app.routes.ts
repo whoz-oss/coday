@@ -23,6 +23,11 @@ export const routes: Routes = [
     title: 'Watch · coday-durable',
   },
   {
+    path: 'connections',
+    loadComponent: () => import('./features/connections/connections.component').then((m) => m.ConnectionsComponent),
+    title: 'Connections · coday-durable',
+  },
+  {
     path: 'incidents/:id',
     loadComponent: () => import('./features/incident/incident.component').then((m) => m.IncidentComponent),
     title: 'Incident · coday-durable',

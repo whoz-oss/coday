@@ -2,6 +2,7 @@ package io.whozoss.durable.web
 
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.datadog.DashboardInspection
+import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
@@ -45,7 +46,8 @@ class ModuleController(private val properties: DurableProperties) {
         "cockpitPath" to "/durable/",
         "agentApi" to ApiTokenFilter.OPENAPI_PATH,
         "configured" to mapOf(
-            "datadog" to properties.datadog.configured,
+            "datadog" to (properties.datadog.configured || !properties.datadog.useApi),
+            "datadogMode" to (if (properties.datadog.useApi) "api" else "agentos"),
             "judge" to properties.judge.configured,
             "slack" to properties.slack.configured,
             "agentConfig" to properties.agentos.agentConfigId.isNotBlank(),
@@ -60,7 +62,8 @@ class ModuleController(private val properties: DurableProperties) {
     )
 }
 
-data class InspectRequest(val dashboard: String)
+/** [namespaceId]: whose Datadog connection to read it with, when Datadog goes through AgentOS. */
+data class InspectRequest(val dashboard: String, val namespaceId: String = "")
 
 data class PullRequestInput(val url: String, val number: Int? = null)
 
@@ -75,7 +78,8 @@ class WatchController(
     private val clock: Clock,
 ) {
     @PostMapping("/datadog/inspect")
-    fun inspect(@RequestBody request: InspectRequest): DashboardInspection = watchService.inspect(request.dashboard)
+    fun inspect(@RequestBody request: InspectRequest, http: HttpServletRequest): DashboardInspection =
+        watchService.inspect(request.dashboard, DatadogAccess(request.namespaceId, http.callerIdentity()))
 
     @GetMapping("/watches")
     fun list(): List<WatchSummary> = watchService.list().map(::summary)

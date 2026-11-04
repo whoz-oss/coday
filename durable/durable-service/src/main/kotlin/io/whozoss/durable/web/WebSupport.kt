@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.MethodArgumentNotValidException
+import io.whozoss.durable.agentos.AgentOsRefusal
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.client.RestClientResponseException
@@ -37,6 +38,12 @@ class ApiExceptionHandler {
         ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError("NOT_READY", e.message))
 
     /** A downstream API (Datadog, AgentOS, Factory) refused the call. */
+    @ExceptionHandler(AgentOsRefusal::class)
+    fun agentOs(e: AgentOsRefusal): ResponseEntity<ApiError> {
+        logger.warn { "[Durable] AgentOS refused (${e.status}): ${e.message}" }
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(ApiError("AGENTOS", e.message))
+    }
+
     @ExceptionHandler(RestClientResponseException::class)
     fun downstream(e: RestClientResponseException): ResponseEntity<ApiError> {
         logger.warn { "[Durable] downstream ${e.statusCode}: ${e.responseBodyAsString.take(300)}" }
