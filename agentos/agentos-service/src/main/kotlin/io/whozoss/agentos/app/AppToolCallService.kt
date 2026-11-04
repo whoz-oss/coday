@@ -92,15 +92,20 @@ class AppToolCallService(
                 agentName = "app:$app",
                 credentialProvider = credential?.let { found -> { found } },
             )
+        val resolution =
+            toolResolverService.resolveToolsForRun(
+                agentIntegrations = mapOf(config.name to listOf(toolName)),
+                context = context,
+                allIntegrationConfigs = listOf(config),
+                credentialProviderFactory = { _ -> context.credentialProvider },
+            )
         val tool =
-            toolResolverService
-                .resolveToolsForRun(
-                    agentIntegrations = mapOf(config.name to listOf(toolName)),
-                    context = context,
-                    allIntegrationConfigs = listOf(config),
-                    credentialProviderFactory = { _ -> context.credentialProvider },
-                ).firstOrNull { it.name == toolName }
-                ?: return failure(TOOL_NOT_AVAILABLE, "Integration '${config.name}' provides no tool '$toolName'")
+            resolution.tools.firstOrNull { it.name == toolName }
+                ?: return if (config.name in resolution.failedIntegrations) {
+                    failure(TOOL_ERROR, "Integration '${config.name}' failed to load (see server logs)")
+                } else {
+                    failure(TOOL_NOT_AVAILABLE, "Integration '${config.name}' provides no tool '$toolName'")
+                }
 
         logger.info { "[AppToolCall] app=$app user=${user.id} namespace=$namespaceId case=$caseId tool=$toolName" }
         val result =
@@ -200,7 +205,8 @@ class AppToolCallService(
                 context = context,
                 allIntegrationConfigs = listOf(config),
                 credentialProviderFactory = { _ -> context.credentialProvider },
-            ).filter { app.grants(it.name) }
+            ).tools
+            .filter { app.grants(it.name) }
             .map { AppToolDescription(it.name, it.description, it.inputSchema) }
     }
 
