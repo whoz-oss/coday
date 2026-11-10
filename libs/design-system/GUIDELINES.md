@@ -4,7 +4,7 @@
 
 `libs/design-system` is an **internal Angular library** (not publishable, no build target). It provides low-level, reusable UI primitives with no business logic and no knowledge of any specific application.
 
-Current components: `ds-icon-button`.
+Current components: `ds-icon-button`, `ds-theme-picker` (with `DsThemeService`, which applies the skin and the light / dark / system mode of the AgentOS tokens on `<html data-theme>`).
 
 ## Component Conventions
 
