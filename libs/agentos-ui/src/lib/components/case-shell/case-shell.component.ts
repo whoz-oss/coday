@@ -12,12 +12,8 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import {
-  NamespaceCaseListUpdateSseService,
-  NamespaceControllerService,
-  NamespaceListItem,
-} from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, map, of, skip } from 'rxjs'
+import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import {
@@ -30,6 +26,8 @@ import {
 } from '../../services/theme.service'
 import { UserStateService } from '../../services/user-state.service'
 import { CaseStateService } from '../../services/case-state.service'
+import { GlobalStreamService } from '../../services/global-stream.service'
+import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
 import { ShellTopbarMobileComponent } from './shell-topbar-mobile/shell-topbar-mobile.component'
@@ -72,9 +70,10 @@ export class CaseShellComponent {
   private readonly themePort = inject(THEME_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
-  private readonly caseListUpdates = inject(NamespaceCaseListUpdateSseService)
+  private readonly globalStream = inject(GlobalStreamService)
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
+  private readonly shellContext = inject(ShellContextService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -90,6 +89,8 @@ export class CaseShellComponent {
     const last = user.lastname?.[0] ?? ''
     return (first + last).toUpperCase() || user.email?.[0]?.toUpperCase() || ''
   })
+
+  protected readonly userAvatarUrl = this.userState.avatarUrl
 
   protected readonly userName = computed(() => {
     const user = this.userState.currentUser()
@@ -178,10 +179,16 @@ export class CaseShellComponent {
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
-  protected readonly canWriteActiveCase = computed(() => {
+  /** Admin of the platform or of the current namespace: allowed to open the namespace settings. */
+  protected readonly canConfigureNamespace = computed(() => {
+    if (this.isAdmin()) return true
     const namespaceRole = this.namespaces().find((namespace) => namespace.id === this.namespaceId())?.role
+    return namespaceRole === 'ADMIN' || namespaceRole === 'SUPER-ADMIN'
+  })
+
+  protected readonly canWriteActiveCase = computed(() => {
     const caseRole = this.cases().find((item) => item.id === this.activeCaseId())?.role
-    return this.isAdmin() || namespaceRole === 'ADMIN' || namespaceRole === 'SUPER-ADMIN' || caseRole === 'ADMIN'
+    return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
 
   constructor() {
@@ -208,6 +215,7 @@ export class CaseShellComponent {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
       if (!nsList.length) return
+      this.shellContext.rememberNamespaceNames(nsList)
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
@@ -223,15 +231,31 @@ export class CaseShellComponent {
       }
     })
 
-    // Load the list and independently watch namespace-level list invalidations.
-    // Effect cleanup closes the previous EventSource on namespace switches.
+    // Load the list, then watch the invalidations of this namespace. They ride the aggregated
+    // stream, which one tab holds for the whole browser: a stream per namespace and per tab spent
+    // a connection out of the six a browser grants per origin (#1616).
     effect((cleanup) => {
       const nsId = this.namespaceId()
       if (!nsId) return
 
       this.caseState.loadCases(nsId)
-      const subscription = this.caseListUpdates.connect(nsId).subscribe(() => this.caseState.refreshCases(nsId))
+      // Reload on this namespace's invalidations, and on every (re)connection of the stream:
+      // nothing is replayed on it, so an invalidation published while it was down would be lost
+      // and the list would stay stale until a namespace switch or a page reload.
+      //
+      // The first connection included, though it lands right after the load above: that load may
+      // be answered before the server subscribed this stream, and only a reload issued after the
+      // stream opened leaves no window for an update to fall into.
+      const subscription = merge(
+        this.globalStream.caseListInvalidations$.pipe(filter((invalidated) => invalidated === nsId)),
+        this.globalStream.connected$
+      ).subscribe(() => this.caseState.refreshCases(nsId))
       cleanup(() => subscription.unsubscribe())
+    })
+
+    // Remember the open case so the settings pages can bring the user back to it.
+    effect(() => {
+      this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
   }
 
@@ -243,6 +267,13 @@ export class CaseShellComponent {
     this.selectedNamespace.set(ns)
     this.nsMenuOpen.set(false)
     this.router.navigate(['/agentos/home'], { queryParams: { ns: ns.id } })
+  }
+
+  protected onConfigureNamespace(): void {
+    const nsId = this.selectedNamespace()?.id ?? this.namespaceId()
+    this.nsMenuOpen.set(false)
+    if (!nsId) return
+    void this.router.navigate(['/agentos', nsId, 'edit'])
   }
 
   protected toggleNsMenu(event?: Event): void {
@@ -291,6 +322,19 @@ export class CaseShellComponent {
         },
         error: (err) => {
           console.error(`[CaseShell] Failed to delete case ${caseId}:`, err)
+        },
+      })
+  }
+
+  /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */
+  protected onKillRequested(caseId: string): void {
+    this.caseState
+      .killCase(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: (err) => {
+          console.error(`[CaseShell] Failed to stop case ${caseId}:`, err)
+          alert('Could not stop the case. Please try again.')
         },
       })
   }

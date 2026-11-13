@@ -79,16 +79,17 @@ export class ApplyTracker {
 }
 
 export interface SetupStatus {
-  /** `laptop`: the wizard applies. `managed`: pre-wizard behaviour, the client must not redirect. */
-  mode: 'laptop' | 'managed'
+  /** `unmanaged`: the wizard applies. `managed`: pre-wizard behaviour, the client must not redirect. */
+  mode: 'unmanaged' | 'managed'
   setupEnabled: boolean
   setupDone: boolean
   identity?: { email: string }
   steps: {
-    download: { state: StepState; percent?: number; message?: string }
+    download: { state: StepState; percent?: number; message?: string; versions?: DownloadVersions }
     java: { state: StepState; version?: string; hint?: string }
     agentos: StepStatus
-    factory: StepStatus
+    /** Absent when the managed Factory is left out (`CODAY_NO_FACTORY`). */
+    factory?: StepStatus
     providers: StepStatus
     models: StepStatus
     namespace: StepStatus
@@ -96,6 +97,12 @@ export interface SetupStatus {
   }
   apply: { status: ApplyStatus; error?: string }
   namespaceId?: string
+}
+
+/** Exact versions of the packages this run downloads (only the services Coday fetches, never the `dev` sentinel). */
+export interface DownloadVersions {
+  agentos?: string
+  factory?: string
 }
 
 export type IdentityDecision = { ok: true } | { ok: false; status: 403 | 409; message: string }
@@ -136,12 +143,28 @@ export interface StatusFacts {
   apply: ApplySnapshot
   /** `AGENTOS_URL` / `FACTORY_URL`: the service is not run by Coday, so nothing to download nor to check Java for. */
   external?: { agentos?: boolean; factory?: boolean }
+  /** `CODAY_NO_FACTORY`: no managed Factory to download, start or wait for. */
+  factoryDisabled?: boolean
 }
 
 function javaStep(java: JavaStatus | undefined): SetupStatus['steps']['java'] {
   if (!java) return { state: 'pending' }
   if (java.state === 'ok') return { state: 'done', version: java.version }
   return { state: 'blocked', hint: java.hint, ...(java.state === 'too-old' ? { version: java.version } : {}) }
+}
+
+/** `{ versions }` of the services this run downloads, or nothing when there is no real version to show. */
+function downloadVersions(
+  state: RuntimeState,
+  withAgentos: boolean,
+  withFactory: boolean
+): { versions: DownloadVersions } | Record<string, never> {
+  // 'dev' is the hand-placed JAR sentinel: nothing is downloaded, so there is no version to announce.
+  const real = (version?: string): string | undefined => (version && version !== 'dev' ? version : undefined)
+  const agentos = withAgentos ? real(state.versions?.agentos) : undefined
+  const factory = withFactory ? real(state.versions?.factory) : undefined
+  if (!agentos && !factory) return {}
+  return { versions: { ...(agentos ? { agentos } : {}), ...(factory ? { factory } : {}) } }
 }
 
 /**
@@ -151,35 +174,42 @@ function javaStep(java: JavaStatus | undefined): SetupStatus['steps']['java'] {
  */
 function downloadStep(
   state: RuntimeState | undefined,
-  external: StatusFacts['external'] = {}
+  external: StatusFacts['external'] = {},
+  factoryDisabled = false
 ): SetupStatus['steps']['download'] {
   if (!state) return { state: 'pending' }
-  if (external.agentos && external.factory) return { state: 'done', percent: 100 }
+  // A Factory that is external or left out has nothing to download.
+  const noFactoryDownload = !!external.factory || factoryDisabled
+  if (external.agentos && noFactoryDownload) return { state: 'done', percent: 100 }
   const { agentos, factory } = state.downloads
+  const withAgentos = !external.agentos
+  const withFactory = !noFactoryDownload && factory?.state !== 'error'
   const overall = overallDownload({
-    agentos: external.agentos ? undefined : agentos,
-    factory: external.factory || factory?.state === 'error' ? undefined : factory,
+    agentos: withAgentos ? agentos : undefined,
+    factory: withFactory ? factory : undefined,
   })
+  const versions = downloadVersions(state, withAgentos, withFactory)
   switch (overall.state) {
     case 'done':
-      return { state: 'done', percent: 100 }
+      return { state: 'done', percent: 100, ...versions }
     case 'error':
-      return { state: 'error', message: overall.message }
+      return { state: 'error', message: overall.message, ...versions }
     case 'running':
-      return { state: 'running', percent: overall.percent }
+      return { state: 'running', percent: overall.percent, ...versions }
     default:
-      return { state: 'pending' }
+      return { state: 'pending', ...versions }
   }
 }
 
 export function buildSetupStatus(facts: StatusFacts): SetupStatus {
   const { setup, state, apply } = facts
   const external = facts.external ?? {}
+  const factoryDisabled = !!facts.factoryDisabled
   const setupDone = !!setup.setupDone
   // Java only matters for what Coday runs itself.
   const java: SetupStatus['steps']['java'] =
-    external.agentos && external.factory ? { state: 'done' } : javaStep(state?.java)
-  const download = downloadStep(state, external)
+    external.agentos && (external.factory || factoryDisabled) ? { state: 'done' } : javaStep(state?.java)
+  const download = downloadStep(state, external, factoryDisabled)
 
   let agentos: StepStatus
   if (facts.agentosHealthy) agentos = { state: 'done' }
@@ -188,20 +218,24 @@ export function buildSetupStatus(facts: StatusFacts): SetupStatus {
     agentos = state ? { state: 'running', message: 'Waiting for AgentOS' } : { state: 'pending' }
   else if (download.state === 'error') agentos = { state: 'error', message: download.message }
   else if (java.state === 'blocked') agentos = { state: 'blocked', message: 'Waiting for Java' }
-  else if (!setup.identity && state?.profile === 'laptop')
+  else if (!setup.identity && state?.profile === 'unmanaged')
     agentos = { state: 'pending', message: 'Waiting for your email' }
   else if (!state) agentos = { state: 'pending' }
   else if (state.agentosStarted) agentos = { state: 'running', message: 'Starting AgentOS' }
   else agentos = { state: 'running', message: download.state === 'done' ? 'Starting AgentOS' : 'Preparing AgentOS' }
 
   const factoryDownload = state?.downloads.factory
-  const factory: StepStatus = facts.factoryHealthy
-    ? { state: 'done' }
-    : factoryDownload?.state === 'error'
-      ? { state: 'error', message: factoryDownload.message }
-      : agentos.state === 'done'
-        ? { state: 'running' }
-        : { state: 'pending' }
+  // Left out (and not external): no Factory step at all, the client does not wait for one.
+  const factory: StepStatus | undefined =
+    factoryDisabled && !external.factory
+      ? undefined
+      : facts.factoryHealthy
+        ? { state: 'done' }
+        : factoryDownload?.state === 'error'
+          ? { state: 'error', message: factoryDownload.message }
+          : agentos.state === 'done'
+            ? { state: 'running' }
+            : { state: 'pending' }
 
   // After a completed setup nothing is replayed: a restart must not show stale pending steps.
   const applyDone: StepStatus = { state: 'done' }
@@ -214,7 +248,7 @@ export function buildSetupStatus(facts: StatusFacts): SetupStatus {
     setupEnabled: facts.setupEnabled,
     setupDone,
     ...(setup.identity ? { identity: setup.identity } : {}),
-    steps: { download, java, agentos, factory, ...steps },
+    steps: { download, java, agentos, ...(factory ? { factory } : {}), ...steps },
     apply: { status: setupDone ? 'done' : apply.status, ...(apply.error ? { error: apply.error } : {}) },
     ...(apply.namespaceId ? { namespaceId: apply.namespaceId } : {}),
   }

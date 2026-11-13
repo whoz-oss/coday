@@ -9,7 +9,16 @@ export interface PhaseSegment {
   label?: string
   ratio: number // part de la durée totale (0–1)
   tone: Tone
-  status: 'done' | 'failed' | 'blocked' | 'cancelled' | 'indeterminate' | 'running' | 'waiting_human' | 'pending'
+  status:
+    | 'done'
+    | 'failed'
+    | 'blocked'
+    | 'cancelled'
+    | 'indeterminate'
+    | 'running'
+    | 'waiting_human'
+    | 'pending'
+    | 'skipped'
 }
 
 export type RunCardState = 'pending' | 'running' | 'waiting_human' | 'blocked' | 'succeeded' | 'failed'
@@ -145,7 +154,7 @@ export interface CostSummary {
 export interface SessionStep {
   key: string
   tone: Tone
-  status: 'done' | 'running' | 'failed' | 'blocked' | 'waiting_human' | 'pending'
+  status: 'done' | 'running' | 'failed' | 'blocked' | 'waiting_human' | 'pending' | 'skipped'
   durationSec?: number
 }
 
@@ -158,6 +167,7 @@ export type TimelineStepStatus =
   | 'failed'
   | 'indeterminate'
   | 'cancelled'
+  | 'skipped'
 
 export interface TimelineBlock {
   label: string
@@ -235,6 +245,8 @@ export interface RunEvent {
  * `GET /api/factory/workflows/:id/attempts`.
  */
 export interface AgentAttempt {
+  /** Frozen mandate dispatched for this exact attempt, absent when not available. */
+  effectiveMandate?: string
   attemptId: string
   stepId: string
   attemptNumber: number
@@ -438,7 +450,66 @@ export interface GetActionsResponse {
   blockers: WorkflowBlocker[]
 }
 
+/* ───── Parent Run (Lot 5) ───── */
+
+export interface ParentRunFinding {
+  id: string
+  code: string
+  severity: 'CRITICAL' | 'MAJOR' | 'MINOR' | 'INFO' | string
+  status: 'OPEN' | 'RESOLVED' | 'SUPERSEDED' | 'WONT_FIX' | string
+  message: string
+  sourceFragmentId?: string
+  stepId?: string
+  filePath?: string
+  openedAtRevision?: number
+  resolutionReason?: string
+}
+
+export interface ParentRunFragment {
+  fragmentId: string
+  ordinal: number
+  flowType: string
+  status: string
+  inputs?: Record<string, unknown>
+  decisionReason?: string
+  loopKey?: string
+  createdAt?: string
+  completedAt?: string
+}
+
+export interface ParentRunEscalation {
+  escalationId: string
+  question: string
+  options: string[]
+  reason: string
+  status: string
+  selectedOption?: string
+  responseText?: string
+  actorId?: string
+}
+
+export interface ParentRunDetail {
+  runId: string
+  namespaceId: string
+  runType: string
+  selectorVersion?: string
+  title: string
+  ticket?: string
+  status: string
+  revision: number
+  rootCaseId?: string
+  domainRevision: number
+  amendmentSeq?: number
+  domainState: Record<string, unknown>
+  findings: ParentRunFinding[]
+  fragments: ParentRunFragment[]
+  loopCounts: Record<string, number>
+  activeEscalation?: ParentRunEscalation | null
+}
+
 export interface SessionDetail {
+  /** Authoritative routing diagram including inactive never-executed steps. */
+  routingSteps?: import('./factory-api.service').FullWorkflowStep[]
   id: string
   sandbox: string
   goal: string

@@ -21,8 +21,9 @@
       radial-gradient(40% 40% at 20% 25%, color-mix(in srgb, var(--color-primary) 28%, transparent), transparent 70%),
       radial-gradient(35% 35% at 80% 20%, color-mix(in srgb, var(--color-accent) 24%, transparent), transparent 70%),
       radial-gradient(45% 45% at 60% 85%, color-mix(in srgb, var(--color-info) 18%, transparent), transparent 70%);
-    filter: blur(40px);
-    animation: drift 24s ease-in-out infinite alternate;
+    // Static on purpose: the gradients already fade out, so no `filter: blur()` and no endless animation. An animated,
+    // blurred layer this big sits under the card's `backdrop-filter`, which makes the GPU re-blur both on every frame,
+    // and this page can stay open for a long time (AgentOS download and boot).
     pointer-events: none;
   }
 
@@ -45,6 +46,17 @@
     align-items: center;
     gap: 16px;
     margin-bottom: 24px;
+  }
+
+  // `?preview=fresh|nofresh`: reminds that the page is forced and does not leave for the app.
+  &__preview {
+    margin: 0 0 16px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 560;
+    color: var(--color-text-secondary);
+    background: color-mix(in srgb, var(--color-warning) 14%, transparent);
   }
 
   &__logo {
@@ -86,8 +98,15 @@
   }
 
   &__step {
+    // Keeps the wizard card from jumping in height between its steps.
     min-height: 280px;
     animation: fade 240ms ease both;
+
+    // The loading page is one short list (AgentOS, and a Factory only when one is configured): no reserved space,
+    // or a missing Factory row would leave an empty gap at the bottom of the card.
+    &--loading {
+      min-height: 0;
+    }
   }
 }
 
@@ -167,18 +186,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .welcome__aurora,
   .welcome__card,
   .welcome__step {
     animation: none;
   }
 }
 
-@keyframes drift {
-  to {
-    transform: translate3d(3%, -2%, 0) scale(1.08);
-  }
-}
 @keyframes rise {
   from {
     opacity: 0;

@@ -1,6 +1,7 @@
 package io.whozoss.factory.config
 
 import mu.KLogging
+import io.whozoss.factory.workflow.persistence.WorkflowDefinitionPinMigration
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Component
 )
 class Neo4jSchemaInitializer(
     private val neo4jClient: Neo4jClient,
+    private val definitionPinMigration: WorkflowDefinitionPinMigration,
 ) : ApplicationRunner {
 
     override fun run(args: ApplicationArguments) {
@@ -121,6 +123,13 @@ class Neo4jSchemaInitializer(
                     "FOR (e:WorkEnvironment) REQUIRE e.id IS UNIQUE",
             ).run()
         logger.debug { "[Neo4jSchemaInitializer] Constraint work_environment_id_unique ensured" }
+
+        neo4jClient
+            .query(
+                "CREATE CONSTRAINT worktree_execution_occupancy_id_unique IF NOT EXISTS " +
+                    "FOR (o:WorktreeExecutionOccupancy) REQUIRE o.id IS UNIQUE",
+            ).run()
+        logger.debug { "[Neo4jSchemaInitializer] Constraint worktree_execution_occupancy_id_unique ensured" }
 
         neo4jClient
             .query(
@@ -447,6 +456,10 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.debug { "[Neo4jSchemaInitializer] Index plan_change_decision_proposal ensured" }
 
+        for (label in listOf("WorkflowInstance", "WorkflowProjection")) {
+            neo4jClient.query("CREATE INDEX ${label.lowercase()}_definition_pin IF NOT EXISTS FOR (n:$label) ON (n.organizationId, n.pinnedDefinition)").run()
+        }
+        definitionPinMigration.migrate()
         logger.info { "[Neo4jSchemaInitializer] Neo4j schema ensured" }
     }
 
