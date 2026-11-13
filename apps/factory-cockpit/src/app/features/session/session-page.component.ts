@@ -12,7 +12,7 @@ import { DatePipe } from '@angular/common'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { MatButtonModule } from '@angular/material/button'
 import { MatExpansionModule } from '@angular/material/expansion'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, RouterLink } from '@angular/router'
 import { combineLatest, distinctUntilChanged, map, tap } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import { TimelineBlock } from '../../core/models'
@@ -31,11 +31,13 @@ import {
 import { AgentTimelineComponent } from './agent-timeline/agent-timeline.component'
 import { EventLogComponent } from './event-log/event-log.component'
 import { SessionPageState } from './session-page.state'
+import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-definition-diagram.component'
 
 @Component({
   selector: 'sf-session-page',
   imports: [
     DatePipe,
+    RouterLink,
     MatButtonModule,
     MatExpansionModule,
     StatusChipComponent,
@@ -43,6 +45,7 @@ import { SessionPageState } from './session-page.state'
     ActionBarComponent,
     AgentTimelineComponent,
     EventLogComponent,
+    WorkflowDefinitionDiagramComponent,
     UsdPipe,
     DurationPipe,
     TokensPipe,
@@ -64,6 +67,7 @@ export class SessionPageComponent implements OnDestroy {
 
   protected readonly effectiveRunId = computed(() => this.runId() || this.routeRunId())
   protected readonly session = this.pageState.session
+  protected readonly parentRun = this.pageState.parentRun
   private readonly run = this.pageState.run
 
   /**
@@ -190,6 +194,10 @@ export class SessionPageComponent implements OnDestroy {
     this.pageState.destroy()
   }
 
+  protected selectRoutingStep(stepId: string): void {
+    this.pageState.selection.set({ stepId })
+  }
+
   protected selectBlock(b: TimelineBlock): void {
     // Build a full selection from the clicked block so that attemptId and
     // caseId are captured alongside the stable stepId.
@@ -225,11 +233,16 @@ export class SessionPageComponent implements OnDestroy {
   protected onReply(intent: ReplyIntent): void {
     const id = this.effectiveRunId()
     if (!id) return
-    this.store.replyInteraction(id, intent.interactionId, {
-      actionId: intent.actionId,
-      text: intent.text,
-      expectedRevision: intent.expectedRevision,
-    })
+    this.store.replyInteraction(
+      id,
+      intent.interactionId,
+      {
+        actionId: intent.actionId,
+        text: intent.text,
+        expectedRevision: intent.expectedRevision,
+      },
+      this.currentNamespaceId()
+    )
   }
 
   protected onAgentQuestionAnswered(intent: AgentQuestionAnswerIntent): void {
@@ -273,6 +286,19 @@ export class SessionPageComponent implements OnDestroy {
     const id = this.effectiveRunId()
     if (!id) return
     this.store.stopCost(id)
+  }
+
+  protected onReplyRunEscalation(selectedOption: string): void {
+    const parent = this.parentRun()
+    const esc = parent?.activeEscalation
+    if (!parent || !esc) return
+    this.store.replyParentRunEscalation(
+      parent.runId,
+      esc.escalationId,
+      selectedOption,
+      undefined,
+      parent.namespaceId || this.currentNamespaceId()
+    )
   }
 }
 

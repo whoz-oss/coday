@@ -1466,8 +1466,34 @@ paths:
     post:
       tags:
       - workflows
-      summary: Register or update a workflow definition.
+      summary: Register an immutable workflow definition version.
       operationId: registerWorkflowDefinition
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workflow-definitions/validate:
+    post:
+      tags:
+      - workflows
+      summary: Validate a canonical workflow definition without saving or executing
+        it.
+      operationId: validateDefinitionWorkflowDefinition
       requestBody:
         content:
           application/json:
@@ -1503,6 +1529,70 @@ paths:
           description: OK
           content:
             application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/runs:
+    get:
+      tags:
+      - run-controller
+      operationId: listRuns
+      parameters:
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+    post:
+      tags:
+      - run-controller
+      operationId: startRun
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/runs/{runId}/escalations/{escalationId}/reply:
+    post:
+      tags:
+      - run-controller
+      operationId: replyEscalationRun
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: escalationId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
   /api/factory/plan-change-proposals:
@@ -2230,6 +2320,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/runs/{runId}:
+    get:
+      tags:
+      - run-controller
+      operationId: getRun
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
   /api/factory/plan-change-proposals/{proposalId}:
     get:
       tags:
@@ -2277,6 +2390,19 @@ paths:
       tags:
       - factory-open-api-controller
       operationId: workerFactoryOpenApi
+      responses:
+        "200":
+          description: OK
+          content:
+            application/yaml:
+              schema:
+                type: string
+                format: binary
+  /api/factory/openapi/factory-authoring.yaml:
+    get:
+      tags:
+      - factory-open-api-controller
+      operationId: authoringFactoryOpenApi
       responses:
         "200":
           description: OK
@@ -2571,7 +2697,6 @@ components:
         envType:
           type: string
       required:
-      - branch
       - createdAt
       - createdBy
       - envType
@@ -3338,6 +3463,8 @@ components:
         terminal:
           type: boolean
         sealingClass:
+          type: string
+        effectiveMandate:
           type: string
       required:
       - activeDurationMs

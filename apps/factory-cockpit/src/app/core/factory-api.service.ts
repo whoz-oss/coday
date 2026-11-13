@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, GetActionsResponse, WorkflowBlocker } from './models'
+import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -61,12 +61,27 @@ export interface WorkflowDefinition {
   [key: string]: unknown
 }
 
+export interface LegacyContract {
+  adoptable: boolean
+  summary: string
+  entry?: string[]
+  mission?: string
+  exit?: string[]
+}
+
 /** One step of a full workflow definition (`GET /api/factory/workflow-definitions/:type/:version`). */
 export interface FullWorkflowStep {
   id: string
   name: string
   responsibility?: { kind?: string; name?: string }
   dependsOn?: string[]
+  decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
+  join?: string
+  status?: string
+  activation?: string
+  routeDecision?: { selectedRoutes: string[] }
+  /** Read-only backend metadata, excluded from authored payloads. */
+  legacyContract?: LegacyContract
   [key: string]: unknown
 }
 
@@ -119,6 +134,8 @@ export function extractNamespaceOptions(payload: unknown): NamespaceOption[] {
 export interface CreateWorkflowRunRequest {
   namespaceId: string
   workflowType: string
+  definitionVersion?: string
+  definitionHash?: string
   title?: string
   initialRequest?: string
   parameters?: { ticket?: string }
@@ -223,6 +240,41 @@ export class FactoryApiService {
       `/api/factory/workflows/${encodeURIComponent(workflowId)}`,
       {},
       requireNamespaceId(namespaceId)
+    )
+  }
+
+  /** GET `/api/factory/runs?namespaceId=…` — list parent Runs (Lot 5). */
+  getParentRuns(namespaceId: string): Observable<ParentRunDetail[]> {
+    return this.request<unknown>('/api/factory/runs', {}, requireNamespaceId(namespaceId)).pipe(
+      map((payload) => {
+        if (Array.isArray(payload)) return payload as ParentRunDetail[]
+        const items = (payload as { items?: unknown } | null)?.items
+        return Array.isArray(items) ? (items as ParentRunDetail[]) : []
+      })
+    )
+  }
+
+  /** GET `/api/factory/runs/:runId?namespaceId=…` — read one parent Run with its fragment chain, domainState, findings and escalation (Lot 5). */
+  getParentRun(runId: string, namespaceId: string): Observable<ParentRunDetail> {
+    return this.request<ParentRunDetail>(
+      `/api/factory/runs/${encodeURIComponent(runId)}`,
+      {},
+      requireNamespaceId(namespaceId)
+    )
+  }
+
+  /** POST `/api/factory/runs/:runId/escalations/:escalationId/reply` — resolve a run-level human escalation (Lot 5). */
+  replyParentRunEscalation(
+    runId: string,
+    escalationId: string,
+    payload: { selectedOption: string; text?: string },
+    namespaceId: string
+  ): Observable<ParentRunDetail> {
+    const ns = requireNamespaceId(namespaceId)
+    return this.post<ParentRunDetail>(
+      `/api/factory/runs/${encodeURIComponent(runId)}/escalations/${encodeURIComponent(escalationId)}/reply`,
+      { ...payload, namespaceId: ns },
+      ns
     )
   }
 
@@ -491,6 +543,21 @@ export class FactoryApiService {
     return this.post<unknown>(path, body, namespaceId)
   }
 
+  /** Existing AgentOS discovery through the same-origin gateway, scoped by namespace. */
+  getAgents(namespaceId: string): Observable<{ name: string; enabled?: boolean }[]> {
+    return this.request<unknown>(
+      `/api/agentos/api/agent-configs/by-parentId/${encodeURIComponent(requireNamespaceId(namespaceId))}`,
+      {}
+    ).pipe(
+      map((payload) =>
+        (Array.isArray(payload) ? payload : []).filter(
+          (item): item is { name: string; enabled?: boolean } =>
+            typeof item?.name === 'string' && !!item.name.trim() && item.enabled !== false
+        )
+      )
+    )
+  }
+
   /** GET `/api/factory/workflow-definitions[?namespaceId=…]`. */
   getWorkflowDefinitions(namespaceId?: string): Observable<unknown> {
     return this.request<unknown>('/api/factory/workflow-definitions', {}, namespaceId)
@@ -558,6 +625,21 @@ export class FactoryApiService {
     const formData = new FormData()
     formData.append('file', file, file.name || 'definition.json')
     return this.postFormData<unknown>('/api/factory/workflow-definitions/upload', formData, namespaceId)
+  }
+
+  /** Create-only save: never overwrite a registered (possibly pinned) definition. */
+  createWorkflowDefinition(definition: FullWorkflowDefinition): Observable<WorkflowDefinition> {
+    return this.http
+      .post<unknown>('/api/factory/workflow-definitions', definition, {
+        headers: new HttpHeaders()
+          .set('Content-Type', 'application/json')
+          .set('X-Correlation-Id', generateCorrelationId())
+          .set('If-None-Match', '*'),
+      })
+      .pipe(
+        map((payload) => (isEnvelope(payload) ? payload.data : payload) as WorkflowDefinition),
+        catchError((error: unknown) => throwError(() => normalizeError(error)))
+      )
   }
 
   /** DELETE `/api/factory/workflow-definitions/:workflowType/:version[?namespaceId=…]`. */
@@ -692,6 +774,24 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
   let normalized: unknown = payload
   while (isEnvelope(normalized)) {
     normalized = normalized.data
+  }
+  // Registry responses wrap the authored definition with its identity/hash.
+  if (typeof normalized === 'object' && normalized !== null && 'definition' in normalized) {
+    const response = normalized as {
+      definition: FullWorkflowDefinition
+      legacyContracts?: Record<string, LegacyContract>
+    }
+    const definition = response.definition
+    if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
+    return {
+      ...definition,
+      steps: Array.isArray(definition.steps)
+        ? definition.steps.map((step) => {
+            const legacyContract = response.legacyContracts?.[step.id]
+            return legacyContract ? { ...step, legacyContract } : step
+          })
+        : undefined,
+    }
   }
   return (typeof normalized === 'object' && normalized !== null ? normalized : {}) as FullWorkflowDefinition
 }
