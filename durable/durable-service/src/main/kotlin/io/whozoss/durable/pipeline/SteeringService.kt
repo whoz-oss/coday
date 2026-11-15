@@ -6,6 +6,8 @@ import io.whozoss.durable.agentos.NamespaceAccess
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.LocalSteering
 import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.FailureAnalysis
+import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.ReadinessCriterion
@@ -24,6 +26,7 @@ import io.whozoss.durable.domain.WatchSchedule
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.domain.factoryNamespaceId
+import io.whozoss.durable.factory.FactoryRunsAdapter
 import io.whozoss.durable.factory.FactoryWorkflows
 import io.whozoss.durable.jira.JiraAdapter
 import io.whozoss.durable.judge.Judge
@@ -86,6 +89,16 @@ data class SteeringWatchRequest(
     val statuses: List<String>? = null,
     /** Jira and GitHub issues: whether the readiness judge (JEV) checks completeness before a Factory run. Absent = true. */
     val readinessEnabled: Boolean? = null,
+    /**
+     * Factory executions only: what a FAILED execution triggers beyond the plain Slack alert. Absent = ALERT_ONLY (nothing new). DIAGNOSE: an architect
+     * agent analyses it and Slack gets the summary. DIAGNOSE_AND_TICKET: and a Jira ticket is created, once, only when the diagnosis is technical.
+     * Human waits are never analysed. Never starts, retries or repairs anything in Factory.
+     */
+    val failureResponse: FailureResponse? = null,
+    /** Name of the (read-only) architect agent that analyses a failure; required by DIAGNOSE / DIAGNOSE_AND_TICKET unless the service configures a default. */
+    val architectAgent: String? = null,
+    /** Jira project of the technical tickets; required by DIAGNOSE_AND_TICKET, never guessed. */
+    val failureJiraProjectKey: String? = null,
 )
 
 /** The only rules an agent may change on an existing watch. */
@@ -127,6 +140,8 @@ data class ResolvedWatch(
     val baseline: Boolean,
     val readiness: ReadinessRules,
     val rules: WatchRules,
+    /** What a failed Factory execution triggers (ALERT_ONLY unless the watch asked for more). */
+    val failureAnalysis: FailureAnalysis = FailureAnalysis(),
 )
 
 data class DryRunStatus(val supported: Boolean, val reason: String)
@@ -167,6 +182,7 @@ data class SteeringWatchView(
     val itemsByStatus: Map<String, Int>,
     val lastSweep: SteeringSweepBrief?,
     val nextStep: String?,
+    val failureAnalysis: FailureAnalysis = FailureAnalysis(),
 )
 
 data class SteeringItemView(
@@ -503,9 +519,15 @@ class SteeringService(
         // A mode a kind does not support is refused here, before anything is read: no silent downgrade.
         watchService.kindOf(request.kind, request.url)?.let { kind ->
             WatchService.unsupportedActionReason(kind, request.mode ?: WatchMode.ALERT)?.let { throw IllegalArgumentException(it) }
+            WatchService.failureAnalysisInvalid(kind, failureAnalysisOf(request))?.let { throw IllegalArgumentException(it) }
         }
 
-        val inspection = watchService.inspect(request.kind, request.url, namespaceId, owner)
+        val inspection = watchService.inspect(
+            request.kind, request.url,
+            // A Factory executions watch reads the Factory namespace it watches (its destination), already checked above.
+            if ((watchService.kindOf(request.kind, request.url)) == SourceKind.FACTORY_RUNS) destination ?: namespaceId else namespaceId,
+            owner,
+        )
         val kind = inspection.origin.kind
         val chosen = if (request.sourceIds.isEmpty()) {
             inspection.sources
@@ -556,6 +578,7 @@ class SteeringService(
                 factoryNamespaceId = destination,
                 maxWorkflowsPerSweep = perSweep,
                 maxWorkflowsPerDay = perDay,
+                failureAnalysis = failureAnalysisOf(request),
             ),
             // Never from the model: the watch runs on the configured scheduler agent.
             agentConfigId = null,
@@ -563,8 +586,24 @@ class SteeringService(
         return Prepared(input, inspection, watchService.draft(input, owner, inspection))
     }
 
+    /** What a watch with a failure analysis still lacks: its architect agent, and for tickets its Jira project. Listed, never guessed. */
+    private fun failureAnalysisOf(request: SteeringWatchRequest) = FailureAnalysis(
+        response = request.failureResponse ?: FailureResponse.ALERT_ONLY,
+        architectAgent = request.architectAgent?.trim()?.takeIf { it.isNotEmpty() },
+        jiraProjectKey = request.failureJiraProjectKey?.trim()?.takeIf { it.isNotEmpty() },
+    )
+
     /** What the user must still decide. Stored watches are checked the same way before they start. */
     private fun missingOf(watch: Watch): List<MissingConfig> = buildList {
+        val analysis = watch.actions.failureAnalysis
+        if (watch.sources.firstOrNull()?.kind == SourceKind.FACTORY_RUNS && analysis.response != FailureResponse.ALERT_ONLY) {
+            if (analysis.architectAgent.isNullOrBlank() && properties.diagnosis.defaultArchitectAgent.isBlank()) {
+                add(MissingConfig("architectAgent", "the failure analysis is done by an architect agent: name a read-only one deployed to you in the namespace"))
+            }
+            if (analysis.response == FailureResponse.DIAGNOSE_AND_TICKET && analysis.jiraProjectKey.isNullOrBlank()) {
+                add(MissingConfig("failureJiraProjectKey", "mode DIAGNOSE_AND_TICKET creates a Jira ticket for a technical failure: the project is needed"))
+            }
+        }
         if (watch.actions.slackChannel.isNullOrBlank()) {
             add(MissingConfig("slackChannel", "where durable reports what it finds and what a ticket lacks"))
         }
@@ -582,8 +621,33 @@ class SteeringService(
         if ((profile == TriageProfile.TICKET || profile == TriageProfile.ISSUE) && watch.rules.readiness.enabled && !judge.enabled) {
             add("Readiness is requested but no judge is configured on the service: tickets will not be checked for completeness and will be treated as ready.")
         }
-        if (watch.sources.any { it.kind.alertOnly }) {
+        if (watch.sources.any { it.kind == SourceKind.GITHUB_ACTIONS }) {
             add("GitHub is read-only here: this watch only reports on Slack. It never comments, reruns, cancels, creates a Jira ticket or starts a Factory run.")
+        }
+        if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) {
+            add(
+                "Factory executions are only observed: a failure and a human wait of ${watch.sources.firstOrNull { it.kind == SourceKind.FACTORY_RUNS }?.let { FactoryRunsAdapter.delayOf(it) }} minutes or more " +
+                    "are reported on Slack. coday-durable never starts, retries, answers, repairs or cancels anything in Factory, and watches every " +
+                    "execution of the Factory namespace ${watch.factoryNamespaceId}, whoever launched it.",
+            )
+        }
+        if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) {
+            val analysis = watch.actions.failureAnalysis
+            when (analysis.response) {
+                FailureResponse.ALERT_ONLY ->
+                    add("A failed execution only gets the plain Slack alert (no analysis, no Jira write): failureResponse is ALERT_ONLY.")
+                FailureResponse.DIAGNOSE ->
+                    add(
+                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: properties.diagnosis.defaultArchitectAgent}' (an AgentOS case, not a Factory run, " +
+                            "bounded: ${properties.diagnosis.maxStartsPerSweep} per sweep, ${properties.diagnosis.maxPerDay} per day) and Slack gets its summary. No Jira write. Human waits keep the plain alert.",
+                    )
+                FailureResponse.DIAGNOSE_AND_TICKET ->
+                    add(
+                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: properties.diagnosis.defaultArchitectAgent}' (an AgentOS case, not a Factory run), " +
+                            "and a Jira ticket is created in ${analysis.jiraProjectKey ?: "?"} ONLY when the diagnosis is a technical issue backed by cited evidence, once per failure, as you; " +
+                            "Slack then gets the summary and the ticket. Human waits keep the plain alert. Nothing is retried or repaired in Factory.",
+                    )
+            }
         }
         if (watch.sources.any { it.kind == SourceKind.GITHUB_ISSUES }) {
             add(
@@ -626,6 +690,7 @@ class SteeringService(
         baseline = watch.rules.baselineEnabled,
         readiness = watch.rules.readiness,
         rules = watch.rules,
+        failureAnalysis = watch.actions.failureAnalysis,
     )
 
     private fun sourceView(source: io.whozoss.durable.domain.WatchSource) =
@@ -671,6 +736,7 @@ class SteeringService(
             } else {
                 null
             },
+            failureAnalysis = watch.actions.failureAnalysis,
         )
     }
 

@@ -1,4 +1,17 @@
-import { Incident, KIND_DATADOG, KIND_JIRA, LogSample, SourceKind, Watch, WatchOrigin, WatchSource } from './models'
+import {
+  DiagnosisClass,
+  DiagnosisPhase,
+  FailureDiagnosis,
+  Incident,
+  KIND_DATADOG,
+  KIND_JIRA,
+  LogSample,
+  SourceKind,
+  TicketPhase,
+  Watch,
+  WatchOrigin,
+  WatchSource,
+} from './models'
 
 /**
  * Tolerant readers of the documents durable-service sends. The backend is being generalised (sources of several
@@ -159,7 +172,57 @@ export function itemOtherKey(item: Incident): string | undefined {
 }
 
 /** Bookkeeping of the readiness analysis (hashes of the ticket text): meaningless to a reader. */
-const INTERNAL_ATTRIBUTES = ['contentHash', 'readinessHash', 'commentedHash', 'notifiedHash', 'assignmentHold']
+const INTERNAL_ATTRIBUTES = [
+  'contentHash',
+  'readinessHash',
+  'commentedHash',
+  'notifiedHash',
+  'assignmentHold',
+  'failureDiagnosis',
+]
+
+const PHASES: DiagnosisPhase[] = ['QUEUED', 'STARTING', 'ANALYSING', 'DIAGNOSED', 'UNAVAILABLE']
+const CLASSES: DiagnosisClass[] = ['TECHNICAL', 'NON_TECHNICAL', 'UNCERTAIN']
+const TICKETS: TicketPhase[] = ['NONE', 'PENDING', 'UNCERTAIN', 'CREATED', 'FAILED']
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0) : []
+}
+
+/**
+ * The architect analysis of a failed Factory execution, read defensively from `attributes.failureDiagnosis` (absent for an item the analysis
+ * never touched, and for every watch that left the failure response on ALERT_ONLY). An unknown phase is not guessed: the analysis is not shown.
+ */
+export function itemDiagnosis(item: Incident): FailureDiagnosis | undefined {
+  const raw = item.attributes?.['failureDiagnosis']
+  if (!isRecord(raw)) return undefined
+  const phase = PHASES.find((p) => p === raw['phase'])
+  if (!phase) return undefined
+  return {
+    phase,
+    agent: text(raw['agent']),
+    classification: CLASSES.find((c) => c === raw['classification']),
+    summary: text(raw['summary']),
+    cause: text(raw['cause']),
+    causeEstablished: raw['causeEstablished'] === true,
+    remediation: text(raw['remediation']),
+    evidenceRefs: textList(raw['evidenceRefs']),
+    evidenceComplete: raw['evidenceComplete'] === true,
+    evidenceNotes: textList(raw['evidenceNotes']),
+    groundingNotes: textList(raw['groundingNotes']),
+    unavailableReason: text(raw['unavailableReason']),
+    ticket: TICKETS.find((t) => t === raw['ticket']) ?? 'NONE',
+    ticketKey: text(raw['ticketKey']),
+    ticketNote: text(raw['ticketNote']),
+    ticketMayExist: raw['ticketMayExist'] === true,
+    label: text(raw['label']),
+    summarySent: raw['summarySent'] === true,
+  }
+}
 
 /** Scalar attributes worth a row (the log-shaped and the internal ones are left out), "jira_status" → "Jira status". */
 export function itemAttributeRows(item: Incident, limit = 12): { label: string; value: string }[] {

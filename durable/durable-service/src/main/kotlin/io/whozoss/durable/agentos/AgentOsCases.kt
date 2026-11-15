@@ -1,0 +1,196 @@
+package io.whozoss.durable.agentos
+
+import com.fasterxml.jackson.databind.JsonNode
+import io.whozoss.durable.config.DurableProperties
+import org.springframework.http.MediaType
+import org.springframework.stereotype.Component
+import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientResponseException
+
+/**
+ * One event of an AgentOS case, reduced to what the failure analysis reads. [type] is AgentOS's (`MessageEvent`, `CaseStatusEvent`,
+ * `QuestionEvent`, `AnswerEvent`...), [role] the actor role of a message (`USER` / `AGENT`), [status] the status of a `CaseStatusEvent`
+ * (`RUNNING`, `IDLE`, `KILLED`, `ERROR`...), [text] the text of a message or question, [questionId] what an `AnswerEvent` answers.
+ */
+data class CaseEventView(
+    val id: String?,
+    val type: String,
+    val role: String? = null,
+    val status: String? = null,
+    val text: String = "",
+    val questionId: String? = null,
+    /** `AgentSelectedEvent`: the agent AgentOS selected for the turn (what really answers, whatever `@name` was written). */
+    val agentName: String? = null,
+)
+
+/**
+ * A read or write on an AgentOS case that failed, with what AgentOS (or the network) said.
+ * [ambiguous] (writes only): the request MAY have been processed (timeout, connection lost, 5xx), so repeating it could duplicate its effect.
+ * False means AgentOS refused it before storing anything (4xx), which is safe to repeat once its cause is fixed.
+ */
+class AgentOsCaseException(message: String, cause: Throwable? = null, val ambiguous: Boolean = false) : RuntimeException(message, cause)
+
+/**
+ * The slice of AgentOS that runs ONE agent on ONE question and reads its answer: a case, a message, the events. It is how coday-durable asks an
+ * architect agent to analyse a failure WITHOUT starting a Factory workflow (no run, no step, nothing that can fail and be analysed again).
+ *
+ * Every call runs as [owner] (the watch owner, the same identity header as the scheduled prompt), so the agent is one the owner may use and
+ * the case belongs to the owner. Never throws anything but [AgentOsCaseException].
+ */
+interface AgentOsCases {
+    /**
+     * Creates the case [caseId] in [namespaceId], idempotently: the id is chosen by the caller, so a creation that succeeded but whose answer
+     * was lost is found again instead of duplicated. A case that exists in ANOTHER namespace is refused, never reused.
+     */
+    fun open(namespaceId: String, owner: String?, caseId: String, title: String)
+
+    /**
+     * Whether [name] is an enabled agent of [namespaceId] (exact name, case-insensitive) that no other agent's name starts with, or null when AgentOS
+     * could not tell. AgentOS resolves an `@name` by PREFIX and falls back to the namespace default agent when it finds none, so the caller verifies
+     * the name BEFORE posting anything.
+     */
+    fun agentAvailable(namespaceId: String, owner: String?, name: String): Boolean?
+
+    /**
+     * Posts a user message (`@Agent ...`) in the case. Not idempotent by itself: the caller checks [events] for its own marker first, and never
+     * repeats a post that failed with an [AgentOsCaseException.ambiguous] outcome: it only looks for the marker of that message.
+     */
+    fun post(caseId: String, owner: String?, content: String)
+
+    /** The events of the case, oldest first (at most the last [MAX_EVENTS]). */
+    fun events(caseId: String, owner: String?): List<CaseEventView>
+
+    /** Stops the case (best effort: the caller never depends on it succeeding). */
+    fun kill(caseId: String, owner: String?)
+
+    companion object {
+        const val MAX_EVENTS = 2000
+
+        /**
+         * The rule [agentAvailable] applies to the names AgentOS lists: [name] is one of them (case-insensitive) and no OTHER name starts with it.
+         * AgentOS resolves an `@mention` by prefix, so `Arch` next to `Archay` (an agent that can write) would be a coin toss.
+         */
+        fun isUnambiguous(names: List<String>, name: String): Boolean =
+            names.any { it.equals(name, ignoreCase = true) } &&
+                names.none { !it.equals(name, ignoreCase = true) && it.startsWith(name, ignoreCase = true) }
+    }
+}
+
+/**
+ * AgentOS REST, the routes Factory already uses for an agent turn: `POST /api/cases` (client-chosen id), `POST /api/cases/{id}/messages`,
+ * `GET /api/case-events/by-parentId/{id}`, `POST /api/cases/{id}/kill`. No worktree is requested: the architect reads, it never has a workspace.
+ */
+@Component
+class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
+    private val props = properties.agentos
+
+    private val rest: RestClient by lazy {
+        val builder = RestClient.builder().baseUrl(props.url.trimEnd('/'))
+        if (props.bearerToken.isNotBlank()) builder.defaultHeader("Authorization", "Bearer ${props.bearerToken}")
+        builder.build()
+    }
+
+    override fun open(namespaceId: String, owner: String?, caseId: String, title: String) {
+        try {
+            rest.post().uri("/api/cases").contentType(MediaType.APPLICATION_JSON)
+                .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+                // `worktree: false` explicitly: with null the platform default decides, and the architect never needs a workspace.
+                .body(mapOf("id" to caseId, "namespaceId" to namespaceId, "title" to title.take(80), "worktree" to false))
+                .retrieve().toBodilessEntity()
+        } catch (e: RestClientResponseException) {
+            if (e.statusCode.value() != 409) throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on the creation of the case: ${e.responseBodyAsString.take(200)}", e)
+            // The id is already taken: ours (an earlier creation whose answer was lost) or somebody else's. Only ours is reused.
+            val existing = existing(caseId, owner)
+            val where = existing.path("namespaceId").asText("")
+            if (!where.equals(namespaceId, ignoreCase = true)) {
+                throw AgentOsCaseException("AgentOS case $caseId exists in another namespace: refused")
+            }
+        } catch (e: Exception) {
+            throw AgentOsCaseException("AgentOS unreachable on the creation of the case: ${e.message}", e)
+        }
+    }
+
+    private fun existing(caseId: String, owner: String?): JsonNode = try {
+        rest.get().uri("/api/cases/{id}", caseId)
+            .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+            .retrieve().body(JsonNode::class.java) ?: throw AgentOsCaseException("AgentOS returned no case $caseId")
+    } catch (e: AgentOsCaseException) {
+        throw e
+    } catch (e: RestClientResponseException) {
+        throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on the read of the case $caseId", e)
+    } catch (e: Exception) {
+        throw AgentOsCaseException("AgentOS unreachable on the read of the case $caseId: ${e.message}", e)
+    }
+
+    override fun agentAvailable(namespaceId: String, owner: String?, name: String): Boolean? = try {
+        val body = rest.get().uri("/api/agent-configs/by-parentId/{id}", namespaceId)
+            .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+            .retrieve().body(JsonNode::class.java)
+        if (body == null || !body.isArray) {
+            null
+        } else {
+            val names = body.filter { it.path("enabled").asBoolean(true) }.map { it.path("name").asText("") }
+            AgentOsCases.isUnambiguous(names, name)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun post(caseId: String, owner: String?, content: String) {
+        try {
+            rest.post().uri("/api/cases/{id}/messages", caseId).contentType(MediaType.APPLICATION_JSON)
+                .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+                .body(mapOf("content" to content))
+                .retrieve().toBodilessEntity()
+        } catch (e: RestClientResponseException) {
+            // A 4xx (a request timeout excepted) was refused before anything was stored: safe to repeat. Anything else may have landed.
+            val refused = e.statusCode.is4xxClientError && e.statusCode.value() != 408
+            throw AgentOsCaseException(
+                "AgentOS ${e.statusCode.value()} on the message to the case $caseId: ${e.responseBodyAsString.take(200)}", e, ambiguous = !refused,
+            )
+        } catch (e: Exception) {
+            throw AgentOsCaseException("AgentOS gave no clear answer to the message to the case $caseId: ${e.message}", e, ambiguous = true)
+        }
+    }
+
+    override fun events(caseId: String, owner: String?): List<CaseEventView> {
+        val body = try {
+            rest.get().uri("/api/case-events/by-parentId/{id}", caseId)
+                .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+                .retrieve().body(JsonNode::class.java)
+        } catch (e: RestClientResponseException) {
+            throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on the events of the case $caseId", e)
+        } catch (e: Exception) {
+            throw AgentOsCaseException("AgentOS unreachable on the events of the case $caseId: ${e.message}", e)
+        }
+        if (body == null || !body.isArray) throw AgentOsCaseException("AgentOS answered no list of events for the case $caseId")
+        return body.toList().takeLast(AgentOsCases.MAX_EVENTS).map { viewOf(it) }
+    }
+
+    override fun kill(caseId: String, owner: String?) {
+        try {
+            rest.post().uri("/api/cases/{id}/kill", caseId)
+                .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+                .retrieve().toBodilessEntity()
+        } catch (e: Exception) {
+            throw AgentOsCaseException("The case $caseId could not be stopped: ${e.message}", e)
+        }
+    }
+
+    private fun viewOf(n: JsonNode) = CaseEventView(
+        id = n.path("id").textValue(),
+        type = n.path("type").asText(""),
+        role = n.path("actor").path("role").textValue(),
+        status = n.path("status").textValue(),
+        text = textOf(n.path("content")).ifEmpty { n.path("question").asText("") },
+        questionId = n.path("questionId").textValue(),
+        agentName = n.path("agentName").textValue(),
+    )
+
+    /** A message is a string, or a list of parts `{type, content}`: the texts are joined. */
+    private fun textOf(content: JsonNode): String = when {
+        content.isTextual -> content.asText()
+        content.isArray -> content.joinToString("") { it.path("content").asText("") }
+        else -> ""
+    }
+}

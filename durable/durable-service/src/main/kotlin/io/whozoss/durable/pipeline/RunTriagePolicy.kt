@@ -2,6 +2,7 @@ package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.TriageProfile
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
@@ -11,7 +12,7 @@ import org.springframework.stereotype.Component
 import java.time.Instant
 
 /**
- * The `RUN` profile (GitHub Actions): a run is not judged, nor classified (a failed build is not "code" until a human says so):
+ * The `RUN` profile (GitHub Actions, Factory executions): a run is not judged, nor classified (a failed build is not "code" until a human says so):
  * no judge call, never critical, category UNKNOWN. The item follows the run: DETECTED while it runs, then RESOLVED (success),
  * FAILED (failure, timed out, startup failure) or DONE (cancelled, skipped...); a rerun (same run id, `run_attempt` + 1) opens it
  * again. What Slack is told is the item's [RunState.EVENT], at most once ([RunState.NOTIFIED]): a failure once per attempt, a
@@ -63,6 +64,8 @@ class RunTriagePolicy(private val incidents: IncidentRepository) : TriagePolicy 
                 mapOf(RunState.EVENT to ""),
             )
         }
+        // A Factory execution: failure and human waits, with their own dedupe and first-observed dates (see FactoryRunState).
+        if (candidate.sourceKind == SourceKind.FACTORY_RUNS) return FactoryRunState.triage(candidate, existing, now)
         // A baseline run stays as it is, unless somebody reruns it (a higher attempt) or it was still going.
         if (existing?.status == IncidentStatus.BASELINE && state != RunState.Kind.RUNNING && attempt <= RunState.attempt(existing.attributes)) {
             return TriageOutcome(IncidentCategory.UNKNOWN, emptyList(), attributes = mapOf(RunState.EVENT to ""))

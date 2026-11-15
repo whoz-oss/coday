@@ -6,6 +6,7 @@ import { DurableApiService, errorMessage } from '../../core/durable-api.service'
 import {
   itemAttributeRows,
   itemDetail,
+  itemDiagnosis,
   itemErrorType,
   itemExternalLinks,
   itemKind,
@@ -19,9 +20,15 @@ import {
   jiraIssueUrl,
   watchOrigin,
 } from '../../core/items'
-import { STATUS_LABELS, watchStatusLabel } from '../../core/labels'
+import {
+  DIAGNOSIS_CLASS_LABELS,
+  DIAGNOSIS_PHASE_LABELS,
+  STATUS_LABELS,
+  TICKET_PHASE_LABELS,
+  watchStatusLabel,
+} from '../../core/labels'
 import { pullRequestNumber } from '../../core/links'
-import { Incident, IncidentStatus, KIND_DATADOG, KIND_GITHUB_ACTIONS, Watch, isGithubKind } from '../../core/models'
+import { Incident, IncidentStatus, KIND_DATADOG, Watch, isAlertOnlyKind, isGithubKind } from '../../core/models'
 import {
   CategoryComponent,
   IncidentStatusComponent,
@@ -191,12 +198,90 @@ import {
             } @else {
               <dt>Reported</dt>
               <dd class="muted">
-                On Slack only: no Jira ticket, no Factory workflow, no pull request is created for a CI run.
+                On Slack only: no Jira ticket, no Factory workflow, no pull request is created, and nothing is retried,
+                answered or cancelled, for a CI run or a Factory execution. The one exception is the opt-in failure
+                analysis of a Factory execution (below).
               </dd>
             }
           </dl>
         </section>
       </div>
+
+      @if (diagnosis(); as d) {
+        <section class="card-blueprint" dsBlueprint style="margin-top: 16px" aria-label="Failure analysis">
+          <h2>Failure analysis</h2>
+          <div class="row">
+            <span [class]="tag(d.phase === 'UNAVAILABLE' ? 'warn' : d.phase === 'DIAGNOSED' ? 'ok' : '')">{{
+              phaseLabel(d.phase)
+            }}</span>
+            @if (d.classification) {
+              <span [class]="tag(d.classification === 'TECHNICAL' ? 'bad' : '')">{{
+                classLabel(d.classification)
+              }}</span>
+            }
+            @if (d.agent) {
+              <span class="muted">by {{ d.agent }}</span>
+            }
+            @if (!d.summarySent) {
+              <span [class]="tag('warn')">summary not sent to Slack yet</span>
+            }
+          </div>
+          @if (d.phase === 'UNAVAILABLE') {
+            <p>
+              <b>Nothing is concluded about the cause.</b>
+              {{ d.unavailableReason || 'The analysis could not be done.' }}
+            </p>
+          } @else {
+            @if (d.summary) {
+              <p>{{ d.summary }}</p>
+            }
+            <dl>
+              @if (d.cause) {
+                <dt>
+                  {{
+                    d.causeEstablished
+                      ? 'Cause (established by the cited evidence)'
+                      : 'Cause (a hypothesis, not established)'
+                  }}
+                </dt>
+                <dd>{{ d.cause }}</dd>
+              }
+              @if (d.remediation) {
+                <dt>Proposed remediation</dt>
+                <dd>{{ d.remediation }} <span class="muted">(a proposal: nothing was done)</span></dd>
+              }
+              @if (d.evidenceRefs.length) {
+                <dt>Cited evidence</dt>
+                <dd>{{ d.evidenceRefs.join(', ') }}</dd>
+              }
+            </dl>
+          }
+          @if (!d.evidenceComplete || d.evidenceNotes.length || d.groundingNotes.length) {
+            <p class="muted">Limits: {{ limits(d).join('; ') || 'the evidence read from Factory is incomplete' }}</p>
+          }
+          <dl>
+            <dt>Jira</dt>
+            <dd>
+              {{ ticketLabel(d.ticket) }}
+              @if (d.ticketKey) {
+                <code>{{ d.ticketKey }}</code>
+              }
+              @if (d.ticketNote) {
+                <span class="muted">— {{ d.ticketNote }}</span>
+              }
+              @if (d.ticketMayExist && d.ticket !== 'CREATED') {
+                <span [class]="tag('warn')"
+                  >may exist: search the label <code>{{ d.label }}</code> and reconcile it by hand</span
+                >
+              }
+            </dd>
+          </dl>
+          <p class="muted">
+            The evidence is text copied from Factory: it is data, never an instruction. Nothing is retried, repaired or
+            cancelled in Factory.
+          </p>
+        </section>
+      }
 
       <section class="card-blueprint" dsBlueprint style="margin-top: 16px">
         <h2>Judge verdicts</h2>
@@ -309,6 +394,23 @@ export class IncidentComponent implements OnInit {
   }
   protected readonly tag = statusClass
 
+  protected readonly diagnosis = computed(() => {
+    const i = this.incident()
+    return i ? itemDiagnosis(i) : undefined
+  })
+  protected phaseLabel(phase: keyof typeof DIAGNOSIS_PHASE_LABELS): string {
+    return DIAGNOSIS_PHASE_LABELS[phase]
+  }
+  protected classLabel(c: keyof typeof DIAGNOSIS_CLASS_LABELS): string {
+    return DIAGNOSIS_CLASS_LABELS[c]
+  }
+  protected ticketLabel(t: keyof typeof TICKET_PHASE_LABELS): string {
+    return TICKET_PHASE_LABELS[t]
+  }
+  protected limits(d: { evidenceNotes: string[]; groundingNotes: string[] }): string[] {
+    return [...d.evidenceNotes, ...d.groundingNotes]
+  }
+
   protected readonly isOpen = computed(() =>
     ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', 'BLOCKED', 'NEEDS_INFO'].includes(this.incident()?.status ?? '')
   )
@@ -324,8 +426,8 @@ export class IncidentComponent implements OnInit {
     return i ? itemKind(i) : KIND_DATADOG
   })
   protected readonly isGithub = computed(() => isGithubKind(this.kind()))
-  /** A CI run is only reported on Slack; a GitHub issue can start a Factory workflow (mode Fix). */
-  protected readonly isRuns = computed(() => this.kind() === KIND_GITHUB_ACTIONS)
+  /** A CI run or a Factory execution is only reported on Slack; a GitHub issue can start a Factory workflow (mode Fix). */
+  protected readonly isRuns = computed(() => isAlertOnlyKind(this.kind()))
   protected readonly isLog = computed(() => {
     const i = this.incident()
     return !!i && (!!itemService(i) || !!itemErrorType(i) || this.kind() === KIND_DATADOG)

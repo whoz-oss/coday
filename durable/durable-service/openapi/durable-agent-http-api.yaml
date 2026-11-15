@@ -39,8 +39,8 @@ paths:
               required: [namespaceId, url]
               properties:
                 namespaceId: { type: string, description: 'Namespace whose Jira / Datadog connection of the user is used (UUID or exact namespace name).' }
-                url: { type: string, description: 'A Jira filter URL, a Jira board URL, a JQL text, a Datadog dashboard URL or id, a GitHub issues address / search, or a GitHub Actions address.' }
-                kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS], description: Only to force the type; detected from url when absent. }
+                url: { type: string, description: 'A Jira filter URL, a Jira board URL, a JQL text, a Datadog dashboard URL or id, a GitHub issues address / search, a GitHub Actions address, or the word `factory` (Factory executions of the namespace).' }
+                kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: Only to force the type; detected from url when absent. }
       responses:
         '200': { description: The origin and the proposed sources. }
         '400': { description: Unreadable or unrecognised source; the message says what to paste instead. }
@@ -320,8 +320,8 @@ components:
       properties:
         name: { type: string }
         namespaceId: { type: string, description: 'Namespace where the watch lives (UUID or exact namespace name).' }
-        url: { type: string, description: 'Jira filter URL, Jira board URL (.../projects/KEY/boards/ID?filter=...), JQL, Datadog dashboard URL or id, GitHub issues address or search, or GitHub Actions address.' }
-        kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS], description: 'Source type (JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS); detected from url when absent.' }
+        url: { type: string, description: 'Jira filter URL, Jira board URL (.../projects/KEY/boards/ID?filter=...), JQL, Datadog dashboard URL or id, GitHub issues address or search, GitHub Actions address, or the word `factory` (every Factory run and workflow of a namespace, whoever launched it).' }
+        kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: 'Source type (JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS); detected from url when absent.' }
         sourceIds: { type: array, items: { type: string }, description: 'Datadog only: widget ids from inspect_source to watch; omit or leave empty for Jira and GitHub.' }
         options:
           type: object
@@ -330,6 +330,7 @@ components:
             Options of the source kind, merged into every chosen source and checked (an unknown one is refused). GITHUB_ACTIONS:
             workflow (file name or id), branch, event, actor (filters a pasted address does not carry), notifySuccess (boolean: also tell
             about a run that succeeds at its first attempt; a success after a rerun is always told). GITHUB_ISSUES has none.
+            FACTORY_RUNS: waitDelayMinutes (5, 10 or 15, default 10; how long a human wait lasts before it is reported; anything else is refused).
         everyMinutes: { type: integer, minimum: 1, maximum: 1440, description: Sweep interval. Default 15. }
         mode:
           type: string
@@ -337,8 +338,10 @@ components:
           description: >-
             ALERT (default) reports on Slack only. FIX also starts a Factory workflow for each ready item and needs
             destinationNamespaceId. TICKET also creates a Jira ticket per log incident and needs jiraProjectKey.
-            GITHUB_ISSUES and GITHUB_ACTIONS only support ALERT: the Factory bug-fix workflow only reads a Jira ticket and nothing is ever
-            created in Jira, rerun, cancelled or dispatched for GitHub, so TICKET and FIX are REFUSED (400) with the reason, never downgraded.
+            GITHUB_ACTIONS and FACTORY_RUNS only support ALERT: nothing is ever created in Jira, started, retried, answered, rerun, cancelled or
+            dispatched for what they watch, so TICKET and FIX are REFUSED (400) with the reason, never downgraded. GITHUB_ISSUES supports ALERT
+            and FIX, never TICKET. For FACTORY_RUNS, `destinationNamespaceId` (else namespaceId) is the Factory namespace that is watched, and it
+            must be in the owner's server-side catalogue like any namespace.
         destinationNamespaceId: { type: string, description: 'Namespace the Factory runs are created in (UUID or exact namespace name). Optional in mode FIX: defaults to namespaceId when omitted.' }
         workflowType: { type: string, description: Workflow type of the runs. Only the types the service allows (default bug-fix). }
         slackChannel: { type: string, description: Where durable reports. Required. }
@@ -350,6 +353,18 @@ components:
         maxWorkflowsPerDay: { type: integer, minimum: 1, maximum: 50, description: Default 5. }
         baseline: { type: boolean, description: 'Default false for Jira (processes existing tickets immediately), true for Datadog and GitHub (ignores items already present at the first sweep).' }
         statuses: { type: array, items: { type: string }, description: 'Ticket / issue statuses to watch (e.g. ["Ready"]). Empty = all non-Done tickets (JEV triages them when readinessEnabled is true).' }
+        failureResponse:
+          type: string
+          enum: [ALERT_ONLY, DIAGNOSE, DIAGNOSE_AND_TICKET]
+          description: >-
+            FACTORY_RUNS only; any other kind refuses a value other than ALERT_ONLY (400). What a FAILED execution triggers beyond the plain Slack alert.
+            Absent = ALERT_ONLY (nothing new, and a watch stored before this field reads ALERT_ONLY too). DIAGNOSE: an architect agent (architectAgent)
+            analyses the failure in an AgentOS case of its own, never a Factory run, from bounded and scrubbed evidence, and Slack gets its summary; no
+            Jira write. DIAGNOSE_AND_TICKET: and one Jira ticket per failure is created in failureJiraProjectKey, as the owner, only when the diagnosis is
+            technical and backed by cited evidence; a ticket whose creation cannot be confirmed is never created a second time and is reported for manual
+            reconciliation. Human waits are never analysed. Nothing is retried, repaired or cancelled in Factory. Analyses are bounded per sweep, in flight and per day.
+        architectAgent: { type: string, pattern: '^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$', description: 'Name of the read-only architect agent of the watch namespace (letters, digits, _ and - only: AgentOS reads a mention as [\w-]+). Required by DIAGNOSE and DIAGNOSE_AND_TICKET unless the service configures a default (DURABLE_DIAGNOSIS_ARCHITECT_AGENT); refused at start otherwise. It must be exact and not the beginning of another agent name.' }
+        failureJiraProjectKey: { type: string, pattern: '^[A-Z][A-Z0-9_]+$', description: 'Jira project of the technical tickets, e.g. OPS. Required by DIAGNOSE_AND_TICKET, listed in `missing` otherwise, never guessed.' }
         readinessEnabled: { type: boolean, description: 'Jira and GitHub issues: whether JEV checks ticket completeness before starting a Factory run (default true). Incomplete tickets stay in NEEDS_INFO and trigger a Slack alert.' }
         readinessCriteria:
           type: array
@@ -403,6 +418,8 @@ components:
             START_WORKFLOW: call FACTORY_WORKSTREAM start_workflow with workflowType, title and ticket=jiraKey
             (the key you just recorded if the ticket was created in this run), Idempotency-Key=idempotencyKey,
             then record_workflow.
+            (DIAGNOSE_FAILURE, NOTIFY, COMMENT_TICKET and TRANSITION_TICKET also exist in a sweep but are always done by coday-durable itself and
+            are never handed to the agent.)
         title: { type: string }
         service: { type: string }
         category: { type: string }

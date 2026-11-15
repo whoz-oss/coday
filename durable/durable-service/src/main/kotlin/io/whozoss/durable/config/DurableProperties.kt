@@ -16,6 +16,7 @@ data class DurableProperties(
     val actions: Actions = Actions(),
     val jira: Jira = Jira(),
     val github: Github = Github(),
+    val diagnosis: Diagnosis = Diagnosis(),
 ) {
     data class Persistence(
         /** `embedded-neo4j` (default, in-process engine) or `neo4j` (standalone, configure spring.neo4j.*). */
@@ -104,6 +105,17 @@ data class DurableProperties(
         val url: String = "http://localhost:8141",
         /** Factory JWT (see factory/tools/FACTORY_WORKSTREAM_HTTP_API.md). Blank in `local` security mode. */
         val bearerToken: String = "",
+        /**
+         * Surveillance of Factory executions (source FACTORY_RUNS), all reads on the configured URL and credential above, per sweep:
+         * parent Runs kept after the (bounded) read, parent Runs read at most (Factory has no pagination: the rest is flagged), workflows
+         * listed at most (Factory caps at 200), detail reads (attempts, human actions, questions) and follow-ups by id of known active
+         * executions that were not listed.
+         */
+        val maxRuns: Int = 100,
+        val maxRunsRead: Int = 500,
+        val maxWorkflows: Int = 200,
+        val maxDetailReads: Int = 60,
+        val maxFollowUps: Int = 30,
     )
 
     data class Security(
@@ -137,6 +149,36 @@ data class DurableProperties(
          * Blank = the OS user running the service (what AgentOS and Factory do in their `local` mode).
          */
         val localOwner: String = "",
+    )
+
+    /**
+     * The architect analysis of a failed Factory execution (only for a watch that explicitly enables `actions.failureAnalysis`, see
+     * `FailureDiagnosisService`). Every bound is per service, so one watch cannot spend more than the operator allows.
+     */
+    data class Diagnosis(
+        /** Architect agent used when the watch names none (a read-only agent deployed to the watch owner in the watch's namespace). Blank = none. */
+        val defaultArchitectAgent: String = "",
+        /** New architect analyses started per sweep, per watch; the others wait for the next sweep (and are announced as pending). */
+        val maxStartsPerSweep: Int = 2,
+        /** Analyses running at the same time, per watch. */
+        val maxInFlight: Int = 3,
+        /** Analyses started per watch since 00:00 UTC. */
+        val maxPerDay: Int = 20,
+        /** An analysis that has not answered after this long is stopped and reported as unavailable. */
+        val analysisTimeoutMinutes: Long = 30,
+        /** Tries to open the architect case before the failure is reported without analysis. */
+        val maxStartAttempts: Int = 3,
+        /**
+         * Tries to create the Jira ticket before the summary says it was not created. Also bounds the searches by label that follow a create
+         * whose outcome is unknown, after which the ticket is reported as "may or may not exist" for manual reconciliation (never created twice).
+         */
+        val maxTicketAttempts: Int = 3,
+        /** After a message to the architect whose delivery is unknown, wait this long, then look for it in the case. It is never sent again. */
+        val messageSettleMinutes: Long = 2,
+        /** After a create whose outcome is unknown, wait this long (Jira search index) before looking for its label again. */
+        val ticketSearchGraceMinutes: Long = 5,
+        /** Workflows (a Run's failed fragments, or the workflow itself) whose attempts, blockers and evidence are read for one failure. */
+        val maxEvidenceWorkflows: Int = 3,
     )
 
     data class Sweep(

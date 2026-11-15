@@ -8,6 +8,7 @@ import io.whozoss.durable.agentos.NamespaceAccess
 import io.whozoss.durable.agentos.ScheduleState
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.factory.FactoryRunsAdapter
 import io.whozoss.durable.github.GithubActionsAdapter
 import io.whozoss.durable.github.GithubClient
 import io.whozoss.durable.github.GithubIssuesAdapter
@@ -69,6 +70,7 @@ class SteeringFixture(
     val jira = FakeJira()
     val appTools = FakeAppTools()
     val github = FakeGithub()
+    val factorySupervision = FakeFactorySupervision()
     val access = FakeNamespaceAccess(allowed)
     val properties = DurableProperties(
         agentos = DurableProperties.AgentOs(agentConfigId = "scheduler-agent"),
@@ -79,6 +81,7 @@ class SteeringFixture(
             JiraAdapter(properties, jira, appTools),
             GithubIssuesAdapter(properties, GithubClient(properties, github), incidents),
             GithubActionsAdapter(properties, GithubClient(properties, github), incidents),
+            FactoryRunsAdapter(properties, factorySupervision, incidents),
         ),
     )
     val watchService = WatchService(watches, adapters, scheduler, clock)

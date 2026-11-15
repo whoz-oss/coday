@@ -60,7 +60,12 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | `DURABLE_ACTIONS_EXECUTOR` | `direct` (default: ticket + workflow done in code) or `agent` (Durablay does them and reports back) |
 | `DURABLE_JIRA_ISSUE_TYPE` | issue type of the tickets coday-durable creates (`Bug`) |
 | `DURABLE_JIRA_CLOUD_ID` | `mcp` mode only (required there): Atlassian cloud id or site host (`acme.atlassian.net`) for the Atlassian MCP tools |
-| `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode) |
+| `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode); also the only address the Factory executions watches read (never a URL taken from data) |
+| `DURABLE_FACTORY_MAX_RUNS` (100), `_MAX_RUNS_READ` (500), `_MAX_WORKFLOWS` (200), `_MAX_DETAIL_READS` (60), `_MAX_FOLLOW_UPS` (30) | per Factory executions source and sweep: executions tracked, parent Runs read, workflows listed (Factory caps at 200), executions whose details (attempts, human actions, questions) are read, known active executions read again by id. See [Factory executions watches](#factory-executions-watches) |
+| `DURABLE_DIAGNOSIS_ARCHITECT_AGENT` | architect agent used when a watch with a failure analysis names none (blank = the watch must name one). See [Failure analysis](#failure-analysis-of-a-failed-factory-execution) |
+| `DURABLE_DIAGNOSIS_MAX_STARTS_PER_SWEEP` (2), `_MAX_IN_FLIGHT` (3), `_MAX_PER_DAY` (20) | per watch: analyses started per sweep, running at once, started since 00:00 UTC; the others wait and are announced once on Slack |
+| `DURABLE_DIAGNOSIS_TIMEOUT_MINUTES` (30), `_MAX_START_ATTEMPTS` (3), `_MESSAGE_SETTLE_MINUTES` (2) | the architect has this long to answer from the moment its question was confirmed delivered; attempts to open its case; delay before looking for the marker of a question whose delivery is unknown (it is never sent again) |
+| `DURABLE_DIAGNOSIS_MAX_TICKET_ATTEMPTS` (3), `_TICKET_GRACE_MINUTES` (5), `_MAX_EVIDENCE_WORKFLOWS` (3) | Jira create attempts, and searches by label after a create whose outcome is unknown; wait between those searches (Jira's index may lag); workflows read for the evidence of one failure |
 | `DURABLE_API_TOKEN` | optional bearer token on `/api/...`: the **trusted service credential** (scheduled Durablay integration, cockpit proxy). Never a personal steering token |
 | `DURABLE_AGENT_CREDENTIALS` | personal credentials of the steering tools: `<owner>=<sha256 hex of the token>`, comma separated; blank = steering disabled (every call 401). See [Steering by the general Coday agent](#steering-by-the-general-coday-agent) |
 | `DURABLE_AGENT_NAMESPACES` | server-side catalogue of the namespaces each owner's agent may name: `<owner>=<ns>,<ns>;<owner>=<ns>`; blank = no owner may use any namespace (every steering call naming one is 403) |
@@ -388,6 +393,117 @@ above; the `${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__<operation>` lines) 
 
 Possible later work for GitHub: conditional requests with ETag to spare the rate limit, a cursor on `updated` instead of a full read,
 multiple repositories in one watch, and, if a Factory workflow ever reads a GitHub issue, a mode other than ALERT.
+
+## Factory executions watches
+
+**Status: written and covered by unit tests on an in-memory engine (`FactoryRunsSweepTest`); see the report of the change for what was actually compiled and run.
+Never tried against a real Factory.** The kind `FACTORY_RUNS` watches every execution of one Factory namespace, **whoever launched it** (a
+parent Run of any selector, a workflow started from AgentOS, by coday-durable or by hand), and **only reports on Slack**. Paste the word
+`factory` (or force `kind: FACTORY_RUNS`); nothing else is accepted, an address is never taken from data.
+
+| What | Reported |
+|---|---|
+| an execution that **failed** | once, with the failing fragment or step when Factory says it |
+| a **human wait** (an AgentOS question, a human interaction, a run escalation) that lasted `waitDelayMinutes` | once per question, with the question text |
+
+`waitDelayMinutes` is the source option, 5, 10 or 15 (default **10**); another value is refused, never rounded. A new question is a new alert
+with its own delay; an answer clears the wait and the delay of the next one starts over. A recovery (completed after a wait) is not an alert.
+
+**Which date counts.** The duration of a wait is Factory's own date when there is one: `activeEscalation.openedAt` of a run, `waitingSince` of the
+attempt that waits (an interaction or AgentOS question, which carry no date, take the one of the attempt of their step). When Factory gives
+none, the time coday-durable **first observed** the wait is stored on the item and **never reset by a later sweep**; the message then says "for at
+least N min (first observed at ...)" and never claims a date it does not have.
+
+**What is an execution.** A parent Run (`factory-run:<namespace>:<runId>`, from `GET /api/factory/runs`) or a standalone workflow
+(`factory-workflow:<namespace>:<id>`, from `GET .../workstream-service/workflows`). A workflow that is a fragment of a parent Run (its id is
+listed in a Run, or has the `<runId>__f<n>` shape) is never an item of its own: the parent carries its failure and its waits, so a parent and its
+child never alert twice, and a step merely blocked behind a failed or waiting step is not a wait of its own (only an attempt waiting for a
+human, an open interaction or an unanswered question counts).
+
+**Modes.** `ALERT` only (the one opt-in exception is the [failure analysis](#failure-analysis-of-a-failed-factory-execution) of a FAILED execution, off by default): `TICKET` and `FIX` are refused (400, with the reason) at create, update, start and in steering, and the executor never
+performs anything but the Slack message for an item of this kind. coday-durable never starts, retries, answers, repairs or cancels anything in
+Factory; the client behind it (`FactorySupervision`) only has read operations.
+
+**Reads, bounds and honesty** (all on the configured `FACTORY_URL` and credential, the namespace being the watch's Factory destination, else its
+namespace, and every id that reaches a URL is validated):
+
+- Factory has **no pagination** on these lists. Parent Runs are all returned (at most `DURABLE_FACTORY_MAX_RUNS_READ` are kept, unfinished first);
+  workflows come from the facade `GET /api/factory/workstream-service/workflows` (the configured workstream), which answers 50 items by default
+  and 200 at most and says `truncated`: the client always sends an explicit `limit` (at most 200) so that the default never applies silently
+  (`FactoryClientRouteTest` pins the route and the limit). What was cut is reported in the sweep note and `truncatedSources`, never claimed exhaustive.
+- An unreadable list **fails the sweep** (nothing advances). A truncated or partial read never makes an execution "gone" and never recovers
+  one: a known active execution no list returned is read again by id, and a 404 or an `absent` answer (deleted, or the mapping or the access
+  changed) keeps it as it was; only `removed` / `purged` closes it.
+- The details of an execution (attempts, open human actions, AgentOS questions of **one** workflow) are only read when it is waiting, already
+  tracked as waiting, or has just failed, at most `DURABLE_FACTORY_MAX_DETAIL_READS` per sweep; the others are left for the next sweep, least
+  recently read first so that none starves. A detail that cannot be read neither raises nor clears a wait. **A partial snapshot is never used**:
+  if any of the three lists says `truncated`, whether or not it shows a wait, nothing is decided and the item keeps its first-observed dates and
+  its told markers. A parent Run with more than 3 waiting fragments is refused the same way (warning, item untouched) instead of being read
+  from its first three.
+- The workstream aggregated view of Factory (it only scans the last 50) is **not** used.
+
+**Cockpit and steering.** The cockpit offers the type, the delay (5 / 10 / 15) and the Factory namespace (the destination field); the steering
+tools accept `kind: FACTORY_RUNS` or the word `factory`, `options.waitDelayMinutes`, and `destinationNamespaceId` for the namespace watched (it
+goes through the same server-side catalogue and AgentOS check as any namespace). Nothing is installed on the Factory side.
+
+**Known limits.** Factory's run API does not say why a run failed (selector or loop bound), the message says so. **Parallel branches:** the
+aggregate status of a workflow can say `running` while one branch waits for a human, and the workflow list carries no step statuses (only
+`get_workflow` and the generic projection list do). A parent Run's list does show its fragments' statuses and its active escalation, so a waiting
+fragment or an escalation is seen under a `running` Run. A standalone workflow whose status says `running` is **not** seen waiting until its
+status says so; one already tracked as waiting is read again and is never cleared on the aggregate status alone. The watch therefore does not
+claim to report every open question of every workflow. An attempt that waits with no question or interaction is identified by its attempt id and
+its `waitingSince`, so a new waiting interval of the same attempt is a new wait. No date exists for an AgentOS
+question nor an interaction: they take the date of the attempt of their step, else the first observation. At-least-once, not exactly-once
+(a crash between Slack's answer and the save can send one message twice), like the GitHub runs.
+
+## Failure analysis of a failed Factory execution
+
+**Status: written, with unit and in-memory integration tests (`FailureDiagnosisSweepTest`, `FailureDiagnosisUnitTest`, `ArchitectAgentContractTest`, `FactorySteeringTest`, cockpit `failure.spec.ts`). Never compiled, never run, and never tried against a real AgentOS, Factory or Jira: it was written without a shell, and its last pass was a static read only (no build, no test run). Nothing below is a verified fact about a running system.**
+
+A watch of Factory executions can, for a FAILED execution only, ask an architect agent why it failed. It is **off by default**: a watch stored before this existed reads `ALERT_ONLY` and behaves exactly as before (no analysis, no Jira write, no AgentOS call).
+
+| `actions.failureAnalysis.response` | What a failed execution gets |
+|---|---|
+| `ALERT_ONLY` (default) | the plain Slack alert, nothing else |
+| `DIAGNOSE` | an architect analysis, then one Slack summary. No Jira write |
+| `DIAGNOSE_AND_TICKET` | as `DIAGNOSE`, and one Jira ticket (`jiraProjectKey`) only when the diagnosis is technical and cites evidence |
+
+The watch stays in mode `ALERT` (it is the source action mode, and `TICKET` / `FIX` are still refused for this kind): the explicit failure policy is what allows the one technical Jira creation, through the diagnosis and nowhere else. Over the API / cockpit the fields are `actions.failureAnalysis.{response, architectAgent, jiraProjectKey}`; over the steering tools they are `failureResponse`, `architectAgent` and `failureJiraProjectKey`. Any other source kind refuses a response other than `ALERT_ONLY` (400).
+
+`architectAgent` (or `DURABLE_DIAGNOSIS_ARCHITECT_AGENT`) is required by `DIAGNOSE` and `DIAGNOSE_AND_TICKET`; `jiraProjectKey` is required by `DIAGNOSE_AND_TICKET` and is **never defaulted** (a service default exists for the agent only). A watch lacking one is refused at start (`WatchService.start`, nothing is scheduled), listed in `missing` by the steering preview, and refused by the cockpit form. The agent name must match `[A-Za-z0-9_][A-Za-z0-9_-]{0,63}` and the project `[A-Z][A-Z0-9_]+`. Human waits keep their plain threshold alert whatever the setting, and so does a CI run.
+
+**Sequence** (one sweep does every local step it can, and never waits for the architect: it reads the case again at the next sweep): bounded and scrubbed evidence is read from Factory (read-only calls) → the architect is asked in an **AgentOS case of its own, never a Factory workflow** → its JSON answer is checked by code → Jira (if asked and technical) → Slack. Each transition is saved on the item (`attributes.failureDiagnosis`), so a restart resumes where it was, and it advances even when the item is already `FAILED` and Factory no longer lists it.
+
+**The architect.** [`agentos-config/agents/Architect.yaml`](agentos-config/agents/Architect.yaml): a SIMPLE agent that lists no tool and no delegation, and opts out (`[]`) of the three things AgentOS grants to an agent that does not name them: the case and namespace file exchanges (default-on, with write tools) and `QUERY_USER` (the platform `autoGrant` integration AgentOS seeds at startup when `AGENTOS_QUERY_USER_ENABLED_BY_DEFAULT` is true, the shipped value; the seeder only creates, it never deletes an existing one). The existing `Archay` is **not** used: it can create issues and pull requests, run git and delegate to writers.
+
+**What can and cannot be enforced about "no tool" (read from `ToolResolverService` and `ExchangeToolGrantService`, not from a run).** AgentOS has no switch that makes an arbitrary agent tool-less. An agent gets the integrations it names, plus every integration with `autoGrant: true` in its scope that it does not opt out of by name, plus the default-on file exchanges. coday-durable therefore cannot enforce that the agent a watch names is read-only: before posting it only checks that the name is an **enabled** agent of the watch namespace, listed for the owner, **exact** and **not the prefix of another agent's name** (AgentOS resolves `@name` by prefix and falls back to the namespace default agent), and afterwards it refuses an answer whose `AgentSelectedEvent` names another agent. It never reads the agent's integrations. If you name `Archay` or any agent with tools, it will be used with its tools, and the evidence it reads is untrusted text. The guard is the file plus your deployment: `ArchitectAgentContractTest` pins the file (no tool, no delegation, the three opt-outs), but it **cannot see** the other `autoGrant` integrations of your deployment. By default AgentOS only lets `QUERY_USER` be auto-granted through its API (`agentos.integrations.auto-grantable-types`), but one defined in a YAML file under a namespace `configPath` bypasses that check, and an operator may have widened the list: check the integrations of the namespace and add `<NAME>: []` to the file for each one that has `autoGrant`. Whether the real AgentOS honours all of this was not run.
+
+**Setup (nothing is done for you).**
+1. Copy `Architect.yaml` to `<namespace configPath>/agents/` of the **watch namespace** (a filesystem agent is implicitly deployed and enabled; AgentOS caches that directory for 5 minutes), or create the same agent in the namespace and deploy it. Its `modelName: BIG` is a model alias that must exist in that namespace (the `aiProvider` line is not read by AgentOS). No other agent of the namespace may have a name starting with `Architect` (`Architect2` would make the name ambiguous: the analysis is then reported unavailable, nothing is posted).
+2. The watch **owner** must be able to read the namespace and use the agent: every AgentOS call (list of agents, case creation, message, events, kill) runs as the owner (`X-External-User-Id`, like the scheduled prompt), so the case belongs to the owner.
+3. Set the name on the watch (`architectAgent`) or once on the service (`DURABLE_DIAGNOSIS_ARCHITECT_AGENT`). For `DIAGNOSE_AND_TICKET`, set `jiraProjectKey` and have the owner's `JIRA_BASIC` credential (the same as for the other Jira writes, see [Jira through AgentOS](#jira-through-agentos-rest-api-v3)): the ticket is created as the owner through the existing `JIRA__searchIssues` / `JIRA__createIssue` app grant, nothing new to grant. Set `DURABLE_JIRA_SITE_URL` to get a link to the ticket in Slack.
+4. The Factory side is read-only: `get_run`, attempts, blockers and evidence of the namespace the watch observes, with the configured `FACTORY_URL` credential.
+
+**Configuration (`application.yml`, `durable.diagnosis.*`, defaults as shipped).** `DURABLE_DIAGNOSIS_ARCHITECT_AGENT` (blank), `_MAX_STARTS_PER_SWEEP` (2), `_MAX_IN_FLIGHT` (3), `_MAX_PER_DAY` (20, counted since 00:00 UTC from the stored states, so a restart does not reset it), `_TIMEOUT_MINUTES` (30), `_MAX_START_ATTEMPTS` (3), `_MESSAGE_SETTLE_MINUTES` (2), `_MAX_TICKET_ATTEMPTS` (3), `_TICKET_GRACE_MINUTES` (5), `_MAX_EVIDENCE_WORKFLOWS` (3). Same names and meaning as in the variable table above; the limits are per watch.
+
+**Latency: everything advances at the pace of the sweeps, not of the clock.** The service has no timer of its own: the analysis is a step of the ACT phase, so it moves once per sweep of the watch (`schedule.everyMinutes`, 15 by default, cockpit choices 5 to 1440; one sweep per slot, and "Sweep now" is a sweep like the others). One sweep opens the case and posts the question; the answer is read by the **next** sweep at the earliest, and that same sweep checks it, creates the ticket and sends the summary. The first Slack summary of a failure therefore comes between one and two sweep intervals after the failure is first seen, plus the time the architect takes. Meanwhile Slack hears nothing about that failure (the plain alert is replaced by the summary), except one "queued" notice when a limit holds the analysis back. On top of the interval, AgentOS fires a ScheduledPrompt on a tick of 30 seconds (`agentos.prompt.scheduler.tick-interval-ms`, shipped 30000) and the Durablay agent must then run its LLM turn to call `run_log_sweep`, so each sweep starts some seconds to a minute after its slot, more when AgentOS is busy. Every delay of the configuration is a minimum, observed at the next sweep after it: the 30-minute timeout, the 2-minute wait before looking for an unconfirmed question and the 5-minute wait before searching an unconfirmed ticket again all round up to the next sweep, so with a 15-minute interval an unconfirmed Jira create is searched again 15 minutes later, and with an interval above 30 minutes the timeout is applied at the first sweep after the question. The retry counters (`max-*-attempts`) count sweeps too: three attempts at 15 minutes is 45 minutes.
+
+**What the architect is told and what code does with its answer.**
+- The evidence (numbered `E1`, `E2`...: failed attempts, blockers, evidence facts) is scrubbed of secrets, cut per line and in total (12 000 characters), and has its fences neutralised. It is presented as untrusted data, together with what is *not* known (a failed read, a cut list).
+- The answer must be one JSON object: `classification` (`TECHNICAL` / `NON_TECHNICAL` / `UNCERTAIN`), `summary`, `cause`, `causeConfidence`, `remediation`, `evidenceRefs`. Anything else makes the analysis unavailable, never guessed.
+- A `TECHNICAL` claim without a cited reference that exists in the evidence becomes `UNCERTAIN` and gets no ticket. A cause is *established* only when the architect says so, cites evidence **and** the evidence was complete; otherwise Slack and Jira call it a hypothesis. Every text is scrubbed, flattened, bounded, and escaped before Slack.
+
+**What is guaranteed, and the exact limit of each guarantee.**
+- *One architect case per failure*: its id is derived from the watch and the execution, and the creation tolerates a lost answer (a case already existing in another namespace is refused). *One question posted at most*: a marker is looked for first. A post whose outcome is unknown (timeout, 5xx) is **never sent again**: after `message-settle-minutes` its marker is looked for, a bounded number of times (`max-start-attempts`); if it never shows up the case is stopped and the analysis is reported unavailable. A duplicate turn is never risked, at the price of an analysis lost in that case. A post AgentOS refused with a 4xx is retried, bounded.
+- *At most one Jira ticket per failure, as far as the label search and Jira's answers are reliable*: its label is searched before any create, and the state is saved as `UNCERTAIN` / "may exist" **before** the create is sent. After a create whose outcome is unknown, **no other create is ever sent, whatever the searches say**: Jira's index can lag, so an empty search proves nothing. The label is searched again after each `ticket-search-grace-minutes`, at most `max-ticket-attempts` times, then Slack says the ticket "may or may not exist" with its label, for manual reconciliation. A create Jira *refused* before creating anything is retried, bounded. This is not an exactly-once claim: a ticket whose creation was lost and never found is simply not created.
+- *One Slack summary, at least once*, after the analysis and the ticket outcome, sent again until Slack accepts it (no new analysis, no new ticket); a crash between Slack's answer and the save can send it twice.
+- *Never silent*: an unavailable or timed-out architect, a failed Jira, a held-back analysis each end in an explicit degraded Slack message that says nothing is concluded.
+- *Bounded*: per sweep, in flight and per day, counted from the persisted states (a restart does not reset them). A held-back failure is announced once.
+- *Never a Factory write*: the diagnosis service has no Factory client that can start, retry, answer or cancel; the Factory reads it uses are `get_run`, attempts, blockers and evidence.
+
+**Not verified, to check first against the real services (see also the checklist in [`TEST-CHECKLIST.md`](TEST-CHECKLIST.md), step 12):** the `AgentSelectedEvent.agentName` and message `actor.role` fields of `GET /api/case-events/by-parentId/{id}` (read from the SDK source, not from a live answer); `enabled` on `GET /api/agent-configs/by-parentId/{id}`; `POST /api/cases` with a client-chosen `id` and `worktree: false`, and its 409 on a repeated id; the shape of Factory's `/evidence` answer (read as a list or `{items}`); that the case owner (`X-External-User-Id`) may use the architect; that the architect really ends up with no tool in your namespace; that the architect answers one JSON object (a model that wraps it in prose is still read, anything else makes the analysis unavailable); the lag of Jira's search index after a create (it sets `ticket-search-grace-minutes`).
+
+**Live checks, in this order.** (1) Without any watch change, read the resolved definition of the architect in the namespace (`GET /api/agent-configs/{id}/definition?namespaceId=<ns>`, `tools` list; the id of a filesystem agent is the one `GET /api/agent-configs/by-parentId/<ns>` returns): it must show no tool that writes, and no `QUERY_USER__queryUser` / `case-exchange__*` / `namespace-exchange__*`; add the missing `[]` opt-outs otherwise. (2) A watch in `DIAGNOSE` on a namespace where one workflow is made to fail: one case titled "Failure analysis …", one `@Architect` message carrying `[durable-failure-analysis:<caseId>]`, one summary in Slack, nothing in Jira, no Factory write. (3) Several sweeps and a restart of the service: no second case, message, summary. (4) `DIAGNOSE_AND_TICKET`: one ticket with the three labels for a technical failure, none for a non-technical or uncertain one. (5) The failure paths: AgentOS down during the post, a Jira credential removed, Jira index lag, a limit of 1 per day.
 
 ## Ticket readiness, NEEDS_INFO and baseline (Jira)
 

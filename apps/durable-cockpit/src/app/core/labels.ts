@@ -1,4 +1,5 @@
 import { IncidentCategory, IncidentStatus, SourceKind, SweepStatus, WatchMode } from './models'
+import type { DiagnosisClass, DiagnosisPhase, FailureResponse, TicketPhase } from './models'
 
 export const STATUS_LABELS: Record<IncidentStatus, string> = {
   DETECTED: 'Detected',
@@ -72,6 +73,35 @@ export const ACTION_LABELS: Record<string, string> = {
   TRANSITION_TICKET: 'Jira transition',
   REQUEST_RETRY: 'Factory retry',
   NOTIFY: 'Slack notification',
+  DIAGNOSE_FAILURE: 'Failure analysis',
+}
+
+export const FAILURE_RESPONSE_LABELS: Record<FailureResponse, string> = {
+  ALERT_ONLY: 'Slack alert only',
+  DIAGNOSE: 'Architect analysis, summary on Slack',
+  DIAGNOSE_AND_TICKET: 'Architect analysis, Jira ticket if technical, summary on Slack',
+}
+
+export const DIAGNOSIS_PHASE_LABELS: Record<DiagnosisPhase, string> = {
+  QUEUED: 'Queued',
+  STARTING: 'Starting',
+  ANALYSING: 'Architect analysing',
+  DIAGNOSED: 'Diagnosed',
+  UNAVAILABLE: 'Analysis unavailable',
+}
+
+export const DIAGNOSIS_CLASS_LABELS: Record<DiagnosisClass, string> = {
+  TECHNICAL: 'Technical issue',
+  NON_TECHNICAL: 'Not a technical issue',
+  UNCERTAIN: 'Undetermined',
+}
+
+export const TICKET_PHASE_LABELS: Record<TicketPhase, string> = {
+  NONE: 'No ticket',
+  PENDING: 'Ticket pending',
+  UNCERTAIN: 'Ticket unconfirmed',
+  CREATED: 'Ticket created',
+  FAILED: 'Ticket failed',
 }
 
 export const PHASE_LABELS: Record<string, string> = {
@@ -90,7 +120,7 @@ const SOURCE_KIND_LABELS: Record<string, string> = {
   DATADOG_LOGS: 'Datadog logs',
   JIRA: 'Jira tickets',
   TESTRAIL: 'TestRail cases',
-  FACTORY_RUNS: 'Factory runs',
+  FACTORY_RUNS: 'Factory executions',
   KIBANA: 'Kibana logs',
   GITHUB_ISSUES: 'GitHub issues',
   GITHUB_ACTIONS: 'GitHub Actions runs',

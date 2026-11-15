@@ -49,10 +49,16 @@ enum class ActionKind {
 
     /** Tells Slack about the item (readiness verdict), at most once per (item, content hash). Always performed in code. */
     NOTIFY,
+
+    /**
+     * Advances the failure analysis of a failed Factory execution by as many steps as can be done now (architect agent, Jira ticket, Slack summary),
+     * see `FailureDiagnosisService`. Only for a watch that explicitly enabled it. Planned again, from the item's state, until the summary was sent.
+     */
+    DIAGNOSE_FAILURE,
     ;
 
     /** Done by coday-durable itself whoever runs the sweep, never handed to the agent (it has no tool for them). */
-    val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY
+    val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY || this == DIAGNOSE_FAILURE
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

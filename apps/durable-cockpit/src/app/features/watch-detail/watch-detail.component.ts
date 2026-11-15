@@ -33,6 +33,7 @@ import {
 import {
   ACTION_LABELS,
   CATEGORY_LABELS,
+  FAILURE_RESPONSE_LABELS,
   MODE_LABELS,
   PHASE_LABELS,
   STATUS_LABELS,
@@ -44,10 +45,11 @@ import {
 import { runFilterTags } from '../../core/github'
 import {
   KIND_DATADOG,
-  KIND_GITHUB_ACTIONS,
+  KIND_FACTORY_RUNS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
   WatchSource,
+  isAlertOnlyKind,
   isGithubKind,
 } from '../../core/models'
 import {
@@ -201,6 +203,7 @@ export class WatchDetailComponent implements OnInit {
   protected readonly phaseLabels = PHASE_LABELS
   protected readonly actionLabels = ACTION_LABELS
   protected readonly modeLabels = MODE_LABELS
+  protected readonly failureLabels = FAILURE_RESPONSE_LABELS
   /** Class of a semantic status tag (ok / warn / bad / info / neutral). */
   protected readonly tag = statusClass
   // Tolerant readers of the item documents, used by the template.
@@ -231,8 +234,10 @@ export class WatchDetailComponent implements OnInit {
   /** GitHub issues / Actions runs: read-only on GitHub; only issues can start a Factory workflow (mode Fix). */
   protected readonly isGithub = computed(() => isGithubKind(this.watchKindOf()))
   protected readonly isGithubIssues = computed(() => this.watchKindOf() === KIND_GITHUB_ISSUES)
-  /** GitHub Actions runs only report on Slack; GitHub issues can start a Factory workflow. */
-  protected readonly isRuns = computed(() => this.watchKindOf() === KIND_GITHUB_ACTIONS)
+  /** GitHub Actions runs and Factory executions only report on Slack; GitHub issues can start a Factory workflow. */
+  protected readonly isRuns = computed(() => isAlertOnlyKind(this.watchKindOf()))
+  /** Factory executions: the only kind that can have a failure analysis. */
+  protected readonly isFactory = computed(() => this.watchKindOf() === KIND_FACTORY_RUNS)
   /** Who a GitHub issue is assigned to, as the source said at the last read (null = nobody / not an issue). */
   protected readonly assignee = itemAssignee
   protected readonly origin = computed(() => {
@@ -357,7 +362,7 @@ export class WatchDetailComponent implements OnInit {
 
   /** Filters of a GitHub Actions source, as tags. */
   protected runTags(source: WatchSource): string[] {
-    return source.kind === KIND_GITHUB_ACTIONS ? runFilterTags(source) : []
+    return source.kind === 'GITHUB_ACTIONS' ? runFilterTags(source) : []
   }
 
   protected ticketKey(item: Incident): string | undefined {

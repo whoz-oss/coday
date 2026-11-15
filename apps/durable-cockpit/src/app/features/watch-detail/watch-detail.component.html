@@ -560,6 +560,22 @@
             }
             <dt>Slack</dt>
             <dd>{{ s.watch.actions.slackChannel || '—' }}</dd>
+            @if (isFactory()) {
+              <dt>On a failure</dt>
+              <dd>
+                {{ failureLabels[s.watch.actions.failureAnalysis?.response ?? 'ALERT_ONLY'] }}
+                @if ((s.watch.actions.failureAnalysis?.response ?? 'ALERT_ONLY') !== 'ALERT_ONLY') {
+                  <br />
+                  <span class="muted">architect: </span
+                  ><b>{{ s.watch.actions.failureAnalysis?.architectAgent || 'service default' }}</b>
+                  @if (s.watch.actions.failureAnalysis?.response === 'DIAGNOSE_AND_TICKET') {
+                    <br />
+                    <span class="muted">Jira project: </span
+                    ><b>{{ s.watch.actions.failureAnalysis?.jiraProjectKey || '—' }}</b>
+                  }
+                }
+              </dd>
+            }
             @if (s.watch.actions.notifyUser) {
               <dt>Mentions</dt>
               <dd>{{ s.watch.actions.notifyUser }}</dd>

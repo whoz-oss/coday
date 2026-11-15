@@ -96,6 +96,97 @@ object SlackMessages {
     private const val REASON_MAX = 200
 
     /**
+     * A Factory execution (parent Run or workflow) that failed, or has waited for a human long enough (see [FactoryRunState]): an ALERT, nothing
+     * more. What a human wrote (the question, the title) is somebody else's text: escaped. When Factory gives no date for the wait the message
+     * says "at least" and when it was first observed, never a date it does not have.
+     */
+    fun factoryEvent(watch: Watch, item: WorkItem): String {
+        val a = item.attributes
+        val kind = if (a[FactoryRunState.KIND] == "run") "Run" else "Workflow"
+        val name = safe((item.title?.takeIf { it.isNotBlank() } ?: item.externalKey ?: item.fingerprint).take(120))
+        val id = safe(a[FactoryRunState.FACTORY_ID]?.toString() ?: item.externalKey.orEmpty())
+        val type = a[FactoryRunState.TYPE]?.toString()?.let { " (${safe(it)})" }.orEmpty()
+        val head = "$kind *$name*$type \u00b7 `$id`"
+        if (RunState.eventOf(a) == FactoryRunState.failedEvent()) {
+            return ":x: *coday-durable \u00b7 ${watch.name}* \u2014 Factory $head failed" +
+                (a[FactoryRunState.FAILURE_NOTE]?.toString()?.takeIf { it.isNotBlank() }?.let { "\n_${safe(it)}_" }.orEmpty()) + mention(watch)
+        }
+        val primary = a[FactoryRunState.PRIMARY]?.toString()
+        val wait = FactoryRunState.waitsOf(a).firstOrNull { it.id == primary }
+        val minutes = (a[FactoryRunState.WAIT_MINUTES] as? Number)?.toLong() ?: FactoryRunState.delayOf(a).toLong()
+        val since = a[FactoryRunState.WAIT_SINCE]?.toString()
+        val exact = a[FactoryRunState.WAIT_EXACT] == true
+        val duration = if (exact) "for $minutes min (since $since)" else "for at least $minutes min (first observed at $since: Factory gives no date for this question)"
+        return ":hourglass_flowing_sand: *coday-durable \u00b7 ${watch.name}* \u2014 Factory $head waits for a human $duration" +
+            (wait?.stepId?.let { " \u00b7 step ${safe(it)}" }.orEmpty()) +
+            (wait?.prompt?.takeIf { it.isNotBlank() }?.let { "\n>${safe(it.take(300)).replace("\n", "\n>")}" }.orEmpty()) +
+            "\n_It is answered in Factory: coday-durable only reports it._" + mention(watch)
+    }
+
+    /** The head of a Factory execution in a message: kind, name, type and id, all of it somebody else's text (escaped). */
+    private fun factoryHead(item: WorkItem): String {
+        val a = item.attributes
+        val kind = if (a[FactoryRunState.KIND] == "run") "Run" else "Workflow"
+        val name = safe((item.title?.takeIf { it.isNotBlank() } ?: item.externalKey ?: item.fingerprint).take(120))
+        val id = safe(a[FactoryRunState.FACTORY_ID]?.toString() ?: item.externalKey.orEmpty())
+        val type = a[FactoryRunState.TYPE]?.toString()?.let { " (${safe(it)})" }.orEmpty()
+        return "$kind *$name*$type \u00b7 `$id`"
+    }
+
+    /**
+     * A failed execution whose analysis is held back by a limit of the service: said once, so a failure is never silent while it waits. It is
+     * analysed when capacity allows and the summary follows.
+     */
+    fun failureAnalysisPending(watch: Watch, item: WorkItem, limit: String): String =
+        ":x: *coday-durable \u00b7 ${watch.name}* \u2014 Factory ${factoryHead(item)} failed \u00b7 :hourglass_flowing_sand: its architect analysis is queued " +
+            "(${safe(limit)} is reached); the summary follows once it ran." + mention(watch)
+
+    /**
+     * The summary of the architect analysis of a failed Factory execution, sent AFTER the analysis and the ticket outcome. Honest by construction:
+     * a cause is called a hypothesis unless the code verified it, an unavailable analysis says it concluded nothing, a ticket that may or may not exist
+     * says so, and every word that came from the architect or from Factory is escaped (no mention, no link, no markup comes out of it).
+     */
+    fun failureAnalysis(watch: Watch, item: WorkItem, state: FailureDiagnosisState, ticketUrl: String?): String = buildString {
+        append(":x: *coday-durable \u00b7 ${watch.name}* \u2014 Factory ${factoryHead(item)} failed")
+        item.attributes[FactoryRunState.FAILURE_NOTE]?.toString()?.takeIf { it.isNotBlank() }?.let { append("\n_${safe(it.take(300))}_") }
+        if (state.phase == DiagnosisPhase.UNAVAILABLE) {
+            append("\n:warning: *Automatic analysis unavailable*: ${safe(state.unavailableReason ?: "unknown reason")}. Nothing is concluded about the cause, a human has to look.")
+        } else {
+            val verdict = when (state.classification) {
+                DiagnosisClass.TECHNICAL -> ":wrench: *technical issue* (Factory, its configuration or the orchestrated repository)"
+                DiagnosisClass.NON_TECHNICAL -> ":information_source: *not a technical issue*"
+                else -> ":grey_question: *undetermined*: the evidence does not establish whether it is technical"
+            }
+            append("\nArchitect analysis: $verdict")
+            state.summary?.let { append("\n>${safe(it)}") }
+            state.cause?.let { append("\n${if (state.causeEstablished) "Cause (established by the cited evidence)" else "Cause (a *hypothesis*, not established)"}: ${safe(it)}") }
+            state.remediation?.let { append("\nProposed remediation (a proposal, nothing was done): ${safe(it)}") }
+            if (state.evidenceRefs.isNotEmpty()) append("\nEvidence: ${state.evidenceRefs.joinToString(", ") { safe(it) }}")
+            val limits = state.evidenceNotes + state.groundingNotes
+            if (!state.evidenceComplete || limits.isNotEmpty()) {
+                append("\n_Limits: ${safe(limits.ifEmpty { listOf("the evidence read from Factory is incomplete") }.joinToString("; ").take(400))}_")
+            }
+        }
+        when (state.ticket) {
+            TicketPhase.CREATED -> {
+                val key = safe(state.ticketKey.orEmpty())
+                append("\n:ticket: Jira ticket: " + (ticketUrl?.let { "<$it|$key>" } ?: "*$key*"))
+            }
+            // A create whose outcome was never confirmed is NOT "no ticket": a ticket may exist, and a human has to look (no second one was created).
+            TicketPhase.FAILED ->
+                if (state.ticketMayExist) {
+                    append("\n:warning: *Jira ticket unconfirmed*: ${safe(state.ticketNote ?: "its outcome could not be told")}")
+                } else {
+                    append("\n:warning: *No Jira ticket*: ${safe(state.ticketNote ?: "it could not be created")}")
+                }
+            TicketPhase.PENDING, TicketPhase.UNCERTAIN -> append("\n:hourglass_flowing_sand: Jira ticket pending.")
+            TicketPhase.NONE -> state.ticketNote?.let { append("\n_${safe(it)}._") }
+        }
+        append("\n_Nothing is retried, repaired or cancelled in Factory by this analysis._")
+        append(mention(watch))
+    }
+
+    /**
      * A GitHub issue the readiness analysis found complete (READY), or a new one when readiness is off. In mode ALERT this message is the whole
      * outcome (and says so); in mode FIX a Factory run is started for it and the message says that. Title, labels and statuses are
      * somebody else's text: escaped, never a mention or a link out of them.

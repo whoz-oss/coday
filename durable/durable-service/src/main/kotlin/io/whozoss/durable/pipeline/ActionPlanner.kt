@@ -1,6 +1,7 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.ReadinessVerdict
@@ -37,18 +38,25 @@ object ActionPlanner {
         // by the workflow budget nor silenced by a storm (an incomplete ticket is never critical).
         val asks = askForInformation(incidents, actions)
         val work = planWork(incidents, actions, criticalThisSweep, workflowsStartedToday)
-        return Plan(asks + work.actions + runEvents(incidents), work.notes)
+        return Plan(asks + work.actions + runEvents(incidents, actions), work.notes)
     }
 
     /**
      * The Slack message of a CI run (GitHub Actions) that reached an event worth telling (see [RunState]): derived from the item's
      * state, so a message Slack refused is planned again and one that went is never planned twice (`runNotified` = `runEvent`).
      * Never anything else: a run gets no ticket, no workflow, no rerun, no cancel.
+     *
+     * The ONE exception, and only for a Factory execution of a watch that explicitly asked for it (`failureAnalysis`): its FAILURE is planned as
+     * [ActionKind.DIAGNOSE_FAILURE] (the architect analysis, whose last step is the Slack summary) instead of the plain NOTIFY. Human waits keep
+     * the plain threshold alert, whatever the setting.
      */
-    private fun runEvents(incidents: List<WorkItem>): List<RequiredAction> =
+    private fun runEvents(incidents: List<WorkItem>, actions: WatchActions): List<RequiredAction> =
         incidents.filter { it.sourceKind.profile == TriageProfile.RUN }.mapNotNull { item ->
             val event = RunState.eventOf(item.attributes)
-            if (event.isNotEmpty() && RunState.notifiedOf(item.attributes) != event) RequiredAction(item.id, ActionKind.NOTIFY) else null
+            if (event.isEmpty() || RunState.notifiedOf(item.attributes) == event) return@mapNotNull null
+            val diagnose = item.sourceKind == SourceKind.FACTORY_RUNS && event == FactoryRunState.failedEvent() &&
+                actions.failureAnalysis.response != FailureResponse.ALERT_ONLY
+            RequiredAction(item.id, if (diagnose) ActionKind.DIAGNOSE_FAILURE else ActionKind.NOTIFY)
         }
 
     /**

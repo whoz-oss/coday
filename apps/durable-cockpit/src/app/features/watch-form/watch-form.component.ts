@@ -15,7 +15,8 @@ import {
   withRunOptions,
 } from '../../core/github'
 import { watchOrigin } from '../../core/items'
-import { MODE_LABELS, sourceKindIcon } from '../../core/labels'
+import { MODE_LABELS, FAILURE_RESPONSE_LABELS, sourceKindIcon } from '../../core/labels'
+import { failureAnalysisProblem } from '../../core/failure'
 import { splitList, unlisted, workflowChoices } from '../../core/lists'
 import { NamespaceStore } from '../../core/namespace'
 import {
@@ -23,8 +24,11 @@ import {
   DayOfWeek,
   DEFAULT_READINESS_CRITERIA,
   DetectResult,
+  FailureAnalysis,
+  FailureResponse,
   isGithubKind,
   KIND_DATADOG,
+  KIND_FACTORY_RUNS,
   KIND_GITHUB_ACTIONS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
@@ -156,6 +160,87 @@ const AGENTS_DEBOUNCE_MS = 300
             is added to the search unless it already talks about assignees). In mode Fix, a Factory workflow is started
             for each ready issue; nothing is ever written to GitHub or Jira.
           </div>
+        }
+        @if (isFactory() && kindKnown()) {
+          <div class="note" role="note">
+            Reads every run and workflow of the <b>Factory namespace</b> chosen below ("Factory destination namespace";
+            the watch namespace when empty), whoever launched it. A failure, and a human wait that lasted the delay
+            below, are reported on Slack: coday-durable never starts, retries, answers, repairs or cancels anything in
+            Factory.
+          </div>
+          <label class="field">
+            Minutes a human wait lasts before it is reported
+            <select class="input" formControlName="waitDelay">
+              @for (m of waitDelays; track m) {
+                <option [ngValue]="m">{{ m }} minutes</option>
+              }
+            </select>
+            <small>
+              Counted from Factory's own date when it gives one; else from the first time it was seen (the message then
+              says "at least").
+            </small>
+          </label>
+          <fieldset class="stack analysis">
+            <legend>When an execution fails</legend>
+            <div class="choices" role="radiogroup" aria-label="Failure response">
+              @for (r of failureResponses; track r) {
+                <label class="choice" [class.on]="form.value.failureResponse === r">
+                  <input type="radio" formControlName="failureResponse" [value]="r" />
+                  {{ failureLabels[r] }}
+                </label>
+              }
+            </div>
+            @if (form.value.failureResponse === 'ALERT_ONLY') {
+              <small class="hint"
+                >The plain Slack alert only: no analysis and nothing written in Jira (the default).</small
+              >
+            } @else {
+              <small class="hint" role="note">
+                An architect agent reads bounded, scrubbed evidence of the failure in an AgentOS case of its own (never
+                a Factory run) and Slack gets its summary. Nothing is retried, repaired or cancelled in Factory. A human
+                wait keeps the plain alert.
+              </small>
+              <label class="field">
+                Architect agent
+                @if (agents().length > 0) {
+                  <select class="input" formControlName="architectAgent">
+                    <option value="">Select a read-only agent</option>
+                    @for (a of agents(); track a.id) {
+                      <option [value]="a.name">{{ a.name }}</option>
+                    }
+                    @if (unlistedArchitect(); as current) {
+                      <option [value]="current">{{ current }}</option>
+                    }
+                  </select>
+                } @else {
+                  <input
+                    class="input"
+                    formControlName="architectAgent"
+                    placeholder="Architect (the service default when empty)"
+                  />
+                }
+                <small>
+                  A <b>read-only</b> agent of the watch namespace, with no tool that writes (see agents/Architect.yaml).
+                  Its name must be exact and not the beginning of another agent's name: AgentOS picks a mention by
+                  prefix.
+                </small>
+              </label>
+              @if (form.value.failureResponse === 'DIAGNOSE_AND_TICKET') {
+                <label class="field">
+                  Jira project of the technical tickets
+                  <input class="input" formControlName="failureJiraProjectKey" placeholder="OPS" />
+                  <small>
+                    One ticket per failure, only when the architect finds a technical issue backed by cited evidence,
+                    created as the watch owner. If its outcome cannot be confirmed no second one is created: Slack says
+                    to reconcile it by hand.
+                  </small>
+                </label>
+              }
+              @if (failureProblem(); as problem) {
+                <small class="bad" role="alert">{{ problem }}</small>
+              }
+            }
+          </fieldset>
         }
         @if (isRuns() && kindKnown()) {
           <div class="note" role="note">
@@ -349,7 +434,7 @@ const AGENTS_DEBOUNCE_MS = 300
         </div>
       </section>
 
-      @if (!isRuns()) {
+      @if (!isRuns() && !isFactory()) {
         <section class="card stack">
           @if (isJira() || isGithubIssues()) {
             <h2>{{ isJira() ? 'Jira' : 'GitHub issues' }} triage &amp; JEV readiness</h2>
@@ -472,14 +557,14 @@ const AGENTS_DEBOUNCE_MS = 300
             <input class="input" formControlName="notifyUser" placeholder="U0123456789" />
             <small>Slack id of the person notified (direct message when there is no channel).</small>
           </label>
-          @if (form.value.mode !== 'ALERT' && !isJira() && !isGithub()) {
+          @if (form.value.mode !== 'ALERT' && !isJira() && !isGithub() && !isFactory()) {
             <label class="field">
               Jira project
               <input class="input" formControlName="jiraProjectKey" placeholder="PROJ" />
               <small>Project of the tickets created for the items.</small>
             </label>
           }
-          @if (form.value.mode === 'FIX') {
+          @if (form.value.mode === 'FIX' && !isFactory()) {
             <label class="field">
               Factory workflow type
               @if (workflowOptions().length > 0) {
@@ -504,7 +589,7 @@ const AGENTS_DEBOUNCE_MS = 300
               <input class="input" type="number" min="0" formControlName="maxWorkflowsPerDay" />
             </label>
           }
-          @if (!isRuns()) {
+          @if (!isRuns() && !isFactory()) {
             <label class="field">
               Storm threshold
               <input class="input" type="number" min="1" formControlName="stormThreshold" />
@@ -683,6 +768,8 @@ export class WatchFormComponent implements OnInit {
   protected intervals = INTERVALS
   protected readonly modes: WatchMode[] = ['ALERT', 'TICKET', 'FIX']
   protected readonly modeLabels = MODE_LABELS
+  protected readonly failureResponses: FailureResponse[] = ['ALERT_ONLY', 'DIAGNOSE', 'DIAGNOSE_AND_TICKET']
+  protected readonly failureLabels = FAILURE_RESPONSE_LABELS
 
   protected readonly form = this.fb.nonNullable.group({
     /** The pasted address or query, whatever its type. */
@@ -716,6 +803,12 @@ export class WatchFormComponent implements OnInit {
     runEvent: [''],
     runActor: [''],
     runNotifySuccess: [false],
+    // Factory executions (kind FACTORY_RUNS): minutes a human wait lasts before it is reported.
+    waitDelay: [10],
+    // Factory executions: what a FAILED execution triggers beyond the plain alert (off by default).
+    failureResponse: ['ALERT_ONLY' as FailureResponse],
+    architectAgent: [''],
+    failureJiraProjectKey: [''],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -736,6 +829,21 @@ export class WatchFormComponent implements OnInit {
     unlisted(this.formValues().factoryNamespaceId, this.namespaces())
   )
   protected readonly unlistedAgent = computed(() => unlisted(this.formValues().agentConfigId, this.agents()))
+  /** The architect of a stored watch that the namespace list does not offer (renamed, or listed later): kept so it is never lost. */
+  protected readonly unlistedArchitect = computed(() => {
+    const name = this.formValues().architectAgent.trim()
+    return name && !this.agents().some((a) => a.name === name) ? name : null
+  })
+  /** Why the failure analysis cannot be saved (same rules as the service), null when it can or when the kind has none. */
+  protected readonly failureProblem = computed(() => {
+    if (this.kind() !== KIND_FACTORY_RUNS) return null
+    const v = this.formValues()
+    return failureAnalysisProblem({
+      response: v.failureResponse,
+      architectAgent: v.architectAgent,
+      jiraProjectKey: v.failureJiraProjectKey,
+    })
+  })
   protected readonly unlistedWorkflowType = computed(() =>
     unlisted(this.formValues().workflowType, this.workflowOptions())
   )
@@ -776,8 +884,12 @@ export class WatchFormComponent implements OnInit {
   protected readonly isGithub = computed(() => isGithubKind(this.kind()))
   protected readonly isGithubIssues = computed(() => this.kind() === KIND_GITHUB_ISSUES)
   protected readonly isRuns = computed(() => this.kind() === KIND_GITHUB_ACTIONS)
+  protected readonly isFactory = computed(() => this.kind() === KIND_FACTORY_RUNS)
+  protected readonly waitDelays = [5, 10, 15]
   /** A Datadog widget query is read from the dashboard as it is, and so is a runs source (built from its filters); the others are queries you may refine. */
-  protected readonly queryEditable = computed(() => this.kind() !== KIND_DATADOG && this.kind() !== KIND_GITHUB_ACTIONS)
+  protected readonly queryEditable = computed(
+    () => this.kind() !== KIND_DATADOG && this.kind() !== KIND_GITHUB_ACTIONS && this.kind() !== KIND_FACTORY_RUNS
+  )
   protected readonly originTitle = computed(() => this.origin()?.title ?? null)
   protected readonly originUrl = computed(() => this.origin()?.url ?? null)
 
@@ -786,7 +898,7 @@ export class WatchFormComponent implements OnInit {
   protected readonly availableModes = computed(
     () =>
       this.kindInfo()?.modes ??
-      (this.isRuns()
+      (this.isRuns() || this.isFactory()
         ? (['ALERT'] as WatchMode[])
         : this.isGithubIssues()
           ? (['ALERT', 'FIX'] as WatchMode[])
@@ -797,7 +909,9 @@ export class WatchFormComponent implements OnInit {
       this.kindInfo()?.modesNote ??
       (this.isRuns()
         ? 'GitHub Actions is read-only here: only ALERT (Slack). A CI run gets no Jira ticket and no Factory run.'
-        : null)
+        : this.isFactory()
+          ? 'Factory executions are only observed: only ALERT (Slack). Nothing is started, retried, answered or cancelled.'
+          : null)
   )
   private readonly runOptionsState = signal<GithubRunOptions>(EMPTY_RUN_OPTIONS)
   /** Why the run filters cannot be saved (same rules as the service), null when they can. */
@@ -816,7 +930,8 @@ export class WatchFormComponent implements OnInit {
    * address (nothing to inspect first), unless several sources are shown, of which at least one must stay selected.
    */
   protected readonly canSave = computed(() => {
-    const ready = this.formValid() && !this.saving() && this.runOptionsProblem() === null
+    const ready =
+      this.formValid() && !this.saving() && this.runOptionsProblem() === null && this.failureProblem() === null
     if (this.isLog()) return ready && this.sources().length > 0 && this.selected().size > 0
     return ready && (this.sources().length <= 1 || this.selected().size > 0)
   })
@@ -903,7 +1018,8 @@ export class WatchFormComponent implements OnInit {
   }
 
   protected ignoredReason(): string {
-    if (this.isRuns()) return 'filters that are not used: every status is read to follow transitions'
+    if (this.isRuns() || this.isFactory())
+      return 'filters that are not used: every status is read to follow transitions'
     return this.isLog() ? 'widgets without a log query' : 'not usable as a source'
   }
 
@@ -984,10 +1100,11 @@ export class WatchFormComponent implements OnInit {
     this.error.set(null)
     const id = this.id()
     const v = this.form.getRawValue()
-    // The filters of a runs watch live in its source: a new address (nothing inspected) is read once here to get it.
+    // The filters of a runs watch, and the delay of a Factory executions watch, live in its source: a new address (nothing inspected) is
+    // read once here to get it.
     const read$ =
-      this.isRuns() && this.sources().length === 0
-        ? this.api.inspect(this.kind(), v.dashboard.trim(), v.namespaceId.trim()).pipe(map((result) => result.sources))
+      (this.isRuns() || this.isFactory()) && this.sources().length === 0
+        ? this.api.inspect(this.kind(), v.dashboard.trim(), this.readNamespace(v)).pipe(map((result) => result.sources))
         : of<WatchSource[]>([])
     read$
       .pipe(
@@ -1017,6 +1134,17 @@ export class WatchFormComponent implements OnInit {
       return {
         sources: shown.map((s): WatchSource => ({ ...s, enabled: this.selected().has(s.id) })),
         sourceIds: [...this.selected()],
+      }
+    }
+    if (this.isFactory()) {
+      const delay = Number(this.form.getRawValue().waitDelay)
+      const source = shown[0] ?? read[0]
+      if (source) {
+        const laid: WatchSource = { ...source, config: { ...(source.config ?? {}), waitDelayMinutes: delay } }
+        return {
+          sources: [{ ...laid, enabled: shown[0] ? this.selected().has(laid.id) : true }],
+          sourceIds: shown[0] ? [...this.selected()] : [laid.id],
+        }
       }
     }
     if (this.isRuns()) {
@@ -1077,6 +1205,15 @@ export class WatchFormComponent implements OnInit {
     this.selected.set(new Set())
     this.ignored.set([])
     this.origin.set(null)
+  }
+
+  /**
+   * The namespace a source is READ in: the connections of the watch's namespace for every kind, except Factory executions, which read the
+   * Factory namespace they watch (the destination below, the watch namespace when empty).
+   */
+  private readNamespace(v: { namespaceId: string; factoryNamespaceId: string }): string {
+    const factory = v.factoryNamespaceId.trim()
+    return this.isFactory() && factory ? factory : v.namespaceId.trim()
   }
 
   private currentRunOptions(): GithubRunOptions {
@@ -1145,6 +1282,17 @@ export class WatchFormComponent implements OnInit {
     this.selected.set(new Set(watch.sources.filter((s) => s.enabled).map((s) => s.id)))
     this.origin.set(origin)
     if (kind === KIND_GITHUB_ACTIONS) this.applyRunOptions(runOptionsOf(watch.sources[0]))
+    if (kind === KIND_FACTORY_RUNS) {
+      const stored = Number(watch.sources[0]?.config?.['waitDelayMinutes'])
+      this.form.patchValue({ waitDelay: this.waitDelays.includes(stored) ? stored : 10 })
+      // A watch stored before the analysis existed has none: it reads ALERT_ONLY, nothing is activated by opening and saving it.
+      const analysis = watch.actions.failureAnalysis
+      this.form.patchValue({
+        failureResponse: analysis?.response ?? 'ALERT_ONLY',
+        architectAgent: analysis?.architectAgent ?? '',
+        failureJiraProjectKey: analysis?.jiraProjectKey ?? '',
+      })
+    }
     this.selectedDays.set(new Set(watch.schedule.days))
     this.formValid.set(this.form.valid)
   }
@@ -1155,6 +1303,8 @@ export class WatchFormComponent implements OnInit {
     const jira = kind === KIND_JIRA
     const issues = kind === KIND_GITHUB_ISSUES
     const runs = kind === KIND_GITHUB_ACTIONS
+    const factory = kind === KIND_FACTORY_RUNS
+    const alertOnly = runs || factory
     const ticketLike = jira || issues
     const blankToUndefined = (s: string): string | undefined => (s.trim() ? s.trim() : undefined)
     const onStart = blankToUndefined(v.onStart)
@@ -1180,19 +1330,35 @@ export class WatchFormComponent implements OnInit {
         readiness: ticketLike ? { ...this.storedReadiness, enabled: v.readinessEnabled } : this.storedReadiness,
       },
       actions: {
-        // GitHub Actions is ALERT only (the service refuses anything else, with the reason); GitHub issues: ALERT or FIX.
-        mode: runs ? 'ALERT' : v.mode,
+        // GitHub Actions and Factory executions are ALERT only (the service refuses anything else, with the reason); GitHub issues: ALERT or FIX.
+        mode: alertOnly ? 'ALERT' : v.mode,
         slackChannel: blankToUndefined(v.slackChannel),
         notifyUser: blankToUndefined(v.notifyUser),
         // No Jira ticket is ever created for a GitHub item: nothing Jira-specific is sent for it.
-        jiraProjectKey: jira || isGithubKind(kind) ? undefined : blankToUndefined(v.jiraProjectKey),
+        jiraProjectKey: jira || isGithubKind(kind) || factory ? undefined : blankToUndefined(v.jiraProjectKey),
         workflowType: v.workflowType.trim() || 'bug-fix',
         factoryNamespaceId: runs ? undefined : blankToUndefined(v.factoryNamespaceId),
         maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
         maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
         stormThreshold: Number(v.stormThreshold),
         ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
+        failureAnalysis: factory ? this.failureAnalysisInput(v) : undefined,
       },
+    }
+  }
+
+  /** Only what the chosen response uses is sent: ALERT_ONLY carries no agent and no project, DIAGNOSE no project. */
+  private failureAnalysisInput(v: {
+    failureResponse: FailureResponse
+    architectAgent: string
+    failureJiraProjectKey: string
+  }): FailureAnalysis {
+    const trimmed = (s: string): string | undefined => (s.trim() ? s.trim() : undefined)
+    if (v.failureResponse === 'ALERT_ONLY') return { response: 'ALERT_ONLY' }
+    return {
+      response: v.failureResponse,
+      architectAgent: trimmed(v.architectAgent),
+      jiraProjectKey: v.failureResponse === 'DIAGNOSE_AND_TICKET' ? trimmed(v.failureJiraProjectKey) : undefined,
     }
   }
 }

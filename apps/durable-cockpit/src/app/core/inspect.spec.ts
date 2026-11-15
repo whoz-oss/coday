@@ -60,6 +60,7 @@ describe('source kinds', () => {
       'DATADOG_LOGS',
       'GITHUB_ISSUES',
       'GITHUB_ACTIONS',
+      'FACTORY_RUNS',
     ])
     expect(normalizeSourceKinds('nope')).toBe(FALLBACK_SOURCE_KINDS)
   })
@@ -68,6 +69,14 @@ describe('source kinds', () => {
     const byKind = (kind: string) => FALLBACK_SOURCE_KINDS.find((k) => k.kind === kind)
     expect(byKind('GITHUB_ACTIONS')?.modes).toEqual(['ALERT'])
     expect(byKind('GITHUB_ISSUES')?.modes).toEqual(['ALERT', 'FIX'])
+  })
+
+  it('keeps Factory executions alert-only and detects the word factory, and nothing that merely contains it', () => {
+    expect(FALLBACK_SOURCE_KINDS.find((k) => k.kind === 'FACTORY_RUNS')?.modes).toEqual(['ALERT'])
+    expect(detectKind('factory')).toBe('FACTORY_RUNS')
+    expect(detectKind(' Factory runs ')).toBe('FACTORY_RUNS')
+    expect(detectKind('https://evil.example/factory')).toBeNull()
+    expect(detectKind('factory of bugs')).toBeNull()
   })
 
   it('builds the placeholder from the examples of every kind, falling back on the built-in ones', () => {

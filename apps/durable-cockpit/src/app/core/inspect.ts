@@ -2,6 +2,7 @@ import {
   DashboardInspection,
   InspectResult,
   KIND_DATADOG,
+  KIND_FACTORY_RUNS,
   KIND_GITHUB_ACTIONS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
@@ -21,6 +22,7 @@ export const FALLBACK_SOURCE_KINDS: SourceKindInfo[] = [
   { kind: KIND_DATADOG, profile: 'LOG' },
   { kind: KIND_GITHUB_ISSUES, profile: 'ISSUE', modes: ['ALERT', 'FIX'] },
   { kind: KIND_GITHUB_ACTIONS, profile: 'RUN', modes: ['ALERT'] },
+  { kind: KIND_FACTORY_RUNS, profile: 'RUN', modes: ['ALERT'] },
 ]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +127,7 @@ const GITHUB_ACTIONS_TEXT = /^actions\b|(^|\s)workflow:\S+/i
 const GITHUB_ISSUE_TEXT =
   /(^|\s)(is:(issue|open|closed)|state:(open|closed)|label:|author:|assignee:|milestone:|in:(title|body|comments))/i
 const GITHUB_URL_THEN_TEXT = /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+\s+\S/i
+const FACTORY_TEXT = /^factory(\s+(runs?|workflows?|executions?))?$/i
 
 function parseUrl(value: string): URL | null {
   if (!/^https?:\/\//i.test(value)) return null
@@ -153,6 +156,7 @@ function githubKind(url: URL): SourceKind | null {
 export function detectKind(input: string | null | undefined): SourceKind | null {
   const value = (input ?? '').trim()
   if (!value) return null
+  if (FACTORY_TEXT.test(value)) return KIND_FACTORY_RUNS
   if (DATADOG_ID.test(value)) return KIND_DATADOG
   if (GITHUB_URL_THEN_TEXT.test(value)) return KIND_GITHUB_ISSUES
   const url = parseUrl(value)
@@ -184,6 +188,7 @@ const BUILT_IN_EXAMPLES: Record<string, string[]> = {
     'https://github.com/acme/app/actions',
     'https://github.com/acme/app/actions/workflows/ci.yml?query=branch%3Amain',
   ],
+  [KIND_FACTORY_RUNS]: ['factory'],
 }
 
 /** What can be pasted, for the sentence "Paste a Datadog dashboard, a Jira filter or a JQL". */
@@ -192,6 +197,7 @@ const BUILT_IN_NOUNS: Record<string, string[]> = {
   [KIND_JIRA]: ['a Jira filter', 'a JQL'],
   [KIND_GITHUB_ISSUES]: ['a GitHub issues address or search'],
   [KIND_GITHUB_ACTIONS]: ['a GitHub Actions address'],
+  [KIND_FACTORY_RUNS]: ['the word factory'],
 }
 
 /** What Inspect reads, per kind, when the service gives no `inspectHint`. */
@@ -203,6 +209,8 @@ const BUILT_IN_HINTS: Record<string, string> = {
     'The unassigned issues a GitHub search matches (pull requests and assigned issues are left out). The search must name a repo: or an org:. Reported on Slack, and sent to Factory in mode Fix.',
   [KIND_GITHUB_ACTIONS]:
     'The workflow runs of a repository, optionally one workflow, branch, event or actor. A failure is reported once per attempt, on Slack only.',
+  [KIND_FACTORY_RUNS]:
+    'Every run and workflow of the Factory namespace chosen below, whoever launched it. A failure and a human wait that lasted 5, 10 or 15 minutes are reported on Slack; nothing is started, retried or answered.',
 }
 
 export function kindExamples(info: SourceKindInfo): string[] {

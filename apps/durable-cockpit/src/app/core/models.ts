@@ -14,6 +14,12 @@ export const KIND_DATADOG: SourceKind = 'DATADOG_LOGS'
 export const KIND_JIRA: SourceKind = 'JIRA'
 export const KIND_GITHUB_ISSUES: SourceKind = 'GITHUB_ISSUES'
 export const KIND_GITHUB_ACTIONS: SourceKind = 'GITHUB_ACTIONS'
+export const KIND_FACTORY_RUNS: SourceKind = 'FACTORY_RUNS'
+
+/** Kinds that only report on Slack: a CI run, a Factory execution. Nothing is ever started, retried, answered or cancelled for them. */
+export function isAlertOnlyKind(kind: SourceKind | undefined): boolean {
+  return kind === KIND_GITHUB_ACTIONS || kind === KIND_FACTORY_RUNS
+}
 
 /** The GitHub kinds are read-only on GitHub (no comment, rerun, assignment...); only runs are Slack-only, issues can start a Factory workflow. */
 export function isGithubKind(kind: SourceKind | undefined): boolean {
@@ -97,6 +103,49 @@ export interface TicketTransitions {
   onPullRequest?: string
 }
 
+/**
+ * What a watch of Factory executions does when an execution FAILED, beyond the plain Slack alert. Off by default: a watch stored before it
+ * existed reads ALERT_ONLY. DIAGNOSE: an architect agent analyses the failure and Slack gets its summary. DIAGNOSE_AND_TICKET: and a Jira
+ * ticket is created, once, only when the diagnosis is a technical issue backed by cited evidence. Nothing is ever retried or repaired in Factory.
+ */
+export type FailureResponse = 'ALERT_ONLY' | 'DIAGNOSE' | 'DIAGNOSE_AND_TICKET'
+
+export interface FailureAnalysis {
+  response: FailureResponse
+  /** Name of the (read-only) architect agent, in the watch namespace. Required by DIAGNOSE and DIAGNOSE_AND_TICKET unless the service has a default. */
+  architectAgent?: string
+  /** Jira project of the technical tickets. Required by DIAGNOSE_AND_TICKET, never guessed. */
+  jiraProjectKey?: string
+}
+
+/** The analysis of one failed execution, as stored on its item (`attributes.failureDiagnosis`). Every text is already scrubbed and bounded. */
+export type DiagnosisPhase = 'QUEUED' | 'STARTING' | 'ANALYSING' | 'DIAGNOSED' | 'UNAVAILABLE'
+export type DiagnosisClass = 'TECHNICAL' | 'NON_TECHNICAL' | 'UNCERTAIN'
+export type TicketPhase = 'NONE' | 'PENDING' | 'UNCERTAIN' | 'CREATED' | 'FAILED'
+
+export interface FailureDiagnosis {
+  phase: DiagnosisPhase
+  agent?: string
+  classification?: DiagnosisClass
+  summary?: string
+  cause?: string
+  /** False = the cause is a hypothesis. */
+  causeEstablished: boolean
+  remediation?: string
+  evidenceRefs: string[]
+  evidenceComplete: boolean
+  evidenceNotes: string[]
+  groundingNotes: string[]
+  unavailableReason?: string
+  ticket: TicketPhase
+  ticketKey?: string
+  ticketNote?: string
+  /** A Jira create may have landed: a ticket may exist although none is confirmed. */
+  ticketMayExist: boolean
+  label?: string
+  summarySent: boolean
+}
+
 export interface WatchActions {
   mode: WatchMode
   jiraProjectKey?: string
@@ -111,6 +160,8 @@ export interface WatchActions {
   stormThreshold: number
   /** Jira sources only. */
   ticketTransitions?: TicketTransitions
+  /** Factory executions only; absent = ALERT_ONLY. */
+  failureAnalysis?: FailureAnalysis
 }
 
 export interface Watch {
@@ -144,6 +195,7 @@ export type ActionKind =
   | 'TRANSITION_TICKET'
   | 'REQUEST_RETRY'
   | 'NOTIFY'
+  | 'DIAGNOSE_FAILURE'
 
 export interface PhaseState {
   phase: string

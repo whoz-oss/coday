@@ -2,10 +2,13 @@ package io.whozoss.durable.pipeline
 
 import com.fasterxml.jackson.annotation.JsonAlias
 import io.whozoss.durable.agentos.AgentOsScheduler
+import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.datadog.DashboardInspection
 import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogLogsAdapter
 import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.FailureAnalysis
+import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchActions
 import io.whozoss.durable.domain.WatchMode
@@ -54,9 +57,18 @@ class WatchService(
     private val adapters: SourceAdapters,
     private val scheduler: AgentOsScheduler,
     private val clock: Clock,
+    properties: DurableProperties = DurableProperties(),
 ) {
+    private val defaultArchitect = properties.diagnosis.defaultArchitectAgent.trim()
     private fun inspectResult(kind: SourceKind?, url: String, namespaceId: String, owner: String?): InspectResult =
         adapters.resolve(kind, url).inspect(namespaceId, owner, url)
+
+    /**
+     * The namespace a source is READ in. Every kind reads with the connections of the watch's namespace, except a Factory executions
+     * watch, which reads the Factory namespace it watches ([Watch.factoryNamespaceId]).
+     */
+    private fun readNamespace(kind: SourceKind?, namespaceId: String, factoryNamespaceId: String?): String =
+        if (kind == SourceKind.FACTORY_RUNS) factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() } ?: namespaceId else namespaceId
 
     /**
      * Generic inspect: the pasted URL of any kind with an adapter. A null [kind] is detected from the URL; the
@@ -116,7 +128,9 @@ class WatchService(
         val input = withDetectedKind(request)
         validate(input)
         require(input.dashboard.isNotBlank()) { "dashboard (the pasted URL) is required" }
-        val inspected = inspection ?: inspectResult(input.kind, input.dashboard, input.namespaceId, owner)
+        val inspected = inspection ?: inspectResult(
+            input.kind, input.dashboard, readNamespace(input.kind, input.namespaceId, input.actions.factoryNamespaceId), owner,
+        )
         val now = clock.instant()
         return draftOf(input, owner, inspected, now)
     }
@@ -167,7 +181,11 @@ class WatchService(
         validate(input)
         val current = get(id)
         val known = current.sources.associateBy { it.id }
-        val fresh = if (originChanged(input, current)) inspectResult(input.kind, input.dashboard, input.namespaceId, current.owner) else null
+        val fresh = if (originChanged(input, current)) {
+            inspectResult(input.kind, input.dashboard, readNamespace(input.kind, input.namespaceId, input.actions.factoryNamespaceId), current.owner)
+        } else {
+            null
+        }
         val sources = when {
             fresh != null -> sourcesOf(input, fresh.sources)
             input.sources.isNotEmpty() -> sourcesOf(input, current.sources, known)
@@ -209,7 +227,7 @@ class WatchService(
         val current = get(id)
         val origin = current.origin
         val ref = origin?.ref ?: throw IllegalStateException("Watch ${current.name} has no dashboard to re-read")
-        val fresh = inspectResult(origin.kind, ref, current.namespaceId, current.owner)
+        val fresh = inspectResult(origin.kind, ref, readNamespace(origin.kind, current.namespaceId, current.actions.factoryNamespaceId), current.owner)
         val known = current.sources.associateBy { it.id }
         val merged = fresh.sources.map { source ->
             known[source.id]?.let { source.copy(enabled = it.enabled, cursor = it.cursor, config = source.config + it.config) }
@@ -231,6 +249,10 @@ class WatchService(
             unsupportedActionReason(source.kind, watch.actions.mode)?.let { throw IllegalArgumentException(it) }
             adapters.find(source.kind)?.validate(source)
         }
+        // The failure analysis has required fields: a watch that lacks one is refused at start, never started half configured.
+        val analysisKind = watch.sources.firstOrNull { it.enabled }?.kind
+        if (analysisKind != null) failureAnalysisInvalid(analysisKind, watch.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
+        failureAnalysisMissing(analysisKind, watch.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
         val promptId = scheduler.upsert(watch, enabled = true)
         // upsert may have adopted a ScheduledPrompt the watch had lost track of: always enable the returned id (idempotent).
         scheduler.setEnabled(watch.copy(scheduledPromptId = promptId), true)
@@ -263,6 +285,7 @@ class WatchService(
         require(input.schedule.everyMinutes in 1..1440) { "schedule.everyMinutes must be between 1 and 1440" }
         validateRules(input.rules)
         unsupportedActionReason(input.kind, input.actions.mode)?.let { throw IllegalArgumentException(it) }
+        failureAnalysisInvalid(input.kind, input.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
         input.actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(UUID_FORMAT.matches(it)) { "actions.factoryNamespaceId must be a namespace id (UUID), got: $it" }
         }
@@ -281,8 +304,44 @@ class WatchService(
         }
     }
 
+    /**
+     * What a watch with a failure analysis still lacks to run, or null: the architect agent (named on the watch or configured on the service) and,
+     * for DIAGNOSE_AND_TICKET, the Jira project. Never guessed.
+     */
+    fun failureAnalysisMissing(kind: SourceKind?, failureAnalysis: FailureAnalysis): String? {
+        if (kind != SourceKind.FACTORY_RUNS || failureAnalysis.response == FailureResponse.ALERT_ONLY) return null
+        if (failureAnalysis.architectAgent.isNullOrBlank() && defaultArchitect.isEmpty()) {
+            return "The failure analysis needs an architect agent: set actions.failureAnalysis.architectAgent, or DURABLE_DIAGNOSIS_ARCHITECT_AGENT on the service."
+        }
+        if (failureAnalysis.response == FailureResponse.DIAGNOSE_AND_TICKET && failureAnalysis.jiraProjectKey.isNullOrBlank()) {
+            return "The failure analysis creates a Jira ticket for a technical issue: set actions.failureAnalysis.jiraProjectKey (never guessed)."
+        }
+        return null
+    }
+
     companion object {
         private val UUID_FORMAT = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        private val JIRA_PROJECT = Regex("^[A-Z][A-Z0-9_]+$")
+
+        /** An agent is addressed in a case as `@name`, and AgentOS reads a mention as `[\w-]+`: a dot or a space would silently address another agent. */
+        val AGENT_NAME = Regex("^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
+
+        /**
+         * Why the failure analysis of [failureAnalysis] is invalid for a source of [kind], or null. Only a Factory executions watch can have one, and
+         * its fields must have the shape the service relies on. Required-ness is [failureAnalysisMissing], checked at start.
+         */
+        fun failureAnalysisInvalid(kind: SourceKind, failureAnalysis: FailureAnalysis): String? {
+            if (failureAnalysis.response != FailureResponse.ALERT_ONLY && kind != SourceKind.FACTORY_RUNS) {
+                return "actions.failureAnalysis.response ${failureAnalysis.response} is only supported for FACTORY_RUNS: $kind keeps its own actions."
+            }
+            failureAnalysis.architectAgent?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                if (!AGENT_NAME.matches(it)) return "actions.failureAnalysis.architectAgent must be an agent name (letters, digits, _ and -), got: $it"
+            }
+            failureAnalysis.jiraProjectKey?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                if (!JIRA_PROJECT.matches(it)) return "actions.failureAnalysis.jiraProjectKey must look like ABC, got: $it"
+            }
+            return null
+        }
 
         /**
          * Why [mode] cannot be used with a source of [kind], or null. GitHub Actions is alert-only (a CI run gets no Jira ticket, no
@@ -292,8 +351,8 @@ class WatchService(
          */
         fun unsupportedActionReason(kind: SourceKind, mode: WatchMode): String? = when {
             kind.alertOnly && mode != WatchMode.ALERT ->
-                "Mode $mode is not supported for $kind: only ALERT (Slack only). A CI run gets no Jira ticket, no Factory run, no rerun " +
-                    "and no cancel from coday-durable. Use mode ALERT."
+                "Mode $mode is not supported for $kind: only ALERT (Slack only). coday-durable never creates a Jira ticket, starts a Factory run, " +
+                    "reruns, retries, answers or cancels anything for what this kind watches. Use mode ALERT."
             kind == SourceKind.GITHUB_ISSUES && mode == WatchMode.TICKET ->
                 "Mode TICKET is not supported for GITHUB_ISSUES: use ALERT (Slack only) or FIX (Slack + Factory workflow)."
             else -> null

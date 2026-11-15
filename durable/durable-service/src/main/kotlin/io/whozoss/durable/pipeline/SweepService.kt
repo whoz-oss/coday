@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.ActionExecutor
 import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.PhaseState
@@ -101,6 +102,8 @@ class SweepService(
     private val mapper: ObjectMapper,
     private val clock: Clock,
     properties: DurableProperties,
+    /** The architect analysis of a failed Factory execution; null in fixtures that never analyse (a DIAGNOSE_FAILURE action is then refused, never swallowed). */
+    private val diagnosis: FailureDiagnosisService? = null,
 ) {
     private val sweepProps = properties.sweep
     private val executor = if (properties.actions.direct) ActionExecutor.DIRECT else ActionExecutor.AGENT
@@ -537,23 +540,43 @@ class SweepService(
      * ticket moves (the agent has no tool for them).
      */
     private fun act(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
+        // What the architect analyses may still START in this sweep: one budget for the whole ACT, built only if an analysis is planned.
+        val diagnosisBudget by lazy { diagnosis?.budget(watch) }
         if (sweep.executor == ActionExecutor.AGENT) {
-            val actions = sweep.actions.map { if (it.kind.performedInCode && !it.settled) perform(watch, it) else it }
+            val actions = sweep.actions.map { if (it.kind.performedInCode && !it.settled) perform(watch, it) { diagnosisBudget } else it }
             val inCode = actions.filter { it.kind.performedInCode }
             val note = if (actions.isEmpty()) "no action" else "${actions.size - inCode.size} action(s) handed to the agent"
             return sweep.copy(actions = actions) to
                 (note + if (inCode.isEmpty()) "" else ", ${inCode.count { it.settled }}/${inCode.size} ticket move(s), comment(s) or message(s) done")
         }
-        val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) }
+        val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) { diagnosisBudget } }
         val failed = done.filter { !it.settled }
         val note = "${done.count { it.doneRef != null }} done, ${failed.size} failed" +
             failed.firstOrNull()?.error?.let { " (first: ${it.take(120)})" }.orEmpty()
         return sweep.copy(actions = done) to note
     }
 
-    private fun perform(watch: Watch, action: RequiredAction): RequiredAction {
+    private fun perform(watch: Watch, action: RequiredAction, diagnosisBudget: () -> DiagnosisBudget? = { null }): RequiredAction {
         val incident = incidents.findById(action.incidentId) ?: return action.copy(skippedReason = "incident deleted")
         val now = clock.instant()
+        // The failure analysis is the one thing an alert-only kind may do, and ONLY for a Factory execution of a watch that explicitly asked for it
+        // (checked on the watch as it is now, not on what a stored plan says). Everything else of an alert-only kind stays refused below.
+        if (action.kind == ActionKind.DIAGNOSE_FAILURE) {
+            if (incident.sourceKind != SourceKind.FACTORY_RUNS) {
+                return action.copy(skippedReason = "${action.kind} is not supported for ${incident.sourceKind}: alert only")
+            }
+            if (watch.actions.failureAnalysis.response == FailureResponse.ALERT_ONLY) {
+                return action.copy(skippedReason = "the failure analysis is not enabled on this watch: the plain alert is sent instead")
+            }
+            val service = diagnosis ?: return action.copy(error = "the failure analysis is not available in this service")
+            val budget = diagnosisBudget() ?: return action.copy(error = "the failure analysis is not available in this service")
+            return when (val step = runCatching { service.advance(watch, incident, budget) }.getOrElse { DiagnosisStep.Failed("failure analysis: ${it.message}") }) {
+                is DiagnosisStep.Done -> action.copy(doneRef = step.ref, error = null)
+                // Nothing is wrong: the analysis goes on at the next sweep (settled here so the sweep is not reported STALLED for it).
+                is DiagnosisStep.Waiting -> action.copy(doneRef = "waiting: ${step.ref}", error = null)
+                is DiagnosisStep.Failed -> action.copy(error = step.error)
+            }
+        }
         // The Jira / Factory actions of an item of a kind that is alert-only (GitHub Actions): never, whatever a stored plan says.
         if (incident.sourceKind.alertOnly && action.kind != ActionKind.NOTIFY) {
             return action.copy(skippedReason = "${action.kind} is not supported for ${incident.sourceKind}: alert only")
@@ -651,6 +674,9 @@ class SweepService(
             // Declared for the next steps of the generalisation; the planner never plans it yet.
             ActionKind.REQUEST_RETRY ->
                 action.copy(skippedReason = "${action.kind} is not supported yet")
+            // Handled before the guards above (it is the one action an alert-only Factory kind may carry): never reached.
+            ActionKind.DIAGNOSE_FAILURE ->
+                action.copy(skippedReason = "${action.kind} is handled before this point")
         }
     }
 
@@ -663,7 +689,7 @@ class SweepService(
         val event = RunState.eventOf(run.attributes)
         if (event.isEmpty()) return action.copy(skippedReason = "nothing to tell about this run anymore")
         if (RunState.notifiedOf(run.attributes) == event) return action.copy(doneRef = "already notified", error = null)
-        return if (notifier.send(watch.actions.slackChannel, SlackMessages.runEvent(watch, run))) {
+        return if (notifier.send(watch.actions.slackChannel, if (run.sourceKind == SourceKind.FACTORY_RUNS) SlackMessages.factoryEvent(watch, run) else SlackMessages.runEvent(watch, run))) {
             incidents.save(run.copy(attributes = run.attributes + (RunState.NOTIFIED to event), updatedAt = now))
             action.copy(doneRef = "slack", error = null)
         } else {

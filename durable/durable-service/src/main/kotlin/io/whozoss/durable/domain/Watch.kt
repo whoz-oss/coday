@@ -186,6 +186,33 @@ data class TicketTransitions(
     val onPullRequest: String? = null,
 )
 
+/**
+ * What a watch of Factory executions does when an execution FAILED (only `FACTORY_RUNS` supports anything but [ALERT_ONLY]).
+ * Explicit and off by default: a watch stored before this field existed reads [ALERT_ONLY] and never gains an analysis or a Jira write.
+ */
+enum class FailureResponse {
+    /** The plain Slack alert of a failure (the historical behaviour). */
+    ALERT_ONLY,
+
+    /** An architect agent analyses the failure, then Slack gets its summary. No Jira write. */
+    DIAGNOSE,
+
+    /** As [DIAGNOSE], and a Jira ticket is created, once per failure, ONLY when the architect finds a technical issue. */
+    DIAGNOSE_AND_TICKET,
+}
+
+/**
+ * The failure analysis of a watch of Factory executions. [architectAgent] is the name of a (read-only) agent deployed to the watch owner in the
+ * watch's namespace; [jiraProjectKey] is where the technical tickets go (mode [FailureResponse.DIAGNOSE_AND_TICKET] only). Both are required
+ * by their mode: a missing one is listed by the steering preview and refuses the start, it is never guessed.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class FailureAnalysis(
+    val response: FailureResponse = FailureResponse.ALERT_ONLY,
+    val architectAgent: String? = null,
+    val jiraProjectKey: String? = null,
+)
+
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class WatchActions(
     val mode: WatchMode = WatchMode.ALERT,
@@ -205,4 +232,6 @@ data class WatchActions(
     val maxWorkflowsPerDay: Int = 5,
     /** More critical incidents than this in one sweep = storm: alert only, no ticket, no workflow. */
     val stormThreshold: Int = 10,
+    /** Factory executions only: what a failed execution triggers beyond the plain alert (default: nothing, see [FailureResponse]). */
+    val failureAnalysis: FailureAnalysis = FailureAnalysis(),
 )

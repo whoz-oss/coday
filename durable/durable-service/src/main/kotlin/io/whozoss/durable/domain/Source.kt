@@ -19,10 +19,13 @@ import java.time.Instant
 enum class TriageProfile { LOG, TICKET, TEST_CASE, RUN, ISSUE }
 
 /**
- * What a watch source reads. [DATADOG_LOGS], [JIRA], [GITHUB_ISSUES] and [GITHUB_ACTIONS] have an adapter for now.
+ * What a watch source reads. [DATADOG_LOGS], [JIRA], [FACTORY_RUNS], [GITHUB_ISSUES] and [GITHUB_ACTIONS] have an adapter for now.
  *
- * [alertOnly]: the kind only supports mode ALERT (Slack). GitHub Actions is alert-only on purpose: coday-durable never
- * creates a Jira ticket, a Factory run, a rerun or a cancel for a CI run. GitHub issues support ALERT and FIX (a Factory
+ * [alertOnly]: the kind only supports mode ALERT (Slack). GitHub Actions and Factory executions are alert-only on purpose:
+ * coday-durable never creates a Jira ticket, a Factory run, a rerun, a retry, an answer or a cancel for a CI run or an execution it watches.
+ * The ONE deliberate exception is the explicit, opt-in `WatchActions.failureAnalysis` of a Factory executions watch: an architect analysis of a
+ * FAILED execution and, only when it finds a technical issue and the watch asks for it, one Jira ticket. It never starts, retries or repairs
+ * anything in Factory, and a watch that does not set it keeps exactly the alert-only behaviour. GitHub issues support ALERT and FIX (a Factory
  * workflow per ready, unassigned issue, see `WatchService.unsupportedActionReason`), never TICKET: the issue already IS
  * the ticket. New kinds are appended: the order is the detection order of pasted addresses.
  */
@@ -30,7 +33,7 @@ enum class SourceKind(val profile: TriageProfile, val alertOnly: Boolean = false
     DATADOG_LOGS(TriageProfile.LOG),
     JIRA(TriageProfile.TICKET),
     TESTRAIL(TriageProfile.TEST_CASE),
-    FACTORY_RUNS(TriageProfile.RUN),
+    FACTORY_RUNS(TriageProfile.RUN, alertOnly = true),
     KIBANA(TriageProfile.LOG),
     GITHUB_ISSUES(TriageProfile.ISSUE),
     GITHUB_ACTIONS(TriageProfile.RUN, alertOnly = true),

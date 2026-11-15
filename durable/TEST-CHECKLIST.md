@@ -195,6 +195,38 @@ Chaque étape isole une brique ; ne passer à la suivante que si elle marche.
     marqué « gone » ni perdu. Supprimer un run vu en cours : le sweep échoue (404 ambigu : run supprimé ou accès perdu), l'item garde
     son état ; le passer en Muted dans le cockpit arrête le suivi. Demander `mode: FIX` par l'API sur une watch GitHub : 400.
 
+12. **Analyse d'un échec Factory** (`FACTORY_RUNS`, `failureResponse`, jamais exécutée en réel, ni compilée ni testée : seule une relecture statique a eu lieu).
+    Activation volontaire : sans `actions.failureAnalysis`, la watch reste `ALERT_ONLY` (message d'échec simple, aucun case, aucun appel Jira). La watch reste en mode `ALERT`.
+    Les délais ci-dessous sont des **minimums observés au sweep suivant** : le service n'a pas de minuterie, tout avance à chaque sweep de la watch
+    (`schedule.everyMinutes`, 15 par défaut) ; la synthèse arrive entre 1 et 2 intervalles après l'échec, plus la durée de l'architecte. Pour tester vite,
+    mettre l'intervalle à 5 minutes et utiliser « Sweep now » (un sweep par créneau).
+    - [ ] Réglages du service (variables, défauts) : `DURABLE_DIAGNOSIS_ARCHITECT_AGENT` (vide), `_MAX_STARTS_PER_SWEEP` (2), `_MAX_IN_FLIGHT` (3),
+          `_MAX_PER_DAY` (20), `_TIMEOUT_MINUTES` (30), `_MAX_START_ATTEMPTS` (3), `_MESSAGE_SETTLE_MINUTES` (2), `_MAX_TICKET_ATTEMPTS` (3),
+          `_TICKET_GRACE_MINUTES` (5), `_MAX_EVIDENCE_WORKFLOWS` (3). Pour `DIAGNOSE_AND_TICKET` : `DURABLE_JIRA_SITE_URL` (lien du ticket dans Slack) et le
+          `JIRA_BASIC` du propriétaire de la watch (aucune nouvelle autorisation d'app : `JIRA__searchIssues` / `createIssue` sont déjà accordés).
+    - [ ] Agent `Architect` (`agentos-config/agents/Architect.yaml`) copié dans `<configPath>/agents/` du namespace **de la watch** (ou créé et déployé), le
+          modèle `BIG` existant dans ce namespace ; aucun autre agent dont le nom commence par `Architect`. Le propriétaire de la watch peut le lire.
+    - [ ] **Avant toute watch** : lire la définition résolue de l'agent (`GET /api/agent-configs/{id}/definition?namespaceId=<ns>`, liste `tools`). Elle ne doit
+          montrer aucun outil d'écriture ni `QUERY_USER__queryUser`, `case-exchange__*`, `namespace-exchange__*`. Sinon ajouter `<NOM>: []` au fichier pour chaque
+          intégration `autoGrant` du déploiement. durable ne peut pas vérifier que l'agent nommé est sans outil : il ne contrôle que son nom (activé, exact,
+          pas préfixe d'un autre) et l'agent réellement sélectionné par AgentOS.
+    - [ ] `GET /api/agent-configs/by-parentId/<ns>` rend `name` et `enabled` ; aucun autre agent dont le nom commence par `Architect`.
+    - [ ] Watch en `DIAGNOSE` sans agent ni défaut de service : refusée au démarrage (`architectAgent`). `DIAGNOSE_AND_TICKET` sans `jiraProjectKey` : refusée aussi.
+    - [ ] Watch en `DIAGNOSE`, un workflow Factory qui échoue : un case AgentOS apparaît (titre « Failure analysis … »), un seul message
+          `@Architect [durable-failure-analysis:<id>] …` ; dans `GET /api/case-events/by-parentId/<case>` : un `AgentSelectedEvent` avec
+          `agentName`, des `CaseStatusEvent` RUNNING puis IDLE, un `MessageEvent` d'acteur `AGENT` en JSON.
+    - [ ] Un seul message Slack de synthèse (verdict, cause « hypothèse » ou « établie », preuves `E1…`), rien dans Jira. Relancer des sweeps et redémarrer le service :
+          ni second case, ni second message, ni second résumé (pas de promesse « exactement une fois » : au pire la synthèse part deux fois après un crash).
+    - [ ] `DIAGNOSE_AND_TICKET` sur un échec technique : un seul ticket (labels `coday-durable`, `durable-failure-analysis`, `durable-diag-…`) ;
+          échec non technique ou incertain : aucun ticket. Couper Jira (jeton invalide) : synthèse « No Jira ticket » après 3 essais.
+    - [ ] Couper AgentOS pendant l'envoi : aucune seconde question ; après `message-settle-minutes` (au sweep suivant) le marqueur est cherché ; s'il manque,
+          « could not be confirmed … not sent again ». Un agent qui pose une question au lieu de répondre : analyse « unavailable », jamais de ticket.
+    - [ ] Index Jira en retard (créer puis chercher le label tout de suite) : jamais de second ticket ; un create dont la réponse est perdue donne « may or may not exist »
+          avec le label à rapprocher à la main ; régler `ticket-search-grace-minutes`.
+    - [ ] Limites : `_MAX_PER_DAY=1` avec deux échecs : le second est annoncé « queued » une fois, puis analysé le lendemain (UTC), y compris après un redémarrage.
+    - [ ] `ALERT_ONLY` et une attente humaine : message simple inchangé, aucun case, aucun appel Jira.
+    - [ ] Aucune écriture dans Factory (ni start, ni retry, ni answer, ni cancel) pendant tout cela.
+
 ## 4. Rappels
 
 - Jamais de merge automatique : la PR reste un brouillon, un humain relit et merge.

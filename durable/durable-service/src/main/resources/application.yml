@@ -74,6 +74,12 @@ durable:
   factory:
     url: ${FACTORY_URL:http://localhost:8141}
     bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
+    # Factory executions watches (kind FACTORY_RUNS): bounds of one sweep, see README "Factory executions watches".
+    max-runs: ${DURABLE_FACTORY_MAX_RUNS:100}
+    max-runs-read: ${DURABLE_FACTORY_MAX_RUNS_READ:500}
+    max-workflows: ${DURABLE_FACTORY_MAX_WORKFLOWS:200}
+    max-detail-reads: ${DURABLE_FACTORY_MAX_DETAIL_READS:60}
+    max-follow-ups: ${DURABLE_FACTORY_MAX_FOLLOW_UPS:30}
   security:
     api-token: ${DURABLE_API_TOKEN:}
     # Agent steering (CODAY_DURABLE business tools): `<owner>=<sha256 hex of the bearer token>`, comma separated. Blank = disabled.
@@ -117,6 +123,20 @@ durable:
     max-runs: ${DURABLE_GITHUB_MAX_RUNS:50}
     max-job-lookups: ${DURABLE_GITHUB_MAX_JOB_LOOKUPS:5}
     max-follow-ups: ${DURABLE_GITHUB_MAX_FOLLOW_UPS:20}
+  diagnosis:
+    # Architect analysis of a failed Factory execution, only for a watch whose actions.failureAnalysis.response is DIAGNOSE or DIAGNOSE_AND_TICKET.
+    # Agent used when the watch names none (blank = the watch must name one).
+    default-architect-agent: ${DURABLE_DIAGNOSIS_ARCHITECT_AGENT:}
+    max-starts-per-sweep: ${DURABLE_DIAGNOSIS_MAX_STARTS_PER_SWEEP:2}
+    max-in-flight: ${DURABLE_DIAGNOSIS_MAX_IN_FLIGHT:3}
+    max-per-day: ${DURABLE_DIAGNOSIS_MAX_PER_DAY:20}
+    analysis-timeout-minutes: ${DURABLE_DIAGNOSIS_TIMEOUT_MINUTES:30}
+    max-start-attempts: ${DURABLE_DIAGNOSIS_MAX_START_ATTEMPTS:3}
+    max-ticket-attempts: ${DURABLE_DIAGNOSIS_MAX_TICKET_ATTEMPTS:3}
+    ticket-search-grace-minutes: ${DURABLE_DIAGNOSIS_TICKET_GRACE_MINUTES:5}
+    # A message to the architect whose delivery is unclear is never sent again: after this delay its marker is looked for in the case.
+    message-settle-minutes: ${DURABLE_DIAGNOSIS_MESSAGE_SETTLE_MINUTES:2}
+    max-evidence-workflows: ${DURABLE_DIAGNOSIS_MAX_EVIDENCE_WORKFLOWS:3}
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}
