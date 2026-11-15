@@ -24,7 +24,8 @@
         "env": {
           "BUILD_ENV": "development",
           "AGENTOS_URL": "http://localhost:4005",
-          "FACTORY_URL": "http://localhost:4006"
+          "FACTORY_URL": "http://localhost:4006",
+          "DURABLE_URL": "http://localhost:8142"
         }
       }
     },
@@ -59,7 +60,7 @@
       "continuous": true,
       "executor": "nx:noop",
       "dependsOn": [
-        { "target": "serve", "projects": ["client", "factory-cockpit"] },
+        { "target": "serve", "projects": ["client", "factory-cockpit", "durable-cockpit"] },
         "dev-server",
         "dev-agentos",
         "dev-factory"

@@ -76,16 +76,47 @@ durable:
     bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
   security:
     api-token: ${DURABLE_API_TOKEN:}
+    # Agent steering (CODAY_DURABLE business tools): `<owner>=<sha256 hex of the bearer token>`, comma separated. Blank = disabled.
+    agent-credentials: ${DURABLE_AGENT_CREDENTIALS:}
+    # Namespaces each owner's agent may name: `<owner>=<ns>,<ns>;<owner>=<ns>`. Blank = no owner may use any namespace.
+    agent-namespaces: ${DURABLE_AGENT_NAMESPACES:}
+    agent-workflow-types: ${DURABLE_AGENT_WORKFLOW_TYPES:bug-fix,accessibility-ticket}
+    # EXPLICIT LOCAL DEV ONLY (default false): steering routes without any bearer token, loopback callers only, owner fixed below.
+    # Refused at startup unless the service listens on loopback (DURABLE_BIND_HOST) and DURABLE_AGENT_CREDENTIALS is blank.
+    local-steering-enabled: ${DURABLE_LOCAL_STEERING:false}
+    # Owner of the watches created in that mode. Blank = the OS user running the service.
+    local-owner: ${DURABLE_LOCAL_OWNER:}
   actions:
     # direct (default): coday-durable creates the Jira ticket (AgentOS app tool call) and starts the
     # Factory workflow itself. agent: the Durablay agent does both and reports back.
     executor: ${DURABLE_ACTIONS_EXECUTOR:direct}
   jira:
+    # rest (default): the Jira Cloud REST API v3 through an AgentOS HTTP_API integration named JIRA (tools JIRA__<operationId>,
+    # see durable/agentos-config/integrations/JIRA.yaml). mcp: the Atlassian MCP server through the ATLASSIAN integration.
+    mode: ${DURABLE_JIRA_MODE:rest}
+    # Integration name in AgentOS (= AGENTOS_APP_CODAY_DURABLE_JIRA_REST there for rest, AGENTOS_APP_CODAY_DURABLE_JIRA for mcp).
+    # Blank: JIRA in rest mode, ATLASSIAN in mcp mode.
+    integration: ${DURABLE_JIRA_INTEGRATION:}
+    # Public site of the tickets, for their browse link (e.g. https://acme.atlassian.net). Blank: the site of the pasted URL.
+    site-url: ${DURABLE_JIRA_SITE_URL:}
+    # mcp mode only (required there): Atlassian cloud id or site host.
     cloud-id: ${DURABLE_JIRA_CLOUD_ID:}
     issue-type: ${DURABLE_JIRA_ISSUE_TYPE:Bug}
-    # Atlassian integration name in AgentOS (= AGENTOS_APP_CODAY_DURABLE_JIRA there).
-    create-tool: ${DURABLE_JIRA_INTEGRATION:ATLASSIAN}__createJiraIssue
-    search-tool: ${DURABLE_JIRA_INTEGRATION:ATLASSIAN}__searchJiraIssuesUsingJql
+    # Blank: no tool reads a Jira dashboard, paste the URL of one of its filters or a JQL.
+    dashboard-tool: ${DURABLE_JIRA_DASHBOARD_TOOL:}
+    max-results: ${DURABLE_JIRA_MAX_RESULTS:50}
+  github:
+    # GitHub issues / Actions runs through an AgentOS HTTP_API integration named GITHUB_API (tools GITHUB_API__<operationId>, read-only,
+    # see durable/agentos-config/integrations/GITHUB_API.yaml). The token is AgentOS' GITHUB_TOKEN Auth Setting, never held here.
+    # Integration name in AgentOS (= AGENTOS_APP_CODAY_DURABLE_GITHUB there). Blank: GITHUB_API.
+    integration: ${DURABLE_GITHUB_INTEGRATION:}
+    # Web hosts of pasted addresses (parsed, never fetched), comma separated; add a GitHub Enterprise Server host.
+    web-hosts: ${DURABLE_GITHUB_WEB_HOSTS:github.com}
+    max-issues: ${DURABLE_GITHUB_MAX_ISSUES:30}
+    max-issue-details: ${DURABLE_GITHUB_MAX_ISSUE_DETAILS:25}
+    max-runs: ${DURABLE_GITHUB_MAX_RUNS:50}
+    max-job-lookups: ${DURABLE_GITHUB_MAX_JOB_LOOKUPS:5}
+    max-follow-ups: ${DURABLE_GITHUB_MAX_FOLLOW_UPS:20}
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}

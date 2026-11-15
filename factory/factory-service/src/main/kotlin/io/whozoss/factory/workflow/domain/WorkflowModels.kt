@@ -270,6 +270,17 @@ data class WorkflowInstanceRecord(
      * instances that never accepted an amendment.
      */
     val amendmentSeq: Long = 0L,
+    /**
+     * External identity (the `X-External-User-Id` AgentOS resolves) of the authenticated user who created
+     * the run. Set exactly once, at creation, from the authenticated identity of the HTTP boundary — never
+     * from a request body, and never from `controllerExecution.actorId` (which a legacy `/start` caller
+     * supplies). Every later Factory → AgentOS call made on behalf of the run (pre-check, case creation,
+     * turns, events) acts as this owner, whoever triggers the continuation (worker result, human reply,
+     * outbox drain), so the permissions the run was authorised with stay stable.
+     *
+     * `null` on runs created before ownership was recorded: it is NEVER inferred or adopted for them.
+     */
+    val ownerExternalUserId: String? = null,
 )
 
 /** The declarative WorkflowProjection v1/v2 store row. */

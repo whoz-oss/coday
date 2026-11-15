@@ -59,6 +59,7 @@ import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.createWorkflowInstance
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import io.whozoss.factory.workflow.domain.nowIso
+import io.whozoss.factory.workflow.domain.runOwnerUnknown
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
@@ -388,6 +389,12 @@ class WorkflowService(
         command: WorkflowStartCommand,
         controllerExecution: ControllerExecutionInput,
         repoRoot: String? = null,
+        /**
+         * The AUTHENTICATED identity creating the run, recorded once as the run owner. It must come from the HTTP
+         * boundary (`AuthenticatedUser`), never from a request body, nor from [controllerExecution]'s `actorId`
+         * (a legacy `/start` caller supplies that one). A replay of an existing run never changes its owner.
+         */
+        ownerExternalUserId: String? = null,
     ): WorkflowHttpResult {
         // Resolve an existing run from its pinned identity, never from the registry's current candidates.
         val existing = repository.findInstance(scope, namespaceId, command.workflowId)
@@ -431,7 +438,7 @@ class WorkflowService(
             if (existing.creationCommandHash != hash) {
                 throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
             }
-            val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+            val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, existing.ownerExternalUserId)
             return WorkflowHttpResult(
                 200,
                 mapOf(
@@ -453,10 +460,11 @@ class WorkflowService(
             creationCommandHash = created.creationCommandHash,
             instance = created.instance,
             projection = created.projection,
+            ownerExternalUserId = ownerExternalUserId?.takeIf { it.isNotBlank() },
         )
         repository.insertInstance(scope, record)
         publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+        val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, record.ownerExternalUserId)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
@@ -476,7 +484,7 @@ class WorkflowService(
         namespaceId: String,
         command: WorkflowStartCommand,
         repoRoot: String?,
-        actorId: String? = null,
+        ownerExternalUserId: String?,
     ): SessionRunSubmissionService.SubmissionResult {
         val submitter = sessionRunSubmissionService
             ?: throw workflowException(
@@ -485,7 +493,7 @@ class WorkflowService(
             )
         val resolvedRoot = repoRoot?.takeIf { it.isNotBlank() }
             ?: agentOsProxyClient
-                ?.let { client -> runCatching { client.resolveRepoRoot(namespaceId, actorId) }.getOrNull() }
+                ?.let { client -> runCatching { client.resolveRepoRoot(namespaceId, ownerExternalUserId) }.getOrNull() }
                 ?.takeIf { it.isNotBlank() }
             ?: Path.of(".").toAbsolutePath().normalize().toString()
         return submitter.submit(scope, namespaceId, command.workflowId, resolvedRoot, "start", command.ticket)
@@ -731,6 +739,8 @@ class WorkflowService(
         scope: TenantScope,
         namespaceId: String,
         workflowId: String,
+        /** The authenticated reader: AgentOS answers the history read with HIS rights. */
+        callerExternalUserId: String? = null,
     ): List<Map<String, Any?>> {
         val attemptsService = durableAgentAttemptService
             ?: throw workflowException("AGENT_QUESTIONS_UNAVAILABLE", "The durable AgentOS attempt store is unavailable.")
@@ -740,7 +750,7 @@ class WorkflowService(
         return attempts
             .filter { it.status == AgentAttemptStatus.WAITING_HUMAN }
             .flatMap { attempt ->
-                val events = adapter.persistedEvents(attempt.caseId)
+                val events = adapter.persistedEvents(attempt.caseId, callerExternalUserId)
                 val answeredIds = events
                     .filter { it.type == CaseEventView.ANSWER_EVENT }
                     .mapNotNull { it.answeredQuestionId }
@@ -785,7 +795,7 @@ class WorkflowService(
         if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) {
             throw workflowException("AGENT_QUESTION_STALE", "The AgentOS attempt is not awaiting a human answer.")
         }
-        val events = adapter.persistedEvents(attempt.caseId)
+        val events = adapter.persistedEvents(attempt.caseId, actorId.takeIf { it.isNotBlank() })
         val question = events.lastOrNull { it.type == CaseEventView.QUESTION_EVENT && it.eventId == questionEventId }
             ?: throw workflowException("AGENT_QUESTION_NOT_FOUND", "The projected question is not present in persisted AgentOS history.")
         if (question.caseId != attempt.caseId) {
@@ -1212,19 +1222,20 @@ class WorkflowService(
     ) {
         if (interaction.interactionType != CHECKPOINT_INTERACTION_TYPE) return
         val runner = sessionRunService ?: return
-        val instance = repository.findInstance(scope, namespaceId, workflowId)
-        val actorId = (instance?.instance?.get("controllerExecution") as? Map<*, *>)?.get("actorId") as? String
-            ?: (instance?.instance?.get("controllerRequest") as? Map<*, *>)?.get("actorId") as? String
-        val root = repoRoot ?: resolveRepoRoot(namespaceId, actorId)
+        // The run keeps acting as its recorded owner, whoever answered the checkpoint (see runSession).
+        val root = repoRoot ?: resolveRepoRoot(
+            namespaceId,
+            repository.findInstance(scope, namespaceId, workflowId)?.ownerExternalUserId,
+        )
         logger.debug { "Auto-resuming session $workflowId after checkpoint ${interaction.interactionId}" }
         runner.runSession(scope, namespaceId, workflowId, root)
     }
 
     /** The namespace repo root, or the process working directory when AgentOS cannot resolve it. */
-    private fun resolveRepoRoot(namespaceId: String, actorId: String? = null): Path =
+    private fun resolveRepoRoot(namespaceId: String, ownerExternalUserId: String?): Path =
         agentOsProxyClient
             ?.let { client ->
-                runCatching { client.resolveRepoRoot(namespaceId, actorId) }
+                runCatching { client.resolveRepoRoot(namespaceId, ownerExternalUserId) }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?.let(Path::of)
@@ -1315,6 +1326,9 @@ class WorkflowService(
         }
         val instance = activeInstance(scope, namespaceId, workflowId)
         assertNotSealed(instance)
+        // The successor attempt acts on AgentOS as the run owner, never as whoever resumes it: a run without a
+        // recorded owner cannot be resumed (it has to be created again).
+        val runOwner = instance.ownerExternalUserId?.takeIf { it.isNotBlank() } ?: throw runOwnerUnknown(workflowId)
         if (instance.revision != expectedRevision) throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
         val definition = resolveDefinition(scope, instance)
         val step = definition.steps.firstOrNull { it.id == stepId }
@@ -1402,7 +1416,7 @@ class WorkflowService(
         ), null)
         // Same resolution as the other runner submissions; no repository root means the run cannot be
         // queued faithfully, so the whole (transactional) resumption is refused rather than guessed.
-        val repoRoot = agentOsProxyClient?.let { runCatching { it.resolveRepoRoot(namespaceId, actorId) }.getOrNull() }?.takeIf { it.isNotBlank() }
+        val repoRoot = agentOsProxyClient?.let { runCatching { it.resolveRepoRoot(namespaceId, runOwner) }.getOrNull() }?.takeIf { it.isNotBlank() }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The namespace repository root could not be resolved; the resumption was not queued.")
         val submission = sessionRunSubmissionService?.submit(scope, namespaceId, workflowId, repoRoot, "resume-research:$successorId", null)
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The durable workflow runner is unavailable.")
@@ -1523,12 +1537,19 @@ class WorkflowService(
     }
 
     @Transactional(readOnly = true)
-    fun metrics(scope: TenantScope, namespaceId: String, workflowId: String, scopeName: String): Map<String, Any?> {
+    fun metrics(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        scopeName: String,
+        /** The authenticated reader: AgentOS answers the cost read with HIS rights, never with the run owner's. */
+        callerExternalUserId: String? = null,
+    ): Map<String, Any?> {
         val timing = timing(scope, namespaceId, workflowId)
         val retries = retries(scope, namespaceId, workflowId)
         val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
-        val realCost = aggregateRealCost(scope, namespaceId, workflowId)
+        val realCost = aggregateRealCost(scope, namespaceId, workflowId, callerExternalUserId)
         return mapOf(
             "namespaceId" to namespaceId,
             "workflowId" to workflowId,
@@ -1604,12 +1625,17 @@ class WorkflowService(
      * never folded into `cost` as 0.
      */
     @Suppress("UNCHECKED_CAST")
-    private fun aggregateRealCost(scope: TenantScope, namespaceId: String, workflowId: String): RealCostAggregate {
+    private fun aggregateRealCost(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        callerExternalUserId: String?,
+    ): RealCostAggregate {
         val proxy = agentOsProxyClient ?: return RealCostAggregate()
         return try {
             var aggregate = RealCostAggregate()
             for (caseId in resolveWorkflowCaseIds(scope, namespaceId, workflowId, null)) {
-                val runCost = proxy.getRunCost(caseId, null) ?: continue
+                val runCost = proxy.getRunCost(caseId, callerExternalUserId) ?: continue
                 val pausedCases = if (runCost.paused) {
                     runCost.pausedCaseIds.ifEmpty { listOf(runCost.caseId) }
                 } else {
@@ -1651,6 +1677,8 @@ class WorkflowService(
         namespaceId: String,
         workflowId: String,
         canReply: Boolean,
+        /** The authenticated reader (see [metrics]); `null` keeps the historical anonymous cost read. */
+        callerExternalUserId: String? = null,
     ): WorkflowActionsResponseDto {
         val projectionState = getProjection(scope, namespaceId, workflowId)
         requireExistingWorkflow(projectionState)
@@ -1666,7 +1694,7 @@ class WorkflowService(
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = true)
         val attempts = durableAgentAttemptService?.findByWorkflow(scope, namespaceId, workflowId).orEmpty()
         val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
-        val realCost = aggregateRealCost(scope, namespaceId, workflowId)
+        val realCost = aggregateRealCost(scope, namespaceId, workflowId, callerExternalUserId)
 
         val actions = mutableListOf<AllowedActionDto>()
         val blockers = mutableListOf<WorkflowBlockerDto>()
@@ -2051,6 +2079,7 @@ private fun WorkflowSnapshot.toInstance(previous: WorkflowInstanceRecord): Workf
     instance = instance,
     projection = projection,
     rootCaseId = previous.rootCaseId,
+    ownerExternalUserId = previous.ownerExternalUserId,
 )
 
 private fun TransitionDecision.Denied.toException() = workflowException(code, reason, missingEvidence?.let { mapOf("missingEvidence" to it) })

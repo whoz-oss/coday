@@ -1,27 +1,90 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.ActionKind
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.ReadinessVerdict
 import io.whozoss.durable.domain.RequiredAction
+import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.TriageProfile
 import io.whozoss.durable.domain.WatchActions
 import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WorkItem
 
 /**
  * Decides, in code, what the agent must do this sweep. Derived from the incidents' state, not from
  * the previous sweep: an action left undone by a stalled sweep is planned again by the next one
- * (self-healing), and an action already done (ticket key, workflow id recorded) never is.
+ * (self-healing), and an action already done (ticket key, workflow id recorded, transition remembered)
+ * never is.
  */
 object ActionPlanner {
     data class Plan(val actions: List<RequiredAction>, val notes: List<String>)
+
+    /** What the item remembers of a done transition (`WorkItem.appliedTransitions`): its target, normalised. */
+    fun transitionKey(target: String): String = target.trim().lowercase()
 
     /**
      * @param criticalThisSweep critical incidents new or reopened in this sweep (storm detection)
      * @param workflowsStartedToday incidents of the watch that entered FIXING since 00:00 UTC
      */
     fun plan(
-        incidents: List<Incident>,
+        incidents: List<WorkItem>,
+        actions: WatchActions,
+        criticalThisSweep: Int,
+        workflowsStartedToday: Int,
+    ): Plan {
+        // Asking a ticket's author for what it lacks is not work for the agent nor a workflow: it is neither capped
+        // by the workflow budget nor silenced by a storm (an incomplete ticket is never critical).
+        val asks = askForInformation(incidents, actions)
+        val work = planWork(incidents, actions, criticalThisSweep, workflowsStartedToday)
+        return Plan(asks + work.actions + runEvents(incidents), work.notes)
+    }
+
+    /**
+     * The Slack message of a CI run (GitHub Actions) that reached an event worth telling (see [RunState]): derived from the item's
+     * state, so a message Slack refused is planned again and one that went is never planned twice (`runNotified` = `runEvent`).
+     * Never anything else: a run gets no ticket, no workflow, no rerun, no cancel.
+     */
+    private fun runEvents(incidents: List<WorkItem>): List<RequiredAction> =
+        incidents.filter { it.sourceKind.profile == TriageProfile.RUN }.mapNotNull { item ->
+            val event = RunState.eventOf(item.attributes)
+            if (event.isNotEmpty() && RunState.notifiedOf(item.attributes) != event) RequiredAction(item.id, ActionKind.NOTIFY) else null
+        }
+
+    /**
+     * What a ticket judged by the readiness analysis gets, derived from the item's state (see [Readiness]): while it is
+     * NEEDS_INFO, a Jira comment listing what it lacks (not in mode ALERT, which never writes to Jira) and a Slack
+     * message, each once per content hash; a ticket found not to be a bug, one Slack message. The comment and the
+     * message are independent: a refused comment is planned again without a second message.
+     */
+    private fun askForInformation(incidents: List<WorkItem>, actions: WatchActions): List<RequiredAction> {
+        val planned = mutableListOf<RequiredAction>()
+        for (item in incidents.filter { it.sourceKind.profile == TriageProfile.TICKET || it.sourceKind.profile == TriageProfile.ISSUE }) {
+            val hash = Readiness.hashOf(item)
+            val notified = item.attributes[Readiness.NOTIFIED_HASH] == hash
+            // A Jira comment only for a Jira ticket: a GitHub issue is only reported on Slack (the integration is read-only).
+            val commentable = item.sourceKind.profile == TriageProfile.TICKET
+            when {
+                item.status == IncidentStatus.NEEDS_INFO -> {
+                    if (commentable && actions.mode != WatchMode.ALERT && item.jiraKey != null && item.attributes[Readiness.COMMENTED_HASH] != hash) {
+                        planned += RequiredAction(item.id, ActionKind.COMMENT_TICKET)
+                    }
+                    if (!notified) planned += RequiredAction(item.id, ActionKind.NOTIFY)
+                }
+                item.status == IncidentStatus.MUTED && item.attributes[Readiness.VERDICT] == ReadinessVerdict.NOT_A_BUG.name && !notified ->
+                    planned += RequiredAction(item.id, ActionKind.NOTIFY)
+                // A GitHub issue that is ready (or new, readiness off) gets this message, once per content hash: in mode ALERT it is the
+                // whole outcome, in mode FIX the Factory run (planned below) comes on top.
+                item.sourceKind.profile == TriageProfile.ISSUE && item.status == IncidentStatus.DETECTED && item.critical && !notified &&
+                    item.attributes[Readiness.ASSIGNMENT_HOLD] != true ->
+                    planned += RequiredAction(item.id, ActionKind.NOTIFY)
+            }
+        }
+        return planned
+    }
+
+    private fun planWork(
+        incidents: List<WorkItem>,
         actions: WatchActions,
         criticalThisSweep: Int,
         workflowsStartedToday: Int,
@@ -35,15 +98,24 @@ object ActionPlanner {
             )
         }
 
+        val onStart = actions.ticketTransitions.onStart.clean()
+        val onPullRequest = actions.ticketTransitions.onPullRequest.clean()
         val candidates = incidents
-            .filter { it.critical && it.status.open && it.category != IncidentCategory.NOISE }
+            // Never an item of a kind that is alert-only (GitHub Actions): no ticket, no workflow, whatever the mode a stored watch carries.
+            // Nor a GitHub issue somebody got assigned to since it was judged (the policy marks it, `critical` alone is sticky).
+            .filter {
+                it.critical && it.status.open && it.category != IncidentCategory.NOISE && !it.sourceKind.alertOnly &&
+                    it.attributes[Readiness.ASSIGNMENT_HOLD] != true
+            }
             .sortedByDescending { it.impact }
         val planned = mutableListOf<RequiredAction>()
         var workflowBudget = minOf(actions.maxWorkflowsPerSweep, actions.maxWorkflowsPerDay - workflowsStartedToday)
             .coerceAtLeast(0)
 
         for (incident in candidates) {
-            val needsTicket = incident.jiraKey == null && incident.status == IncidentStatus.DETECTED
+            // A ticket is only ever created for a log incident: a Jira ticket already is one, a GitHub issue never gets a Jira ticket.
+            val needsTicket = incident.jiraKey == null && incident.status == IncidentStatus.DETECTED &&
+                incident.sourceKind.profile == TriageProfile.LOG
             if (needsTicket) {
                 if (actions.jiraProjectKey.isNullOrBlank()) {
                     notes += "no Jira project configured: no ticket for ${incident.id}"
@@ -51,20 +123,46 @@ object ActionPlanner {
                     planned += RequiredAction(incident.id, ActionKind.CREATE_TICKET)
                 }
             }
+            // What the Factory run is started for: the Jira key, or for a GitHub issue its own key (sent to Factory as `GH-<number>`).
+            val hasTicketKey = incident.jiraKey != null ||
+                (incident.sourceKind == SourceKind.GITHUB_ISSUES && incident.externalKey != null)
             val wantsWorkflow = actions.mode == WatchMode.FIX &&
                 incident.category == IncidentCategory.CODE &&
                 incident.workflowId == null &&
                 incident.status in setOf(IncidentStatus.DETECTED, IncidentStatus.TICKETED) &&
-                (incident.jiraKey != null || needsTicket && !actions.jiraProjectKey.isNullOrBlank())
+                (hasTicketKey || needsTicket && !actions.jiraProjectKey.isNullOrBlank())
             if (wantsWorkflow) {
                 if (workflowBudget > 0) {
+                    // The ticket is moved first, but the workflow starts whatever happens to the transition: a
+                    // Jira workflow that does not offer the transition must not block the run (the failed
+                    // transition is planned again from state by the next sweeps, see below).
+                    transition(incident, onStart, ticketComesFirst = needsTicket)?.let { planned += it }
                     planned += RequiredAction(incident.id, ActionKind.START_WORKFLOW)
                     workflowBudget--
                 } else {
                     notes += "workflow cap reached: ${incident.id} waits for the next sweep"
                 }
+            } else {
+                // Transitions that did not happen with their event: the start one while the workflow runs, the
+                // pull request one once the PR is open (planned by the sweep that reconciles the PR).
+                val late = when (incident.status) {
+                    IncidentStatus.FIXING -> transition(incident, onStart)
+                    IncidentStatus.IN_REVIEW -> transition(incident, onPullRequest)
+                    else -> null
+                }
+                late?.let { planned += it }
             }
         }
         return Plan(planned, notes)
     }
+
+    /**
+     * The transition to [target] for an item that has a ticket (or whose ticket is created just before in the same
+     * ACT) and was not moved there yet, if configured.
+     */
+    private fun transition(incident: WorkItem, target: String?, ticketComesFirst: Boolean = false): RequiredAction? =
+        target?.takeIf { (incident.jiraKey != null || ticketComesFirst) && transitionKey(it) !in incident.appliedTransitions }
+            ?.let { RequiredAction(incident.id, ActionKind.TRANSITION_TICKET, target = it) }
+
+    private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 }

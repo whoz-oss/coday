@@ -1,14 +1,15 @@
 package io.whozoss.durable.datadog
 
 import com.fasterxml.jackson.databind.JsonNode
-import io.whozoss.durable.domain.LogSource
+import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.WatchSource
 
 /** What a dashboard offers as log sources (for the cockpit's "inspect dashboard" step). */
 data class DashboardInspection(
     val dashboardId: String,
     val title: String,
     val url: String?,
-    val sources: List<LogSource>,
+    val sources: List<WatchSource>,
     /** Widgets without a log query (metrics, notes…), listed so the user sees why they are absent. */
     val ignoredWidgets: List<String>,
 )
@@ -27,7 +28,7 @@ object DashboardParser {
 
     fun parse(dashboard: JsonNode): DashboardInspection {
         val variables = templateVariables(dashboard)
-        val sources = mutableListOf<LogSource>()
+        val sources = mutableListOf<WatchSource>()
         val ignored = mutableListOf<String>()
         dashboard.path("widgets").forEach { collect(it, variables, sources, ignored) }
         return DashboardInspection(
@@ -42,7 +43,7 @@ object DashboardParser {
     private fun collect(
         widget: JsonNode,
         variables: Map<String, String>,
-        sources: MutableList<LogSource>,
+        sources: MutableList<WatchSource>,
         ignored: MutableList<String>,
     ) {
         val definition = widget.path("definition")
@@ -74,11 +75,12 @@ object DashboardParser {
             return
         }
         queries.map { resolve(it, variables) }.distinct().forEachIndexed { index, query ->
-            sources += LogSource(
+            sources += WatchSource(
                 id = if (index == 0) widgetId else "$widgetId-$index",
-                widgetId = widgetId,
+                kind = SourceKind.DATADOG_LOGS,
                 title = if (queries.size > 1) "$title #${index + 1}" else title,
                 query = query.ifBlank { "*" },
+                config = mapOf("widgetId" to widgetId),
             )
         }
     }

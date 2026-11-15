@@ -1,11 +1,11 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.ActionKind
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.WatchActions
 import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WorkItem
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +34,7 @@ class SlotAndPlannerTest {
         jiraKey: String? = null,
         impact: Double = 1.0,
         critical: Boolean = true,
-    ) = Incident(
+    ) = WorkItem(
         id = id, watchId = "w", fingerprint = id, service = "api", errorType = "E", pattern = "p", sourceId = "s",
         category = category, critical = critical, impact = impact, status = status, jiraKey = jiraKey,
         firstSeen = now, lastSeen = now, createdAt = now, updatedAt = now,

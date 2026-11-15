@@ -1,19 +1,53 @@
-import { relativeTime, slotLabel } from './labels'
+import { ACTION_LABELS, STATUS_LABELS, watchStatusLabel } from './labels'
+import { IncidentStatus } from './models'
 
-describe('labels', () => {
-  const now = new Date('2026-11-01T10:00:00Z')
-
-  it('formats relative times', () => {
-    expect(relativeTime(undefined, now)).toBe('—')
-    expect(relativeTime('2026-11-01T09:59:30Z', now)).toBe('just now')
-    expect(relativeTime('2026-11-01T09:45:00Z', now)).toBe('15 min ago')
-    expect(relativeTime('2026-11-01T07:00:00Z', now)).toBe('3 h ago')
-    expect(relativeTime('2026-10-28T10:00:00Z', now)).toBe('4 d ago')
-    expect(relativeTime('2026-11-01T10:05:00Z', now)).toBe('upcoming')
+describe('labels of the readiness analysis', () => {
+  it('names the statuses of a ticket waiting for information and of a baseline ticket', () => {
+    expect(STATUS_LABELS.NEEDS_INFO).toBe('Needs info')
+    expect(STATUS_LABELS.BASELINE).toBe('Baseline')
   })
 
-  it('formats sweep slots, leaving unknown formats untouched', () => {
-    expect(slotLabel('20261101T1015')).toBe('01/11 10:15')
-    expect(slotLabel('weird')).toBe('weird')
+  it('names the Jira comment and the Slack notification actions', () => {
+    expect(ACTION_LABELS['COMMENT_TICKET']).toBe('Jira comment')
+    expect(ACTION_LABELS['NOTIFY']).toBe('Slack notification')
+  })
+})
+
+describe('watchStatusLabel', () => {
+  it('keeps the historical labels for logs, and when the kind is unknown', () => {
+    for (const status of Object.keys(STATUS_LABELS) as IncidentStatus[]) {
+      expect(watchStatusLabel(status)).toBe(STATUS_LABELS[status])
+      expect(watchStatusLabel(status, 'DATADOG_LOGS')).toBe(STATUS_LABELS[status])
+    }
+    // The note only matters outside of logs.
+    expect(watchStatusLabel('MUTED', 'DATADOG_LOGS', 'left the source')).toBe('Muted')
+  })
+
+  it('describes a ticket by what it means for it', () => {
+    const label = (status: IncidentStatus) => watchStatusLabel(status, 'JIRA')
+    expect(label('DETECTED')).toBe('Ready')
+    expect(label('TICKETED')).toBe('Ready to start')
+    expect(label('FIXING')).toBe('Factory running')
+    expect(label('IN_REVIEW')).toBe('PR in review')
+    expect(label('NEEDS_INFO')).toBe('Needs info')
+    expect(label('BLOCKED')).toBe('Blocked')
+    expect(label('RESOLVED')).toBe('Resolved')
+    expect(label('DONE')).toBe('Done')
+    expect(label('FAILED')).toBe('Workflow failed')
+    expect(label('BASELINE')).toBe('Ignored (not ready)')
+  })
+
+  it('says why a ticket is muted', () => {
+    expect(watchStatusLabel('MUTED', 'JIRA', 'left the source')).toBe('Left filter')
+    expect(watchStatusLabel('MUTED', 'JIRA', 'not a bug: feature request')).toBe('Not a bug')
+    expect(watchStatusLabel('MUTED', 'JIRA', 'muted from the cockpit')).toBe('Muted')
+    expect(watchStatusLabel('MUTED', 'JIRA')).toBe('Muted')
+    // The reason only applies to a muted item.
+    expect(watchStatusLabel('RESOLVED', 'JIRA', 'left the source')).toBe('Resolved')
+  })
+
+  it('applies to every kind that is not logs', () => {
+    expect(watchStatusLabel('BASELINE', 'GITHUB_ISSUES')).toBe('Ignored (not ready)')
+    expect(watchStatusLabel('MUTED', 'SOME_NEW_KIND', 'left the source')).toBe('Left filter')
   })
 })

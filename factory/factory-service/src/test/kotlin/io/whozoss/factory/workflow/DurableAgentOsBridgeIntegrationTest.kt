@@ -144,6 +144,7 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             namespace,
             WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType"),
             ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ownerExternalUserId = "owner@example.com",
         )
     }
 
@@ -407,6 +408,7 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
                 controllerRequest = ControllerRequestInput(requestText, namespace, "2026-01-01T00:00:00Z", "engineer", "factory-cockpit"),
             ),
             ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ownerExternalUserId = "owner@example.com",
         )
         val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(emptyMap()) }
 

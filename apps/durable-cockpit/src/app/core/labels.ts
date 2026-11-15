@@ -1,4 +1,4 @@
-import { IncidentCategory, IncidentStatus, SweepStatus, WatchMode } from './models'
+import { IncidentCategory, IncidentStatus, SourceKind, SweepStatus, WatchMode } from './models'
 
 export const STATUS_LABELS: Record<IncidentStatus, string> = {
   DETECTED: 'Detected',
@@ -9,6 +9,39 @@ export const STATUS_LABELS: Record<IncidentStatus, string> = {
   MUTED: 'Muted',
   NOT_CODE: 'Not code',
   FAILED: 'Workflow failed',
+  BLOCKED: 'Blocked',
+  DONE: 'Done',
+  NEEDS_INFO: 'Needs info',
+  BASELINE: 'Baseline',
+}
+
+/** Status of an item in the watch, for the sources that are not logs: what it means for a ticket / issue / run. */
+const SOURCE_STATUS_LABELS: Partial<Record<IncidentStatus, string>> = {
+  DETECTED: 'Ready',
+  TICKETED: 'Ready to start',
+  FIXING: 'Factory running',
+  IN_REVIEW: 'PR in review',
+  NEEDS_INFO: 'Needs info',
+  BLOCKED: 'Blocked',
+  RESOLVED: 'Resolved',
+  DONE: 'Done',
+  FAILED: 'Workflow failed',
+  BASELINE: 'Ignored (not ready)',
+}
+
+/**
+ * Label of the status of an item inside its watch, according to what the watch reads. Logs (and an unknown kind) keep
+ * the historical labels; a ticket / issue / run is described by what it means for it. A MUTED item says why when its
+ * last history note ([lastNote]) tells.
+ */
+export function watchStatusLabel(status: IncidentStatus, kind?: SourceKind, lastNote?: string): string {
+  if (!kind || kind === 'DATADOG_LOGS') return STATUS_LABELS[status]
+  if (status === 'MUTED') {
+    if (lastNote === 'left the source') return 'Left filter'
+    if (lastNote?.startsWith('not a bug')) return 'Not a bug'
+    return 'Muted'
+  }
+  return SOURCE_STATUS_LABELS[status] ?? STATUS_LABELS[status] ?? status
 }
 
 export const CATEGORY_LABELS: Record<IncidentCategory, string> = {
@@ -35,6 +68,10 @@ export const MODE_LABELS: Record<WatchMode, string> = {
 export const ACTION_LABELS: Record<string, string> = {
   CREATE_TICKET: 'Jira ticket',
   START_WORKFLOW: 'Factory workflow',
+  COMMENT_TICKET: 'Jira comment',
+  TRANSITION_TICKET: 'Jira transition',
+  REQUEST_RETRY: 'Factory retry',
+  NOTIFY: 'Slack notification',
 }
 
 export const PHASE_LABELS: Record<string, string> = {
@@ -47,6 +84,39 @@ export const PHASE_LABELS: Record<string, string> = {
   PLAN: 'Plan',
   ACT: 'Act',
   NOTIFY: 'Notify',
+}
+
+const SOURCE_KIND_LABELS: Record<string, string> = {
+  DATADOG_LOGS: 'Datadog logs',
+  JIRA: 'Jira tickets',
+  TESTRAIL: 'TestRail cases',
+  FACTORY_RUNS: 'Factory runs',
+  KIBANA: 'Kibana logs',
+  GITHUB_ISSUES: 'GitHub issues',
+  GITHUB_ACTIONS: 'GitHub Actions runs',
+}
+
+/** Material icon of each source kind (the icon font is loaded in index.html, as in Coday). */
+const SOURCE_KIND_ICONS: Record<string, string> = {
+  DATADOG_LOGS: 'receipt_long',
+  JIRA: 'confirmation_number',
+  TESTRAIL: 'fact_check',
+  FACTORY_RUNS: 'precision_manufacturing',
+  KIBANA: 'manage_search',
+  GITHUB_ISSUES: 'bug_report',
+  GITHUB_ACTIONS: 'play_circle',
+}
+
+/** Readable name of a source kind; an unknown kind is shown as sent ("MY_KIND" → "My kind"). */
+export function sourceKindLabel(kind: SourceKind): string {
+  const known = SOURCE_KIND_LABELS[kind]
+  if (known) return known
+  const words = kind.toLowerCase().replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export function sourceKindIcon(kind: SourceKind): string {
+  return SOURCE_KIND_ICONS[kind] ?? 'dataset'
 }
 
 /** "5 min ago" style relative time. */

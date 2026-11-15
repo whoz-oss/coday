@@ -1,0 +1,35 @@
+# AgentOS HTTP_API integration over the Jira Cloud REST API v3 (minimal document in ../specs/jira-cloud-v3.yaml).
+# Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/): `spec.file` is an
+# absolute path once AgentOS has replaced {{NAMESPACE_CONFIG_PATH}} by the configPath of the namespace (only for files
+# of <configPath>/integrations/). Or create it from the admin UI with the same values, the document inlined
+# (`spec.inline`) and the file path dropped. An HTTP_API config cannot be created in a user scope: it is namespace-wide.
+#
+# Used by: coday-durable (app tool calls, see agentos.apps.registrations `coday-durable`, grant JIRA__*) for the Jira
+# source, ticket creation, transitions and comments, as the owner of the watch; the Factory agents (BugAnalyst,
+# BugReviewer: JIRA with [searchIssues, getIssue]) to read the ticket. Tools are named JIRA__<operationId>; if you
+# rename this integration, set DURABLE_JIRA_INTEGRATION (coday-durable) and AGENTOS_APP_CODAY_DURABLE_JIRA_REST (AgentOS).
+#
+# Auth Setting JIRA_BASIC, one per user (user scope): type BASIC_AUTH, username = the Atlassian account email, password =
+# an API token (https://id.atlassian.com/manage-profile/security/api-tokens). Each call is made with the credential of the
+# user the app acts for, so `assignee = currentUser()` and the creator of a ticket are the watch owner. An Atlassian
+# OAuth 2.0 (3LO) Auth Setting of the same name (bearer) works too.
+name: "JIRA"
+integrationType: "HTTP_API"
+description: "Jira Cloud REST v3: search (JQL), read issue, transitions, comment, create."
+authSettingName: "JIRA_BASIC"
+parameters:
+  spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/jira-cloud-v3.yaml" }
+  # Your site (the document's servers[0] is a placeholder, this one wins). No query string nor fragment.
+  baseUrl: "https://your-site.atlassian.net"
+  # Write operations (doTransition, addComment, createIssue). Agents get a per-binding allowlist:
+  # read-only agents bind only searchIssues / getIssue / getTransitions / getMyself. The coday-durable app calls
+  # tools directly, without the confirmation the advanced agent would ask for a write.
+  allowMutations: true
+  responseFormat: "json"
+  # A search with descriptions is large: keep coday-durable's answers whole (it parses JSON, and refuses a cut answer).
+  maxResponseChars: 200000
+  timeoutSeconds: 60
+  operations:
+    # `*` stands for every element of the array: only the ids, keys and fields of the issues, and the paging.
+    - operationId: searchIssues
+      keepPaths: ["issues.*.id", "issues.*.key", "issues.*.fields", "nextPageToken", "isLast"]

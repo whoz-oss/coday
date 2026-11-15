@@ -1,0 +1,77 @@
+# AgentOS HTTP_API integration over a READ-ONLY subset of the GitHub REST API (compact document in
+# ../specs/github-readonly.yaml). It ADDS to the live namespace: it does not replace the existing GITHUB integration
+# (the `gh` CLI through BASH), which stays the way to WRITE on GitHub. Nothing here can write: allowMutations is false
+# and the document only has GET operations.
+#
+# Install: copy this file into <namespace configPath>/integrations/ and the spec into <namespace configPath>/specs/.
+# `spec.file` is an absolute path once AgentOS has replaced {{NAMESPACE_CONFIG_PATH}} by the configPath of the namespace
+# (only for files of <configPath>/integrations/). Or create it from the admin UI with the same values, the document
+# inlined (`spec.inline`) and the file path dropped. An HTTP_API config is namespace-wide, never user scope.
+#
+# Credential: the EXISTING Auth Setting GITHUB_TOKEN (type BEARER_TOKEN) already used by the GITHUB integration; no new
+# secret is created. It is sent as `Authorization: Bearer <token>` to api.github.com, so it must be a GitHub token
+# (fine-grained or classic PAT, or an installation token) allowed to read what is asked: see durable/README.md,
+# "GitHub read-only through AgentOS". Static BEARER_TOKEN settings also depend on the AgentOS service turning the
+# setting into a credential (StaticCredentialFactory); a call ending in AUTH_MISSING means it does not.
+#
+# Tools are named GITHUB_API__<operationId> (13 operations, all GET). Bind them to an agent with an explicit allowlist:
+# see ../agents/GithubRead.template.yaml.
+#
+# coday-durable (GitHub WATCHES: kinds GITHUB_ISSUES and GITHUB_ACTIONS) reads through the SAME integration, as an AgentOS app
+# (agentos.apps.registrations `coday-durable`), with the Auth Setting GITHUB_TOKEN of the watch owner. It calls seven of the
+# operations: searchIssues, getIssue, listIssueComments, listWorkflowRuns, listWorkflowRunsForWorkflow, getWorkflowRun,
+# listWorkflowRunJobs. Keep the `keepPaths` below: the watches need `number`, `repository_url`, `html_url`, `updated_at`,
+# `labels`, `comments`, `pull_request` (issues) and `id`, `status`, `conclusion`, `run_attempt`, `html_url` (runs). If you rename the
+# integration, set AGENTOS_APP_CODAY_DURABLE_GITHUB there and DURABLE_GITHUB_INTEGRATION on coday-durable.
+# GitHub Enterprise Server: set baseUrl to https://<host>/api/v3 (and the document `servers` is then ignored); data residency:
+# https://api.<subdomain>.ghe.com; add the web host to DURABLE_GITHUB_WEB_HOSTS on coday-durable.
+name: "GITHUB_API"
+integrationType: "HTTP_API"
+description: "GitHub REST API, read-only: search/list/get issues and comments, repository metadata, Actions workflow runs and jobs, pull requests, check runs. Issue lists include pull requests: use searchIssues with is:issue."
+authSettingName: "GITHUB_TOKEN"
+parameters:
+  spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/github-readonly.yaml" }
+  baseUrl: "https://api.github.com"
+  # Read only: no POST/PUT/PATCH/DELETE operation is exposed, whatever the document says.
+  allowMutations: false
+  # Sent on every call (the agent cannot change them). A default Accept replaces the plugin's application/json.
+  # User-Agent is set by the plugin (GitHub requires one). 2022-11-28 is the stable REST API version.
+  defaultHeaders:
+    Accept: "application/vnd.github+json"
+    X-GitHub-Api-Version: "2022-11-28"
+  responseFormat: "json"
+  maxResponseChars: 30000
+  timeoutSeconds: 30
+  # Be gentle with GitHub's secondary rate limits (no concurrent bursts).
+  maxConcurrentCalls: 2
+  operations:
+    # `*` stands for every element of an array. Only what is needed to follow issues and builds is kept: GitHub answers
+    # carry dozens of *_url fields per item. `pull_request.html_url` is present only on a pull request.
+    - operationId: searchIssues
+      keepPaths: ["total_count", "incomplete_results", "items.*.number", "items.*.title", "items.*.state", "items.*.state_reason", "items.*.html_url", "items.*.repository_url", "items.*.user.login", "items.*.labels.*.name", "items.*.assignees.*.login", "items.*.comments", "items.*.created_at", "items.*.updated_at", "items.*.closed_at", "items.*.pull_request.html_url"]
+    - operationId: getRepository
+      keepPaths: ["full_name", "description", "html_url", "private", "visibility", "archived", "fork", "default_branch", "language", "topics", "has_issues", "open_issues_count", "pushed_at", "updated_at"]
+    - operationId: listRepoIssues
+      keepPaths: ["number", "title", "state", "state_reason", "html_url", "user.login", "labels.*.name", "assignees.*.login", "comments", "created_at", "updated_at", "closed_at", "pull_request.html_url"]
+    - operationId: getIssue
+      maxResponseChars: 60000
+      keepPaths: ["number", "title", "state", "state_reason", "body", "html_url", "user.login", "labels.*.name", "assignees.*.login", "milestone.title", "comments", "created_at", "updated_at", "closed_at", "pull_request.html_url"]
+    - operationId: listIssueComments
+      maxResponseChars: 60000
+      keepPaths: ["id", "user.login", "created_at", "updated_at", "html_url", "body"]
+    - operationId: listWorkflowRuns
+      keepPaths: ["total_count", "workflow_runs.*.id", "workflow_runs.*.name", "workflow_runs.*.display_title", "workflow_runs.*.run_number", "workflow_runs.*.run_attempt", "workflow_runs.*.event", "workflow_runs.*.status", "workflow_runs.*.conclusion", "workflow_runs.*.workflow_id", "workflow_runs.*.head_branch", "workflow_runs.*.head_sha", "workflow_runs.*.html_url", "workflow_runs.*.created_at", "workflow_runs.*.run_started_at", "workflow_runs.*.updated_at", "workflow_runs.*.actor.login"]
+    - operationId: listWorkflowRunsForWorkflow
+      keepPaths: ["total_count", "workflow_runs.*.id", "workflow_runs.*.name", "workflow_runs.*.display_title", "workflow_runs.*.run_number", "workflow_runs.*.run_attempt", "workflow_runs.*.event", "workflow_runs.*.status", "workflow_runs.*.conclusion", "workflow_runs.*.workflow_id", "workflow_runs.*.head_branch", "workflow_runs.*.head_sha", "workflow_runs.*.html_url", "workflow_runs.*.created_at", "workflow_runs.*.run_started_at", "workflow_runs.*.updated_at", "workflow_runs.*.actor.login"]
+    - operationId: getWorkflowRun
+      keepPaths: ["id", "name", "display_title", "run_number", "run_attempt", "event", "status", "conclusion", "workflow_id", "head_branch", "head_sha", "html_url", "created_at", "run_started_at", "updated_at", "actor.login", "pull_requests.*.number"]
+    - operationId: listWorkflowRunJobs
+      keepPaths: ["total_count", "jobs.*.id", "jobs.*.run_id", "jobs.*.name", "jobs.*.status", "jobs.*.conclusion", "jobs.*.started_at", "jobs.*.completed_at", "jobs.*.html_url", "jobs.*.runner_name", "jobs.*.steps.*.number", "jobs.*.steps.*.name", "jobs.*.steps.*.status", "jobs.*.steps.*.conclusion"]
+    - operationId: getWorkflowJob
+      keepPaths: ["id", "run_id", "name", "status", "conclusion", "started_at", "completed_at", "html_url", "runner_name", "steps.*.number", "steps.*.name", "steps.*.status", "steps.*.conclusion"]
+    - operationId: listPullRequests
+      keepPaths: ["number", "title", "state", "draft", "html_url", "user.login", "head.ref", "head.sha", "base.ref", "created_at", "updated_at", "merged_at"]
+    - operationId: getPullRequest
+      keepPaths: ["number", "title", "state", "draft", "merged", "mergeable", "mergeable_state", "body", "html_url", "user.login", "head.ref", "head.sha", "base.ref", "requested_reviewers.*.login", "comments", "review_comments", "changed_files", "created_at", "updated_at", "merged_at"]
+    - operationId: listCheckRunsForRef
+      keepPaths: ["total_count", "check_runs.*.id", "check_runs.*.name", "check_runs.*.status", "check_runs.*.conclusion", "check_runs.*.started_at", "check_runs.*.completed_at", "check_runs.*.html_url", "check_runs.*.app.slug"]

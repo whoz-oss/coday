@@ -5,12 +5,14 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import io.whozoss.durable.config.DurableSchemaInitializer
 import io.whozoss.durable.domain.DashboardTarget
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
-import io.whozoss.durable.domain.LogSource
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WatchOrigin
+import io.whozoss.durable.domain.WatchSource
+import io.whozoss.durable.domain.WorkItem
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -58,8 +60,8 @@ class Neo4jStoresIntegrationTest {
 
     private val watch = Watch(
         id = "w1", name = "Prod API", namespaceId = "ns",
-        dashboard = DashboardTarget("abc-def-ghi", "API errors"),
-        sources = listOf(LogSource("1", "1", "errors", "env:prod", cursor = now)),
+        origin = WatchOrigin(SourceKind.DATADOG_LOGS, "abc-def-ghi", "API errors"),
+        sources = listOf(WatchSource("1", SourceKind.DATADOG_LOGS, "errors", "env:prod", mapOf("widgetId" to "1"), cursor = now.toString())),
         createdAt = now, updatedAt = now,
     )
 
@@ -69,7 +71,7 @@ class Neo4jStoresIntegrationTest {
         repo.save(watch)
         repo.save(watch.copy(name = "Prod API v2"))
         assertEquals(listOf("Prod API v2"), repo.findAll().map { it.name })
-        assertEquals(now, repo.findById("w1")!!.sources.single().cursor)
+        assertEquals(now, repo.findById("w1")!!.sources.single().cursorInstant)
         repo.delete("w1")
         assertNull(repo.findById("w1"))
     }
@@ -96,7 +98,7 @@ class Neo4jStoresIntegrationTest {
         Neo4jWatchRepository(client, mapper).save(watch)
         Neo4jSweepRepository(client, mapper).save(Sweep(id = "s1", watchId = "w1", slot = "x", createdAt = now, updatedAt = now))
         val repo = Neo4jIncidentRepository(client, mapper)
-        fun incident(id: String, fp: String, status: IncidentStatus) = Incident(
+        fun incident(id: String, fp: String, status: IncidentStatus) = WorkItem(
             id = id, watchId = "w1", fingerprint = fp, service = "api", errorType = "E", pattern = "p", sourceId = "1",
             status = status, firstSeen = now, lastSeen = now, createdAt = now, updatedAt = now,
         )
@@ -114,6 +116,29 @@ class Neo4jStoresIntegrationTest {
             it.run("MATCH (:DurableIncident {id: 'i1'})-[r:SEEN_IN]->(:DurableSweep {id: 's1'}) RETURN count(r) AS n").single()["n"].asInt()
         }
         assertEquals(1, seen)
+    }
+
+    @Test
+    fun `documents stored before the generalisation are still read from Neo4j`() {
+        // Written by the previous version: `dashboard`, source without kind, widgetId at the top level, Instant cursor,
+        // incident with log fields only (and the label DurableIncident, which did not change).
+        driver.session().use {
+            it.run(
+                "CREATE (:DurableWatch {id: 'old', name: 'Old', status: 'PAUSED', namespaceId: 'ns', doc: \$doc})",
+                mapOf("doc" to LegacyDocuments.WATCH),
+            )
+            it.run(
+                "CREATE (:DurableIncident {id: 'oi', watchId: 'old', fingerprint: 'fp', status: 'DETECTED', doc: \$doc})",
+                mapOf("doc" to LegacyDocuments.INCIDENT),
+            )
+        }
+
+        val oldWatch = Neo4jWatchRepository(client, mapper).findById("old")!!
+        assertEquals(SourceKind.DATADOG_LOGS, oldWatch.sources.single().kind)
+        assertEquals("abc-def-ghi", oldWatch.origin?.ref)
+        val oldItem = Neo4jIncidentRepository(client, mapper).findByFingerprint("old", "fp")!!
+        assertEquals("api", oldItem.service)
+        assertEquals(SourceKind.DATADOG_LOGS, oldItem.sourceKind)
     }
 
     @Test

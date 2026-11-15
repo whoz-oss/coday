@@ -1,8 +1,35 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core'
 import { DecimalPipe } from '@angular/common'
 import { Router, RouterLink } from '@angular/router'
+import {
+  BlueprintDirective,
+  EmptyStateComponent,
+  IconButtonComponent,
+  SpinnerComponent,
+  TableDirective,
+} from '@whoz-oss/design-system'
 import { Observable } from 'rxjs'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
+import {
+  itemAssignee,
+  itemDetail,
+  itemExternalLinks,
+  itemHeadline,
+  itemKind,
+  itemOtherKey,
+  itemReadinessMissing,
+  itemReadinessReason,
+  itemService,
+  itemSourceStatus,
+  itemStatusNote,
+  itemTicketKey,
+  jiraIssueUrl,
+  sourceKindOf,
+  sourceOnlyMine,
+  watchKind,
+  watchOrigin,
+  watchOriginTitle,
+} from '../../core/items'
 import {
   ACTION_LABELS,
   CATEGORY_LABELS,
@@ -11,55 +38,73 @@ import {
   STATUS_LABELS,
   relativeTime,
   slotLabel,
+  sourceKindLabel,
+  watchStatusLabel,
 } from '../../core/labels'
+import { runFilterTags } from '../../core/github'
+import {
+  KIND_DATADOG,
+  KIND_GITHUB_ACTIONS,
+  KIND_GITHUB_ISSUES,
+  KIND_JIRA,
+  WatchSource,
+  isGithubKind,
+} from '../../core/models'
 import {
   CategoryBreakdown,
   Incident,
   IncidentCategory,
   IncidentStatus,
-  LogSample,
   SweepView,
   WatchSummary,
 } from '../../core/models'
-import { CategoryComponent, IncidentStatusComponent, SweepStatusComponent } from '../../shared/pills'
+import {
+  CategoryComponent,
+  IncidentStatusComponent,
+  SourceKindComponent,
+  SourceStatusComponent,
+  SweepStatusComponent,
+  statusClass,
+} from '../../shared/pills'
+import { CountdownComponent } from '../../shared/countdown'
 import { poll } from '../../shared/polling'
+import { breakdownRows, jiraCountsOf, logLines } from './watch-detail.helpers'
 
 type Tab = 'incidents' | 'sweeps' | 'logs' | 'categories' | 'config'
 type StatusFilter = 'open' | 'all' | IncidentStatus
 
-const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW']
-
-export interface LogLine extends LogSample {
-  incidentId: string
-  category: IncidentCategory
-  critical: boolean
-}
-
-/** Newest first, every sample of every incident, tagged with its incident. */
-export function logLines(incidents: Incident[]): LogLine[] {
-  return incidents
-    .flatMap((i) => i.samples.map((s) => ({ ...s, incidentId: i.id, category: i.category, critical: i.critical })))
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-}
-
-/** Rows of a breakdown map, biggest first, with the share of the biggest for the bar width. */
-export function breakdownRows(map: Record<string, number>): { key: string; count: number; pct: number }[] {
-  const entries = Object.entries(map).sort((a, b) => b[1] - a[1])
-  const max = entries[0]?.[1] ?? 0
-  return entries.map(([key, count]) => ({ key, count, pct: max ? Math.round((count / max) * 100) : 0 }))
-}
+const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', 'BLOCKED', 'NEEDS_INFO']
 
 @Component({
   selector: 'dc-watch-detail',
-  imports: [RouterLink, DecimalPipe, IncidentStatusComponent, SweepStatusComponent, CategoryComponent],
+  imports: [
+    RouterLink,
+    DecimalPipe,
+    IncidentStatusComponent,
+    SweepStatusComponent,
+    SourceStatusComponent,
+    CategoryComponent,
+    SourceKindComponent,
+    CountdownComponent,
+    EmptyStateComponent,
+    IconButtonComponent,
+    SpinnerComponent,
+    TableDirective,
+    BlueprintDirective,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './watch-detail.component.html',
   styles: `
     .notice {
-      margin-bottom: 16px;
+      margin: 16px 0;
     }
     .pattern {
       max-width: 460px;
+      overflow-wrap: anywhere;
+    }
+    .item-title {
+      display: block;
+      font-weight: 500;
       overflow-wrap: anywhere;
     }
     .phases {
@@ -68,34 +113,35 @@ export function breakdownRows(map: Record<string, number>): { key: string; count
       flex-wrap: wrap;
     }
     .phase {
-      font-size: 11px;
       padding: 1px 6px;
-      border-radius: 4px;
-      background: var(--surface-2);
-      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm, 0);
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.04));
+      color: var(--color-text-secondary, #5c5c5f);
+      font-size: 11px;
     }
     .phase.DONE {
-      background: var(--ok-bg);
-      color: var(--ok);
+      background: var(--color-success-bg, #e3f5e1);
+      color: var(--color-text, #1d1f20);
     }
     .phase.FAILED {
-      background: var(--bad-bg);
-      color: var(--bad);
+      background: var(--red-bg, #ffe0d9);
+      color: var(--red-deep, #ae1800);
     }
     .phase.RUNNING {
-      background: var(--info-bg);
-      color: var(--accent);
+      background: var(--color-accent-100, #eef6ff);
+      color: var(--color-accent-800, #2c455d);
     }
     .log {
       display: grid;
       grid-template-columns: 150px 1fr;
       gap: 4px 12px;
       padding: 8px 0;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid color-mix(in srgb, var(--color-text, #1d1f20) 8%, transparent);
     }
     .log.critical {
-      border-left: 3px solid var(--bad);
       padding-left: 8px;
+      border-left: 3px solid var(--color-error, #ec3013);
     }
     .bars {
       display: grid;
@@ -106,20 +152,16 @@ export function breakdownRows(map: Record<string, number>): { key: string; count
     .filters select {
       width: auto;
     }
-    dl {
-      display: grid;
-      grid-template-columns: max-content 1fr;
-      gap: 6px 16px;
-      margin: 0;
+    .source-line {
+      margin-bottom: 12px;
     }
-    dt {
-      color: var(--muted);
-    }
-    dd {
-      margin: 0;
+    .source-line code {
       overflow-wrap: anywhere;
     }
-    @media (max-width: 640px) {
+    .tools {
+      margin-top: 12px;
+    }
+    @media (max-width: 760px) {
       .log {
         grid-template-columns: 1fr;
       }
@@ -142,22 +184,74 @@ export class WatchDetailComponent implements OnInit {
   protected readonly busy = signal(false)
   protected readonly notice = signal<string | null>(null)
 
-  protected readonly statusFilter = signal<StatusFilter>('open')
+  protected readonly statusFilter = signal<StatusFilter>('all')
   protected readonly categoryFilter = signal<IncidentCategory | ''>('')
   protected readonly criticalOnly = signal(false)
 
-  protected readonly statusOptions = Object.entries(STATUS_LABELS) as [IncidentStatus, string][]
+  /** The statuses to filter on, named after what the watch reads (a ticket is not "Baseline"d, it is "Ignored"). */
+  protected readonly statusOptions = computed(() =>
+    (Object.keys(STATUS_LABELS) as IncidentStatus[]).map((s): [IncidentStatus, string] => [
+      s,
+      watchStatusLabel(s, this.watchKindOf()),
+    ])
+  )
   protected readonly categoryOptions = Object.entries(CATEGORY_LABELS) as [IncidentCategory, string][]
   protected readonly categoryLabels = CATEGORY_LABELS as Record<string, string>
   protected readonly statusLabels = STATUS_LABELS as Record<string, string>
   protected readonly phaseLabels = PHASE_LABELS
   protected readonly actionLabels = ACTION_LABELS
   protected readonly modeLabels = MODE_LABELS
+  /** Class of a semantic status tag (ok / warn / bad / info / neutral). */
+  protected readonly tag = statusClass
+  // Tolerant readers of the item documents, used by the template.
+  protected readonly headline = itemHeadline
+  protected readonly detail = itemDetail
+  protected readonly service = itemService
+  protected readonly kindOfItem = itemKind
+  protected readonly otherKey = itemOtherKey
+  protected readonly sourceKind = sourceKindOf
+  protected readonly onlyMine = sourceOnlyMine
+  protected readonly kindName = sourceKindLabel
+  protected readonly readinessMissing = itemReadinessMissing
+  protected readonly readinessReason = itemReadinessReason
 
   protected readonly logs = computed(() => logLines(this.incidents()))
   protected readonly byCategory = computed(() => breakdownRows(this.categories()?.byCategory ?? {}))
   protected readonly byStatus = computed(() => breakdownRows(this.categories()?.byStatus ?? {}))
   protected readonly byService = computed(() => breakdownRows(this.categories()?.byService ?? {}).slice(0, 15))
+
+  protected readonly watchKindOf = computed(() => {
+    const s = this.summary()
+    return s ? watchKind(s.watch) : KIND_DATADOG
+  })
+  protected readonly isLog = computed(() => this.watchKindOf() === KIND_DATADOG)
+  protected readonly isJira = computed(() => this.watchKindOf() === KIND_JIRA)
+  /** What a Jira watch tracks, from the breakdown of all its items (not only the listed ones), else from the listed ones. */
+  protected readonly jiraCounts = computed(() => jiraCountsOf(this.categories()?.byStatus, this.incidents()))
+  /** GitHub issues / Actions runs: read-only on GitHub; only issues can start a Factory workflow (mode Fix). */
+  protected readonly isGithub = computed(() => isGithubKind(this.watchKindOf()))
+  protected readonly isGithubIssues = computed(() => this.watchKindOf() === KIND_GITHUB_ISSUES)
+  /** GitHub Actions runs only report on Slack; GitHub issues can start a Factory workflow. */
+  protected readonly isRuns = computed(() => this.watchKindOf() === KIND_GITHUB_ACTIONS)
+  /** Who a GitHub issue is assigned to, as the source said at the last read (null = nobody / not an issue). */
+  protected readonly assignee = itemAssignee
+  protected readonly origin = computed(() => {
+    const s = this.summary()
+    return s ? watchOrigin(s.watch) : null
+  })
+  protected readonly originTitle = computed(() => {
+    const s = this.summary()
+    return s ? watchOriginTitle(s.watch) : ''
+  })
+  /** The service column only exists when some listed item has a service (log items). */
+  protected readonly hasService = computed(() => this.incidents().some((i) => !!itemService(i)))
+  /** Same for the "by service" breakdown. */
+  protected readonly hasServices = computed(() => this.byService().length > 0)
+  protected readonly evidenceTab = computed(() => (this.isLog() ? 'Logs' : 'Evidence'))
+  protected readonly sourceStatusHeader = computed(() => (this.isJira() ? 'Ticket status' : 'Source status'))
+  /** Status of an item in its source (Jira...), and why it has its status in the watch: read by the items table. */
+  protected readonly sourceStatus = itemSourceStatus
+  protected readonly statusNote = itemStatusNote
 
   private readonly destroyRef = inject(DestroyRef)
 
@@ -215,7 +309,7 @@ export class WatchDetailComponent implements OnInit {
   }
 
   protected refreshSources(): void {
-    this.run(this.api.refreshSources(this.id()), 'Sources re-read: new widgets are added unselected.')
+    this.run(this.api.refreshSources(this.id()), 'Sources re-read: new ones are added unselected.')
   }
 
   protected sweepNow(): void {
@@ -254,6 +348,25 @@ export class WatchDetailComponent implements OnInit {
 
   protected openIncident(id: string): void {
     this.router.navigate(['/incidents', id])
+  }
+
+  /** Main link of an item (its GitHub issue or run), labelled after what it is. */
+  protected mainLink(item: Incident): { label: string; url: string } | undefined {
+    return itemExternalLinks(item)[0]
+  }
+
+  /** Filters of a GitHub Actions source, as tags. */
+  protected runTags(source: WatchSource): string[] {
+    return source.kind === KIND_GITHUB_ACTIONS ? runFilterTags(source) : []
+  }
+
+  protected ticketKey(item: Incident): string | undefined {
+    return itemTicketKey(item)
+  }
+
+  /** Link of the ticket of an item, when the item or the pasted address tell where Jira is. */
+  protected ticketUrl(item: Incident): string | undefined {
+    return jiraIssueUrl(itemTicketKey(item), item, this.origin()?.url)
   }
 
   protected ago(iso: string | undefined): string {

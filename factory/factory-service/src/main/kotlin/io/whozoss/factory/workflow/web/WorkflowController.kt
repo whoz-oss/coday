@@ -319,7 +319,7 @@ class WorkflowController(
         )
         val repoRoot = resolveRepoRoot(caller.namespaceId, user.userId)
             ?: sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() }
-        return respond(service.start(caller.scope, caller.namespaceId, command, execution, repoRoot))
+        return respond(service.start(caller.scope, caller.namespaceId, command, execution, repoRoot, ownerExternalUserId = user.userId))
     }
 
     // ----- transitions ---------------------------------------------------
@@ -719,7 +719,7 @@ class WorkflowController(
         if (resolvedScope !in setOf("self", "descendants")) {
             throw workflowException("INVALID_METRICS_SCOPE", "scope must be self or descendants.")
         }
-        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope))
+        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, user.userId))
     }
 
     // ----- evidence ------------------------------------------------------
@@ -763,7 +763,7 @@ class WorkflowController(
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<List<Map<String, Any?>>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
-        return WorkflowDataEnvelope(service.listAgentQuestions(caller.scope, caller.namespaceId, workflowId))
+        return WorkflowDataEnvelope(service.listAgentQuestions(caller.scope, caller.namespaceId, workflowId, caller.actorId))
     }
 
     @PostMapping(path = ["/{workflowId}/agent-questions/{questionEventId}/answer"], produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -965,7 +965,7 @@ class WorkflowController(
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<WorkflowActionsResponseDto> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
-        return WorkflowDataEnvelope(service.workflowActions(caller.scope, caller.namespaceId, workflowId, canReply = true))
+        return WorkflowDataEnvelope(service.workflowActions(caller.scope, caller.namespaceId, workflowId, canReply = true, callerExternalUserId = user.userId))
     }
 
     @PostMapping(path = ["/{workflowId}/cost/continue"], produces = [MediaType.APPLICATION_JSON_VALUE])

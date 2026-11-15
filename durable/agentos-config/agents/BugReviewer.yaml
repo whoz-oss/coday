@@ -4,7 +4,10 @@ description: Adversarial read-only review of a production bug fix against its ro
 aiProvider: anthropic
 modelName: BIG
 integrations:
-  ATLASSIAN:
+  # Read-only Jira (REST v3, HTTP_API integration JIRA): the ticket to review the fix against.
+  JIRA:
+    - searchIssues
+    - getIssue
   # Read-only: restrict the binding to the read / search / list tools.
   FILES:
   FACTORY_WORKER:

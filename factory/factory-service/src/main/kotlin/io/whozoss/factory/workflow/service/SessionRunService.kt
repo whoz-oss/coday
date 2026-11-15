@@ -29,6 +29,7 @@ import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.nowIso
+import io.whozoss.factory.workflow.domain.runOwnerUnknown
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
@@ -271,6 +272,15 @@ class SessionRunService(
         if (steps.isEmpty()) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The session has no steps.")
         }
+        // The run acts on AgentOS as the user who created it, whoever triggers this continuation (the outbox
+        // drain of a worker result, a human reply, a re-run): the identity recorded on the instance at creation,
+        // never the one of the last event. Only a run that talks to AgentOS needs it (the pre-check, or an agent
+        // step); a run created before ownership was recorded has none and is refused with an actionable error
+        // rather than silently run as somebody else.
+        val owner = instance.ownerExternalUserId?.takeIf { it.isNotBlank() }
+        val talksToAgentOs = workspacePrecheckService?.isEnabled == true ||
+            steps.any { it.responsibility.kind == ResponsibilityKind.AGENT }
+        if (talksToAgentOs && owner == null) throw runOwnerUnknown(workflowId)
         // Lot F read-only pre-check: BEFORE the run's root case is created, refuse
         // a run whose namespace/workstream/agents prerequisites are missing.
         // Git worktree association is required only for Forge/plugin-governed runs
@@ -278,15 +288,16 @@ class SessionRunService(
         // classical agent/human workflow run can execute in a namespace without a
         // Git repository association.
         val requiresGitWorkspace = requiresGitWorkspace(instance, steps)
-        val callerExternalUserId = instanceActorId(instance)
+        // a run whose namespace/Git/workstream/agents prerequisites are missing.
+        // It never repairs; a missing prerequisite is surfaced as an actionable
+        // error (WorkspacePrecheckException). It is checked with the run owner's rights.
         workspacePrecheckService?.precheck(
             scope = scope,
             namespaceId = namespaceId,
-            callerExternalUserId = callerExternalUserId,
+            callerExternalUserId = owner,
             requiredAgents = steps
                 .filter { it.responsibility.kind == ResponsibilityKind.AGENT }
                 .mapNotNull { it.responsibility.name },
-            requireGitWorkspace = requiresGitWorkspace,
         )
         val statuses = loadProgress(scope, namespaceId, workflowId, steps)
         // RUNNING steps retain the terminal-only fence; waiting steps can also resume an answered turn/successor.

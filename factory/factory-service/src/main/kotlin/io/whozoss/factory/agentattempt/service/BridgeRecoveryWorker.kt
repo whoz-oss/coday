@@ -85,7 +85,6 @@ class BridgeRecoveryWorker(
     private val resultService: AgentStepResultService? = null,
     private val observationTimeoutMs: Long = DEFAULT_OBSERVATION_TIMEOUT_MS,
     private val leaseTtlMs: Long = DEFAULT_LEASE_TTL_MS,
-    private val workflowRepository: WorkflowRepository? = null,
     private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
     private val workspaceIdentityValidator: AgentOsWorkspaceIdentityValidator? = null,
     private val worktreeOccupancyService: WorktreeExecutionOccupancyService? = null,
@@ -93,6 +92,12 @@ class BridgeRecoveryWorker(
     private val capabilityExecutionService: CapabilityExecutionService? = null,
     private val sessionRunSubmissionService: SessionRunSubmissionService? = null,
     private val agentOsProxyClient: AgentOsProxyClient? = null,
+    /**
+     * Reads the run owner recorded on the instance. A recovery runs after a restart, when the adapter has forgotten
+     * the identity each case was created with: it acts as the run owner, never anonymously. Optional so the narrow
+     * unit tests can omit it.
+     */
+    private val workflowRepository: WorkflowRepository? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -297,7 +302,7 @@ class BridgeRecoveryWorker(
     ): Outcome {
         val attempt = candidate.attempt
         val questionId = (verdict.evidence["questionId"] as? String) ?: verdict.questionRef
-        val events = runCatching { adapter.persistedEvents(attempt.caseId) }
+        val events = runCatching { adapter.persistedEvents(attempt.caseId, ownerOf(candidate)) }
             .getOrElse { error ->
                 logger.warn(error) { waitingDiagnostic(attempt, questionId, "CASE_HISTORY_UNAVAILABLE") }
                 return Outcome.SKIPPED
@@ -380,6 +385,13 @@ class BridgeRecoveryWorker(
         "FACTORY_WAITING_HUMAN_RECONCILIATION_FAILED reason=$reason attemptId=${attempt.attemptId} " +
             "caseId=${attempt.caseId} questionId=${questionId ?: "<missing>"}"
 
+    /** The run owner recorded on the attempt's workflow instance, or `null` (legacy run / no repository). */
+    private fun ownerOf(candidate: ScopedDurableAgentAttempt): String? =
+        workflowRepository
+            ?.findInstance(candidate.scope, candidate.attempt.namespaceId, candidate.attempt.workflowId)
+            ?.ownerExternalUserId
+            ?.takeIf { it.isNotBlank() }
+
     private fun observeAndFinalize(candidate: ScopedDurableAgentAttempt): Outcome {
         val attempt = candidate.attempt
         val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
@@ -425,7 +437,7 @@ class BridgeRecoveryWorker(
             agentName = attempt.agentName,
             environmentRef = attempt.environmentRef,
             environmentRevision = attempt.expectedEnvironmentRevision,
-            externalUserId = externalUserId,
+            externalUserId = ownerOf(candidate),
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,

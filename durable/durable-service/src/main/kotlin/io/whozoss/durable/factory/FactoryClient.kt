@@ -2,6 +2,7 @@ package io.whozoss.durable.factory
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.config.DurableProperties
+import mu.KLogging
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
@@ -19,16 +20,30 @@ data class WorkflowState(
 /** Either the started workflow's id, or why it did not start (the action stays planned). */
 data class WorkflowStart(val workflowId: String?, val error: String? = null)
 
+/** One workflow definition registered in Factory (a type at one version), as the cockpit offers it. */
+data class FactoryWorkflowOption(
+    val workflowType: String,
+    val version: String,
+    val definitionHash: String? = null,
+    val title: String? = null,
+)
+
 interface FactoryWorkflows {
     fun get(namespaceId: String, workflowId: String): WorkflowState
 
-    /** `start_workflow`; the same [idempotencyKey] replays the same run instead of starting a second one. */
+    /**
+     * `start_workflow`; the same [idempotencyKey] replays the same run instead of starting a second one.
+     * [workflowType] is a Factory type (`bug-fix`) or a type pinned to a version (`accessibility-ticket@1.3.0`).
+     */
     fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart
+
+    /** The workflow definitions registered in Factory; empty when Factory cannot be read. */
+    fun definitions(): List<FactoryWorkflowOption> = emptyList()
 }
 
 /**
  * Factory workstream HTTP API: `start_workflow` (direct executor) and `get_workflow` (reconcile on
- * each sweep).
+ * each sweep), plus the registry of workflow definitions (what a watch can start).
  */
 @Component
 class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
@@ -56,6 +71,24 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
         )
     }
 
+    override fun definitions(): List<FactoryWorkflowOption> = try {
+        val envelope = rest.get().uri("/api/factory/workflow-definitions").retrieve().body(JsonNode::class.java)
+        val items = envelope?.let {
+            listOf(it.path("data").path("items"), it.path("items"), it.path("data"), it).firstOrNull(JsonNode::isArray)
+        }
+        items?.toList().orEmpty().mapNotNull(::optionOf)
+            .sortedWith(compareBy<FactoryWorkflowOption> { it.workflowType }.thenComparator { a, b -> compareVersions(b.version, a.version) })
+    } catch (e: Exception) {
+        logger.warn { "[Factory] workflow definitions unreadable: ${e.message}" }
+        emptyList()
+    }
+
+    /**
+     * Factory accepts a bare type (`^[A-Za-z0-9][A-Za-z0-9._-]*$`), never `type@version`, and refuses a type that has several
+     * versions registered (`WORKFLOW_DEFINITION_AMBIGUOUS`) unless the request pins `definitionVersion` + `definitionHash`. So a
+     * `type@version` is split here and pinned from the registry; a bare type is sent as is, and only if Factory says it is
+     * ambiguous is the latest registered version pinned and the request sent again (the first one created nothing).
+     */
     override fun start(
         namespaceId: String,
         workflowType: String,
@@ -63,24 +96,89 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows {
         ticket: String,
         idempotencyKey: String,
     ): WorkflowStart = try {
-        val envelope = rest.post()
-            .uri("/api/factory/workstream-service/workflows?namespaceId={ns}", namespaceId)
-            .contentType(MediaType.APPLICATION_JSON)
-            .header("Idempotency-Key", idempotencyKey)
-            .body(mapOf("workflowType" to workflowType, "title" to title.take(200), "ticket" to ticket))
-            .retrieve()
-            .body(JsonNode::class.java)
-        envelope?.path("data")?.path("workflowId")?.textValue()?.takeIf { it.isNotBlank() }
-            ?.let { WorkflowStart(it) }
-            ?: WorkflowStart(null, "Factory returned no workflowId")
+        val cleaned = workflowType.trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
+        val type = cleaned.substringBefore('@').trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
+        val version = cleaned.substringAfter('@', "").trim().takeIf { it.isNotEmpty() }
+        val pinned = version?.let { wanted ->
+            pinnable(type).firstOrNull { it.version == wanted }
+                ?: return WorkflowStart(null, "Factory has no workflow definition $type@$wanted (or its definitions could not be read)")
+        }
+        try {
+            post(namespaceId, type, title, ticket, idempotencyKey, pinned)
+        } catch (e: RestClientResponseException) {
+            if (pinned != null || !isAmbiguous(e)) throw e
+            val latest = pinnable(type).maxWithOrNull(Comparator { a, b -> compareVersions(a.version, b.version) }) ?: throw e
+            post(namespaceId, type, title, ticket, idempotencyKey, latest)
+        }
     } catch (e: RestClientResponseException) {
         WorkflowStart(null, "Factory start_workflow ${e.statusCode.value()}: ${e.responseBodyAsString.take(300)}")
     } catch (e: Exception) {
         WorkflowStart(null, "Factory unreachable: ${e.message}")
     }
 
-    companion object {
+    /** The registered versions of [type] that carry the hash Factory needs to pin them. */
+    private fun pinnable(type: String): List<FactoryWorkflowOption> =
+        definitions().filter { it.workflowType == type && !it.definitionHash.isNullOrBlank() }
+
+    private fun post(
+        namespaceId: String,
+        type: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+        pin: FactoryWorkflowOption?,
+    ): WorkflowStart {
+        val body = mutableMapOf<String, Any>("workflowType" to type, "title" to title.take(200), "ticket" to ticket)
+        val hash = pin?.definitionHash
+        if (pin != null && !hash.isNullOrBlank()) {
+            body["definitionVersion"] = pin.version
+            body["definitionHash"] = hash
+        }
+        val envelope = rest.post()
+            .uri("/api/factory/workstream-service/workflows?namespaceId={ns}", namespaceId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("Idempotency-Key", idempotencyKey)
+            .body(body)
+            .retrieve()
+            .body(JsonNode::class.java)
+        return envelope?.path("data")?.path("workflowId")?.textValue()?.takeIf { it.isNotBlank() }
+            ?.let { WorkflowStart(it) }
+            ?: WorkflowStart(null, "Factory returned no workflowId")
+    }
+
+    private fun isAmbiguous(e: RestClientResponseException): Boolean =
+        e.responseBodyAsString.contains("WORKFLOW_DEFINITION_AMBIGUOUS")
+
+    private fun optionOf(item: JsonNode): FactoryWorkflowOption? {
+        val type = item.path("workflowType").textValue()?.takeIf { it.isNotBlank() } ?: return null
+        val version = item.path("version").textValue()?.takeIf { it.isNotBlank() } ?: return null
+        return FactoryWorkflowOption(
+            workflowType = type,
+            version = version,
+            definitionHash = item.path("definitionHash").textValue()?.takeIf { it.isNotBlank() },
+            title = (item.path("title").textValue() ?: item.path("definition").path("title").textValue())?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    companion object : KLogging() {
+        const val DEFAULT_WORKFLOW_TYPE = "bug-fix"
+
         private val PR_URL = Regex("https://github\\.com/[\\w.-]+/[\\w.-]+/pull/(\\d+)")
+
+        /** Version order that reads numbers as numbers (1.10.0 is after 1.9.0), whatever the separator. */
+        internal fun compareVersions(a: String, b: String): Int {
+            val left = a.split('.', '-', '+')
+            val right = b.split('.', '-', '+')
+            for (i in 0 until maxOf(left.size, right.size)) {
+                val x = left.getOrNull(i) ?: return -1
+                val y = right.getOrNull(i) ?: return 1
+                val nx = x.toLongOrNull()
+                val ny = y.toLongOrNull()
+                val order = if (nx != null && ny != null) nx.compareTo(ny) else x.compareTo(y)
+                if (order != 0) return order
+            }
+            return 0
+        }
 
         /**
          * The run's pull request: `data.pullRequest` (`{url, number}`), filled by Factory from the evidence of

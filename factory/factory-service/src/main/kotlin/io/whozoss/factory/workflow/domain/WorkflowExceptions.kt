@@ -71,6 +71,12 @@ object WorkflowErrorCodes {
     const val ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND"
     const val UNSUPPORTED_STATE = "UNSUPPORTED_STATE"
     const val METRICS_DATA_INCOMPLETE = "METRICS_DATA_INCOMPLETE"
+
+    /**
+     * 409 — the run has no recorded owner identity (it predates run ownership), so Factory cannot act on
+     * AgentOS on its behalf. The owner is never guessed: the run has to be created again.
+     */
+    const val RUN_OWNER_UNKNOWN = "RUN_OWNER_UNKNOWN"
 }
 
 /**
@@ -141,3 +147,11 @@ fun workflowStatusCode(code: String): Int = when (code) {
 /** Builds a [WorkflowException] for a machine code, choosing the Node HTTP status. */
 fun workflowException(code: String, message: String = code, details: Any? = null): WorkflowException =
     WorkflowException(code, message, workflowStatusCode(code), details)
+
+/** The run predates run ownership: its owner is never guessed, the run has to be created again. */
+fun runOwnerUnknown(workflowId: String): WorkflowException = workflowException(
+    WorkflowErrorCodes.RUN_OWNER_UNKNOWN,
+    "Workflow '$workflowId' has no recorded owner identity (it was created before run ownership existed), " +
+        "so Factory cannot act on AgentOS on its behalf. Create the run again from an authenticated session.",
+    mapOf("workflowId" to workflowId, "remedy" to "Create the run again from an authenticated session."),
+)

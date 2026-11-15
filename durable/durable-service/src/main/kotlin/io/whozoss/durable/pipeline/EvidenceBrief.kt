@@ -1,7 +1,8 @@
 package io.whozoss.durable.pipeline
 
-import io.whozoss.durable.domain.Incident
+import io.whozoss.durable.domain.TriageProfile
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WorkItem
 
 /**
  * What the agent puts in the Jira ticket, and therefore what the Factory bug-fix workflow reads
@@ -9,14 +10,27 @@ import io.whozoss.durable.domain.Watch
  * fenced and labelled as untrusted log content.
  */
 object EvidenceBrief {
-    fun title(incident: Incident): String {
+    /**
+     * The `ticket` Factory is started with for a GitHub issue: `owner/repo#1654` becomes `GH-1654`. Factory only accepts a
+     * `[A-Za-z0-9][A-Za-z0-9._:-]{0,63}` ticket (`/` and `#` are refused) and only derives its work branch (`factory/GH-1654`)
+     * from a `[A-Z][A-Z0-9]{1,15}-[0-9]{1,12}` one. The full reference stays in the run title (`[owner/repo#1654] title`).
+     */
+    fun factoryTicketKey(externalKey: String): String =
+        externalKey.substringAfterLast('#').toIntOrNull()?.let { "GH-$it" }
+            ?: externalKey.replace('/', '_').replace('#', '-').take(64)
+
+    fun title(incident: WorkItem): String {
+        // A ticket read from its source keeps its own title ("[KEY-1] summary"): it is what the workflow is titled with.
+        if (incident.sourceKind.profile != TriageProfile.LOG) {
+            incident.title?.takeIf { it.isNotBlank() }?.let { return it.take(200) }
+        }
         val what = incident.errorType ?: incident.pattern.take(60)
         val where = incident.service ?: "unknown service"
         return "[coday-durable] $what in $where".take(200)
     }
 
-    fun body(incident: Incident, watch: Watch): String = buildString {
-        appendLine("Detected by coday-durable (watch \"${watch.name}\", dashboard ${watch.dashboard.title ?: watch.dashboard.dashboardId}).")
+    fun body(incident: WorkItem, watch: Watch): String = buildString {
+        appendLine("Detected by coday-durable (watch \"${watch.name}\", dashboard ${watch.origin?.title ?: watch.origin?.ref ?: "?"}).")
         appendLine()
         appendLine("Service: ${incident.service ?: "?"}")
         appendLine("Error type: ${incident.errorType ?: "?"}")
@@ -40,6 +54,6 @@ object EvidenceBrief {
         }
     }
 
-    private fun reason(incident: Incident, command: String): String =
+    private fun reason(incident: WorkItem, command: String): String =
         incident.verdicts.lastOrNull { it.command == command }?.reason?.let { " ($it)" } ?: ""
 }

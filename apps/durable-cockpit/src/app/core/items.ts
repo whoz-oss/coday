@@ -1,0 +1,275 @@
+import { Incident, KIND_DATADOG, KIND_JIRA, LogSample, SourceKind, Watch, WatchOrigin, WatchSource } from './models'
+
+/**
+ * Tolerant readers of the documents durable-service sends. The backend is being generalised (sources of several
+ * kinds, `WorkItem` instead of log-only incidents): every new field may be absent, and an older document only has
+ * the log-shaped ones. Nothing here throws on a missing field.
+ */
+
+/** The origin of a watch, from `origin` (generic backend) or the former `dashboard` field. */
+export function watchOrigin(watch: Watch): WatchOrigin {
+  const legacy = watch.dashboard
+  const origin = watch.origin
+  return {
+    kind: origin?.kind ?? watch.sources[0]?.kind ?? KIND_DATADOG,
+    ref: origin?.ref ?? legacy?.dashboardId,
+    title: origin?.title ?? legacy?.title,
+    url: origin?.url ?? legacy?.url,
+  }
+}
+
+export function watchKind(watch: Watch): SourceKind {
+  return watchOrigin(watch).kind ?? KIND_DATADOG
+}
+
+/** Title shown for what the watch reads: the dashboard / filter title, else its id, else the watch name. */
+export function watchOriginTitle(watch: Watch): string {
+  const origin = watchOrigin(watch)
+  return origin.title || origin.ref || watch.name
+}
+
+export function sourceKindOf(source: WatchSource): SourceKind {
+  return source.kind ?? KIND_DATADOG
+}
+
+export function sourceOnlyMine(source: WatchSource): boolean {
+  return source.config?.['onlyMine'] === true
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isHttpUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\//.test(value)
+}
+
+function attribute(item: Incident, key: string): string | undefined {
+  const value = item.attributes?.[key]
+  if (typeof value === 'string') return value || undefined
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return undefined
+}
+
+export function itemKind(item: Incident): SourceKind {
+  return item.sourceKind ?? KIND_DATADOG
+}
+
+export function itemService(item: Incident): string | undefined {
+  return item.service || attribute(item, 'service')
+}
+
+export function itemErrorType(item: Incident): string | undefined {
+  return item.errorType || attribute(item, 'errorType')
+}
+
+export function itemPattern(item: Incident): string | undefined {
+  return item.pattern || attribute(item, 'pattern')
+}
+
+/** Evidence of the item: `evidence` (generic) falling back on `samples` (log-shaped). */
+export function itemSamples(item: Incident): LogSample[] {
+  return item.evidence?.length ? item.evidence : (item.samples ?? [])
+}
+
+/** First line of an item: its title, else its error type. */
+export function itemHeadline(item: Incident): string | undefined {
+  return item.title || itemErrorType(item) || undefined
+}
+
+/** The log pattern, when it says more than the headline. */
+export function itemDetail(item: Incident): string | undefined {
+  const pattern = itemPattern(item)
+  return pattern && pattern !== itemHeadline(item) ? pattern : undefined
+}
+
+/** A name for the item wherever a single line is needed (page title). */
+export function itemTitle(item: Incident): string {
+  const typed = [itemErrorType(item), itemService(item)].filter((part): part is string => !!part).join(' · ')
+  return item.title || typed || itemPattern(item) || item.externalKey || item.jiraKey || 'Incident'
+}
+
+/** The Jira ticket of the item: the one created for it, or, for a Jira source, the ticket itself. */
+export function itemTicketKey(item: Incident): string | undefined {
+  return item.jiraKey || (itemKind(item) === KIND_JIRA ? item.externalKey : undefined) || undefined
+}
+
+/**
+ * The status of the item in its source system (Jira status of a ticket, GitHub state of an issue, level of a log line...),
+ * as the source reported it at the last sweep. Not to be mixed with the status of the item inside the watch (`item.status`).
+ */
+export function itemSourceStatus(item: Incident): string | undefined {
+  return (
+    attribute(item, 'status') ||
+    attribute(item, 'jira_status') ||
+    attribute(item, 'state') ||
+    itemSamples(item)[0]?.status ||
+    undefined
+  )
+}
+
+/** Notes of the history that explain a watch status (why it left the source, why it is not a bug, what it waits for...). */
+const USEFUL_NOTE = /^(left the source|not a bug|incomplete|waiting for|baseline|readiness)/i
+
+/**
+ * The reason of the current watch status: the latest history note, when it says something a status alone does not
+ * (the item left the source, is not a bug, is incomplete, waits for something, or was muted / put in baseline).
+ */
+export function itemStatusNote(item: Incident): string | undefined {
+  const note = item.history?.[item.history.length - 1]?.note?.trim()
+  if (!note) return undefined
+  return item.status === 'MUTED' || item.status === 'BASELINE' || USEFUL_NOTE.test(note) ? note : undefined
+}
+
+/** What JEV found missing in a ticket (ids or descriptions of criteria), as the sweep stored it; empty when nothing is missing or unknown. */
+export function itemReadinessMissing(item: Incident): string[] {
+  const missing = item.attributes?.['readinessMissing']
+  if (!Array.isArray(missing)) return []
+  return missing
+    .filter((m): m is string => typeof m === 'string')
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0)
+}
+
+/** The last readiness verdict of a ticket (READY, INCOMPLETE, NOT_A_BUG): the stored attribute, else the latest `readiness` verdict of the judge. */
+export function itemReadinessVerdict(item: Incident): string | undefined {
+  const stored = attribute(item, 'readinessVerdict')
+  if (stored) return stored
+  const verdicts = item.verdicts ?? []
+  for (let index = verdicts.length - 1; index >= 0; index--) {
+    const verdict = verdicts[index]
+    if (verdict?.command === 'readiness' && verdict.value) return verdict.value
+  }
+  return undefined
+}
+
+/** Why the judge reached its readiness verdict, when it said. */
+export function itemReadinessReason(item: Incident): string | undefined {
+  return attribute(item, 'readinessReason')
+}
+
+/** Who a GitHub issue is assigned to, as the source said at the last read; undefined when nobody is (or the item has no assignee). */
+export function itemAssignee(item: Incident): string | undefined {
+  return attribute(item, 'assignee')
+}
+
+/** The key of the item in its own system (TestRail case, supervised workflow...) when it is not the Jira ticket. */
+export function itemOtherKey(item: Incident): string | undefined {
+  return item.externalKey && item.externalKey !== itemTicketKey(item) ? item.externalKey : undefined
+}
+
+/** Bookkeeping of the readiness analysis (hashes of the ticket text): meaningless to a reader. */
+const INTERNAL_ATTRIBUTES = ['contentHash', 'readinessHash', 'commentedHash', 'notifiedHash', 'assignmentHold']
+
+/** Scalar attributes worth a row (the log-shaped and the internal ones are left out), "jira_status" → "Jira status". */
+export function itemAttributeRows(item: Incident, limit = 12): { label: string; value: string }[] {
+  const shown = new Set(['service', 'errorType', 'pattern', 'frames', ...INTERNAL_ATTRIBUTES])
+  const rows: { label: string; value: string }[] = []
+  for (const [key, value] of Object.entries(item.attributes ?? {})) {
+    if (shown.has(key)) continue
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue
+    const text = String(value)
+    if (!text) continue
+    const words = key
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .toLowerCase()
+    // The status of a ticket in Jira is not the status of the item in the watch: say which one this is.
+    const label =
+      key === 'status' && itemKind(item) === KIND_JIRA
+        ? 'Ticket status'
+        : words.charAt(0).toUpperCase() + words.slice(1)
+    rows.push({
+      label,
+      value: text.length > 300 ? `${text.slice(0, 300)}…` : text,
+    })
+    if (rows.length >= limit) break
+  }
+  return rows
+}
+
+function baseOf(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? `${parsed.protocol}//${parsed.host}`
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The `links` of an item, whatever their shape (list of URLs, of {url,label}, or a name → URL map). */
+export function itemLinks(item: Incident): { label: string; url: string }[] {
+  const out: { label: string; url: string }[] = []
+  const add = (url: unknown, label: unknown): void => {
+    if (!isHttpUrl(url) || out.some((l) => l.url === url)) return
+    let host = url
+    try {
+      host = new URL(url).host
+    } catch {
+      // keep the raw URL as label
+    }
+    out.push({ url, label: typeof label === 'string' && label ? label : host })
+  }
+  const links = item.links
+  if (Array.isArray(links)) {
+    for (const entry of links) {
+      if (isRecord(entry)) {
+        add(entry['url'] ?? entry['href'], entry['label'] ?? entry['name'] ?? entry['kind'] ?? entry['type'])
+      } else {
+        add(entry, undefined)
+      }
+    }
+  } else if (isRecord(links)) {
+    for (const [name, entry] of Object.entries(links)) {
+      if (isRecord(entry)) add(entry['url'] ?? entry['href'], entry['label'] ?? name)
+      else add(entry, name)
+    }
+  }
+  return out
+}
+
+/**
+ * Link to a Jira ticket: a link of the item that points at it, else (source ticket of a Jira item only) its URL
+ * attribute, else the Jira site of the watch's pasted URL + /browse/KEY. Undefined when nothing tells where Jira is
+ * (a ticket created from Datadog logs, for instance): the key is then shown without a link.
+ */
+export function jiraIssueUrl(key: string | undefined, item: Incident, originUrl?: string): string | undefined {
+  if (!key) return undefined
+  const fromLinks = itemLinks(item).find((l) => l.url.includes(key))
+  if (fromLinks) return fromLinks.url
+  if (itemKind(item) !== KIND_JIRA) return undefined
+  for (const name of ['issueUrl', 'jiraUrl', 'browseUrl', 'url']) {
+    const value = item.attributes?.[name]
+    if (isHttpUrl(value)) return value
+  }
+  const base = baseOf(originUrl)
+  return base ? `${base}/browse/${encodeURIComponent(key)}` : undefined
+}
+
+/** What the main link of an item points at: its Datadog logs, its GitHub issue or run, else its source. */
+function mainLinkLabel(item: Incident): string {
+  switch (itemKind(item)) {
+    case 'GITHUB_ISSUES':
+      return 'GitHub issue'
+    case 'GITHUB_ACTIONS':
+      return 'GitHub run'
+    case KIND_DATADOG:
+      return 'Log Explorer'
+    default:
+      return 'Source'
+  }
+}
+
+/** External links of an item (Datadog Log Explorer, GitHub issue / run, `links`), without the ticket and the pull request shown apart. */
+export function itemExternalLinks(item: Incident, ticketUrl?: string): { label: string; url: string }[] {
+  const out: { label: string; url: string }[] = []
+  if (item.datadogUrl) out.push({ label: mainLinkLabel(item), url: item.datadogUrl })
+  for (const link of itemLinks(item)) {
+    if (link.url === ticketUrl || link.url === item.pullRequestUrl || out.some((l) => l.url === link.url)) continue
+    out.push(link)
+  }
+  return out
+}

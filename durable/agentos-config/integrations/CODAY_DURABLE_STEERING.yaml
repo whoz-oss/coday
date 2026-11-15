@@ -1,0 +1,40 @@
+# AgentOS HTTP_API integration for the coday-durable STEERING tools (general Coday agent of a user). A SEPARATE
+# installable integration from CODAY_DURABLE (the scheduled sweep tools): the two are bound to different agents, with
+# different credentials, and installing this one changes nothing for the existing scheduled Durablay.
+# Tools are named CODAY_DURABLE_STEERING__<operationId>.
+# Copy into <namespace configPath>/integrations/ (or create it from the admin UI with the same values).
+#
+# Credential: a USER-scope Auth Setting named CODAY_DURABLE_STEERING_TOKEN, type BEARER_TOKEN, holding the personal
+# token of THAT user (never shared, never the DURABLE_API_TOKEN service token). coday-durable stores only its SHA-256
+# (DURABLE_AGENT_CREDENTIALS=<user>=<sha256 hex>) and takes the watch owner from it, never from a request field.
+# That token opens ONLY /api/durable/steering/**: it is refused everywhere else (technical sweep routes, cockpit).
+# See durable/README.md, "Steering by the general Coday agent".
+#
+# Prerequisite on the service, per user: DURABLE_AGENT_NAMESPACES=<user>=<ns>,<ns>. A namespace not listed there is
+# refused, whatever the agent says.
+#
+# This is the SECURE variant. For a single-user local trial without any credential, see CODAY_DURABLE_STEERING.local.yaml
+# (no authSettingName; only answered by a coday-durable started with DURABLE_LOCAL_STEERING=true).
+name: "CODAY_DURABLE_STEERING"
+integrationType: "HTTP_API"
+description: "coday-durable steering: inspect_source, propose_watch, create_watch, start_watch, update_watch_rules, sweep_watch, list_watches, get_watch, list_items, get_item. No stop / delete / cancel."
+authSettingName: "CODAY_DURABLE_STEERING_TOKEN"
+parameters:
+  spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
+  baseUrl: "http://localhost:8142"
+  # create_watch / start_watch / update_watch_rules / sweep_watch are writes: they ask for confirmation only in the ADVANCED agent,
+  # so bind this integration to an advanced general agent.
+  allowMutations: true
+  includeOperations:
+    - "inspect_source"
+    - "propose_watch"
+    - "create_watch"
+    - "start_watch"
+    - "update_watch_rules"
+    - "sweep_watch"
+    - "list_watches"
+    - "get_watch"
+    - "list_items"
+    - "get_item"
+  timeoutSeconds: 60
+  responseFormat: "yaml"

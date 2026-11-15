@@ -66,6 +66,33 @@ class OutboxDrainWorkerTest {
     }
 
     @Test
+    fun `the repository root of a continuation is resolved as the run owner, never anonymously`() {
+        val repository = mockk<io.whozoss.factory.workflow.persistence.WorkflowRepository>()
+        val ownedWorker = OutboxDrainWorker(drainService, sessionRunService, proxy, ObjectMapper(), repository)
+        stubDrain(
+            OutboxEvent(
+                id = "evt-5",
+                eventType = "result_submitted",
+                payload = """{"namespaceId":"ns-1","workflowId":"wf-1"}""",
+                attempts = 0,
+                workstreamId = "ws-1",
+            ),
+        )
+        stubRunSession()
+        every { repository.findInstance(TenantScope("org-1", "ws-1"), "ns-1", "wf-1") } returns
+            io.whozoss.factory.workflow.domain.WorkflowInstanceRecord(
+                namespaceId = "ns-1", workflowId = "wf-1", revision = 1, status = "active", creationCommandHash = "h",
+                instance = emptyMap(), projection = emptyMap(), ownerExternalUserId = "owner-1",
+            )
+        every { proxy.resolveRepoRoot("ns-1", "owner-1") } returns "/repo"
+
+        ownedWorker.drain()
+
+        verify(exactly = 1) { proxy.resolveRepoRoot("ns-1", "owner-1") }
+        verify(exactly = 0) { proxy.resolveRepoRoot("ns-1", null) }
+    }
+
+    @Test
     fun `a non-result event never triggers a continuation`() {
         stubDrain(OutboxEvent(id = "evt-2", eventType = "other", payload = "{}", attempts = 0, workstreamId = "ws-1"))
 

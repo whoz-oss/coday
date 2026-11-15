@@ -1,0 +1,32 @@
+# TEMPLATE, not a deployed agent. Merge these two keys into the GENERAL Coday agent of a user's personal namespace
+# (the namespace agent named `Coday`). Nothing here creates or edits an agent by itself, and no unrelated agent is touched.
+#
+#  - `skillSelectors` only advertises the skill `coday-pilotage` to the agent. A skill grants NO tool.
+#  - `integrations` is what grants tools, explicitly, one allowlist per integration. There is deliberately no
+#    stop / delete / cancel / retry tool in it, and NOT the sweep integration (CODAY_DURABLE) either.
+#  - Use an ADVANCED agent (executionMode: ADVANCED) for create_watch / start_watch: HTTP_API write tools ask the user for
+#    confirmation only in the advanced agent; a simple agent would write without asking.
+#  - The skill is installed from durable/agentos-config/skills/coday-pilotage/ into <namespace configPath>/skills/.
+#  - The integrations CODAY_DURABLE_STEERING and FACTORY_WORKSTREAM must exist in the namespace, and the user needs the
+#    Auth Setting CODAY_DURABLE_STEERING_TOKEN (see durable/README.md, "Steering by the general Coday agent").
+skillSelectors:
+  - coday-pilotage
+integrations:
+  CODAY_DURABLE_STEERING:
+    - inspect_source
+    - propose_watch
+    - create_watch
+    - start_watch
+    - update_watch_rules
+    - sweep_watch
+    - list_watches
+    - get_watch
+    - list_items
+    - get_item
+  # One-off work ("do this ticket"): start a run and read it. No retry, no cancel.
+  FACTORY_WORKSTREAM:
+    - start_workflow
+    - get_workflow
+    - list_workflows
+    - get_blockers
+    - get_required_human_actions

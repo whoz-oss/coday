@@ -5,6 +5,7 @@ import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
+import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import mu.KotlinLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.scheduling.annotation.Scheduled
@@ -36,6 +37,11 @@ class OutboxDrainWorker(
     private val sessionRunService: SessionRunService,
     private val agentOsProxyClient: AgentOsProxyClient,
     private val objectMapper: ObjectMapper,
+    /**
+     * Reads the run owner recorded on the instance: a continuation resolves the repository root as that owner,
+     * not anonymously. Optional so the narrow unit tests of the drain can omit it.
+     */
+    private val workflowRepository: WorkflowRepository? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -103,7 +109,11 @@ class OutboxDrainWorker(
             scope = TenantScope(organizationId, workstreamId),
             namespaceId = namespaceId,
             workflowId = workflowId,
-            repoRoot = resolveRepoRoot(namespaceId),
+            repoRoot = resolveRepoRoot(
+                namespaceId,
+                workflowRepository?.findInstance(TenantScope(organizationId, workstreamId), namespaceId, workflowId)
+                    ?.ownerExternalUserId,
+            ),
         )
     }
 
@@ -139,8 +149,8 @@ class OutboxDrainWorker(
      * resolved from the AgentOS namespace `configPath`; an AgentOS outage degrades
      * to the process working directory rather than dropping the continuation.
      */
-    private fun resolveRepoRoot(namespaceId: String): Path =
-        runCatching { agentOsProxyClient.resolveRepoRoot(namespaceId, null) }
+    private fun resolveRepoRoot(namespaceId: String, ownerExternalUserId: String?): Path =
+        runCatching { agentOsProxyClient.resolveRepoRoot(namespaceId, ownerExternalUserId) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?.let(Path::of)

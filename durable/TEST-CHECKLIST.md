@@ -27,10 +27,20 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 - [ ] `AGENTOS_GIT_WORKSPACES_ENABLED=true` (sinon pas de worktree par case, donc pas de branche ni de PR).
 - [ ] (Seulement si `AGENTOS_APPS_REQUIRE_KEY=true`) les deux clés ci-dessus.
 - [ ] Le namespace des workflows est associé au dépôt GitHub à corriger (intégration `GIT`).
+- [ ] Le namespace de destination Factory (watch → `actions.factoryNamespaceId`, défaut : le namespace de la watch)
+      doit avoir le dépôt associé (`PUT /api/namespaces/{id}/git`), les agents `Bug*`, l'intégration `JIRA`, et un
+      workstream Factory mappé. Sinon Factory refuse le run au precheck
+      (`The namespace '<id>' has no repository associated`).
 - [ ] Rien à changer dans `application.yml` : l'enregistrement `factory` a déjà les 5 outils `GIT__git_*`
-      et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils ATLASSIAN et DATADOG.
-- [ ] Si les intégrations du namespace ne s'appellent pas `ATLASSIAN` / `DATADOG` :
-      `AGENTOS_APP_CODAY_DURABLE_JIRA=<nom>` et `AGENTOS_APP_CODAY_DURABLE_DATADOG=<nom>`.
+      et `case-workspaces: true`, l'enregistrement `coday-durable` a déjà les outils `JIRA__*` (Jira REST),
+      ATLASSIAN (mode `mcp`) et DATADOG.
+- [ ] Si les intégrations du namespace ne s'appellent pas `JIRA` / `DATADOG` (ou `ATLASSIAN` en mode `mcp`) :
+      `AGENTOS_APP_CODAY_DURABLE_JIRA_REST=<nom>` (`JIRA`), `AGENTOS_APP_CODAY_DURABLE_JIRA=<nom>` (`ATLASSIAN`)
+      et `AGENTOS_APP_CODAY_DURABLE_DATADOG=<nom>`.
+- [ ] Intégration Jira REST : `agentos-config/specs/jira-cloud-v3.yaml` copié dans `<configPath>/specs/`,
+      `agentos-config/integrations/JIRA.yaml` dans `<configPath>/integrations/` avec `baseUrl` = ton site
+      (`https://acme.atlassian.net`). L'intégration doit apparaître avec 7 outils (`GET /api/integration-types`,
+      page Connections → Tools, ou la description du namespace).
 - [ ] `AGENTOS_OAUTH_REDIRECT_URI` = la page de callback de l'UI AgentOS (`…/agentos/oauth/callback`),
       sinon le bouton Connect ne peut pas lancer l'autorisation.
 - [ ] Intégration Datadog = serveur MCP officiel, URL avec `?toolsets=core,dashboards`
@@ -60,15 +70,30 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 
 - [ ] Droit de lecture sur le namespace et sur les cases des runs Factory.
 - [ ] Une connexion GitHub sur l'intégration `GIT` (compte qui pousse et ouvre les PR).
-- [ ] Atlassian et Datadog connectés **une fois** depuis le cockpit, page **Connections** (bouton
-      Connect, consentement dans la popup ; il faut être connecté à l'UI AgentOS dans ce navigateur).
-      AgentOS garde les tokens et les renouvelle. Un chat agent du namespace marche aussi.
+- [ ] Jira (REST) : un Auth Setting `JIRA_BASIC` **par utilisateur** (type `BASIC_AUTH`, scope utilisateur) : email
+      Atlassian + [jeton d'API](https://id.atlassian.com/manage-profile/security/api-tokens). Datadog connecté
+      **une fois** depuis le cockpit, page **Connections** (bouton Connect, consentement dans la popup ; il faut
+      être connecté à l'UI AgentOS dans ce navigateur). AgentOS garde les tokens OAuth et les renouvelle.
+      (Mode `mcp` : Atlassian aussi se connecte par la page Connections.)
 
 ### Agents AgentOS (yaml dans `durable/agentos-config/agents/`)
 
-- [ ] `BugAnalyst`, `BugFixer`, `BugReviewer` dans le namespace, chacun avec `FACTORY_WORKER`.
+- [ ] `BugAnalyst`, `BugFixer`, `BugReviewer` dans le namespace, chacun avec `FACTORY_WORKER`
+      (`BugAnalyst` et `BugReviewer` lisent le ticket par `JIRA` avec `[searchIssues, getIssue]`).
 - [ ] `Durablay` avec l'intégration `CODAY_DURABLE` (`run_log_sweep` suffit en mode `direct`).
 - [ ] Plus besoin de `Gitay` ni de `PrOpener` (supprimé).
+
+### GitHub (watches d'issues et de runs Actions, ALERT seulement)
+
+- [ ] **`GITHUB_TOKEN` externe** : Auth Setting `GITHUB_TOKEN` (`BEARER_TOKEN`) **par utilisateur** dans AgentOS, jeton GitHub
+      fine-grained avec Issues: read et Actions: read sur le dépôt (rien à créer côté coday-durable, la page Connections ne le crée pas).
+- [ ] `agentos-config/specs/github-readonly.yaml` copié dans `<configPath>/specs/` et `agentos-config/integrations/GITHUB_API.yaml`
+      dans `<configPath>/integrations/`, puis la config de l'intégration **rechargée** ; l'intégration doit apparaître avec 13 outils
+      de lecture.
+- [ ] Le grant de l'app `coday-durable` (`application.yml` d'AgentOS, 7 outils `GITHUB_API__*`) n'est lu qu'au démarrage :
+      **redémarrer AgentOS** s'il tournait déjà. Autre nom d'intégration : `AGENTOS_APP_CODAY_DURABLE_GITHUB` (AgentOS) **et**
+      `DURABLE_GITHUB_INTEGRATION` (ici).
+- [ ] Aucun mode `TICKET` / `FIX` : refusé exprès pour GitHub (le workflow `bug-fix` ne lit qu'un ticket Jira).
 
 ### coday-durable
 
@@ -76,12 +101,14 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 - [ ] `DURABLE_AGENTOS_AGENT_CONFIG_ID` (id de l'agent Durablay).
 - [ ] `DURABLE_FACTORY_BEARER_TOKEN` si Factory n'est pas en sécurité `local`.
 - [ ] `DURABLE_ACTIONS_EXECUTOR=direct` (valeur par défaut).
-- [ ] Jira : `DURABLE_JIRA_CLOUD_ID` (cloud id ou `acme.atlassian.net`), `DURABLE_JIRA_ISSUE_TYPE` (défaut `Bug`).
+- [ ] Jira : `DURABLE_JIRA_SITE_URL` (`https://acme.atlassian.net`, pour les liens des tickets),
+      `DURABLE_JIRA_ISSUE_TYPE` (défaut `Bug`). `DURABLE_JIRA_MODE=rest|mcp` (défaut `rest`) ;
+      `DURABLE_JIRA_CLOUD_ID` seulement en mode `mcp`.
 - [ ] Datadog : rien sans clés API, il passe par AgentOS (connexion du cockpit). `DURABLE_DATADOG_SITE`
       pour les liens (`datadoghq.eu`), `DURABLE_DATADOG_INTEGRATION` si l'intégration ne s'appelle pas
       `DATADOG`. Avec `DURABLE_DATADOG_API_KEY` + `APP_KEY`, l'API REST est utilisée à la place
       (`DURABLE_DATADOG_MODE=api|agentos` pour forcer).
-- [ ] Jira : `DURABLE_JIRA_INTEGRATION` si l'intégration ne s'appelle pas `ATLASSIAN`.
+- [ ] Jira : `DURABLE_JIRA_INTEGRATION` si l'intégration ne s'appelle pas `JIRA` (`ATLASSIAN` en mode `mcp`).
 - [ ] Slack : `DURABLE_SLACK_BOT_TOKEN` (sans token, les messages sont seulement écrits dans les logs).
 - [ ] Juge jev : `DURABLE_JUDGE_PROVIDER=jev`, `DURABLE_JUDGE_BASE_URL`, `DURABLE_JUDGE_API_KEY`,
       `DURABLE_JUDGE_MODEL`. Via Requesty : URL `https://router.requesty.ai/v1/chat/completions`,
@@ -91,10 +118,16 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 
 À regarder en premier : ce sont les endroits où un nom ou un format a été supposé.
 
-- [ ] **Outils Atlassian** : `ATLASSIAN__createJiraIssue`, `ATLASSIAN__searchJiraIssuesUsingJql`,
-      les champs `cloudId` et `additional_fields.labels`. Si le serveur MCP les nomme autrement :
-      `durable.jira.create-tool` / `durable.jira.search-tool` côté durable **et** la liste `tools` de
-      l'enregistrement `coday-durable` côté AgentOS.
+- [ ] **Jira REST (mode `rest`, défaut)** : les noms et formats sont ceux de l'API Jira Cloud v3 et du plugin
+      `HTTP_API` lus dans le code, jamais exécutés en réel. À voir en premier : le chargement du spec et de
+      l'intégration, l'authentification Basic avec le `JIRA_BASIC` de l'utilisateur, `createIssue` avec une description
+      ADF, la réponse de `searchIssues` (après `keepPaths`), une JQL « non bornée » que `search/jql` pourrait refuser.
+- [ ] **Outils Atlassian (mode `mcp` seulement)** : noms et paramètres vérifiés contre le serveur MCP réel
+      (`createJiraIssue`, `searchJiraIssuesUsingJql`, `transitionJiraIssue`, `addOrEditJiraIssueComment`, `getJiraIssue`).
+      Reste à voir : le tableau `transitions` de `getJiraIssue` avec `expand: "transitions"` (pas d'outil de liste).
+      Ils ne sont plus configurables un par un :
+      le nom de l'intégration (`DURABLE_JIRA_INTEGRATION`) et la liste `tools` de l'enregistrement `coday-durable`
+      côté AgentOS.
 - [ ] **Outils Datadog MCP** : paramètres de `search_datadog_logs` / `get_datadog_dashboard` et format
       des réponses supposés (lecture souple : JSON, YAML ou tableau, noms pris dans le schéma). Page
       Connections → Datadog → Tools : voir les schémas, et « Run » pour voir la réponse brute. Si
@@ -111,16 +144,25 @@ Avec `AGENTOS_APPS_REQUIRE_KEY=true`, une clé vide désactive l'app (401 côté
 
 Chaque étape isole une brique ; ne passer à la suivante que si elle marche.
 
-0. **Connexions** : cockpit → Connections, saisir le namespace, Connect sur Jira puis Datadog → les deux
-   « Connected ». Puis Datadog → Tools → Run `search_datadog_logs` avec `{"query":"status:error"}`.
-1. **Appel d'app Jira, à la main.**
+0. **Connexions** : cockpit → Connections, saisir le namespace, Connect sur Datadog (et sur Atlassian en mode `mcp`)
+   → « Connected ». En mode `rest`, l'intégration `JIRA` y apparaît « Connected » dès que `JIRA_BASIC` existe pour
+   l'utilisateur (pas de bouton Connect : un secret statique). Puis Datadog → Tools → Run `search_datadog_logs`
+   avec `{"query":"status:error"}`.
+1. **Appel d'app Jira, à la main** (REST) : d'abord la connexion, puis un vrai ticket. (Le mode `mcp` se teste de la
+   même façon avec `ATLASSIAN__getAccessibleAtlassianResources`.)
    ```
    curl -X POST http://localhost:8124/api/apps/tool-calls \
      -H 'X-AgentOS-App-Name: coday-durable' -H 'Content-Type: application/json' \
-     -d '{"namespaceId":"<ns>","toolName":"ATLASSIAN__getAccessibleAtlassianResources","payload":{}}'
+     -d '{"namespaceId":"<ns>","toolName":"JIRA__getMyself","payload":{}}'
+   curl -X POST http://localhost:8124/api/apps/tool-calls \
+     -H 'X-AgentOS-App-Name: coday-durable' -H 'Content-Type: application/json' \
+     -d '{"namespaceId":"<ns>","toolName":"JIRA__getTransitions","payload":{"issueIdOrKey":"<CLE-1>"}}'
    ```
-   Attendu : `success: true`. Sinon : `AUTHORIZATION_REQUIRED` (Connect dans le cockpit),
-   401 (app non reconnue), 403 (outil non accordé ou pas de droit de lecture sur le namespace).
+   Attendu : `success: true`, `getMyself` rend l'utilisateur du jeton (`accountId`, `displayName`), `getTransitions`
+   rend `{transitions:[{id,name,to:{name}}]}`. Sinon : `AUTHORIZATION_REQUIRED` (pas de `JIRA_BASIC` pour cet
+   utilisateur), `UNAUTHORIZED` (email ou jeton refusés), `FORBIDDEN`, `HTTP_CLIENT_ERROR` (clé inconnue),
+   `TOOL_NOT_AVAILABLE` (intégration `JIRA` absente du namespace ou spec non chargé), 401 (app non reconnue),
+   403 (outil non accordé ou pas de droit de lecture sur le namespace).
 2. **Worktree d'un case**, sur un case existant du namespace :
    `GET /api/apps/case-workspaces/<caseId>` avec la clé Factory → `equipped`, `status`, `repositoryPath`.
 3. **Sweep sans action** : une watch en mode `ALERT` sur un vrai dashboard Datadog, « Sweep now »
@@ -139,6 +181,19 @@ Chaque étape isole une brique ; ne passer à la suivante que si elle marche.
    - mettre une mauvaise clé Factory → `build` échoue avec `CODE_WORKTREE_RESOLUTION_FAILED`, rien ne
      s'exécute ;
    - casser un test du dépôt → `tests` échoue, `review` et `open-pr` sont bloquées.
+9. **GitHub, issues** (`GITHUB_ISSUES`, mode ALERT, `#canal` de test) : cockpit → Connections : l'intégration GitHub apparaît et son
+   Tools → Run `searchIssues` avec `{"q":"repo:<o>/<r> is:issue is:open"}` répond. Nouvelle watch, coller
+   `https://github.com/<o>/<r>/issues?q=is%3Aopen+label%3Abug` : type « GitHub issues » détecté, Inspect donne le nombre d'issues.
+   « Sweep now » : tout est `BASELINE`, aucun message. Créer une issue incomplète : un message Slack « incomplet : manque … » **une
+   fois** ; la compléter : au sweep suivant un message « complète, prête » ; **aucun** commentaire ni ticket côté Jira, aucun run
+   Factory. Relancer un sweep sans changement : aucun nouveau message.
+10. **GitHub, builds** (`GITHUB_ACTIONS`) : coller `https://github.com/<o>/<r>/actions/workflows/ci.yml?query=branch%3Amain`, renseigner
+    les filtres. Lancer un run, faire un premier sweep **pendant** qu'il tourne, puis le faire échouer : au sweep suivant un message
+    « failed » avec le lien du run et le job en échec, **une seule fois** même après un redémarrage de coday-durable et plusieurs
+    sweeps. Relancer le run (rerun) : un nouveau message « attempt 2 ». Un run annulé ou seulement en cours : rien.
+11. **Cas d'échec GitHub** : retirer le `GITHUB_TOKEN` → Inspect / sweep échouent avec un message qui nomme le jeton, rien n'est
+    marqué « gone » ni perdu. Supprimer un run vu en cours : le sweep échoue (404 ambigu : run supprimé ou accès perdu), l'item garde
+    son état ; le passer en Muted dans le cockpit arrête le suivi. Demander `mode: FIX` par l'API sur une watch GitHub : 400.
 
 ## 4. Rappels
 

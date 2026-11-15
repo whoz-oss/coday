@@ -62,6 +62,7 @@ dependencies {
     // Jackson
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.datatype.jsr310)
+    implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
 
     // Kotlin
     implementation(libs.bundles.kotlin.common)
@@ -70,6 +71,8 @@ dependencies {
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlin.test.junit5)
+    // Reads the agent HTTP contract (OpenAPI) and the agentos-config YAML in the contract tests.
+    testImplementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
     testRuntimeOnly(libs.junit.platform.launcher)
     // In-process Neo4j for the store tests (no Docker, no BoltServer).
     testImplementation(libs.neo4j.harness) {

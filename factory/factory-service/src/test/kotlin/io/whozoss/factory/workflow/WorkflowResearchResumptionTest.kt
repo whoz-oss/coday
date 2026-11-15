@@ -20,6 +20,7 @@ import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowBlockerCodes
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
@@ -106,7 +107,12 @@ class WorkflowResearchResumptionTest {
         ),
     )
 
-    private fun instance(runStatus: String = WorkflowStatuses.NEEDS_RESEARCH, revision: Int = 7, aStatus: String = WorkflowStatuses.NEEDS_RESEARCH): WorkflowInstanceRecord {
+    private fun instance(
+        runStatus: String = WorkflowStatuses.NEEDS_RESEARCH,
+        revision: Int = 7,
+        aStatus: String = WorkflowStatuses.NEEDS_RESEARCH,
+        owner: String? = "owner-1",
+    ): WorkflowInstanceRecord {
         val steps = listOf(
             mapOf("id" to "A", "status" to aStatus),
             mapOf("id" to "B", "status" to WorkflowStatuses.BLOCKED),
@@ -129,6 +135,7 @@ class WorkflowResearchResumptionTest {
                 "steps" to steps,
             ),
             projection = mapOf("status" to runStatus, "schemaVersion" to "2", "steps" to steps),
+            ownerExternalUserId = owner,
         )
     }
 
@@ -186,7 +193,7 @@ class WorkflowResearchResumptionTest {
         every { repository.upsertStepState(scope, capture(upserts)) } answers { arg(1) }
         every { repository.findProjection(scope, namespace, workflowId) } returns null
         every { repository.publishProjection(scope, capture(published), null) } returns ProjectionPublishResult.Conflict("unused")
-        every { proxy.resolveRepoRoot(namespace, "alice") } returns "/repo"
+        every { proxy.resolveRepoRoot(namespace, "owner-1") } returns "/repo"
         every { submissions.submit(scope, namespace, workflowId, "/repo", "resume-research:successor-1", null) } returns
             SessionRunSubmissionService.SubmissionResult("sub-1", queued = true, idempotent = false, status = "pending")
     }
@@ -395,13 +402,38 @@ class WorkflowResearchResumptionTest {
     @Test
     fun `an unresolvable repository root refuses the whole resumption instead of guessing a directory`() {
         stubHappyPath()
-        every { proxy.resolveRepoRoot(namespace, "alice") } returns null
+        every { proxy.resolveRepoRoot(namespace, "owner-1") } returns null
 
         assertThatThrownBy { resume() }
             .isInstanceOf(WorkflowException::class.java)
             .hasMessageContaining("repository root")
         verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
         assertThat(idempotency.store).isEmpty()
+    }
+
+    @Test
+    fun `the repository root is resolved as the run owner, never as the user who resumes it`() {
+        stubHappyPath()
+
+        resume()
+
+        verify(exactly = 1) { proxy.resolveRepoRoot(namespace, "owner-1") }
+        verify(exactly = 0) { proxy.resolveRepoRoot(namespace, "alice") }
+    }
+
+    @Test
+    fun `a run without a recorded owner is refused with an actionable error and nothing is guessed`() {
+        stubHappyPath(instance(owner = null))
+
+        assertThatThrownBy { resume() }
+            .isInstanceOf(WorkflowException::class.java)
+            .hasFieldOrPropertyWithValue("errorCode", WorkflowErrorCodes.RUN_OWNER_UNKNOWN)
+            .hasMessageContaining("Create the run again")
+        assertThat(routerCalls).isEqualTo(0)
+        assertThat(updatedInstance).isEmpty()
+        assertThat(idempotency.store).isEmpty()
+        verify(exactly = 0) { proxy.resolveRepoRoot(any(), any()) }
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 
     // ------------------------------------------------------------------

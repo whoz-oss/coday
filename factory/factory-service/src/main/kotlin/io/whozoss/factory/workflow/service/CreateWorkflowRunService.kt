@@ -94,6 +94,9 @@ class CreateWorkflowRunService(
                 namespaceId = namespaceId,
             ),
             repoRoot,
+            // The authenticated creator becomes the run owner: this service is only reached with the identity the
+            // HTTP boundary authenticated (`actorId`), never one read from a request body.
+            ownerExternalUserId = actorId,
         )
         @Suppress("UNCHECKED_CAST")
         val data = result.data as Map<String, Any?>

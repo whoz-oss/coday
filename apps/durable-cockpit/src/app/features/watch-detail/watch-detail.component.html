@@ -1,64 +1,101 @@
 @if (summary(); as s) {
+  <a routerLink="/watches" class="back">← Watches</a>
   <div class="head">
     <div>
-      <a routerLink="/watches" class="muted">← Watches</a>
       <div class="row">
         <h1>{{ s.watch.name }}</h1>
-        <span class="pill" [class.ok]="s.watch.status === 'ACTIVE'">
+        <span [class]="tag(s.watch.status === 'ACTIVE' ? 'ok' : '')">
           {{ s.watch.status === 'ACTIVE' ? 'Active' : 'Paused' }}
         </span>
+        <dc-source-kind [kind]="watchKindOf()" />
       </div>
       <div class="muted">
-        @if (s.watch.dashboard.url) {
-          <a [href]="s.watch.dashboard.url" target="_blank" rel="noopener">
-            {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }} ↗
-          </a>
+        @if (origin()?.url; as url) {
+          <a [href]="url" target="_blank" rel="noopener">{{ originTitle() }} ↗</a>
         } @else {
-          {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }}
+          {{ originTitle() }}
         }
         · every {{ s.watch.schedule.everyMinutes }} min · last sweep {{ ago(s.watch.lastSweepAt) }}
+        @if (s.watch.status === 'ACTIVE') {
+          @if (s.scheduleEnabled === false) {
+            · <span [class]="tag('warn')">schedule disabled in AgentOS</span>
+          } @else if (s.nextSweepAt) {
+            · next sweep in <dc-countdown [at]="s.nextSweepAt" />
+          }
+        }
       </div>
     </div>
     <div class="actions">
       @if (s.watch.status === 'ACTIVE') {
-        <button class="btn" (click)="stop()" [disabled]="busy()">■ Stop</button>
+        <button class="btn btn-secondary" (click)="stop()" [disabled]="busy()">
+          <span class="material-icons ico lg" aria-hidden="true">stop</span>
+          Stop
+        </button>
       } @else {
-        <button class="btn primary" (click)="start()" [disabled]="busy()">▶ Start</button>
+        <button class="btn btn-primary" (click)="start()" [disabled]="busy()">
+          <span class="material-icons ico lg" aria-hidden="true">play_arrow</span>
+          Start
+        </button>
       }
-      <button class="btn" (click)="sweepNow()" [disabled]="busy()">
+      <button class="btn btn-secondary" (click)="sweepNow()" [disabled]="busy()">
         {{ busy() ? 'Running…' : 'Sweep now' }}
       </button>
-      <a class="btn" [routerLink]="['/watches', s.watch.id, 'edit']">Edit</a>
+      <a class="btn btn-secondary" [routerLink]="['/watches', s.watch.id, 'edit']">Edit</a>
+      <button class="btn btn-danger" (click)="remove()" [disabled]="busy()">
+        <span class="material-icons ico lg" aria-hidden="true">delete</span>
+        Delete
+      </button>
     </div>
   </div>
 
   @if (error()) {
-    <div class="alert">{{ error() }}</div>
+    <div class="alert" role="alert">{{ error() }}</div>
   }
   @if (notice()) {
-    <div class="card row notice">
+    <div class="card row notice" role="status">
       <span>{{ notice() }}</span>
-      <button class="btn small" style="margin-left: auto" (click)="notice.set(null)">OK</button>
+      <span style="margin-left: auto">
+        <ds-icon-button icon="close" title="Dismiss" (action)="notice.set(null)" />
+      </span>
     </div>
   }
 
-  <div class="card stats" style="margin: 16px 0">
-    <div class="stat">
-      <b>{{ s.openIncidents }}</b>
-      <span>open incidents</span>
-    </div>
-    <div class="stat">
-      <b [style.color]="s.criticalOpen ? 'var(--bad)' : null">{{ s.criticalOpen }}</b>
-      <span>critical open</span>
-    </div>
-    <div class="stat">
-      <b>{{ categories()?.total ?? 0 }}</b>
-      <span>incidents in total</span>
-    </div>
-    <div class="stat">
-      <b>{{ s.costTodayUsd | number: '1.2-2' }} $</b>
-      <span>judge today</span>
-    </div>
+  <div class="card-blueprint stats" dsBlueprint style="margin: 16px 0">
+    @if (isJira()) {
+      <div class="stat">
+        <b>{{ jiraCounts().needsInfo }}</b>
+        <span>needs info (JEV)</span>
+      </div>
+      <div class="stat">
+        <b>{{ jiraCounts().fixing }}</b>
+        <span>in Factory / ready</span>
+      </div>
+      <div class="stat">
+        <b>{{ jiraCounts().inReview }}</b>
+        <span>PR in review</span>
+      </div>
+      <div class="stat">
+        <b>{{ s.costTodayUsd | number: '1.2-2' }} $</b>
+        <span>JEV judge today</span>
+      </div>
+    } @else {
+      <div class="stat">
+        <b>{{ s.openIncidents }}</b>
+        <span>open</span>
+      </div>
+      <div class="stat">
+        <b [class.crit]="s.criticalOpen > 0">{{ s.criticalOpen }}</b>
+        <span>critical open</span>
+      </div>
+      <div class="stat">
+        <b>{{ categories()?.total ?? 0 }}</b>
+        <span>in total</span>
+      </div>
+      <div class="stat">
+        <b>{{ s.costTodayUsd | number: '1.2-2' }} $</b>
+        <span>judge today</span>
+      </div>
+    }
     @if (s.lastSweep; as last) {
       <div class="stat">
         <b><dc-sweep-status [status]="last.sweep.status" /></b>
@@ -67,30 +104,44 @@
     }
   </div>
 
-  <nav class="tabs">
-    <button [class.active]="tab() === 'incidents'" (click)="tab.set('incidents')">Incidents</button>
+  <nav class="tabs" aria-label="Watch sections">
+    <button [class.active]="tab() === 'incidents'" (click)="tab.set('incidents')">Items</button>
     <button [class.active]="tab() === 'sweeps'" (click)="tab.set('sweeps')">Sweeps</button>
-    <button [class.active]="tab() === 'logs'" (click)="tab.set('logs')">Logs</button>
-    <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Categories</button>
+    <button [class.active]="tab() === 'logs'" (click)="tab.set('logs')">{{ evidenceTab() }}</button>
+    @if (isLog()) {
+      <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Categories</button>
+    }
     <button [class.active]="tab() === 'config'" (click)="tab.set('config')">Configuration</button>
   </nav>
 
   @switch (tab()) {
     @case ('incidents') {
       <div class="row filters" style="margin-bottom: 12px">
-        <select [value]="statusFilter()" (change)="setStatusFilter($any($event.target).value)">
-          <option value="open">Open</option>
+        <select
+          class="input"
+          aria-label="Status filter"
+          [value]="statusFilter()"
+          (change)="setStatusFilter($any($event.target).value)"
+        >
           <option value="all">All statuses</option>
-          @for (o of statusOptions; track o[0]) {
+          <option value="open">Open</option>
+          @for (o of statusOptions(); track o[0]) {
             <option [value]="o[0]">{{ o[1] }}</option>
           }
         </select>
-        <select [value]="categoryFilter()" (change)="setCategoryFilter($any($event.target).value)">
-          <option value="">All categories</option>
-          @for (o of categoryOptions; track o[0]) {
-            <option [value]="o[0]">{{ o[1] }}</option>
-          }
-        </select>
+        @if (isLog()) {
+          <select
+            class="input"
+            aria-label="Category filter"
+            [value]="categoryFilter()"
+            (change)="setCategoryFilter($any($event.target).value)"
+          >
+            <option value="">All categories</option>
+            @for (o of categoryOptions; track o[0]) {
+              <option [value]="o[0]">{{ o[1] }}</option>
+            }
+          </select>
+        }
         <label class="row">
           <input type="checkbox" [checked]="criticalOnly()" (change)="setCriticalOnly($any($event.target).checked)" />
           Critical only
@@ -98,49 +149,117 @@
       </div>
       <div class="card table-wrap">
         @if (incidents().length === 0) {
-          <div class="empty">No incident for these filters.</div>
+          <ds-empty-state
+            icon="inbox"
+            title="Nothing for these filters"
+            hint="Items appear here once a sweep has found them. Widen the filters or run a sweep."
+          />
         } @else {
-          <table>
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Category</th>
-                <th>Service</th>
-                <th>Pattern</th>
-                <th>Occ.</th>
-                <th>Seen</th>
-                <th>Ticket / PR</th>
+          <table dsTable role="table" aria-label="Items">
+            <thead role="rowgroup">
+              <tr role="row">
+                @if (isLog()) {
+                  <th role="columnheader">Status</th>
+                  <th role="columnheader">Category</th>
+                } @else {
+                  <th role="columnheader">{{ sourceStatusHeader() }}</th>
+                  <th role="columnheader">Watch status</th>
+                }
+                @if (hasService()) {
+                  <th role="columnheader">Service</th>
+                }
+                <th role="columnheader">{{ isJira() ? 'Ticket' : 'Item' }}</th>
+                @if (isLog()) {
+                  <th role="columnheader">Occ.</th>
+                }
+                <th role="columnheader">Seen</th>
+                <th role="columnheader">{{ isJira() ? 'Ticket / Factory / PR' : 'Ticket / PR' }}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               @for (i of incidents(); track i.id) {
-                <tr class="link" (click)="openIncident(i.id)">
-                  <td><dc-incident-status [status]="i.status" /></td>
-                  <td><dc-category [category]="i.category" [critical]="i.critical" /></td>
-                  <td>{{ i.service || '—' }}</td>
-                  <td class="pattern">
-                    @if (i.errorType) {
-                      <b>{{ i.errorType }}</b>
-                      <br />
+                <tr role="row" class="link" (click)="openIncident(i.id)">
+                  @if (isLog()) {
+                    <td role="cell" data-label="Status"><dc-incident-status [status]="i.status" /></td>
+                    <td role="cell" data-label="Category">
+                      <dc-category [category]="i.category" [critical]="i.critical" />
+                    </td>
+                  } @else {
+                    <td role="cell" [attr.data-label]="sourceStatusHeader()">
+                      <dc-source-status [status]="sourceStatus(i)" />
+                    </td>
+                    <td role="cell" data-label="Watch status">
+                      <dc-incident-status [status]="i.status" [kind]="watchKindOf()" [note]="statusNote(i)" />
+                      @if (i.status === 'NEEDS_INFO' && readinessMissing(i).length > 0) {
+                        <small class="muted" style="display: block"
+                          >missing: {{ readinessMissing(i).join(', ') }}</small
+                        >
+                      }
+                      @if (i.status === 'MUTED' && readinessReason(i); as reason) {
+                        <small class="muted" style="display: block">{{ reason }}</small>
+                      }
+                    </td>
+                  }
+                  @if (hasService()) {
+                    <td role="cell" data-label="Service">{{ service(i) || '—' }}</td>
+                  }
+                  <td role="cell" [attr.data-label]="isJira() ? 'Ticket' : 'Item'" class="pattern">
+                    @if (headline(i); as title) {
+                      <b class="item-title">{{ title }}</b>
                     }
-                    <code>{{ i.pattern }}</code>
+                    @if (detail(i); as d) {
+                      <code>{{ d }}</code>
+                    }
+                    @if (otherKey(i); as key) {
+                      <span [class]="tag('')">{{ key }}</span>
+                    }
                   </td>
-                  <td>
-                    {{ i.occurrences }}
-                    @if (i.lastWindowOccurrences) {
-                      <span class="muted">(+{{ i.lastWindowOccurrences }})</span>
-                    }
-                  </td>
-                  <td class="muted">{{ ago(i.lastSeen) }}</td>
-                  <td>
-                    @if (i.jiraKey) {
-                      <span class="pill info">{{ i.jiraKey }}</span>
-                    }
-                    @if (i.pullRequestUrl) {
-                      <a [href]="i.pullRequestUrl" target="_blank" rel="noopener" (click)="$event.stopPropagation()">
-                        PR #{{ i.pullRequestNumber ?? '' }}
-                      </a>
-                    }
+                  @if (isLog()) {
+                    <td role="cell" data-label="Occurrences">
+                      {{ i.occurrences }}
+                      @if (i.lastWindowOccurrences) {
+                        <span class="muted">(+{{ i.lastWindowOccurrences }})</span>
+                      }
+                    </td>
+                  }
+                  <td role="cell" data-label="Seen" class="muted">{{ ago(i.lastSeen) }}</td>
+                  <td role="cell" [attr.data-label]="isJira() ? 'Ticket / Factory / PR' : 'Ticket / PR'">
+                    <div class="row">
+                      @if (ticketKey(i); as key) {
+                        @if (ticketUrl(i); as url) {
+                          <a
+                            [class]="tag('info')"
+                            [href]="url"
+                            target="_blank"
+                            rel="noopener"
+                            (click)="$event.stopPropagation()"
+                            >{{ key }} ↗</a
+                          >
+                        } @else {
+                          <span [class]="tag('info')">{{ key }}</span>
+                        }
+                      }
+                      @if (isGithub()) {
+                        @if (mainLink(i); as link) {
+                          <a [href]="link.url" target="_blank" rel="noopener" (click)="$event.stopPropagation()"
+                            >{{ link.label }} ↗</a
+                          >
+                        }
+                      }
+                      @if ((isJira() || isGithub()) && i.workflowId) {
+                        <span [class]="tag('info')" [attr.title]="i.workflowId">Factory run</span>
+                      }
+                      @if (assignee(i); as who) {
+                        <span [class]="tag('')">Assigned: {{ who }}</span>
+                      } @else if (isGithubIssues()) {
+                        <span [class]="tag('')">Unassigned</span>
+                      }
+                      @if (i.pullRequestUrl) {
+                        <a [href]="i.pullRequestUrl" target="_blank" rel="noopener" (click)="$event.stopPropagation()">
+                          PR #{{ i.pullRequestNumber ?? '' }}
+                        </a>
+                      }
+                    </div>
                   </td>
                 </tr>
               }
@@ -153,30 +272,33 @@
     @case ('sweeps') {
       <div class="card table-wrap">
         @if (sweeps().length === 0) {
-          <div class="empty">No sweep yet.</div>
+          <ds-empty-state
+            icon="history"
+            title="No sweep yet"
+            hint="Start the watch or use Sweep now: each sweep is listed here with its phases."
+          />
         } @else {
-          <table>
-            <thead>
-              <tr>
-                <th>Slot</th>
-                <th>Status</th>
-                <th>Phases</th>
-                <th>Events</th>
-                <th>New</th>
-                <th>Critical</th>
-                <th>Cost</th>
+          <table dsTable role="table" aria-label="Sweeps">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">Slot</th>
+                <th role="columnheader">Status</th>
+                <th role="columnheader">Phases</th>
+                <th role="columnheader">Events</th>
+                <th role="columnheader">New</th>
+                <th role="columnheader">Critical</th>
+                <th role="columnheader">Cost</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               @for (v of sweeps(); track v.sweep.id) {
-                <tr class="link" (click)="showSweep(v)">
-                  <td>
+                <tr role="row" class="link" (click)="showSweep(v)">
+                  <td role="cell" data-label="Slot" data-title>
                     {{ slot(v.sweep.slot) }}
-                    <br />
-                    <span class="muted">{{ v.sweep.trigger === 'MANUAL' ? 'manual' : 'agent' }}</span>
+                    <span class="muted">· {{ v.sweep.trigger === 'MANUAL' ? 'manual' : 'agent' }}</span>
                   </td>
-                  <td><dc-sweep-status [status]="v.sweep.status" /></td>
-                  <td>
+                  <td role="cell" data-label="Status"><dc-sweep-status [status]="v.sweep.status" /></td>
+                  <td role="cell" data-label="Phases">
                     <div class="phases">
                       @for (p of v.sweep.phases; track p.phase) {
                         <span class="phase" [class]="'phase ' + p.status" [title]="p.note || p.status">
@@ -185,15 +307,15 @@
                       }
                     </div>
                   </td>
-                  <td>{{ v.sweep.counts.events }}</td>
-                  <td>{{ v.sweep.counts.newIncidents }}</td>
-                  <td>{{ v.sweep.counts.critical }}</td>
-                  <td>{{ v.sweep.cost.judgeUsd | number: '1.3-3' }} $</td>
+                  <td role="cell" data-label="Events">{{ v.sweep.counts.events }}</td>
+                  <td role="cell" data-label="New">{{ v.sweep.counts.newIncidents }}</td>
+                  <td role="cell" data-label="Critical">{{ v.sweep.counts.critical }}</td>
+                  <td role="cell" data-label="Cost">{{ v.sweep.cost.judgeUsd | number: '1.3-3' }} $</td>
                 </tr>
                 @if (openSweep()?.sweep?.id === v.sweep.id) {
                   @if (openSweep(); as o) {
-                    <tr>
-                      <td colspan="7">
+                    <tr role="row">
+                      <td role="cell" data-title colspan="7">
                         <div class="stack">
                           @if (o.sweep.summary) {
                             <div>{{ o.sweep.summary }}</div>
@@ -202,6 +324,24 @@
                             <div class="alert">{{ o.sweep.error }}</div>
                           }
                           <dl>
+                            <dt>Phases</dt>
+                            <dd>
+                              <ul class="action-list" aria-label="Phase notes">
+                                @for (p of o.sweep.phases; track p.phase) {
+                                  <li>
+                                    <b>{{ phaseLabels[p.phase] || p.phase }}</b>
+                                    @if (p.status === 'FAILED') {
+                                      <span [class]="tag('bad')">failed</span>
+                                    } @else if (p.status !== 'DONE') {
+                                      <span [class]="tag('')">{{ p.status.toLowerCase() }}</span>
+                                    }
+                                    @if (p.note) {
+                                      <span class="muted">{{ p.note }}</span>
+                                    }
+                                  </li>
+                                }
+                              </ul>
+                            </dd>
                             <dt>Window</dt>
                             <dd>{{ time(o.sweep.windowFrom) }} → {{ time(o.sweep.windowTo) }}</dd>
                             <dt>Groups</dt>
@@ -210,7 +350,9 @@
                               {{ o.sweep.counts.duplicates }} already known
                               @if (o.sweep.counts.truncatedSources) {
                                 ·
-                                <span class="pill warn">{{ o.sweep.counts.truncatedSources }} truncated source(s)</span>
+                                <span [class]="tag('warn')"
+                                  >{{ o.sweep.counts.truncatedSources }} truncated source(s)</span
+                                >
                               }
                             </dd>
                             @if (o.sweep.actions.length) {
@@ -219,15 +361,18 @@
                                 <ul class="action-list">
                                   @for (a of o.sweep.actions; track a.incidentId + a.kind) {
                                     <li>
-                                      <a [routerLink]="['/incidents', a.incidentId]">{{ actionLabels[a.kind] }}</a>
+                                      <a [routerLink]="['/incidents', a.incidentId]">{{
+                                        actionLabels[a.kind] || a.kind
+                                      }}</a>
                                       @if (a.doneRef) {
-                                        <span class="pill ok">{{ a.doneRef }}</span>
+                                        <span [class]="tag('ok')">{{ a.doneRef }}</span>
                                       } @else if (a.skippedReason) {
-                                        <span class="pill">skipped: {{ a.skippedReason }}</span>
+                                        <span [class]="tag('')">skipped: {{ a.skippedReason }}</span>
                                       } @else if (a.error) {
-                                        <span class="pill bad">failed</span> <span class="muted">{{ a.error }}</span>
+                                        <span [class]="tag('bad')">failed</span>
+                                        <span class="muted">{{ a.error }}</span>
                                       } @else {
-                                        <span class="pill warn">pending</span>
+                                        <span [class]="tag('warn')">pending</span>
                                       }
                                     </li>
                                   }
@@ -255,26 +400,26 @@
                             </dd>
                           </dl>
                           @if (o.judgeCalls?.length) {
-                            <table>
-                              <thead>
-                                <tr>
-                                  <th>Command</th>
-                                  <th>Model</th>
-                                  <th>Answer</th>
-                                  <th>$</th>
+                            <table dsTable role="table" aria-label="Judge calls">
+                              <thead role="rowgroup">
+                                <tr role="row">
+                                  <th role="columnheader">Command</th>
+                                  <th role="columnheader">Model</th>
+                                  <th role="columnheader">Answer</th>
+                                  <th role="columnheader">$</th>
                                 </tr>
                               </thead>
-                              <tbody>
+                              <tbody role="rowgroup">
                                 @for (c of o.judgeCalls; track c.id) {
-                                  <tr>
-                                    <td>
+                                  <tr role="row">
+                                    <td role="cell" data-label="Command" data-title>
                                       <code>{{ c.command }}&#64;{{ c.version }}</code>
                                     </td>
-                                    <td class="muted">{{ c.model }}</td>
-                                    <td class="pattern">
+                                    <td role="cell" data-label="Model" class="muted">{{ c.model }}</td>
+                                    <td role="cell" data-label="Answer" class="pattern">
                                       <code>{{ c.ok ? c.answer : c.error }}</code>
                                     </td>
-                                    <td>{{ c.usd | number: '1.4-4' }}</td>
+                                    <td role="cell" data-label="Cost">{{ c.usd | number: '1.4-4' }}</td>
                                   </tr>
                                 }
                               </tbody>
@@ -295,23 +440,30 @@
     @case ('logs') {
       <div class="card">
         <p class="muted" style="margin-top: 0">
-          Log samples of the listed incidents (Incidents tab filters), scrubbed of secrets and personal data before they
-          are stored.
+          @if (isLog()) {
+            Log samples of the listed items (Items tab filters), scrubbed of secrets and personal data before they are
+            stored.
+          } @else {
+            Evidence gathered for the listed items (Items tab filters), scrubbed of secrets and personal data before it
+            is stored.
+          }
         </p>
         @for (l of logs(); track $index) {
           <div class="log" [class.critical]="l.critical">
             <div class="muted mono">
               {{ time(l.timestamp) }}
-              <br />
-              {{ l.service || '—' }} · {{ l.status || '?' }}
+              @if (l.service || l.status) {
+                <br />
+                {{ l.service || '—' }} · {{ l.status || '?' }}
+              }
             </div>
             <div>
               <pre>{{ l.message }}</pre>
-              <a [routerLink]="['/incidents', l.incidentId]">{{ categoryLabels[l.category] }} → incident</a>
+              <a [routerLink]="['/incidents', l.incidentId]">{{ categoryLabels[l.category] }} → item</a>
             </div>
           </div>
         } @empty {
-          <div class="empty">No log.</div>
+          <ds-empty-state icon="subject" title="Nothing to show" hint="No evidence for the items listed." />
         }
       </div>
     }
@@ -319,7 +471,7 @@
     @case ('categories') {
       @if (categories(); as c) {
         <div class="grid">
-          <section class="card">
+          <section class="card-blueprint" dsBlueprint>
             <h2>By category</h2>
             <div class="bars">
               @for (r of byCategory(); track r.key) {
@@ -329,7 +481,7 @@
               }
             </div>
           </section>
-          <section class="card">
+          <section class="card-blueprint" dsBlueprint>
             <h2>By status</h2>
             <div class="bars">
               @for (r of byStatus(); track r.key) {
@@ -339,60 +491,147 @@
               }
             </div>
           </section>
-          <section class="card">
-            <h2>By service</h2>
-            <div class="bars">
-              @for (r of byService(); track r.key) {
-                <span class="mono">{{ r.key }}</span>
-                <div class="bar" [style.width.%]="r.pct"></div>
-                <b>{{ r.count }}</b>
-              } @empty {
-                <span class="muted">—</span>
-              }
-            </div>
-          </section>
+          @if (hasServices()) {
+            <section class="card-blueprint" dsBlueprint>
+              <h2>By service</h2>
+              <div class="bars">
+                @for (r of byService(); track r.key) {
+                  <span class="mono">{{ r.key }}</span>
+                  <div class="bar" [style.width.%]="r.pct"></div>
+                  <b>{{ r.count }}</b>
+                }
+              </div>
+            </section>
+          }
         </div>
+      } @else {
+        <div class="empty"><ds-spinner size="md" label="Loading categories" /></div>
       }
     }
 
     @case ('config') {
       <div class="grid">
-        <section class="card">
+        <section class="card-blueprint" dsBlueprint>
           <h2>Sources</h2>
           @for (src of s.watch.sources; track src.id) {
-            <div style="margin-bottom: 8px">
-              <span class="pill" [class.ok]="src.enabled">{{ src.enabled ? 'watched' : 'ignored' }}</span>
+            <div class="source-line">
+              <div class="row">
+                <span [class]="tag(src.enabled ? 'ok' : '')">{{ src.enabled ? 'watched' : 'ignored' }}</span>
+                <dc-source-kind [kind]="sourceKind(src)" />
+                @for (t of runTags(src); track t) {
+                  <span [class]="tag('info')">{{ t }}</span>
+                }
+                @if (onlyMine(src)) {
+                  <span [class]="tag('info')">only mine</span>
+                }
+              </div>
               <b>{{ src.title }}</b>
               <br />
-              <code class="muted">{{ src.query || '*' }}</code>
-              <br />
-              <span class="muted">cursor: {{ time(src.cursor) }}</span>
+              <code>{{ src.query || '*' }}</code>
+              @if (isLog()) {
+                <br />
+                <span class="muted">cursor: {{ time(src.cursor) }}</span>
+              }
             </div>
+          } @empty {
+            <span class="muted">No source.</span>
           }
-          <button class="btn small" (click)="refreshSources()" [disabled]="busy()">Re-read the dashboard</button>
+          <button class="btn btn-secondary btn-sm" (click)="refreshSources()" [disabled]="busy()">
+            {{ isLog() ? 'Re-read the dashboard' : 'Re-read the source' }}
+          </button>
         </section>
-        <section class="card">
+        <section class="card-blueprint" dsBlueprint>
           <h2>Rules and actions</h2>
           <dl>
             <dt>Mode</dt>
             <dd>{{ modeLabels[s.watch.actions.mode] }}</dd>
+            @if (isGithubIssues()) {
+              <dt>GitHub</dt>
+              <dd>
+                Read through AgentOS with the owner's <code>GITHUB_TOKEN</code>. Only unassigned issues are taken; in
+                mode Fix a Factory workflow is started for each ready one (nothing is written to GitHub or Jira).
+              </dd>
+            } @else if (isGithub()) {
+              <dt>GitHub</dt>
+              <dd>
+                Read through AgentOS with the owner's <code>GITHUB_TOKEN</code>; reported on Slack only (no Jira ticket,
+                no Factory workflow, no comment, rerun or cancel).
+              </dd>
+            }
             <dt>Slack</dt>
             <dd>{{ s.watch.actions.slackChannel || '—' }}</dd>
-            <dt>Jira</dt>
-            <dd>{{ s.watch.actions.jiraProjectKey || '—' }}</dd>
-            <dt>Workflow</dt>
-            <dd>
-              {{ s.watch.actions.workflowType }} · max {{ s.watch.actions.maxWorkflowsPerSweep }}/sweep,
-              {{ s.watch.actions.maxWorkflowsPerDay }}/day
-            </dd>
-            <dt>Storm</dt>
-            <dd>≥ {{ s.watch.actions.stormThreshold }} new incidents</dd>
-            <dt>Thresholds</dt>
-            <dd>≥ {{ s.watch.rules.minOccurrences }} occurrences · criticality ≥ {{ s.watch.rules.criticalScore }}</dd>
-            <dt>Statuses</dt>
-            <dd>{{ s.watch.rules.statuses.join(', ') || '—' }}</dd>
-            <dt>Critical services</dt>
-            <dd>{{ s.watch.rules.criticalServices.join(', ') || '—' }}</dd>
+            @if (s.watch.actions.notifyUser) {
+              <dt>Mentions</dt>
+              <dd>{{ s.watch.actions.notifyUser }}</dd>
+            }
+            @if (!isJira() && !isGithub()) {
+              <dt>Jira project</dt>
+              <dd>{{ s.watch.actions.jiraProjectKey || '—' }}</dd>
+            }
+            @if (isJira()) {
+              <dt>Ticket moves</dt>
+              <dd>
+                @if (s.watch.actions.ticketTransitions; as t) {
+                  @if (t.onStart) {
+                    on start → <b>{{ t.onStart }}</b>
+                    <br />
+                  }
+                  @if (t.onPullRequest) {
+                    on pull request → <b>{{ t.onPullRequest }}</b>
+                  }
+                  @if (!t.onStart && !t.onPullRequest) {
+                    —
+                  }
+                } @else {
+                  —
+                }
+              </dd>
+            }
+            @if (!isRuns()) {
+              <dt>Workflow</dt>
+              <dd>
+                {{ s.watch.actions.workflowType }} · max {{ s.watch.actions.maxWorkflowsPerSweep }}/sweep,
+                {{ s.watch.actions.maxWorkflowsPerDay }}/day
+              </dd>
+            }
+            @if (s.watch.actions.factoryNamespaceId) {
+              <dt>Factory namespace</dt>
+              <dd>{{ s.watch.actions.factoryNamespaceId }}</dd>
+            }
+            @if (!isRuns()) {
+              <dt>Storm</dt>
+              <dd>≥ {{ s.watch.actions.stormThreshold }} new items</dd>
+            }
+            @if (isLog()) {
+              <dt>Thresholds</dt>
+              <dd>
+                ≥ {{ s.watch.rules.minOccurrences }} occurrences · criticality ≥ {{ s.watch.rules.criticalScore }}
+              </dd>
+            }
+            @if (isJira() || isGithubIssues()) {
+              <dt>JEV readiness</dt>
+              <dd>
+                {{
+                  s.watch.rules.readiness?.enabled !== false
+                    ? 'Enabled (incomplete items stay in Needs info + Slack alert)'
+                    : 'Disabled (all watched items go straight to Factory)'
+                }}
+              </dd>
+              <dt>Baseline</dt>
+              <dd>
+                {{
+                  s.watch.rules.baseline ? 'Record existing items on first sweep' : 'Process existing items immediately'
+                }}
+              </dd>
+            }
+            @if (!isRuns()) {
+              <dt>Statuses</dt>
+              <dd>{{ s.watch.rules.statuses.join(', ') || '—' }}</dd>
+            }
+            @if (isLog()) {
+              <dt>Critical services</dt>
+              <dd>{{ s.watch.rules.criticalServices.join(', ') || '—' }}</dd>
+            }
             <dt>Ignored</dt>
             <dd>
               @for (p of s.watch.rules.ignorePatterns; track p) {
@@ -404,7 +643,7 @@
             </dd>
           </dl>
         </section>
-        <section class="card">
+        <section class="card-blueprint" dsBlueprint>
           <h2>AgentOS schedule</h2>
           <dl>
             <dt>Interval</dt>
@@ -420,13 +659,12 @@
             <dt>Agent</dt>
             <dd>{{ s.watch.agentConfigId || 'default' }}</dd>
           </dl>
-          <button class="btn small danger" style="margin-top: 12px" (click)="remove()">Delete watch</button>
         </section>
       </div>
     }
   }
 } @else if (error()) {
-  <div class="alert">{{ error() }}</div>
+  <div class="alert" role="alert">{{ error() }}</div>
 } @else {
-  <div class="empty">Loading…</div>
+  <div class="empty"><ds-spinner size="lg" label="Loading watch" /></div>
 }

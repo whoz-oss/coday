@@ -3,22 +3,25 @@ package io.whozoss.durable.pipeline
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.datadog.DatadogLogsAdapter
 import io.whozoss.durable.datadog.LogEvent
 import io.whozoss.durable.domain.ActionKind
-import io.whozoss.durable.domain.DashboardTarget
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
-import io.whozoss.durable.domain.LogSource
 import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.SweepPhase
 import io.whozoss.durable.domain.SweepStatus
 import io.whozoss.durable.domain.SweepTrigger
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchActions
 import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WatchOrigin
 import io.whozoss.durable.domain.WatchRules
 import io.whozoss.durable.domain.WatchSchedule
+import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WatchStatus
+import io.whozoss.durable.domain.factoryNamespaceId
 import io.whozoss.durable.factory.WorkflowState
 import io.whozoss.durable.support.FakeDatadog
 import io.whozoss.durable.support.FakeFactory
@@ -39,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SweepServiceTest {
@@ -59,22 +63,24 @@ class SweepServiceTest {
     private val mapper = jacksonObjectMapper().registerModule(JavaTimeModule())
 
     private val tickets = FakeTickets()
+    private val adapters = SourceAdapters(listOf(DatadogLogsAdapter(datadog, DurableProperties())))
+    private val policies = TriagePolicies(listOf(LogTriagePolicy(incidents, judge)))
 
     /** Agent executor: Durablay performs the actions and reports them. */
     private val service = SweepService(
-        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, tickets, mapper, clock,
+        watches, sweeps, incidents, checkpoints, ledger, adapters, policies, notifier, factory, tickets, mapper, clock,
         DurableProperties(actions = DurableProperties.Actions(executor = "agent")),
     )
 
     /** Direct executor (default): coday-durable creates the ticket and starts the workflow itself. */
     private val direct = SweepService(
-        watches, sweeps, incidents, checkpoints, ledger, datadog, judge, notifier, factory, tickets, mapper, clock, DurableProperties(),
+        watches, sweeps, incidents, checkpoints, ledger, adapters, policies, notifier, factory, tickets, mapper, clock, DurableProperties(),
     )
 
     private val watch = Watch(
         id = "w1", name = "Prod API", namespaceId = "ns",
-        dashboard = DashboardTarget("abc-def-ghi", "API errors"),
-        sources = listOf(LogSource(id = "1", widgetId = "1", title = "errors", query = "env:prod")),
+        origin = WatchOrigin(SourceKind.DATADOG_LOGS, "abc-def-ghi", "API errors"),
+        sources = listOf(WatchSource(id = "1", title = "errors", query = "env:prod", config = mapOf("widgetId" to "1"))),
         schedule = WatchSchedule(everyMinutes = 15),
         rules = WatchRules(minOccurrences = 3, criticalScore = 0.7),
         actions = WatchActions(mode = WatchMode.FIX, jiraProjectKey = "BUG", slackChannel = "#alerts"),
@@ -126,7 +132,50 @@ class SweepServiceTest {
 
         // Slack got the detection, cursors moved to the window end.
         assertTrue(notifier.messages.single().second.contains("1 critical incident"))
-        assertEquals(start, watches.findById("w1")!!.sources.single().cursor)
+        assertEquals(start, watches.findById("w1")!!.sources.single().cursorInstant)
+    }
+
+    @Test
+    fun `a Start during the gather is not overwritten, the sweep only moves the cursors and lastSweepAt`() {
+        watches.save(watch.copy(status = WatchStatus.PAUSED))
+        datadog.onSearch = {
+            watches.save(watches.findById("w1")!!.copy(status = WatchStatus.ACTIVE, scheduledPromptId = "sp-1"))
+        }
+
+        service.run("w1", SweepTrigger.MANUAL)
+
+        val stored = watches.findById("w1")!!
+        assertEquals("sp-1", stored.scheduledPromptId)
+        assertEquals(WatchStatus.ACTIVE, stored.status)
+        assertEquals(start, stored.sources.single().cursorInstant)
+        assertEquals(start, stored.lastSweepAt)
+    }
+
+    @Test
+    fun `a Stop and an edit after the gather are not overwritten by the lastSweepAt write`() {
+        watches.save(watch.copy(scheduledPromptId = "sp-1"))
+        notifier.onSend = {
+            notifier.onSend = {}
+            watches.save(watches.findById("w1")!!.copy(status = WatchStatus.PAUSED, name = "Renamed"))
+        }
+
+        service.run("w1", SweepTrigger.MANUAL)
+
+        val stored = watches.findById("w1")!!
+        assertEquals(WatchStatus.PAUSED, stored.status)
+        assertEquals("Renamed", stored.name)
+        assertEquals("sp-1", stored.scheduledPromptId)
+        assertEquals(start, stored.sources.single().cursorInstant)
+        assertEquals(start, stored.lastSweepAt)
+    }
+
+    @Test
+    fun `a watch deleted during the sweep is not written back`() {
+        datadog.onSearch = { watches.delete("w1") }
+
+        service.run("w1", SweepTrigger.MANUAL)
+
+        assertNull(watches.findById("w1"))
     }
 
     @Test
@@ -312,10 +361,59 @@ class SweepServiceTest {
     }
 
     @Test
+    fun `a source kind without adapter fails the sweep with a clear message, nothing crashes`() {
+        watches.save(watch.copy(sources = listOf(WatchSource(id = "j", kind = SourceKind.JIRA, title = "squad", query = "project = X"))))
+
+        val run = service.run("w1", SweepTrigger.MANUAL)
+
+        assertEquals(SweepStatus.FAILED, run.sweep.status)
+        assertTrue("No adapter for source kind JIRA" in run.sweep.error!!)
+        assertEquals(PhaseStatus.FAILED, run.sweep.phase(SweepPhase.GATHER).status)
+        assertTrue(incidents.items.isEmpty())
+    }
+
+    @Test
     fun `a sweep stored before the ACT phase existed still reads and resumes`() {
         val run = service.run("w1", SweepTrigger.AGENT)
         val legacy = run.sweep.copy(phases = run.sweep.phases.filter { it.phase != SweepPhase.ACT })
         assertEquals(PhaseStatus.PENDING, legacy.phase(SweepPhase.ACT).status)
         assertTrue(legacy.phases.all { it.status == PhaseStatus.DONE })
+    }
+
+    private val factoryNamespace = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    @Test
+    fun `the workflow starts and is read in the Factory destination namespace when the watch has one`() {
+        watches.save(watch.copy(actions = watch.actions.copy(factoryNamespaceId = " $factoryNamespace ")))
+
+        direct.run("w1", SweepTrigger.AGENT)
+        assertEquals(listOf(factoryNamespace), factory.startNamespaces)
+
+        // Reconcile follows the run in the same namespace (the PR tracking depends on it).
+        factory.states["wf-1"] = WorkflowState(true, "completed", "https://github.com/acme/api/pull/7", 7)
+        clock.now = start.plus(Duration.ofMinutes(15))
+        datadog.events = emptyList()
+        direct.run("w1", SweepTrigger.AGENT)
+
+        assertEquals(listOf(factoryNamespace), factory.getNamespaces.distinct())
+        assertEquals(IncidentStatus.IN_REVIEW, incidents.items.values.single { it.service == "api" }.status)
+    }
+
+    @Test
+    fun `without a Factory destination, or with a blank one, the watch namespace is used`() {
+        direct.run("w1", SweepTrigger.AGENT)
+        assertEquals(listOf("ns"), factory.startNamespaces)
+
+        assertEquals("ns", watch.factoryNamespaceId)
+        assertEquals("ns", watch.copy(actions = watch.actions.copy(factoryNamespaceId = "  ")).factoryNamespaceId)
+        assertEquals(factoryNamespace, watch.copy(actions = watch.actions.copy(factoryNamespaceId = factoryNamespace)).factoryNamespaceId)
+    }
+
+    @Test
+    fun `a watch stored before the Factory destination existed is read with none`() {
+        val stored = mapper.writeValueAsString(watch).replace(Regex("\"factoryNamespaceId\":[^,}]*,?"), "")
+        assertFalse("factoryNamespaceId" in stored)
+
+        assertEquals(null, mapper.readValue(stored, Watch::class.java).actions.factoryNamespaceId)
     }
 }

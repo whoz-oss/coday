@@ -1,36 +1,124 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
-import { Observable } from 'rxjs'
+import { Observable, catchError, map, of, tap, throwError } from 'rxjs'
 import {
+  FALLBACK_SOURCE_KINDS,
+  detectKind,
+  fromDatadogInspection,
+  normalizeInspect,
+  normalizeSourceKinds,
+} from './inspect'
+import {
+  AgentOption,
   AuthorizationStart,
   CategoryBreakdown,
   ConnectionsView,
   DashboardInspection,
+  DetectResult,
   Incident,
   IncidentCategory,
   IncidentStatus,
+  InspectResult,
+  KIND_DATADOG,
   ModuleManifest,
+  NamespaceOption,
+  SourceKind,
+  SourceKindInfo,
   SweepView,
   ToolDescription,
   ToolResult,
   Watch,
   WatchInput,
   WatchSummary,
+  WorkflowTypeOption,
 } from './models'
 
 const BASE = '/api/durable'
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.status === 404
+}
+
+/**
+ * A POST on a route the service does not have yet: 404, or 405 when the service's static resource handler answers
+ * instead (it only accepts GET).
+ */
+function isMissingRoute(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && (error.status === 404 || error.status === 405)
+}
 
 /** Thin HTTP client of durable-service's cockpit API. */
 @Injectable({ providedIn: 'root' })
 export class DurableApiService {
   private readonly http = inject(HttpClient)
 
+  /** Whether POST /inspect exists: unknown until tried once, then remembered for the page. */
+  private genericInspect: boolean | null = null
+
   module(): Observable<ModuleManifest> {
     return this.http.get<ModuleManifest>(`${BASE}/module`)
   }
 
-  inspect(dashboard: string, namespaceId: string): Observable<DashboardInspection> {
-    return this.http.post<DashboardInspection>(`${BASE}/datadog/inspect`, { dashboard, namespaceId })
+  /** The source types the service can read. A service that predates the endpoint (404) only reads Datadog. */
+  sourceKinds(): Observable<SourceKindInfo[]> {
+    return this.http.get<unknown>(`${BASE}/source-kinds`).pipe(
+      map(normalizeSourceKinds),
+      catchError((e) => (isNotFound(e) ? of(FALLBACK_SOURCE_KINDS) : throwError(() => e)))
+    )
+  }
+
+  /**
+   * The type of a pasted address, by the service (`POST /detect`). A service that does not have the endpoint yet (or
+   * does not answer) leaves it to the local guess of `detectKind`.
+   */
+  detect(url: string): Observable<DetectResult> {
+    return this.http.post<Partial<DetectResult>>(`${BASE}/detect`, { url }).pipe(
+      map((r) => ({ kind: r?.kind ?? null, label: r?.label ?? null })),
+      catchError(() => of({ kind: detectKind(url), label: null }))
+    )
+  }
+
+  /**
+   * What a pasted URL (or JQL) offers. `kind` is only sent when the user forced it: otherwise the service detects it
+   * and answers it in `origin.kind`. A service that has no generic inspect yet only reads Datadog dashboards, through
+   * its former endpoint.
+   */
+  inspect(kind: SourceKind | undefined, url: string, namespaceId: string): Observable<InspectResult> {
+    const body = kind ? { kind, url, namespaceId } : { url, namespaceId }
+    const generic$ = this.http
+      .post<Partial<InspectResult>>(`${BASE}/inspect`, body)
+      .pipe(map((result) => normalizeInspect(result, kind)))
+    if ((kind ?? detectKind(url)) !== KIND_DATADOG) return generic$
+
+    const legacy$ = this.http
+      .post<DashboardInspection>(`${BASE}/datadog/inspect`, { dashboard: url, namespaceId })
+      .pipe(map(fromDatadogInspection))
+    if (this.genericInspect === false) return legacy$
+    return generic$.pipe(
+      tap(() => (this.genericInspect = true)),
+      catchError((e) => {
+        if (!isMissingRoute(e)) return throwError(() => e)
+        this.genericInspect = false
+        return legacy$
+      })
+    )
+  }
+
+  /** The AgentOS namespaces the user can read, by name. Empty when AgentOS cannot be read: the forms then keep a text field. */
+  namespaces(): Observable<NamespaceOption[]> {
+    return this.http.get<NamespaceOption[]>(`${BASE}/agentos/namespaces`).pipe(catchError(() => of([])))
+  }
+
+  /** The agents of an AgentOS namespace, by name. Empty when AgentOS cannot be read. */
+  agents(namespaceId: string): Observable<AgentOption[]> {
+    return this.http
+      .get<AgentOption[]>(`${BASE}/agentos/agents`, { params: { namespaceId } })
+      .pipe(catchError(() => of([])))
+  }
+
+  /** The workflow types registered in Factory, to pick the one a watch starts. Empty when Factory cannot be read: the form then keeps a text field. */
+  workflowTypes(): Observable<WorkflowTypeOption[]> {
+    return this.http.get<WorkflowTypeOption[]>(`${BASE}/factory/workflow-types`).pipe(catchError(() => of([])))
   }
 
   connections(namespaceId: string): Observable<ConnectionsView> {

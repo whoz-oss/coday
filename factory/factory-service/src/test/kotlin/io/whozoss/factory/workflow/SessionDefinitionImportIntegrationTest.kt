@@ -148,6 +148,7 @@ class SessionDefinitionImportIntegrationTest : Neo4jDomainIntegrationTest() {
             namespace,
             WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType"),
             ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ownerExternalUserId = "owner@example.com",
         )
         assertThat(result.status).isEqualTo(201)
     }

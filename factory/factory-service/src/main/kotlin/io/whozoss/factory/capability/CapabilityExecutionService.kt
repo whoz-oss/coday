@@ -1941,10 +1941,18 @@ class CapabilityExecutionService(
         val persistedAttempt = attempts.find(
             scope, namespaceId, workflowId, step.id, reservation.attemptId,
         ) ?: error("Durable attempt '${reservation.attemptId}' vanished before AgentOS execution")
+        // The run owner recorded at creation: the single identity every AgentOS call of this run acts as.
+        // `SessionRunService` has already refused a run without an owner.
+        val runOwner = workflowRepository.findInstance(scope, namespaceId, workflowId)
+            ?.ownerExternalUserId?.takeIf { it.isNotBlank() }
         val binding = TrustedCaseBinding(
             caseId = reservation.caseId,
             namespaceId = namespaceId,
             parentCaseId = reservation.parentCaseId,
+            // Every case of the run is created, driven and observed as the run owner recorded at creation (the
+            // same identity for the root case and its sub-cases: a child case needs WRITE on its parent), never as
+            // whoever triggered this continuation. `SessionRunService` has already refused a run without an owner.
+            externalUserId = runOwner,
             // The unique entry-agent/root case uses Factory's exact persisted
             // run title. Every other agent-step case uses its configured agent
             // name. Missing/blank values let the adapter keep its historical
@@ -1966,7 +1974,6 @@ class CapabilityExecutionService(
             agentName = agentId,
             environmentRef = persistedAttempt.environmentRef,
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
-            externalUserId = externalUserId,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an
@@ -2083,7 +2090,7 @@ class CapabilityExecutionService(
             newTransaction {
                 val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                 if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                    val persistedAnswer = adapter.persistedEvents(caseId).lastOrNull {
+                    val persistedAnswer = adapter.persistedEvents(caseId, runOwner).lastOrNull {
                         it.type == CaseEventView.ANSWER_EVENT &&
                             it.answeredQuestionId == waitingQuestion
                     }

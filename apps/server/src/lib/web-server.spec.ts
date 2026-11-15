@@ -18,6 +18,7 @@ describe('createWebApp without AgentOS', () => {
     cockpit: process.env['CODAY_FACTORY_COCKPIT_PATH'],
     agentosUrl: process.env['AGENTOS_URL'],
     factoryUrl: process.env['FACTORY_URL'],
+    durableUrl: process.env['DURABLE_URL'],
     noFactory: process.env['CODAY_NO_FACTORY'],
   }
   let dir: string
@@ -38,6 +39,7 @@ describe('createWebApp without AgentOS', () => {
     // proxies reach a real service instead of the dead ports provisioned below.
     delete process.env['AGENTOS_URL']
     delete process.env['FACTORY_URL']
+    delete process.env['DURABLE_URL']
     delete process.env['CODAY_NO_FACTORY']
     // Provisioned, but nothing listens on the AgentOS / Factory ports (1 is refused at once).
     updateState(
@@ -58,6 +60,7 @@ describe('createWebApp without AgentOS', () => {
       ['CODAY_FACTORY_COCKPIT_PATH', saved.cockpit],
       ['AGENTOS_URL', saved.agentosUrl],
       ['FACTORY_URL', saved.factoryUrl],
+      ['DURABLE_URL', saved.durableUrl],
       ['CODAY_NO_FACTORY', saved.noFactory],
     ] as const) {
       if (value === undefined) delete process.env[key]
@@ -139,5 +142,16 @@ describe('createWebApp without AgentOS', () => {
   it('answers the AgentOS API with an error, not a hang, while AgentOS is down', async () => {
     const res = await get('/api/agentos/api/namespaces')
     expect(res.status).toBeGreaterThanOrEqual(500)
+  })
+
+  it('says coday-durable is not configured, instead of serving the Coday app, on /durable and /api/durable', async () => {
+    const page = await get('/durable/watches/abc')
+    expect(page.status).toBe(404)
+    expect(page.body).toContain('DURABLE_URL')
+    expect(page.body).not.toBe(html)
+
+    // Its API and its agent routes are plain 404s too.
+    expect((await get('/api/durable/watches')).status).toBe(404)
+    expect((await get('/api/durable/steering/watches')).status).toBe(404)
   })
 })

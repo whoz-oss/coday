@@ -1,22 +1,36 @@
 package io.whozoss.durable.tracker
 
-import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.pipeline.EvidenceBrief
 import org.springframework.stereotype.Component
 
 /** Either the ticket key, or why there is none (the action stays planned for the next sweep). */
 data class TicketOutcome(val key: String?, val error: String? = null, val reused: Boolean = false)
 
+/**
+ * Either what the ticket is now ([ref]: the status reached, or "already …"; [status]: the status name when known),
+ * or why it could not be moved ([error]).
+ */
+data class TransitionOutcome(val ref: String?, val error: String? = null, val status: String? = null)
+
+/** Either what was done ([ref]), or why the comment was not posted ([error]: the action stays planned for the next sweep). */
+data class CommentOutcome(val ref: String?, val error: String? = null)
+
 interface TicketTracker {
-    fun ensureTicket(watch: Watch, incident: Incident): TicketOutcome
+    fun ensureTicket(watch: Watch, incident: WorkItem): TicketOutcome
+
+    /** Moves the incident's ticket to [target]: a transition name or a target status name. Idempotent. */
+    fun transition(watch: Watch, incident: WorkItem, target: String): TransitionOutcome
+
+    /** Adds [text] (plain text) as a comment of the incident's ticket. Not idempotent by itself: the caller remembers it. */
+    fun comment(watch: Watch, incident: WorkItem, text: String): CommentOutcome
 }
 
 /**
- * The incident's Jira ticket, created in code through the namespace's Atlassian integration (AgentOS app
- * tool calls), with the evidence brief as description. No LLM fills the form.
+ * The incident's Jira ticket, created in code through [JiraApi] (AgentOS app tool calls, the watch owner's
+ * credentials), with the evidence brief as description. No LLM fills the form.
  *
  * Idempotent across retries: every ticket carries the label [label] (fingerprint + reopen count), and the
  * project is searched for it before creating, so a sweep that died after Jira answered never opens a
@@ -25,53 +39,55 @@ interface TicketTracker {
 @Component
 class JiraTickets(
     properties: DurableProperties,
-    private val tools: AppTools,
+    private val api: JiraApi,
 ) : TicketTracker {
     private val jira = properties.jira
+    private val transitions = JiraTransitions(api)
 
-    override fun ensureTicket(watch: Watch, incident: Incident): TicketOutcome {
-        val project = watch.actions.jiraProjectKey?.takeIf { it.isNotBlank() }
-            ?: return TicketOutcome(null, "no Jira project configured on the watch")
-        if (jira.cloudId.isBlank()) return TicketOutcome(null, "DURABLE_JIRA_CLOUD_ID is not set")
-        val label = label(incident)
-        val keyPattern = Regex("\\b${Regex.escape(project)}-\\d+\\b")
+    override fun transition(watch: Watch, incident: WorkItem, target: String): TransitionOutcome =
+        transitions.transition(watch, incident, target)
 
-        val search = tools.call(
-            watch.namespaceId, watch.owner, jira.searchTool,
-            mapOf(
-                "cloudId" to jira.cloudId,
-                "jql" to "project = \"$project\" AND labels = \"$label\" ORDER BY created DESC",
-                "fields" to listOf("summary", "status"),
-                "maxResults" to 1,
-            ),
-        )
-        if (!search.success) return TicketOutcome(null, failure("search", search.errorType, search.errorMessage))
-        keyPattern.find(search.text)?.let { return TicketOutcome(it.value, reused = true) }
-
-        val created = tools.call(
-            watch.namespaceId, watch.owner, jira.createTool,
-            mapOf(
-                "cloudId" to jira.cloudId,
-                "projectKey" to project,
-                "issueTypeName" to jira.issueType,
-                "summary" to EvidenceBrief.title(incident),
-                "description" to EvidenceBrief.body(incident, watch),
-                "additional_fields" to mapOf("labels" to listOf(LABEL, label)),
-            ),
-        )
-        if (!created.success) return TicketOutcome(null, failure("create", created.errorType, created.errorMessage))
-        return keyPattern.find(created.text)?.let { TicketOutcome(it.value) }
-            ?: TicketOutcome(null, "Jira answered without a $project issue key: ${created.text.take(200)}")
+    override fun comment(watch: Watch, incident: WorkItem, text: String): CommentOutcome {
+        val key = incident.jiraKey ?: return CommentOutcome(null, "no Jira ticket yet")
+        return when (val done = api.comment(watch.namespaceId, watch.owner, key, text)) {
+            is JiraResult.Ok -> CommentOutcome("commented $key")
+            is JiraResult.Failure -> CommentOutcome(null, done.describe("comment $key"))
+        }
     }
 
-    private fun failure(step: String, type: String?, message: String?) =
-        "Jira $step failed${type?.let { " ($it)" } ?: ""}: ${message?.take(300) ?: "no detail"}"
+    override fun ensureTicket(watch: Watch, incident: WorkItem): TicketOutcome {
+        val project = watch.actions.jiraProjectKey?.takeIf { it.isNotBlank() }
+            ?: return TicketOutcome(null, "no Jira project configured on the watch")
+        val label = label(incident)
+
+        val found = when (
+            val search = api.search(
+                watch.namespaceId, watch.owner,
+                "project = \"$project\" AND labels = \"$label\" ORDER BY created DESC", 1,
+            )
+        ) {
+            is JiraResult.Ok -> search.value
+            is JiraResult.Failure -> return TicketOutcome(null, search.describe("search"))
+        }
+        found.issues.firstOrNull { it.key.startsWith("$project-", ignoreCase = true) }
+            ?.let { return TicketOutcome(it.key, reused = true) }
+
+        return when (
+            val created = api.create(
+                watch.namespaceId, watch.owner, project, jira.issueType,
+                EvidenceBrief.title(incident), EvidenceBrief.body(incident, watch), listOf(LABEL, label),
+            )
+        ) {
+            is JiraResult.Ok -> TicketOutcome(created.value)
+            is JiraResult.Failure -> TicketOutcome(null, created.describe("create"))
+        }
+    }
 
     companion object {
         /** Every coday-durable ticket, for a JQL filter in Jira. */
         const val LABEL = "coday-durable"
 
         /** One label per incident occurrence: a regression gets a new ticket, a retry finds the same one. */
-        fun label(incident: Incident): String = "durable-${incident.fingerprint.take(16)}-${incident.reopenCount}"
+        fun label(incident: WorkItem): String = "durable-${incident.fingerprint.take(16)}-${incident.reopenCount}"
     }
 }

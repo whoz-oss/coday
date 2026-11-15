@@ -1,0 +1,36 @@
+# LOCAL DEV VARIANT of CODAY_DURABLE_STEERING.yaml: NO authSettingName, so AgentOS sends no bearer token and no Auth Setting
+# has to be created. Same name, same ten operations (no stop / delete / cancel), so the skill and the agent template
+# (CodayPilot.template.yaml) work unchanged. Install THIS file OR CODAY_DURABLE_STEERING.yaml in a namespace, never both
+# (same integration name).
+#
+# Only for a single-user machine, with coday-durable started in its explicit local steering mode:
+#   DURABLE_LOCAL_STEERING=true  (bash durable/run-local.sh sets it)
+# In that mode the service answers /api/durable/steering/** without a token to loopback callers only, and the owner of what is
+# created is fixed on the server (DURABLE_LOCAL_OWNER, default: the OS user running coday-durable), never named by this call.
+# Against a coday-durable that is NOT in local steering mode (the default) every call of this variant answers 401: it fails
+# closed, it cannot weaken a secure deployment. For a shared or reachable deployment use CODAY_DURABLE_STEERING.yaml
+# (personal bearer token per user, see durable/README.md).
+#
+# baseUrl and the document url use `localhost`: the service only accepts a loopback Host.
+name: "CODAY_DURABLE_STEERING"
+integrationType: "HTTP_API"
+description: "coday-durable steering (LOCAL DEV, no credential): inspect_source, propose_watch, create_watch, start_watch, update_watch_rules, sweep_watch, list_watches, get_watch, list_items, get_item. No stop / delete / cancel."
+parameters:
+  spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
+  baseUrl: "http://localhost:8142"
+  # create_watch / start_watch / update_watch_rules / sweep_watch are writes: they ask for confirmation only in the ADVANCED agent,
+  # so bind this integration to an advanced general agent.
+  allowMutations: true
+  includeOperations:
+    - "inspect_source"
+    - "propose_watch"
+    - "create_watch"
+    - "start_watch"
+    - "update_watch_rules"
+    - "sweep_watch"
+    - "list_watches"
+    - "get_watch"
+    - "list_items"
+    - "get_item"
+  timeoutSeconds: 60
+  responseFormat: "yaml"

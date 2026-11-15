@@ -1,9 +1,12 @@
-# AgentOS HTTP_API integration for the coday-durable agent tools.
+# AgentOS HTTP_API integration for the coday-durable SWEEP tools (scheduled Durablay). UNCHANGED binding: existing
+# installs keep working as they were. The business steering tools are NOT in this integration: see
+# CODAY_DURABLE_STEERING.yaml (a separate integration with its own personal credential).
 # Copy into <namespace configPath>/integrations/ (or create it from the admin UI with the same values).
 name: "CODAY_DURABLE"
 integrationType: "HTTP_API"
 description: "coday-durable log sweeps: run_log_sweep, record_ticket, record_workflow, skip_action, complete_sweep, record_pull_request."
-# Only when coday-durable runs with DURABLE_API_TOKEN: a BEARER_TOKEN Auth Setting holding that token.
+# Only when coday-durable runs with DURABLE_API_TOKEN: a BEARER_TOKEN Auth Setting holding that token (the trusted
+# service credential). It is NOT a personal steering token and must never be one.
 # authSettingName: "CODAY_DURABLE_TOKEN"
 parameters:
   spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }

@@ -14,7 +14,9 @@ integrations:
     - complete_sweep
   # Only with DURABLE_ACTIONS_EXECUTOR=agent. With the default direct executor coday-durable creates the
   # ticket (AgentOS app tool call) and starts the workflow itself: remove these two and keep run_log_sweep.
-  ATLASSIAN:
+  # Jira Cloud REST v3 (HTTP_API integration JIRA): only the creation.
+  JIRA:
+    - createIssue
   FACTORY_WORKSTREAM:
     - start_workflow
 instructions: |
@@ -24,9 +26,12 @@ instructions: |
   2. If alreadySwept is true, or the result has no actions, stop. Call CODAY_DURABLE__complete_sweep
      only if the message asks for it (with the sweepId and one short sentence as note).
   3. Otherwise, for each action, in the order given:
-     - CREATE_TICKET: create a Jira issue of type Bug in jiraProjectKey, summary = title, description =
-       ticketBody exactly as given. Then call CODAY_DURABLE__record_ticket with the incidentId and the
-       new issue key.
+     - CREATE_TICKET: call JIRA__createIssue with body.fields = {project: {key: jiraProjectKey}, issuetype:
+       {name: "Bug"}, summary: title, labels: ["coday-durable"], description: ticketBody as an Atlassian
+       Document Format document}. ADF: {type: doc, version: 1, content: [...]}; every block of ticketBody
+       separated by a blank line is a paragraph (lines joined by hardBreak nodes), a block fenced by ```
+       is a codeBlock; the text is copied exactly as given, nothing added. Then call
+       CODAY_DURABLE__record_ticket with the incidentId and the new issue key.
      - START_WORKFLOW: call FACTORY_WORKSTREAM__start_workflow with workflowType, title, ticket = the
        jiraKey of that incident (the one you just recorded if the ticket was created in this run) and
        the Idempotency-Key header = idempotencyKey. Then call CODAY_DURABLE__record_workflow with the

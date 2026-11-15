@@ -1,10 +1,10 @@
 package io.whozoss.durable.support
 
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.store.CheckpointRepository
 import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.JudgeLedger
@@ -37,15 +37,15 @@ class InMemorySweepRepository : SweepRepository {
 }
 
 class InMemoryIncidentRepository : IncidentRepository {
-    val items = linkedMapOf<String, Incident>()
+    val items = linkedMapOf<String, WorkItem>()
     val links = mutableSetOf<Pair<String, String>>()
-    override fun save(incident: Incident): Incident = incident.also { items[it.id] = it }
-    override fun findById(id: String): Incident? = items[id]
-    override fun findByFingerprint(watchId: String, fingerprint: String): Incident? =
+    override fun save(incident: WorkItem): WorkItem = incident.also { items[it.id] = it }
+    override fun findById(id: String): WorkItem? = items[id]
+    override fun findByFingerprint(watchId: String, fingerprint: String): WorkItem? =
         items.values.firstOrNull { it.watchId == watchId && it.fingerprint == fingerprint }
-    override fun findByJiraKey(jiraKey: String): Incident? =
+    override fun findByJiraKey(jiraKey: String): WorkItem? =
         items.values.filter { it.jiraKey == jiraKey }.maxByOrNull { it.lastSeen }
-    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =
+    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<WorkItem> =
         items.values.filter { it.watchId == watchId && (statuses == null || it.status in statuses) }.sortedByDescending { it.lastSeen }
     override fun linkToSweep(incidentId: String, sweepId: String) {
         links += incidentId to sweepId

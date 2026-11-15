@@ -134,6 +134,10 @@ class McpDatadogClient(
     }
 
     internal fun parseText(text: String): JsonNode? {
+        // The Datadog MCP envelope: <METADATA> then <TSV_DATA>; only the table inside is read, never the metadata.
+        tsvData(text)?.let { inner ->
+            return if (inner.isBlank()) mapper.createObjectNode().set<JsonNode>("logs", mapper.createArrayNode()) else parseTable(inner)
+        }
         val candidates = buildList {
             add(text.trim())
             Regex("```(?:json|yaml|yml)?\\s*\\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(text).forEach { add(it.groupValues[1].trim()) }
@@ -147,6 +151,10 @@ class McpDatadogClient(
         }
         return parseTable(text)
     }
+
+    /** The inner content of the `<TSV_DATA>` block, `null` when the text has none. */
+    private fun tsvData(text: String): String? =
+        Regex("<TSV_DATA>(.*?)</TSV_DATA>", RegexOption.DOT_MATCHES_ALL).find(text)?.groupValues?.get(1)
 
     /** A header row (tab, `|` or comma separated) naming at least a timestamp or a message column. */
     private fun parseTable(text: String): JsonNode? {
@@ -249,7 +257,9 @@ class McpDatadogClient(
 
     private fun looksEmpty(text: String): Boolean {
         val lower = text.lowercase()
-        return text.isBlank() || listOf("no logs", "no results", "0 logs", "no matching", "not found any").any { it in lower }
+        return text.isBlank() ||
+            listOf("no logs", "no results", "0 logs", "no matching", "not found any").any { it in lower } ||
+            Regex("<(count|displayed_items)>\\s*0\\s*</\\1>").containsMatchIn(lower)
     }
 
     private fun breadthFirst(root: JsonNode): Sequence<JsonNode> = sequence {

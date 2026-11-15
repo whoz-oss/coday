@@ -133,8 +133,13 @@ sealed interface AgentTurnExecutionResult {
     ) : AgentTurnExecutionResult
 }
 
-/** Raised when AgentOS is unreachable or answers non-404 — mapped to 502. */
-class AgentOsUnavailableException(message: String, cause: Throwable? = null) :
+/**
+ * Raised when AgentOS is unreachable or answers non-404 — mapped to 502.
+ *
+ * [upstreamStatus] is the HTTP status AgentOS answered (401, 403, 5xx...), or `null` for a transport failure
+ * (connection refused, timeout...), so a caller can tell an authentication/authorization refusal from an outage.
+ */
+class AgentOsUnavailableException(message: String, cause: Throwable? = null, val upstreamStatus: Int? = null) :
     io.whozoss.factory.error.FactoryException(502, "AGENTOS_UNAVAILABLE", message, null, cause)
 
 /**

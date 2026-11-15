@@ -15,6 +15,7 @@ data class DurableProperties(
     val sweep: Sweep = Sweep(),
     val actions: Actions = Actions(),
     val jira: Jira = Jira(),
+    val github: Github = Github(),
 ) {
     data class Persistence(
         /** `embedded-neo4j` (default, in-process engine) or `neo4j` (standalone, configure spring.neo4j.*). */
@@ -76,7 +77,7 @@ data class DurableProperties(
         /** Hard cap on judge calls per sweep; past it the remaining groups are judged by rules only. */
         val maxCallsPerSweep: Int = 60,
     ) {
-        val configured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank()
+        val configured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
     }
 
     data class Slack(
@@ -109,6 +110,33 @@ data class DurableProperties(
         /** When set, every /api/... call must carry `Authorization: Bearer <token>`. */
         val apiToken: String = "",
         val bindHost: String = "127.0.0.1",
+        /**
+         * Personal credentials of the agent steering routes (every route under the steering prefix), as `<owner>=<sha256 hex of the
+         * bearer token>` entries separated by commas or new lines. The owner of a watch comes from the matching entry,
+         * never from the request. Blank = steering is disabled (every call is refused). Not a JWT: a static token per
+         * owner, no expiry, revoked by removing the entry and restarting.
+         */
+        val agentCredentials: String = "",
+        /**
+         * Server-side catalogue of the namespaces each owner's agent may name (watch namespace and Factory destination):
+         * `<owner>=<namespace>,<namespace>` entries separated by `;` or new lines. An owner without an entry may use no
+         * namespace. A namespace named by the model is never a grant, and AgentOS READ access is only a second check.
+         */
+        val agentNamespaces: String = "",
+        /** Workflow types the agent may put on a watch (comma separated); anything else is refused. */
+        val agentWorkflowTypes: String = "bug-fix,accessibility-ticket",
+        /**
+         * EXPLICIT LOCAL DEV mode of the steering routes, off by default. When true, the steering routes need no bearer
+         * token: the caller is the fixed [localOwner], and only loopback requests are accepted (see
+         * [io.whozoss.durable.config.LocalSteering]). Single user, single machine: no multi-user guarantee. Refused at startup
+         * when the service does not listen on loopback or when `agentCredentials` is also set (one mode or the other).
+         */
+        val localSteeringEnabled: Boolean = false,
+        /**
+         * Owner of every watch created through the steering routes in local mode, set by the server and never by a request.
+         * Blank = the OS user running the service (what AgentOS and Factory do in their `local` mode).
+         */
+        val localOwner: String = "",
     )
 
     data class Sweep(
@@ -134,15 +162,70 @@ data class DurableProperties(
         val direct: Boolean get() = !executor.equals("agent", ignoreCase = true)
     }
 
-    /** Jira through the namespace's Atlassian integration in AgentOS (app tool calls). */
+    /**
+     * Jira through an AgentOS integration (app tool calls, with the watch owner's credentials).
+     * `rest` (default): the Jira Cloud REST API v3 exposed by an `HTTP_API` integration named `JIRA`
+     * (tools `JIRA__<operationId>`, see agentos-config/integrations/JIRA.yaml). `mcp`: the Atlassian MCP server
+     * (Rovo, `https://mcp.atlassian.com/v1/mcp`), kept as an alternative. Its tool names and payloads were verified
+     * against the live server (tools `ATLASSIAN__searchJiraIssuesUsingJql`, `getJiraIssue`, `transitionJiraIssue`,
+     * `addOrEditJiraIssueComment`, `createJiraIssue`; table in the KDoc of `McpJiraApi`).
+     */
     data class Jira(
-        /** Atlassian cloud id or site host (e.g. `acme.atlassian.net`) passed to the Atlassian MCP tools. */
+        /** `rest` (default) or `mcp`. */
+        val mode: String = "rest",
+        /** AgentOS integration name; blank = `JIRA` (rest) or `ATLASSIAN` (mcp). Tool names are `<integration>__<operation>`. */
+        val integration: String = "",
+        /** Public site of the tickets (`https://acme.atlassian.net`), for their `browse` link; blank = the site of the pasted URL. */
+        val siteUrl: String = "",
+        /** mcp mode only: Atlassian cloud id or site host (e.g. `acme.atlassian.net`) passed to the Atlassian MCP tools. */
         val cloudId: String = "",
         val issueType: String = "Bug",
-        val createTool: String = "ATLASSIAN__createJiraIssue",
-        val searchTool: String = "ATLASSIAN__searchJiraIssuesUsingJql",
+        /**
+         * Tool reading a Jira dashboard's gadgets / filters (payload `{cloudId, dashboardId}`). Blank (default):
+         * none, as far as known the Atlassian MCP server has none; a dashboard URL is then refused with a clear message.
+         */
+        val dashboardTool: String = "",
+        /** Max tickets read per source and sweep. */
+        val maxResults: Int = 50,
     ) {
-        /** The Atlassian integration's name in AgentOS, as its tools are prefixed. */
-        val integration: String get() = createTool.substringBefore("__")
+        val mcp: Boolean get() = mode.trim().equals("mcp", ignoreCase = true)
+
+        /** The Jira integration's name in AgentOS, as its tools are prefixed. */
+        val integrationName: String get() = integration.trim().ifBlank { if (mcp) "ATLASSIAN" else "JIRA" }
+    }
+
+    /**
+     * GitHub issues and Actions runs through the AgentOS `HTTP_API` integration `GITHUB_API` (read-only, tools
+     * `GITHUB_API__<operationId>`, see agentos-config/integrations/GITHUB_API.yaml), with the watch owner's connection.
+     * coday-durable stores no GitHub token itself; AgentOS sends the `GITHUB_TOKEN` Auth Setting of the watch owner to GitHub (external
+     * credential, required: without it every GitHub read fails with an actionable message).
+     */
+    data class Github(
+        /** AgentOS integration name; blank = `GITHUB_API`. Tools are `<integration>__<operationId>`. */
+        val integration: String = "",
+        /**
+         * Web hosts whose URLs are recognised and parsed (comma separated). A pasted address is only parsed, never
+         * fetched: any other host is refused. Add a GitHub Enterprise Server host here.
+         */
+        val webHosts: String = "github.com",
+        /** Max issues read per source and sweep (pages of 30). */
+        val maxIssues: Int = 30,
+        /**
+         * Issues per source and sweep whose body (getIssue) and comments are read: only a new one, or one GitHub says was updated
+         * since the last read. The ones over the limit wait for the next sweep (the source is then reported truncated).
+         */
+        val maxIssueDetails: Int = 25,
+        /** Max workflow runs read per source and sweep (pages of 25). */
+        val maxRuns: Int = 50,
+        /** Failed runs per source and sweep for which the jobs are read (diagnostic summary of the Slack message). */
+        val maxJobLookups: Int = 5,
+        /** Runs seen in progress by an earlier sweep that are read again by id per source and sweep. */
+        val maxFollowUps: Int = 20,
+    ) {
+        val integrationName: String get() = integration.trim().ifBlank { "GITHUB_API" }
+
+        val hosts: Set<String>
+            get() = webHosts.split(',', ';').map { it.trim().lowercase().removePrefix("www.") }.filter { it.isNotEmpty() }
+                .toSet().ifEmpty { setOf("github.com") }
     }
 }

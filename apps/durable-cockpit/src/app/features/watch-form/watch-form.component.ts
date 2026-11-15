@@ -1,10 +1,44 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, signal } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms'
 import { Router, RouterLink } from '@angular/router'
+import { SectionHeaderComponent, TagComponent } from '@whoz-oss/design-system'
+import { Subject, debounceTime, distinctUntilChanged, map, of, switchMap } from 'rxjs'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
-import { MODE_LABELS } from '../../core/labels'
+import { FALLBACK_SOURCE_KINDS, inspectPlaceholder, kindHint, kindName, pasteHelp } from '../../core/inspect'
+import {
+  EMPTY_RUN_OPTIONS,
+  GithubRunOptions,
+  mergeRunOptions,
+  runOptionsError,
+  runOptionsOf,
+  withRunOptions,
+} from '../../core/github'
+import { watchOrigin } from '../../core/items'
+import { MODE_LABELS, sourceKindIcon } from '../../core/labels'
+import { splitList, unlisted, workflowChoices } from '../../core/lists'
 import { NamespaceStore } from '../../core/namespace'
-import { DayOfWeek, LogSource, Watch, WatchInput, WatchMode } from '../../core/models'
+import {
+  AgentOption,
+  DayOfWeek,
+  DEFAULT_READINESS_CRITERIA,
+  DetectResult,
+  isGithubKind,
+  KIND_DATADOG,
+  KIND_GITHUB_ACTIONS,
+  KIND_GITHUB_ISSUES,
+  KIND_JIRA,
+  NamespaceOption,
+  ReadinessRules,
+  SourceKind,
+  SourceKindInfo,
+  Watch,
+  WatchInput,
+  WatchMode,
+  WatchOrigin,
+  WatchSource,
+  WorkflowTypeOption,
+} from '../../core/models'
 
 const DAYS: { value: DayOfWeek; label: string }[] = [
   { value: 'MONDAY', label: 'Mon' },
@@ -18,92 +52,272 @@ const DAYS: { value: DayOfWeek; label: string }[] = [
 
 const INTERVALS = [5, 10, 15, 30, 60, 120, 240, 720, 1440]
 
-/** One item per line or comma separated → trimmed, non-empty list. */
-export function splitList(text: string | null | undefined, separator: RegExp = /[\n,]/): string[] {
-  return (text ?? '')
-    .split(separator)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)
-}
+/** Log statuses kept by default (Datadog); a ticket source has no such statuses, so its default is "all". */
+const LOG_STATUSES = 'error, critical, alert, emergency'
+const LOG_MIN_OCCURRENCES = 5
 
-/** Create (no id) or edit (route :id) a watch. */
+/** Wait after the last keystroke before asking the service which type of source the pasted address is. */
+const DETECT_DEBOUNCE_MS = 300
+
+/** Wait after the namespace changed (typed or picked) before listing its agents. */
+const AGENTS_DEBOUNCE_MS = 300
+
+/**
+ * Create (no id) or edit (route :id) a watch. The type of the source (Jira, Datadog, GitHub...) is chosen explicitly at the
+ * top of the form (Jira by default); the pasted address is still detected and may switch it, unless the user clicked a type.
+ * Everything that depends on the type (rules defaults, Jira-only fields, editable queries) follows the chosen one.
+ */
 @Component({
   selector: 'dc-watch-form',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, SectionHeaderComponent, TagComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="head">
-      <h1>{{ id() ? 'Edit watch' : 'New watch' }}</h1>
-      <div class="actions">
-        <a class="btn" [routerLink]="id() ? ['/watches', id()] : ['/watches']">Cancel</a>
-      </div>
-    </div>
+    <a class="back" [routerLink]="id() ? ['/watches', id()] : ['/watches']">← {{ id() ? 'Watch' : 'Watches' }}</a>
+    <ds-section-header
+      class="section"
+      [title]="id() ? 'Edit watch' : 'New watch'"
+      description="What to watch, how often, which items are critical and what to do about them."
+    >
+      <a class="btn btn-secondary" [routerLink]="id() ? ['/watches', id()] : ['/watches']">Cancel</a>
+    </ds-section-header>
 
     @if (error()) {
-      <div class="alert">{{ error() }}</div>
+      <div class="alert" role="alert">{{ error() }}</div>
     }
 
     <form class="stack" [formGroup]="form" (ngSubmit)="save()">
       <section class="card stack">
-        <h2>Dashboard Datadog</h2>
-        <label class="field">
-          Dashboard URL or id
-          <div class="row nowrap">
-            <input formControlName="dashboard" placeholder="https://app.datadoghq.eu/dashboard/abc-def-ghi/…" />
-            <button type="button" class="btn" (click)="inspect()" [disabled]="inspecting() || !form.value.dashboard">
-              {{ inspecting() ? 'Reading…' : 'Inspect' }}
-            </button>
+        <h2>What to watch</h2>
+        @if (!editing()) {
+          <div class="stack">
+            <div class="choices" role="radiogroup" aria-label="Source type">
+              @for (k of kinds(); track k.kind) {
+                <button
+                  type="button"
+                  class="choice"
+                  role="radio"
+                  [class.on]="kind() === k.kind"
+                  [attr.aria-checked]="kind() === k.kind"
+                  (click)="selectKind(k.kind)"
+                >
+                  <span class="material-icons ico" aria-hidden="true">{{ iconOf(k.kind) }}</span>
+                  {{ nameOf(k) }}
+                </button>
+              }
+            </div>
+            @if (forcedKind()) {
+              <div class="row">
+                <small class="hint">Type chosen by you: the pasted address does not change it.</small>
+                <button type="button" class="link-btn" (click)="autoDetect()">auto-detect from the address</button>
+              </div>
+            }
           </div>
-          <small>Each log widget of the dashboard becomes a source. Other widgets are ignored.</small>
+        }
+        <label class="field">
+          URL or query
+          <div class="row nowrap">
+            <textarea
+              class="input grow"
+              rows="2"
+              formControlName="dashboard"
+              [placeholder]="placeholder()"
+              (keydown.control.enter)="inspect()"
+            ></textarea>
+            @if (isLog()) {
+              <button
+                type="button"
+                class="btn btn-secondary"
+                (click)="inspect()"
+                [disabled]="inspecting() || !form.value.dashboard"
+              >
+                {{ inspecting() ? 'Reading…' : 'Inspect' }}
+              </button>
+            }
+          </div>
+          <small>{{ help() }}</small>
         </label>
 
-        @if (dashboardTitle()) {
+        @if (editing()) {
           <div class="row">
-            <b>{{ dashboardTitle() }}</b>
-            @if (dashboardUrl()) {
-              <a [href]="dashboardUrl()" target="_blank" rel="noopener">open in Datadog ↗</a>
-            }
+            <span class="muted">Type:</span>
+            <ds-tag variant="accent">{{ kindText() }}</ds-tag>
+            <small class="hint">The type of a watch cannot be changed: create another watch for another type.</small>
+          </div>
+        } @else {
+          <small class="hint">{{ hint() }}</small>
+        }
+
+        @if (isGithubIssues() && kindKnown()) {
+          <div class="note" role="note">
+            GitHub is read through AgentOS with <b>your</b> <code>GITHUB_TOKEN</code> (an external credential that must
+            be set in AgentOS, with read access to the repository). Only <b>unassigned</b> issues are taken (<code
+              >no:assignee</code
+            >
+            is added to the search unless it already talks about assignees). In mode Fix, a Factory workflow is started
+            for each ready issue; nothing is ever written to GitHub or Jira.
           </div>
         }
-        @if (sources().length > 0) {
-          <div class="sources">
-            @for (s of sources(); track s.id) {
-              <label class="source">
-                <input type="checkbox" [checked]="selected().has(s.id)" (change)="toggleSource(s.id)" />
-                <span>
-                  <b>{{ s.title }}</b>
-                  <code>{{ s.query || '*' }}</code>
-                </span>
-              </label>
-            }
+        @if (isRuns() && kindKnown()) {
+          <div class="note" role="note">
+            GitHub is read through AgentOS with <b>your</b> <code>GITHUB_TOKEN</code> (an external credential that must
+            be set in AgentOS, with read access to the repository). This watch only reports on Slack: it never comments,
+            reruns, cancels, creates a Jira ticket or starts a Factory run.
           </div>
-          @if (selected().size === 0) {
-            <small class="bad">Select at least one source.</small>
+        }
+
+        @if (isRuns()) {
+          <div class="cols" aria-label="Workflow run filters">
+            <label class="field">
+              Workflow
+              <input class="input" formControlName="runWorkflow" placeholder="ci.yml (empty = every workflow)" />
+            </label>
+            <label class="field">
+              Branch
+              <input class="input" formControlName="runBranch" placeholder="main (empty = every branch)" />
+            </label>
+            <label class="field">
+              Event
+              <input class="input" formControlName="runEvent" placeholder="push, schedule… (empty = every event)" />
+            </label>
+            <label class="field">
+              Actor
+              <input class="input" formControlName="runActor" placeholder="login (empty = anybody)" />
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" formControlName="runNotifySuccess" />
+            <span>
+              <b>Also tell about a run that succeeds at its first attempt</b>
+              <small class="hint">A failure is always told once per attempt; a success after a rerun too.</small>
+            </span>
+          </label>
+          @if (runOptionsProblem(); as problem) {
+            <small class="bad" role="alert">{{ problem }}</small>
           }
         }
-        @if (ignored().length > 0) {
-          <small class="muted">Ignored widgets (no log query): {{ ignored().join(', ') }}</small>
-        }
       </section>
+
+      @if ((isLog() || sources().length > 1) && (origin() || sources().length > 0)) {
+        <section class="card stack">
+          <h2>Sources found</h2>
+          @if (originTitle() || originUrl()) {
+            <div class="row">
+              @if (originTitle()) {
+                <b>{{ originTitle() }}</b>
+              }
+              @if (originUrl()) {
+                <a [href]="originUrl()" target="_blank" rel="noopener">open ↗</a>
+              }
+            </div>
+          }
+          @if (sources().length > 0) {
+            <div class="sources">
+              @for (s of sources(); track s.id) {
+                <div class="source" [class.off]="!selected().has(s.id)">
+                  <input
+                    type="checkbox"
+                    [checked]="selected().has(s.id)"
+                    [attr.aria-label]="'Watch ' + s.title"
+                    (change)="toggleSource(s.id)"
+                  />
+                  <div class="source-body">
+                    <b>{{ s.title }}</b>
+                    @if (queryEditable()) {
+                      <label class="field">
+                        <span class="muted">{{ queryLabel() }}</span>
+                        <textarea
+                          class="input mono"
+                          rows="2"
+                          [value]="s.query"
+                          (input)="setQuery(s.id, $any($event.target).value)"
+                        ></textarea>
+                      </label>
+                    } @else {
+                      <code>{{ s.query || '*' }}</code>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+            @if (selected().size === 0) {
+              <small class="bad">Select at least one source.</small>
+            }
+          }
+          @if (ignored().length > 0) {
+            <small class="muted">Ignored ({{ ignoredReason() }}): {{ ignored().join(', ') }}</small>
+          }
+        </section>
+      }
 
       <section class="card stack">
         <h2>Identity</h2>
         <div class="cols">
           <label class="field">
             Name
-            <input formControlName="name" placeholder="API prod – errors" />
+            <input class="input" formControlName="name" placeholder="API prod – errors" />
           </label>
           <label class="field">
             Namespace AgentOS
-            <input formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+            @if (namespaces().length > 0) {
+              <select class="input" formControlName="namespaceId">
+                @for (ns of namespaces(); track ns.id) {
+                  <option [value]="ns.id">{{ ns.name }}</option>
+                }
+                @if (unlistedNamespace(); as current) {
+                  <option [value]="current">{{ current }}</option>
+                }
+              </select>
+            } @else {
+              <input class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+            }
             <small>
-              Namespace of the ScheduledPrompt, the factory workflows and the Datadog / Jira
-              <a routerLink="/connections">connections</a>. Set it before Inspect.
+              Namespace of the ScheduledPrompt and of the Datadog / Jira / GitHub
+              <a routerLink="/connections">connections</a>; also of the Factory runs unless a destination namespace is
+              set. Set it first: it is used to read the source.
             </small>
           </label>
+          @if (!isRuns()) {
+            <label class="field">
+              Factory destination namespace
+              @if (namespaces().length > 0) {
+                <select class="input" formControlName="factoryNamespaceId">
+                  <option value="">Same as watch namespace</option>
+                  @for (ns of namespaces(); track ns.id) {
+                    <option [value]="ns.id">{{ ns.name }}</option>
+                  }
+                  @if (unlistedFactoryNamespace(); as current) {
+                    <option [value]="current">{{ current }}</option>
+                  }
+                </select>
+              } @else {
+                <input class="input" formControlName="factoryNamespaceId" placeholder="default: the watch namespace" />
+              }
+              <small>
+                Namespace where the Factory runs are created (mode Fix): it needs a Git repository associated, the
+                BugAnalyst/BugFixer/BugReviewer agents and a Factory workstream mapped to it. Empty = the watch
+                namespace.
+              </small>
+            </label>
+          }
           <label class="field">
             Agent (optional)
-            <input formControlName="agentConfigId" placeholder="default: DURABLE_AGENTOS_AGENT_CONFIG_ID" />
+            @if (agents().length > 0) {
+              <select class="input" formControlName="agentConfigId">
+                <option value="">Default scheduler agent (Durablay)</option>
+                @for (a of agents(); track a.id) {
+                  <option [value]="a.id">{{ a.name }}</option>
+                }
+                @if (unlistedAgent(); as current) {
+                  <option [value]="current">{{ current }}</option>
+                }
+              </select>
+            } @else {
+              <input
+                class="input"
+                formControlName="agentConfigId"
+                placeholder="default: DURABLE_AGENTOS_AGENT_CONFIG_ID"
+              />
+            }
           </label>
         </div>
       </section>
@@ -113,7 +327,7 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
         <div class="cols">
           <label class="field">
             Sweep every
-            <select formControlName="everyMinutes">
+            <select class="input" formControlName="everyMinutes">
               @for (m of intervals; track m) {
                 <option [ngValue]="m">{{ intervalLabel(m) }}</option>
               }
@@ -124,7 +338,7 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
             Days
             <div class="row">
               @for (d of days; track d.value) {
-                <label class="day" [class.on]="dayOn(d.value)">
+                <label class="choice small" [class.on]="dayOn(d.value)">
                   <input type="checkbox" [checked]="dayOn(d.value)" (change)="toggleDay(d.value)" />
                   {{ d.label }}
                 </label>
@@ -135,77 +349,189 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
         </div>
       </section>
 
-      <section class="card stack">
-        <h2>Rules (deterministic filter, before any judge call)</h2>
-        <div class="cols">
+      @if (!isRuns()) {
+        <section class="card stack">
+          @if (isJira() || isGithubIssues()) {
+            <h2>{{ isJira() ? 'Jira' : 'GitHub issues' }} triage &amp; JEV readiness</h2>
+            <label class="check">
+              <input type="checkbox" formControlName="readinessEnabled" />
+              <span>
+                <b>Evaluate {{ isJira() ? 'ticket' : 'issue' }} completeness with JEV (bug triage)</b>
+                <small class="hint">
+                  JEV checks whether each {{ isJira() ? 'ticket' : 'issue' }} describes the symptom, reproduction steps
+                  and location. Incomplete ones stay in "Needs info" and trigger a Slack notification; complete ones are
+                  sent to Factory (mode Fix).
+                </small>
+              </span>
+            </label>
+            @if (form.value.readinessEnabled) {
+              <div class="criteria" role="group" aria-label="JEV criteria">
+                <span class="muted">JEV checks that the ticket provides:</span>
+                <ul class="criteria-list">
+                  @for (c of readinessCriteria(); track c.id) {
+                    <li>
+                      <code>{{ c.id }}</code>
+                      <span [class]="c.required === false ? 'muted' : ''">{{ c.description || c.id }}</span>
+                      <ds-tag [variant]="c.required === false ? 'neutral' : 'accent'">{{
+                        c.required === false ? 'optional' : 'required'
+                      }}</ds-tag>
+                    </li>
+                  }
+                </ul>
+              </div>
+            }
+          } @else {
+            <h2>Rules ({{ isLog() ? 'deterministic filter, before any judge call' : 'which items are taken' }})</h2>
+          }
+          <div class="cols">
+            @if (isLog()) {
+              <label class="field">
+                Minimum occurrences per slot
+                <input class="input" type="number" min="1" formControlName="minOccurrences" />
+              </label>
+              <label class="field">
+                Judge criticality threshold (0–1)
+                <input class="input" type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
+              </label>
+            }
+            <label class="field">
+              {{
+                isLog() ? 'Log statuses kept' : isJira() ? 'Jira statuses to watch (optional)' : 'Item statuses kept'
+              }}
+              <input
+                class="input"
+                formControlName="statuses"
+                [placeholder]="
+                  isLog()
+                    ? 'error, critical'
+                    : isJira()
+                      ? 'empty = all non-Done tickets (or e.g. Ready, To Do)'
+                      : 'empty = every status'
+                "
+              />
+              @if (isJira()) {
+                <small>
+                  Tickets in a "Ready" status always bypass JEV and start in Factory immediately. Leave empty to let JEV
+                  triage new tickets (e.g. CSM bugs in To Do).
+                </small>
+              }
+            </label>
+            @if (isLog()) {
+              <label class="field">
+                Always-critical services
+                <input class="input" formControlName="criticalServices" placeholder="payment-api, auth" />
+              </label>
+            }
+          </div>
+          @if (isJira() || isGithubIssues()) {
+            <label class="check">
+              <input type="checkbox" formControlName="baseline" />
+              <span>
+                <b>Ignore {{ isJira() ? 'tickets' : 'issues' }} already present on the first sweep (baseline)</b>
+                <small class="hint">
+                  Off: the {{ isJira() ? 'tickets' : 'unassigned issues' }} already in the source are treated at the
+                  first sweep (bounded by the caps). On: they are recorded as baseline at the first sweep{{
+                    isJira() ? ' and never treated.' : ', then treated like the new ones from the next sweep.'
+                  }}
+                </small>
+              </span>
+            </label>
+          }
           <label class="field">
-            Minimum occurrences per slot
-            <input type="number" min="1" formControlName="minOccurrences" />
+            Ignored patterns (one regular expression per line)
+            <textarea
+              class="input"
+              rows="3"
+              formControlName="ignorePatterns"
+              placeholder="Broken pipe&#10;^healthcheck"
+            ></textarea>
           </label>
-          <label class="field">
-            Judge criticality threshold (0–1)
-            <input type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
-          </label>
-          <label class="field">
-            Log statuses kept
-            <input formControlName="statuses" placeholder="error, critical" />
-          </label>
-          <label class="field">
-            Always-critical services
-            <input formControlName="criticalServices" placeholder="payment-api, auth" />
-          </label>
-        </div>
-        <label class="field">
-          Ignored patterns (one regular expression per line)
-          <textarea rows="3" formControlName="ignorePatterns" placeholder="Broken pipe&#10;^healthcheck"></textarea>
-        </label>
-      </section>
+        </section>
+      }
 
       <section class="card stack">
-        <h2>Actions on critical incidents</h2>
-        <div class="modes">
-          @for (m of modes; track m) {
-            <label class="mode" [class.on]="form.value.mode === m">
+        <h2>Actions on critical items</h2>
+        <div class="choices" role="radiogroup" aria-label="Mode">
+          @for (m of availableModes(); track m) {
+            <label class="choice" [class.on]="form.value.mode === m">
               <input type="radio" formControlName="mode" [value]="m" />
               {{ modeLabels[m] }}
             </label>
           }
         </div>
+        @if (modesNote()) {
+          <small class="hint" role="note">{{ modesNote() }}</small>
+        }
         <div class="cols">
           <label class="field">
             Slack channel
-            <input formControlName="slackChannel" placeholder="#alerts-prod" />
+            <input class="input" formControlName="slackChannel" placeholder="#alerts-prod" />
           </label>
-          @if (form.value.mode !== 'ALERT') {
+          <label class="field">
+            Slack user to mention
+            <input class="input" formControlName="notifyUser" placeholder="U0123456789" />
+            <small>Slack id of the person notified (direct message when there is no channel).</small>
+          </label>
+          @if (form.value.mode !== 'ALERT' && !isJira() && !isGithub()) {
             <label class="field">
               Jira project
-              <input formControlName="jiraProjectKey" placeholder="PROJ" />
+              <input class="input" formControlName="jiraProjectKey" placeholder="PROJ" />
+              <small>Project of the tickets created for the items.</small>
             </label>
           }
           @if (form.value.mode === 'FIX') {
             <label class="field">
               Factory workflow type
-              <input formControlName="workflowType" />
+              @if (workflowOptions().length > 0) {
+                <select class="input" formControlName="workflowType">
+                  @for (w of workflowOptions(); track w.id) {
+                    <option [value]="w.id">{{ w.label }}</option>
+                  }
+                  @if (unlistedWorkflowType(); as current) {
+                    <option [value]="current">{{ current }}</option>
+                  }
+                </select>
+              } @else {
+                <input class="input" formControlName="workflowType" placeholder="bug-fix" />
+              }
             </label>
             <label class="field">
               Max workflows per sweep
-              <input type="number" min="0" formControlName="maxWorkflowsPerSweep" />
+              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerSweep" />
             </label>
             <label class="field">
               Max workflows per day
-              <input type="number" min="0" formControlName="maxWorkflowsPerDay" />
+              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerDay" />
             </label>
           }
-          <label class="field">
-            Storm threshold
-            <input type="number" min="1" formControlName="stormThreshold" />
-            <small>Above N new incidents in one sweep: a single alert, no action.</small>
-          </label>
+          @if (!isRuns()) {
+            <label class="field">
+              Storm threshold
+              <input class="input" type="number" min="1" formControlName="stormThreshold" />
+              <small>Above N new items in one sweep: a single alert, no action.</small>
+            </label>
+          }
         </div>
+
+        @if (isJira()) {
+          <h3>Ticket transitions</h3>
+          <div class="cols">
+            <label class="field">
+              When the workflow starts
+              <input class="input" formControlName="onStart" placeholder="In Progress" />
+              <small>Name of a transition or of the target status. Empty = the ticket is left as it is.</small>
+            </label>
+            <label class="field">
+              When the pull request is open
+              <input class="input" formControlName="onPullRequest" placeholder="Technical Review" />
+              <small>Name of a transition or of the target status, e.g. "Technical Review".</small>
+            </label>
+          </div>
+        }
       </section>
 
       <div class="row">
-        <button class="btn primary" type="submit" [disabled]="!canSave()">
+        <button class="btn btn-primary" type="submit" [disabled]="!canSave()">
           {{ saving() ? 'Saving…' : id() ? 'Save' : 'Create (paused)' }}
         </button>
         @if (!id()) {
@@ -219,56 +545,128 @@ export function splitList(text: string | null | undefined, separator: RegExp = /
       align-items: start;
       display: grid;
       gap: 16px;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
     }
-    .nowrap {
-      flex-wrap: nowrap;
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .row.nowrap {
+      align-items: flex-start;
+    }
+    .forced {
+      width: auto;
+      max-width: 100%;
+    }
+    .link-btn {
+      appearance: none;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-link, #416180);
+      font: inherit;
+      font-size: 13px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+    }
+    .link-btn:hover {
+      color: var(--color-accent-700, #416180);
     }
     .sources {
       display: grid;
-      gap: 6px;
+      gap: 8px;
     }
     .source {
       display: flex;
       gap: 10px;
       align-items: flex-start;
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      cursor: pointer;
+      padding: 10px 12px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-md, 0);
     }
-    .source span {
+    .source.off {
+      opacity: 0.6;
+    }
+    .source input[type='checkbox'] {
+      margin-top: 3px;
+    }
+    .source-body {
       display: grid;
-      gap: 2px;
+      flex: 1;
+      gap: 4px;
       min-width: 0;
     }
-    .source code {
-      color: var(--muted);
+    .source-body code {
       overflow-wrap: anywhere;
     }
-    .day,
-    .mode {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+    .check {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
       cursor: pointer;
-      font-weight: 500;
     }
-    .day.on,
-    .mode.on {
-      border-color: var(--accent);
-      background: var(--info-bg);
+    .check input {
+      margin-top: 4px;
     }
-    .modes {
+    .check span {
+      display: grid;
+      gap: 2px;
+    }
+    .criteria {
+      display: grid;
+      gap: 6px;
+      padding: 10px 12px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-md, 0);
+    }
+    .criteria-list {
+      display: grid;
+      gap: 6px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .criteria-list li {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .choices {
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
     }
-    .bad {
-      color: var(--bad);
+    .choice {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-pill, 0);
+      background: none;
+      color: inherit;
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      transition:
+        background 0.15s ease,
+        border-color 0.15s ease;
+    }
+    .choice.small {
+      min-height: 28px;
+      padding: 0 10px;
+      font-size: 13px;
+    }
+    .choice:hover {
+      background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
+    }
+    .choice.on {
+      border-color: var(--color-accent, #5980a6);
+      background: var(--color-accent-100, #eef6ff);
+      color: var(--color-accent-800, #2c455d);
     }
   `,
 })
@@ -279,6 +677,7 @@ export class WatchFormComponent implements OnInit {
   private readonly api = inject(DurableApiService)
   private readonly router = inject(Router)
   private readonly fb = inject(FormBuilder)
+  private readonly namespaceStore = inject(NamespaceStore)
 
   protected readonly days = DAYS
   protected intervals = INTERVALS
@@ -286,74 +685,268 @@ export class WatchFormComponent implements OnInit {
   protected readonly modeLabels = MODE_LABELS
 
   protected readonly form = this.fb.nonNullable.group({
+    /** The pasted address or query, whatever its type. */
     dashboard: ['', Validators.required],
     name: ['', Validators.required],
-    namespaceId: [inject(NamespaceStore).namespaceId() || 'default', Validators.required],
+    namespaceId: [this.namespaceStore.namespaceId() || 'default', Validators.required],
     agentConfigId: [''],
     everyMinutes: [15],
-    minOccurrences: [5, [Validators.required, Validators.min(1)]],
+    minOccurrences: [LOG_MIN_OCCURRENCES, [Validators.required, Validators.min(1)]],
     criticalScore: [0.7, [Validators.required, Validators.min(0), Validators.max(1)]],
-    statuses: ['error, critical, alert, emergency'],
+    statuses: [LOG_STATUSES],
     criticalServices: [''],
     ignorePatterns: [''],
     mode: ['ALERT' as WatchMode],
     slackChannel: [''],
+    notifyUser: [''],
     jiraProjectKey: [''],
     workflowType: ['bug-fix'],
+    factoryNamespaceId: [''],
     maxWorkflowsPerSweep: [2],
     maxWorkflowsPerDay: [5],
     stormThreshold: [10],
+    onStart: [''],
+    onPullRequest: [''],
+    // Jira: JEV readiness analysis, and whether the tickets already in the source at the first sweep are left alone.
+    readinessEnabled: [true],
+    baseline: [false],
+    // GitHub Actions run filters (kind GITHUB_ACTIONS): empty = no filter.
+    runWorkflow: [''],
+    runBranch: [''],
+    runEvent: [''],
+    runActor: [''],
+    runNotifySuccess: [false],
   })
 
-  protected readonly sources = signal<LogSource[]>([])
+  /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
+  private readonly formValues = signal(this.form.getRawValue())
+  /** The AgentOS namespaces the user can read; empty (not loaded, or AgentOS unreachable) = the fields stay text inputs. */
+  protected readonly namespaces = signal<NamespaceOption[]>([])
+  /** The agents of the namespace of the form; empty = the field stays a text input. */
+  protected readonly agents = signal<AgentOption[]>([])
+  /** The workflow definitions registered in Factory; empty (not loaded, or Factory unreachable) = the field stays a text input. */
+  protected readonly workflowTypes = signal<WorkflowTypeOption[]>([])
+  protected readonly workflowOptions = computed(() => workflowChoices(this.workflowTypes()))
+  /** The namespace being asked its agents (typed or picked), debounced. */
+  private readonly agentsOf = new Subject<string>()
+
+  /** The value of a field that the list does not offer (a watch stored with another namespace...), kept as an option so it is never lost. */
+  protected readonly unlistedNamespace = computed(() => unlisted(this.formValues().namespaceId, this.namespaces()))
+  protected readonly unlistedFactoryNamespace = computed(() =>
+    unlisted(this.formValues().factoryNamespaceId, this.namespaces())
+  )
+  protected readonly unlistedAgent = computed(() => unlisted(this.formValues().agentConfigId, this.agents()))
+  protected readonly unlistedWorkflowType = computed(() =>
+    unlisted(this.formValues().workflowType, this.workflowOptions())
+  )
+
+  /** The type the form currently works with: chosen, detected, inspected, or the one of the watch being edited. Jira by default. */
+  protected readonly kind = signal<SourceKind>(KIND_JIRA)
+  /** Whether `kind` is really known (chosen, detected, forced, inspected or edited) or just the default. */
+  protected readonly kindKnown = signal(false)
+  /** Name of the detected type as the service says it; the kinds list names it otherwise. */
+  private readonly detectedLabel = signal<string | null>(null)
+  /** The type the user clicked in the selector; empty = follow the detection of the pasted address. */
+  protected readonly forcedKind = signal('')
+  /** Readiness settings of the watch as stored (criteria the form has no field for are kept as they are). */
+  private storedReadiness: ReadinessRules | undefined
+  /** The criteria JEV checks: the ones of the watch, else the defaults of the service. */
+  protected readonly readinessCriteria = signal(DEFAULT_READINESS_CRITERIA)
+
+  /** An existing watch is edited: its type is fixed. */
+  protected readonly editing = signal(false)
+
+  protected readonly kinds = signal<SourceKindInfo[]>(FALLBACK_SOURCE_KINDS)
+  protected readonly sources = signal<WatchSource[]>([])
   protected readonly selected = signal<Set<string>>(new Set())
   protected readonly ignored = signal<string[]>([])
-  protected readonly dashboardTitle = signal<string | null>(null)
-  protected readonly dashboardUrl = signal<string | null>(null)
+  protected readonly origin = signal<WatchOrigin | null>(null)
   protected readonly selectedDays = signal<Set<DayOfWeek>>(new Set())
   protected readonly inspecting = signal(false)
   protected readonly saving = signal(false)
   protected readonly error = signal<string | null>(null)
   private readonly formValid = signal(false)
+  /** True while an existing watch is loaded into the form (its fields are not defaults to re-apply). */
+  private filling = false
+  /** What was typed in the field, to be sent to the detection once typing stops. */
+  private readonly typed = new Subject<string>()
 
-  protected readonly canSave = computed(
-    () => this.formValid() && !this.saving() && this.sources().length > 0 && this.selected().size > 0
+  protected readonly isJira = computed(() => this.kind() === KIND_JIRA)
+  protected readonly isLog = computed(() => this.kind() === KIND_DATADOG)
+  protected readonly isGithub = computed(() => isGithubKind(this.kind()))
+  protected readonly isGithubIssues = computed(() => this.kind() === KIND_GITHUB_ISSUES)
+  protected readonly isRuns = computed(() => this.kind() === KIND_GITHUB_ACTIONS)
+  /** A Datadog widget query is read from the dashboard as it is, and so is a runs source (built from its filters); the others are queries you may refine. */
+  protected readonly queryEditable = computed(() => this.kind() !== KIND_DATADOG && this.kind() !== KIND_GITHUB_ACTIONS)
+  protected readonly originTitle = computed(() => this.origin()?.title ?? null)
+  protected readonly originUrl = computed(() => this.origin()?.url ?? null)
+
+  protected readonly kindInfo = computed(() => this.kinds().find((k) => k.kind === this.kind()))
+  /** The modes the type supports, as the service says (GitHub Actions: ALERT only, GitHub issues: ALERT or FIX); every mode when it says nothing. */
+  protected readonly availableModes = computed(
+    () =>
+      this.kindInfo()?.modes ??
+      (this.isRuns()
+        ? (['ALERT'] as WatchMode[])
+        : this.isGithubIssues()
+          ? (['ALERT', 'FIX'] as WatchMode[])
+          : this.modes)
   )
+  protected readonly modesNote = computed(
+    () =>
+      this.kindInfo()?.modesNote ??
+      (this.isRuns()
+        ? 'GitHub Actions is read-only here: only ALERT (Slack). A CI run gets no Jira ticket and no Factory run.'
+        : null)
+  )
+  private readonly runOptionsState = signal<GithubRunOptions>(EMPTY_RUN_OPTIONS)
+  /** Why the run filters cannot be saved (same rules as the service), null when they can. */
+  protected readonly runOptionsProblem = computed(() =>
+    this.isRuns() ? runOptionsError(this.runOptionsState()) : null
+  )
+  protected readonly kindText = computed(
+    () => this.detectedLabel() ?? kindName(this.kindInfo() ?? { kind: this.kind() })
+  )
+  protected readonly placeholder = computed(() => inspectPlaceholder(this.kinds()))
+  protected readonly help = computed(() => pasteHelp(this.kinds()))
+  protected readonly hint = computed(() => kindHint(this.kindInfo()))
+
+  /**
+   * A Datadog dashboard must be inspected to pick its widgets. Any other source is built by the service from the pasted
+   * address (nothing to inspect first), unless several sources are shown, of which at least one must stay selected.
+   */
+  protected readonly canSave = computed(() => {
+    const ready = this.formValid() && !this.saving() && this.runOptionsProblem() === null
+    if (this.isLog()) return ready && this.sources().length > 0 && this.selected().size > 0
+    return ready && (this.sources().length <= 1 || this.selected().size > 0)
+  })
 
   constructor() {
     this.form.statusChanges.subscribe(() => this.formValid.set(this.form.valid))
-    // Another dashboard means other sources: they must be read again with "Inspect".
-    this.form.controls.dashboard.valueChanges.subscribe(() => {
-      this.sources.set([])
-      this.selected.set(new Set())
-      this.ignored.set([])
-      this.dashboardTitle.set(null)
-      this.dashboardUrl.set(null)
+    this.form.valueChanges.subscribe(() => {
+      this.runOptionsState.set(this.currentRunOptions())
+      this.formValues.set(this.form.getRawValue())
     })
+    // Another namespace means other agents to pick from.
+    this.form.controls.namespaceId.valueChanges.subscribe((value) => this.agentsOf.next(value))
+    this.agentsOf
+      .pipe(
+        debounceTime(AGENTS_DEBOUNCE_MS),
+        map((value) => value.trim()),
+        distinctUntilChanged(),
+        switchMap((namespaceId) => (namespaceId ? this.api.agents(namespaceId) : of<AgentOption[]>([]))),
+        takeUntilDestroyed()
+      )
+      .subscribe((list) => this.agents.set(list))
+    // Another address means other sources to read: they must be read again with "Inspect", and its type detected again.
+    this.form.controls.dashboard.valueChanges.subscribe((value) => {
+      this.resetInspection()
+      // Editing: the stored filters belong to the previous address and must not override the ones the new address carries.
+      if (!this.filling && this.editing() && this.isRuns()) this.applyRunOptions(EMPTY_RUN_OPTIONS)
+      if (!this.filling && !this.editing()) this.typed.next(value)
+    })
+    this.typed
+      .pipe(
+        debounceTime(DETECT_DEBOUNCE_MS),
+        switchMap((value) => (value.trim() ? this.api.detect(value.trim()) : of(null))),
+        takeUntilDestroyed()
+      )
+      .subscribe((result) => this.onDetected(result))
   }
 
   ngOnInit(): void {
+    this.api.sourceKinds().subscribe({
+      next: (list) => this.kinds.set(list),
+      // Not fatal: the form keeps offering the built-in kinds.
+      error: () => this.kinds.set(FALLBACK_SOURCE_KINDS),
+    })
+    this.api.namespaces().subscribe((list) => {
+      this.namespaces.set(list)
+      if (!this.editing()) this.selectDefaultNamespace(list)
+    })
+    this.api.workflowTypes().subscribe((list) => this.workflowTypes.set(list))
     const id = this.id()
-    if (!id) return
+    if (!id) {
+      // A new watch starts on Jira, with the defaults of a ticket source (the form fields start with the log ones).
+      this.kindKnown.set(true)
+      this.applyKindDefaults(KIND_JIRA)
+      this.agentsOf.next(this.form.getRawValue().namespaceId)
+      return
+    }
+    this.editing.set(true)
     this.api.watch(id).subscribe({
       next: (summary) => this.fill(summary.watch),
       error: (e) => this.error.set(errorMessage(e)),
     })
   }
 
+  protected nameOf(info: SourceKindInfo): string {
+    return kindName(info)
+  }
+
+  /**
+   * A new watch whose namespace is still the placeholder (or one the user cannot read) starts on the default namespace
+   * of AgentOS, else the first one; the choice is remembered like a namespace typed on the Connections page.
+   */
+  private selectDefaultNamespace(list: NamespaceOption[]): void {
+    const current = this.form.getRawValue().namespaceId.trim()
+    if (list.length === 0 || (current && current !== 'default' && list.some((ns) => ns.id === current))) return
+    const id = list.find((ns) => ns.default)?.id ?? list[0]?.id
+    if (!id) return
+    this.form.controls.namespaceId.setValue(id)
+    this.namespaceStore.set(id)
+  }
+
+  protected queryLabel(): string {
+    if (this.isJira()) return 'JQL'
+    return this.kind() === KIND_GITHUB_ISSUES ? 'GitHub search (scoped: repo:, org: or user:)' : 'Query'
+  }
+
+  protected ignoredReason(): string {
+    if (this.isRuns()) return 'filters that are not used: every status is read to follow transitions'
+    return this.isLog() ? 'widgets without a log query' : 'not usable as a source'
+  }
+
+  protected iconOf(kind: SourceKind): string {
+    return sourceKindIcon(kind)
+  }
+
+  /** The user clicks a source type: it wins over the detection of the pasted address, and what was inspected for the other type is dropped. */
+  protected selectKind(kind: SourceKind): void {
+    this.forcedKind.set(kind)
+    this.resetInspection()
+    this.setKind(kind, null)
+  }
+
+  /** Back to the detection of the pasted address. */
+  protected autoDetect(): void {
+    this.forcedKind.set('')
+    this.resetInspection()
+    this.typed.next(this.form.getRawValue().dashboard)
+  }
+
+  /** Datadog only: reads the dashboard so its log widgets can be picked. The other types are built from the pasted address at save. */
   protected inspect(): void {
+    if (!this.isLog() || this.inspecting() || !this.form.value.dashboard) return
+    const v = this.form.getRawValue()
     this.inspecting.set(true)
     this.error.set(null)
-    this.api.inspect(this.form.getRawValue().dashboard, this.form.getRawValue().namespaceId.trim()).subscribe({
-      next: (inspection) => {
+    // The type is only sent when it is not up to the service: forced by the user, or fixed by the watch edited.
+    const asked = this.editing() ? this.kind() : this.forcedKind() || undefined
+    this.api.inspect(asked, v.dashboard.trim(), v.namespaceId.trim()).subscribe({
+      next: (result) => {
         this.inspecting.set(false)
-        this.sources.set(inspection.sources)
-        this.selected.set(new Set(inspection.sources.map((s) => s.id)))
-        this.ignored.set(inspection.ignoredWidgets)
-        this.dashboardTitle.set(inspection.title)
-        this.dashboardUrl.set(inspection.url ?? null)
-        if (!this.form.getRawValue().name) this.form.patchValue({ name: inspection.title })
-        if (inspection.sources.length === 0) this.error.set('This dashboard has no log widget.')
+        // The service tells the type it read; the form (rules defaults...) follows it.
+        if (result.origin.kind && !this.editing()) this.setKind(result.origin.kind, null)
+        this.sources.set(result.sources)
+        this.selected.set(new Set(result.sources.map((s) => s.id)))
+        this.ignored.set(result.ignored)
+        this.origin.set(result.origin)
+        if (!this.form.getRawValue().name) {
+          const title = result.origin.title ?? result.sources[0]?.title
+          if (title) this.form.patchValue({ name: title })
+        }
+        if (result.sources.length === 0) this.error.set('This dashboard has no log widget.')
       },
       error: (e) => {
         this.inspecting.set(false)
@@ -364,6 +957,10 @@ export class WatchFormComponent implements OnInit {
 
   protected toggleSource(id: string): void {
     this.selected.update((set) => toggled(set, id))
+  }
+
+  protected setQuery(id: string, query: string): void {
+    this.sources.update((list) => list.map((s) => (s.id === id ? { ...s, query } : s)))
   }
 
   protected dayOn(day: DayOfWeek): boolean {
@@ -386,19 +983,130 @@ export class WatchFormComponent implements OnInit {
     this.saving.set(true)
     this.error.set(null)
     const id = this.id()
-    const call = id ? this.api.update(id, this.toInput()) : this.api.create(this.toInput())
-    call.subscribe({
-      next: (watch) => this.router.navigate(['/watches', watch.id]),
-      error: (e) => {
-        this.saving.set(false)
-        this.error.set(errorMessage(e))
-      },
+    const v = this.form.getRawValue()
+    // The filters of a runs watch live in its source: a new address (nothing inspected) is read once here to get it.
+    const read$ =
+      this.isRuns() && this.sources().length === 0
+        ? this.api.inspect(this.kind(), v.dashboard.trim(), v.namespaceId.trim()).pipe(map((result) => result.sources))
+        : of<WatchSource[]>([])
+    read$
+      .pipe(
+        switchMap((read) => {
+          const input = this.toInput(read)
+          return id ? this.api.update(id, input) : this.api.create(input)
+        })
+      )
+      .subscribe({
+        next: (watch) => this.router.navigate(['/watches', watch.id]),
+        error: (e) => {
+          this.saving.set(false)
+          this.error.set(errorMessage(e))
+        },
+      })
+  }
+
+  /**
+   * The sources to send. A Datadog dashboard, or several sources shown to pick from: the chosen ones. Otherwise nothing: the
+   * service builds the source from the pasted address (create, or the address edited) or keeps the stored one. Only the run
+   * filters of a GitHub Actions source are laid over the source (the stored one, else the one just read) since they have no
+   * other way to reach the service.
+   */
+  private sourcesInput(read: WatchSource[]): { sources: WatchSource[]; sourceIds: string[] } {
+    const shown = this.sources()
+    if (this.isLog() || shown.length > 1) {
+      return {
+        sources: shown.map((s): WatchSource => ({ ...s, enabled: this.selected().has(s.id) })),
+        sourceIds: [...this.selected()],
+      }
+    }
+    if (this.isRuns()) {
+      const typed = this.currentRunOptions()
+      const stored = shown[0]
+      if (stored) {
+        return {
+          sources: [{ ...withRunOptions(stored, typed), enabled: this.selected().has(stored.id) }],
+          sourceIds: [...this.selected()],
+        }
+      }
+      const found = read[0]
+      if (found) {
+        const merged = withRunOptions(found, mergeRunOptions(runOptionsOf(found), typed))
+        return { sources: [{ ...merged, enabled: true }], sourceIds: [merged.id] }
+      }
+    }
+    return { sources: [], sourceIds: [] }
+  }
+
+  /** What the service (or the local guess) says of the address being typed. The user's choice wins over it; no answer keeps the current type. */
+  private onDetected(result: DetectResult | null): void {
+    if (this.editing() || this.forcedKind()) return
+    if (result?.kind) this.setKind(result.kind, result.label)
+  }
+
+  /**
+   * Another type to work with. The defaults of the rules depend on what is watched (log thresholds mean nothing for a
+   * ticket), so they switch with it, except while a watch is loaded into the form.
+   */
+  private setKind(kind: SourceKind, label: string | null): void {
+    this.kindKnown.set(true)
+    this.detectedLabel.set(label)
+    if (kind === this.kind()) return
+    if (!this.filling) this.applyKindDefaults(kind)
+    else this.kind.set(kind)
+  }
+
+  /** Switch to a type and set the form fields whose default depends on it. */
+  private applyKindDefaults(kind: SourceKind): void {
+    this.kind.set(kind)
+    // GitHub Actions only supports ALERT: the form never offers, nor keeps, another mode. A new Jira or GitHub issues watch starts in
+    // FIX, so that a ticket put in the filter (or an unassigned issue) really launches a Factory workflow; the other kinds start in ALERT.
+    // A Jira or GitHub issues watch treats the items already in its source (a human puts a ticket in Ready, the issues are the
+    // unassigned ones); the other kinds hide what was there.
+    const treatsExisting = kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES
+    this.form.patchValue({
+      mode: treatsExisting ? 'FIX' : 'ALERT',
+      baseline: !treatsExisting,
+      ...(kind === KIND_DATADOG
+        ? { statuses: LOG_STATUSES, minOccurrences: LOG_MIN_OCCURRENCES }
+        : { statuses: '', minOccurrences: 1 }),
+    })
+  }
+
+  private resetInspection(): void {
+    this.sources.set([])
+    this.selected.set(new Set())
+    this.ignored.set([])
+    this.origin.set(null)
+  }
+
+  private currentRunOptions(): GithubRunOptions {
+    const v = this.form.getRawValue()
+    return {
+      workflow: v.runWorkflow.trim(),
+      branch: v.runBranch.trim(),
+      event: v.runEvent.trim(),
+      actor: v.runActor.trim(),
+      notifySuccess: v.runNotifySuccess,
+    }
+  }
+
+  private applyRunOptions(options: GithubRunOptions): void {
+    this.form.patchValue({
+      runWorkflow: options.workflow,
+      runBranch: options.branch,
+      runEvent: options.event,
+      runActor: options.actor,
+      runNotifySuccess: options.notifySuccess,
     })
   }
 
   private fill(watch: Watch): void {
+    const origin = watchOrigin(watch)
+    const kind = origin.kind ?? KIND_DATADOG
+    this.filling = true
     this.form.patchValue({
-      dashboard: watch.dashboard.url ?? watch.dashboard.dashboardId,
+      // A JQL pasted as is has no URL: the query of the source stands for it.
+      dashboard: origin.url ?? origin.ref ?? watch.sources[0]?.query ?? '',
       name: watch.name,
       namespaceId: watch.namespaceId,
       agentConfigId: watch.agentConfigId ?? '',
@@ -410,47 +1118,80 @@ export class WatchFormComponent implements OnInit {
       ignorePatterns: watch.rules.ignorePatterns.join('\n'),
       mode: watch.actions.mode,
       slackChannel: watch.actions.slackChannel ?? '',
+      notifyUser: watch.actions.notifyUser ?? '',
       jiraProjectKey: watch.actions.jiraProjectKey ?? '',
       workflowType: watch.actions.workflowType,
+      factoryNamespaceId: watch.actions.factoryNamespaceId ?? '',
       maxWorkflowsPerSweep: watch.actions.maxWorkflowsPerSweep,
       maxWorkflowsPerDay: watch.actions.maxWorkflowsPerDay,
       stormThreshold: watch.actions.stormThreshold,
+      onStart: watch.actions.ticketTransitions?.onStart ?? '',
+      onPullRequest: watch.actions.ticketTransitions?.onPullRequest ?? '',
+      readinessEnabled: watch.rules.readiness?.enabled ?? true,
+      baseline: watch.rules.baseline ?? false,
     })
+    this.filling = false
+    this.storedReadiness = watch.rules.readiness
+    this.readinessCriteria.set(
+      watch.rules.readiness?.criteria?.length ? watch.rules.readiness.criteria : DEFAULT_READINESS_CRITERIA
+    )
     if (!INTERVALS.includes(watch.schedule.everyMinutes)) {
       this.intervals = [...INTERVALS, watch.schedule.everyMinutes].sort((a, b) => a - b)
     }
+    // Set after the patch above: changing the pasted address would have emptied them.
+    this.kind.set(kind)
+    this.kindKnown.set(true)
     this.sources.set(watch.sources)
     this.selected.set(new Set(watch.sources.filter((s) => s.enabled).map((s) => s.id)))
-    this.dashboardTitle.set(watch.dashboard.title ?? watch.dashboard.dashboardId)
-    this.dashboardUrl.set(watch.dashboard.url ?? null)
+    this.origin.set(origin)
+    if (kind === KIND_GITHUB_ACTIONS) this.applyRunOptions(runOptionsOf(watch.sources[0]))
     this.selectedDays.set(new Set(watch.schedule.days))
+    this.formValid.set(this.form.valid)
   }
 
-  private toInput(): WatchInput {
+  private toInput(read: WatchSource[] = []): WatchInput {
     const v = this.form.getRawValue()
+    const kind = this.kind()
+    const jira = kind === KIND_JIRA
+    const issues = kind === KIND_GITHUB_ISSUES
+    const runs = kind === KIND_GITHUB_ACTIONS
+    const ticketLike = jira || issues
     const blankToUndefined = (s: string): string | undefined => (s.trim() ? s.trim() : undefined)
+    const onStart = blankToUndefined(v.onStart)
+    const onPullRequest = blankToUndefined(v.onPullRequest)
+    const { sources, sourceIds } = this.sourcesInput(read)
     return {
       name: v.name.trim(),
       namespaceId: v.namespaceId.trim(),
+      kind,
       dashboard: v.dashboard.trim(),
-      sourceIds: [...this.selected()],
+      sources,
+      sourceIds,
       agentConfigId: blankToUndefined(v.agentConfigId),
       schedule: { everyMinutes: Number(v.everyMinutes), days: DAYS.map((d) => d.value).filter((d) => this.dayOn(d)) },
       rules: {
         minOccurrences: Number(v.minOccurrences),
         criticalScore: Number(v.criticalScore),
-        statuses: splitList(v.statuses).map((s) => s.toLowerCase()),
+        statuses: splitList(v.statuses).map((s) => (ticketLike ? s : s.toLowerCase())),
         criticalServices: splitList(v.criticalServices),
         ignorePatterns: splitList(v.ignorePatterns, /\n/),
+        baseline: v.baseline,
+        // The criteria stay as stored (the form only switches the analysis on or off); a Jira or GitHub issues watch has the switch.
+        readiness: ticketLike ? { ...this.storedReadiness, enabled: v.readinessEnabled } : this.storedReadiness,
       },
       actions: {
-        mode: v.mode,
+        // GitHub Actions is ALERT only (the service refuses anything else, with the reason); GitHub issues: ALERT or FIX.
+        mode: runs ? 'ALERT' : v.mode,
         slackChannel: blankToUndefined(v.slackChannel),
-        jiraProjectKey: blankToUndefined(v.jiraProjectKey),
+        notifyUser: blankToUndefined(v.notifyUser),
+        // No Jira ticket is ever created for a GitHub item: nothing Jira-specific is sent for it.
+        jiraProjectKey: jira || isGithubKind(kind) ? undefined : blankToUndefined(v.jiraProjectKey),
         workflowType: v.workflowType.trim() || 'bug-fix',
+        factoryNamespaceId: runs ? undefined : blankToUndefined(v.factoryNamespaceId),
         maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
         maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
         stormThreshold: Number(v.stormThreshold),
+        ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
       },
     }
   }

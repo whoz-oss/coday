@@ -303,9 +303,13 @@ class DefaultAgentOsExecutionAdapter(
         return AgentOsObservationResult(verdict, derived.runtimeProof)
     }
 
-    override fun persistedEvents(caseId: String): List<CaseEventView> {
-        val record = executions.values.firstOrNull { it.caseId == caseId }
-        return listEvents(caseId, record?.externalUserId)
+    override fun persistedEvents(caseId: String): List<CaseEventView> = persistedEvents(caseId, null)
+
+    override fun persistedEvents(caseId: String, externalUserId: String?): List<CaseEventView> {
+        // An explicit identity wins over the (restart-volatile) record of the case.
+        val identity = externalUserId?.takeIf { it.isNotBlank() }
+            ?: executions.values.firstOrNull { it.caseId == caseId }?.externalUserId
+        return listEvents(caseId, identity)
             .filter { it.caseId == caseId && !it.isTransient() }
     }
 

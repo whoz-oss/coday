@@ -2,11 +2,11 @@ package io.whozoss.durable.store
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WorkItem
 import org.springframework.data.neo4j.core.Neo4jClient
 import org.springframework.stereotype.Repository
 import java.time.Instant
@@ -112,7 +112,7 @@ class Neo4jIncidentRepository(
     private val client: Neo4jClient,
     private val mapper: ObjectMapper,
 ) : IncidentRepository {
-    override fun save(incident: Incident): Incident {
+    override fun save(incident: WorkItem): WorkItem {
         client.query(
             """
             MERGE (i:DurableIncident {id: ${'$'}id})
@@ -138,24 +138,24 @@ class Neo4jIncidentRepository(
         return incident
     }
 
-    override fun findById(id: String): Incident? =
+    override fun findById(id: String): WorkItem? =
         client.query("MATCH (i:DurableIncident {id: ${'$'}id}) RETURN i.doc AS doc")
             .bind(id).to("id")
-            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+            .fetchAs(String::class.java).one().map { mapper.readValue<WorkItem>(it) }.orElse(null)
 
-    override fun findByFingerprint(watchId: String, fingerprint: String): Incident? =
+    override fun findByFingerprint(watchId: String, fingerprint: String): WorkItem? =
         client.query(
             "MATCH (i:DurableIncident {watchId: ${'$'}watchId, fingerprint: ${'$'}fingerprint}) RETURN i.doc AS doc",
         ).bindAll(mapOf("watchId" to watchId, "fingerprint" to fingerprint))
-            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+            .fetchAs(String::class.java).one().map { mapper.readValue<WorkItem>(it) }.orElse(null)
 
-    override fun findByJiraKey(jiraKey: String): Incident? =
+    override fun findByJiraKey(jiraKey: String): WorkItem? =
         client.query(
             "MATCH (i:DurableIncident {jiraKey: ${'$'}jiraKey}) RETURN i.doc AS doc ORDER BY i.lastSeen DESC LIMIT 1",
         ).bind(jiraKey).to("jiraKey")
-            .fetchAs(String::class.java).one().map { mapper.readValue<Incident>(it) }.orElse(null)
+            .fetchAs(String::class.java).one().map { mapper.readValue<WorkItem>(it) }.orElse(null)
 
-    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<Incident> =
+    override fun findByWatch(watchId: String, statuses: Set<IncidentStatus>?): List<WorkItem> =
         client.query(
             """
             MATCH (i:DurableIncident {watchId: ${'$'}watchId})
@@ -163,7 +163,7 @@ class Neo4jIncidentRepository(
             RETURN i.doc AS doc ORDER BY i.lastSeen DESC
             """.trimIndent(),
         ).bindAll(mapOf("watchId" to watchId, "statuses" to statuses?.map { it.name }))
-            .fetchAs(String::class.java).all().map { mapper.readValue<Incident>(it) }
+            .fetchAs(String::class.java).all().map { mapper.readValue<WorkItem>(it) }
 
     override fun linkToSweep(incidentId: String, sweepId: String) {
         client.query(

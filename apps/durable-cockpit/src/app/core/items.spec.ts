@@ -1,0 +1,293 @@
+import { normalizeInspect, normalizeSourceKinds, FALLBACK_SOURCE_KINDS, fromDatadogInspection } from './inspect'
+import {
+  itemAttributeRows,
+  itemExternalLinks,
+  itemHeadline,
+  itemReadinessMissing,
+  itemReadinessReason,
+  itemReadinessVerdict,
+  itemSamples,
+  itemSourceStatus,
+  itemStatusNote,
+  itemTicketKey,
+  itemTitle,
+  jiraIssueUrl,
+  watchKind,
+  watchOrigin,
+} from './items'
+import { sourceKindLabel } from './labels'
+import { Incident, Watch } from './models'
+
+function item(extra: Partial<Incident> = {}): Incident {
+  return {
+    id: 'i1',
+    watchId: 'w1',
+    fingerprint: 'fp',
+    category: 'CODE',
+    critical: true,
+    impact: 0,
+    status: 'DETECTED',
+    occurrences: 1,
+    lastWindowOccurrences: 1,
+    firstSeen: '2026-11-01T10:00:00Z',
+    lastSeen: '2026-11-01T10:00:00Z',
+    verdicts: [],
+    history: [],
+    reopenCount: 0,
+    createdAt: '2026-11-01T10:00:00Z',
+    updatedAt: '2026-11-01T10:00:00Z',
+    ...extra,
+  }
+}
+
+function watch(extra: Partial<Watch> = {}): Watch {
+  return {
+    id: 'w1',
+    name: 'w',
+    namespaceId: 'ns',
+    sources: [],
+    schedule: { everyMinutes: 15, days: [] },
+    rules: { minOccurrences: 1, criticalServices: [], statuses: [], ignorePatterns: [], criticalScore: 0.7 },
+    actions: {
+      mode: 'ALERT',
+      workflowType: 'bug-fix',
+      maxWorkflowsPerSweep: 2,
+      maxWorkflowsPerDay: 5,
+      stormThreshold: 10,
+    },
+    status: 'PAUSED',
+    createdAt: '2026-11-01T10:00:00Z',
+    updatedAt: '2026-11-01T10:00:00Z',
+    ...extra,
+  }
+}
+
+describe('source kinds', () => {
+  it('reads names, objects, a wrapped list, and falls back on Datadog alone', () => {
+    expect(normalizeSourceKinds(['DATADOG_LOGS', 'JIRA']).map((k) => k.kind)).toEqual(['DATADOG_LOGS', 'JIRA'])
+    expect(normalizeSourceKinds({ kinds: [{ kind: 'JIRA', profile: 'TICKET', options: { onlyMine: true } }] })).toEqual(
+      [{ kind: 'JIRA', profile: 'TICKET', label: undefined, description: undefined, options: { onlyMine: true } }]
+    )
+    expect(normalizeSourceKinds(null)).toBe(FALLBACK_SOURCE_KINDS)
+    expect(normalizeSourceKinds([])).toBe(FALLBACK_SOURCE_KINDS)
+  })
+
+  it('names a known kind and prettifies an unknown one', () => {
+    expect(sourceKindLabel('JIRA')).toBe('Jira tickets')
+    expect(sourceKindLabel('SOME_NEW_KIND')).toBe('Some new kind')
+  })
+})
+
+describe('inspect answers', () => {
+  it('fills the fields a service leaves out', () => {
+    expect(normalizeInspect({ sources: [] }, 'JIRA')).toEqual({ origin: { kind: 'JIRA' }, sources: [], ignored: [] })
+  })
+
+  it('shapes the former Datadog answer as the generic one', () => {
+    const result = fromDatadogInspection({
+      dashboardId: 'abc-def-ghi',
+      title: 'API',
+      url: 'https://app.datadoghq.eu/dashboard/abc-def-ghi',
+      sources: [],
+      ignoredWidgets: ['Notes'],
+    })
+    expect(result.origin).toEqual({
+      kind: 'DATADOG_LOGS',
+      ref: 'abc-def-ghi',
+      title: 'API',
+      url: 'https://app.datadoghq.eu/dashboard/abc-def-ghi',
+    })
+    expect(result.ignored).toEqual(['Notes'])
+  })
+})
+
+describe('watch documents', () => {
+  it('reads the origin from `origin`, else from the former `dashboard` field', () => {
+    expect(
+      watchOrigin(watch({ origin: { kind: 'JIRA', title: 'Squad filter', url: 'https://acme.atlassian.net/x' } }))
+    ).toMatchObject({
+      kind: 'JIRA',
+      title: 'Squad filter',
+    })
+    const legacy = watch({ dashboard: { dashboardId: 'abc', title: 'Old', url: 'https://dd/abc' } })
+    expect(watchOrigin(legacy)).toMatchObject({ kind: 'DATADOG_LOGS', ref: 'abc', title: 'Old', url: 'https://dd/abc' })
+    expect(watchKind(legacy)).toBe('DATADOG_LOGS')
+  })
+})
+
+describe('item documents', () => {
+  it('falls back from the generic fields to the log-shaped ones', () => {
+    const logItem = item({
+      service: 'api',
+      errorType: 'NPE',
+      pattern: 'boom',
+      samples: [{ timestamp: 't', message: 'm' }],
+    })
+    expect(itemHeadline(logItem)).toBe('NPE')
+    expect(itemTitle(logItem)).toBe('NPE · api')
+    expect(itemSamples(logItem)).toHaveLength(1)
+
+    const ticket = item({
+      sourceKind: 'JIRA',
+      title: 'Login fails',
+      externalKey: 'PROJ-1',
+      evidence: [{ timestamp: 't', message: 'description' }],
+    })
+    expect(itemTitle(ticket)).toBe('Login fails')
+    expect(itemSamples(ticket)[0]?.message).toBe('description')
+    expect(itemTicketKey(ticket)).toBe('PROJ-1')
+  })
+
+  it('reads the log fields from attributes when they are not typed', () => {
+    const generic = item({ attributes: { service: 'billing', jira_status: 'In Progress', priority: 'High' } })
+    expect(itemTitle(generic)).toBe('billing')
+    expect(itemAttributeRows(generic)).toEqual([
+      { label: 'Jira status', value: 'In Progress' },
+      { label: 'Priority', value: 'High' },
+    ])
+  })
+
+  it('labels the status of a Jira ticket as the ticket status, and keeps the other rows as they are', () => {
+    const ticket = item({ sourceKind: 'JIRA', attributes: { status: 'Ready', priority: 'High' } })
+    expect(itemAttributeRows(ticket)).toEqual([
+      { label: 'Ticket status', value: 'Ready' },
+      { label: 'Priority', value: 'High' },
+    ])
+    // A status that is not a Jira one (log level...) keeps its name.
+    expect(itemAttributeRows(item({ attributes: { status: 'error' } }))).toEqual([{ label: 'Status', value: 'error' }])
+  })
+
+  it('reads the status of an item in its source, from the attributes first, then from its evidence', () => {
+    expect(itemSourceStatus(item({ attributes: { status: 'Ready' } }))).toBe('Ready')
+    expect(itemSourceStatus(item({ attributes: { jira_status: 'In Progress' } }))).toBe('In Progress')
+    expect(itemSourceStatus(item({ attributes: { state: 'open' } }))).toBe('open')
+    expect(itemSourceStatus(item({ attributes: { status: 'Ready', jira_status: 'Old' } }))).toBe('Ready')
+    expect(itemSourceStatus(item({ samples: [{ timestamp: 't', message: 'm', status: 'To Do' }] }))).toBe('To Do')
+    expect(itemSourceStatus(item({ attributes: { status: '' } }))).toBeUndefined()
+    expect(itemSourceStatus(item())).toBeUndefined()
+  })
+
+  it('reads what JEV found missing: trimmed non-empty strings of an array, else nothing', () => {
+    expect(
+      itemReadinessMissing(item({ attributes: { readinessMissing: ['symptom', ' reproduction ', '', '  ', 3, null] } }))
+    ).toEqual(['symptom', 'reproduction'])
+    expect(itemReadinessMissing(item({ attributes: { readinessMissing: 'symptom' } }))).toEqual([])
+    expect(itemReadinessMissing(item({ attributes: {} }))).toEqual([])
+    expect(itemReadinessMissing(item())).toEqual([])
+  })
+
+  it('reads the readiness verdict from the attribute, else from the latest readiness verdict of the judge', () => {
+    expect(itemReadinessVerdict(item({ attributes: { readinessVerdict: 'INCOMPLETE' } }))).toBe('INCOMPLETE')
+    const verdict = (command: string, value: string) => ({ command, version: 'jev.1', value, at: 't' })
+    expect(
+      itemReadinessVerdict(
+        item({
+          verdicts: [verdict('readiness', 'INCOMPLETE'), verdict('criticality', '0.80'), verdict('readiness', 'READY')],
+        })
+      )
+    ).toBe('READY')
+    // The attribute is what the sweep stored last: it wins over the verdict history.
+    expect(
+      itemReadinessVerdict(
+        item({ attributes: { readinessVerdict: 'NOT_A_BUG' }, verdicts: [verdict('readiness', 'READY')] })
+      )
+    ).toBe('NOT_A_BUG')
+    expect(itemReadinessVerdict(item({ verdicts: [verdict('criticality', '0.80')] }))).toBeUndefined()
+    expect(itemReadinessVerdict(item())).toBeUndefined()
+  })
+
+  it('reads the readiness reason, when the judge gave one', () => {
+    expect(itemReadinessReason(item({ attributes: { readinessReason: 'a feature request' } }))).toBe(
+      'a feature request'
+    )
+    expect(itemReadinessReason(item({ attributes: { readinessReason: '' } }))).toBeUndefined()
+    expect(itemReadinessReason(item())).toBeUndefined()
+  })
+
+  it('leaves the readiness bookkeeping out of the attribute rows', () => {
+    const ticket = item({
+      sourceKind: 'JIRA',
+      attributes: {
+        status: 'To Do',
+        contentHash: 'abc',
+        readinessHash: 'abc',
+        commentedHash: 'abc',
+        notifiedHash: 'abc',
+        readinessVerdict: 'INCOMPLETE',
+      },
+    })
+    expect(itemAttributeRows(ticket)).toEqual([
+      { label: 'Ticket status', value: 'To Do' },
+      { label: 'Readiness verdict', value: 'INCOMPLETE' },
+    ])
+  })
+
+  it('gives the reason of the watch status only when the last note says something', () => {
+    const history = (status: Incident['status'], note?: string): Incident['history'] => [
+      { status: 'TICKETED', at: 't0', note: 'detected' },
+      { status, at: 't1', note },
+    ]
+    expect(itemStatusNote(item({ status: 'MUTED', history: history('MUTED', 'left the source') }))).toBe(
+      'left the source'
+    )
+    expect(itemStatusNote(item({ status: 'MUTED', history: history('MUTED', 'not a bug: feature request') }))).toBe(
+      'not a bug: feature request'
+    )
+    expect(
+      itemStatusNote(item({ status: 'NEEDS_INFO', history: history('NEEDS_INFO', 'incomplete: missing reproduction') }))
+    ).toBe('incomplete: missing reproduction')
+    expect(itemStatusNote(item({ status: 'BLOCKED', history: history('BLOCKED', 'waiting for a human') }))).toBe(
+      'waiting for a human'
+    )
+    // Muted by hand: whatever the note, it is the reason.
+    expect(itemStatusNote(item({ status: 'MUTED', history: history('MUTED', 'muted from the cockpit') }))).toBe(
+      'muted from the cockpit'
+    )
+    expect(
+      itemStatusNote(
+        item({
+          status: 'BASELINE',
+          history: history('BASELINE', 'baseline: already in the source when the watch started'),
+        })
+      )
+    ).toBe('baseline: already in the source when the watch started')
+    // Noise: a note that only repeats the status says nothing more.
+    expect(itemStatusNote(item({ status: 'FIXING', history: history('FIXING', 'workflow wf-1') }))).toBeUndefined()
+    expect(itemStatusNote(item({ status: 'MUTED', history: history('MUTED') }))).toBeUndefined()
+    expect(itemStatusNote(item({ history: [] }))).toBeUndefined()
+  })
+
+  it('links a Jira ticket from its links, its URL attribute or the pasted address; none for a created ticket', () => {
+    const fromLinks = item({
+      sourceKind: 'JIRA',
+      externalKey: 'PROJ-1',
+      links: [{ url: 'https://acme.atlassian.net/browse/PROJ-1' }],
+    })
+    expect(jiraIssueUrl('PROJ-1', fromLinks)).toBe('https://acme.atlassian.net/browse/PROJ-1')
+
+    const fromOrigin = item({ sourceKind: 'JIRA', externalKey: 'PROJ-2' })
+    expect(jiraIssueUrl('PROJ-2', fromOrigin, 'https://acme.atlassian.net/jira/dashboards/1')).toBe(
+      'https://acme.atlassian.net/browse/PROJ-2'
+    )
+    expect(jiraIssueUrl('PROJ-2', fromOrigin, 'not a url')).toBeUndefined()
+
+    const created = item({ jiraKey: 'OPS-9' })
+    expect(jiraIssueUrl('OPS-9', created, 'https://app.datadoghq.eu/dashboard/x')).toBeUndefined()
+  })
+
+  it('lists the external links without the ticket and the pull request', () => {
+    const links = itemExternalLinks(
+      item({
+        datadogUrl: 'https://dd/logs',
+        pullRequestUrl: 'https://github.com/o/r/pull/1',
+        links: {
+          jira: 'https://acme.atlassian.net/browse/PROJ-1',
+          pr: 'https://github.com/o/r/pull/1',
+          doc: 'https://wiki/x',
+        },
+      }),
+      'https://acme.atlassian.net/browse/PROJ-1'
+    )
+    expect(links.map((l) => l.url)).toEqual(['https://dd/logs', 'https://wiki/x'])
+  })
+})

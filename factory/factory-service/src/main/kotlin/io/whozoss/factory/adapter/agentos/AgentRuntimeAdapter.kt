@@ -82,6 +82,14 @@ interface AgentRuntimeAdapter {
     fun persistedEvents(caseId: String): List<CaseEventView> = emptyList()
 
     /**
+     * Same read, as an explicit identity. The adapter's in-memory record of a case (which remembers the identity it
+     * was created with) is lost on restart, so a caller that knows whom the read acts for (the run owner of a
+     * continuation, or the authenticated reader) must say so instead of relying on that record. A `null`
+     * identity keeps the historical behaviour.
+     */
+    fun persistedEvents(caseId: String, externalUserId: String?): List<CaseEventView> = persistedEvents(caseId)
+
+    /**
      * 5. Controlled interruption with an explicit reason. The intent is
      *    remembered so a subsequent terminal `KILLED` derives to
      *    [AgentOsExecutionVerdict.Interrupted] — never `Succeeded`.

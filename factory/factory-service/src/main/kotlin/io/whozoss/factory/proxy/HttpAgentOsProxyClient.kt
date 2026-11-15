@@ -48,7 +48,7 @@ class HttpAgentOsProxyClient(
             return spec.retrieve().body(type) as T
         } catch (error: RestClientResponseException) {
             if (error.statusCode == HttpStatusCode.valueOf(404)) throw AgentOsNotFound()
-            throw AgentOsUnavailableException("AgentOS ${error.statusCode.value()}", error)
+            throw AgentOsUnavailableException("AgentOS ${error.statusCode.value()}", error, error.statusCode.value())
         } catch (error: AgentOsNotFound) {
             throw error
         } catch (error: Exception) {
@@ -85,7 +85,11 @@ class HttpAgentOsProxyClient(
     }
 
     override fun fetchAgents(namespaceId: String, externalUserId: String?): Any? =
-        relay("/api/agent-configs/by-parentId/$namespaceId", externalUserId, object : ParameterizedTypeReference<Any>() {})
+        try {
+            relay("/api/agent-configs/by-parentId/$namespaceId", externalUserId, object : ParameterizedTypeReference<Any>() {})
+        } catch (_: AgentOsNotFound) {
+            null
+        }
 
     override fun fetchNamespaces(externalUserId: String?): Any? =
         relay("/api/namespaces", externalUserId, object : ParameterizedTypeReference<Any>() {})

@@ -1,56 +1,81 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { DecimalPipe } from '@angular/common'
 import { RouterLink } from '@angular/router'
+import {
+  BlueprintDirective,
+  EmptyStateComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { Observable } from 'rxjs'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
+import { watchKind, watchOriginTitle } from '../../core/items'
 import { MODE_LABELS, relativeTime } from '../../core/labels'
 import { WatchSummary } from '../../core/models'
-import { SweepStatusComponent } from '../../shared/pills'
+import { CountdownComponent } from '../../shared/countdown'
+import { SourceKindComponent, SweepStatusComponent, statusClass } from '../../shared/pills'
 import { poll } from '../../shared/polling'
 
 /** Every watch with its state and the start / stop / sweep-now buttons. */
 @Component({
   selector: 'dc-watch-list',
-  imports: [RouterLink, DecimalPipe, SweepStatusComponent],
+  imports: [
+    RouterLink,
+    DecimalPipe,
+    SweepStatusComponent,
+    SourceKindComponent,
+    CountdownComponent,
+    SectionHeaderComponent,
+    EmptyStateComponent,
+    SpinnerComponent,
+    BlueprintDirective,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="head">
-      <h1>Watches</h1>
-      <div class="actions">
-        <a class="btn primary" routerLink="/watches/new">+ New watch</a>
-      </div>
-    </div>
+    <ds-section-header
+      class="section"
+      title="Watches"
+      description="What coday-durable watches: each source is swept on a regular interval, critical items trigger the watch's actions."
+    >
+      <a class="btn btn-primary" routerLink="/watches/new">New watch</a>
+    </ds-section-header>
 
     @if (error()) {
-      <div class="alert">{{ error() }}</div>
+      <div class="alert" role="alert">{{ error() }}</div>
     }
 
     @if (watches(); as list) {
       @if (list.length === 0) {
-        <div class="card empty">
-          No watch yet. Create one from a Datadog dashboard: each log widget becomes a source swept on a regular
-          interval.
+        <div class="card">
+          <ds-empty-state
+            icon="visibility"
+            title="No watch yet"
+            hint="Paste a Datadog dashboard, a Jira filter or a JQL: each source it holds is swept on a regular interval."
+          >
+            <a class="btn btn-primary" routerLink="/watches/new">New watch</a>
+          </ds-empty-state>
         </div>
       }
       <div class="grid">
         @for (s of list; track s.watch.id) {
-          <article class="card stack watch">
+          <article class="card-blueprint stack watch" dsBlueprint>
             <div class="row">
               <a class="name" [routerLink]="['/watches', s.watch.id]">{{ s.watch.name }}</a>
-              <span class="pill" [class.ok]="s.watch.status === 'ACTIVE'">
+              <span [class]="tag(s.watch.status === 'ACTIVE' ? 'ok' : '')">
                 {{ s.watch.status === 'ACTIVE' ? 'Active' : 'Paused' }}
               </span>
             </div>
-            <div class="muted">
-              {{ s.watch.dashboard.title || s.watch.dashboard.dashboardId }} · {{ enabledSources(s) }} source(s) · every
-              {{ s.watch.schedule.everyMinutes }} min
-              <br />
-              {{ modeLabel(s) }}
+            <div class="row">
+              <dc-source-kind [kind]="kindOf(s)" />
+              <span class="muted">
+                {{ originTitle(s) }} · {{ enabledSources(s) }} source(s) · every {{ s.watch.schedule.everyMinutes }} min
+              </span>
             </div>
+            <div class="muted">{{ modeLabel(s) }}</div>
             <div class="stats">
               <div class="stat">
                 <b>{{ s.openIncidents }}</b>
-                <span>open incidents</span>
+                <span>open</span>
               </div>
               <div class="stat">
                 <b [class.crit]="s.criticalOpen > 0">{{ s.criticalOpen }}</b>
@@ -69,44 +94,72 @@ import { poll } from '../../shared/polling'
               } @else {
                 never
               }
+              @if (s.watch.status === 'ACTIVE') {
+                @if (s.scheduleEnabled === false) {
+                  · <span [class]="tag('warn')">schedule disabled in AgentOS</span>
+                } @else if (s.nextSweepAt) {
+                  · next in <dc-countdown [at]="s.nextSweepAt" />
+                }
+              }
             </div>
             <div class="row">
               @if (s.watch.status === 'ACTIVE') {
-                <button class="btn" (click)="act(s, api.stop(s.watch.id))" [disabled]="busy() === s.watch.id">
-                  ■ Stop
+                <button
+                  class="btn btn-secondary"
+                  (click)="act(s, api.stop(s.watch.id))"
+                  [disabled]="busy() === s.watch.id"
+                >
+                  <span class="material-icons ico lg" aria-hidden="true">stop</span>
+                  Stop
                 </button>
               } @else {
-                <button class="btn primary" (click)="act(s, api.start(s.watch.id))" [disabled]="busy() === s.watch.id">
-                  ▶ Start
+                <button
+                  class="btn btn-primary"
+                  (click)="act(s, api.start(s.watch.id))"
+                  [disabled]="busy() === s.watch.id"
+                >
+                  <span class="material-icons ico lg" aria-hidden="true">play_arrow</span>
+                  Start
                 </button>
               }
-              <button class="btn" (click)="act(s, api.sweepNow(s.watch.id))" [disabled]="busy() === s.watch.id">
-                Sweep now
+              <button
+                class="btn btn-secondary"
+                (click)="act(s, api.sweepNow(s.watch.id))"
+                [disabled]="busy() === s.watch.id"
+              >
+                {{ busy() === s.watch.id ? 'Working…' : 'Sweep now' }}
               </button>
-              <a class="btn" [routerLink]="['/watches', s.watch.id]">Details</a>
+              <a class="btn btn-secondary" [routerLink]="['/watches', s.watch.id]">Details</a>
             </div>
           </article>
         }
       </div>
     } @else if (!error()) {
-      <div class="empty">Loading…</div>
+      <div class="empty"><ds-spinner size="lg" label="Loading watches" /></div>
     }
   `,
   styles: `
-    .watch .name {
-      font-weight: 700;
-      font-size: 16px;
-      color: var(--text);
-      text-decoration: none;
-      margin-right: auto;
+    .watch {
+      align-content: start;
+      gap: 12px;
     }
-    .crit {
-      color: var(--bad);
+    .watch .name {
+      margin-right: auto;
+      color: var(--color-text, #1d1f20);
+      font-family: var(--font-heading, monospace);
+      font-size: 16px;
+      font-weight: 600;
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+    .watch .name:hover {
+      text-decoration: underline;
     }
   `,
 })
 export class WatchListComponent {
   protected readonly api = inject(DurableApiService)
+  protected readonly tag = statusClass
   protected readonly watches = signal<WatchSummary[] | null>(null)
   protected readonly error = signal<string | null>(null)
   protected readonly busy = signal<string | null>(null)
@@ -137,6 +190,14 @@ export class WatchListComponent {
         this.error.set(`${s.watch.name} : ${errorMessage(e)}`)
       },
     })
+  }
+
+  protected kindOf(s: WatchSummary): string {
+    return watchKind(s.watch)
+  }
+
+  protected originTitle(s: WatchSummary): string {
+    return watchOriginTitle(s.watch)
   }
 
   protected enabledSources(s: WatchSummary): number {

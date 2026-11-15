@@ -1,0 +1,220 @@
+# Compact OpenAPI 3 document of a READ-ONLY subset of the GitHub REST API (api.github.com), for the AgentOS HTTP_API
+# integration `GITHUB_API` (see ../integrations/GITHUB_API.yaml). The full GitHub document is several MB with ~1000
+# operations, far above HTTP_API maxTools: only what following a list of issues or a build needs is kept. Paths and
+# parameters follow https://docs.github.com/en/rest ; responses are left open (the caller reads JSON, the integration
+# trims it with keepPaths). GET only: nothing here can create, edit, rerun, cancel or dispatch anything.
+#
+# Tool names (integration `GITHUB_API`): GITHUB_API__searchIssues, listRepoIssues, getIssue, listIssueComments,
+# getRepository, listWorkflowRuns, listWorkflowRunsForWorkflow, getWorkflowRun, listWorkflowRunJobs, getWorkflowJob,
+# listPullRequests, getPullRequest, listCheckRunsForRef.
+#
+# The headers `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28` are sent by the integration
+# (defaultHeaders), not exposed as tool arguments. Pagination is the same everywhere: `per_page` (1..100) and `page`
+# (1-based); the agent must pass `page` explicitly to walk further, and stop after a few pages.
+openapi: 3.0.3
+info:
+  title: GitHub REST API (read-only subset)
+  version: "2022-11-28"
+servers:
+  - url: https://api.github.com
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    owner: { name: owner, in: path, required: true, schema: { type: string }, description: "Account or organization that owns the repository (not case sensitive)" }
+    repo: { name: repo, in: path, required: true, schema: { type: string }, description: "Repository name without the .git extension (not case sensitive)" }
+    perPage: { name: per_page, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 30 }, description: "Results per page, 1 to 100 (default 30)" }
+    page: { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 }, description: "Page number, 1-based. Pass it explicitly to read the next page; stop after a few pages" }
+security:
+  - bearer: []
+paths:
+  /search/issues:
+    get:
+      operationId: searchIssues
+      tags: [issues]
+      summary: Search issues and pull requests (use is:issue to get issues only)
+      description: "GitHub search syntax in q, e.g. `repo:acme/app is:issue is:open label:bug`. ALWAYS add is:issue (or is:pr): issues and pull requests share this index. Search returns at most 1000 results in total (page * per_page <= 1000) and is limited to 30 requests per minute; narrow q instead of paging deep. incomplete_results=true means a timeout: results may be missing."
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, maxLength: 256 }, description: "Search query, at most 256 characters, e.g. repo:acme/app is:issue is:open label:bug" }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [comments, reactions, created, updated, best-match] }, description: "Sort field; default best match" }
+        - { name: order, in: query, required: false, schema: { type: string, enum: [asc, desc] }, description: "Only used with sort; default desc" }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "{ total_count, incomplete_results, items: [ issue ] }", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}:
+    get:
+      operationId: getRepository
+      tags: [repository]
+      summary: Repository metadata (default branch, visibility, archived, open issues count)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+      responses:
+        "200": { description: "repository", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/issues:
+    get:
+      operationId: listRepoIssues
+      tags: [issues]
+      summary: List the issues of one repository (pull requests are included)
+      description: "WARNING: this list contains pull requests too (an item with a pull_request key is a PR). To get issues only, use searchIssues with is:issue. Newest created first by default."
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: state, in: query, required: false, schema: { type: string, enum: [open, closed, all], default: open } }
+        - { name: labels, in: query, required: false, schema: { type: string }, description: "Comma-separated label names, all must match" }
+        - { name: assignee, in: query, required: false, schema: { type: string }, description: "A login, none, or *" }
+        - { name: creator, in: query, required: false, schema: { type: string }, description: "A login" }
+        - { name: milestone, in: query, required: false, schema: { type: string }, description: "A milestone number, none, or *" }
+        - { name: since, in: query, required: false, schema: { type: string }, description: "Only issues updated at or after this ISO 8601 time, e.g. 2026-01-31T00:00:00Z" }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [created, updated, comments], default: created } }
+        - { name: direction, in: query, required: false, schema: { type: string, enum: [asc, desc], default: desc } }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "[ issue ]", content: { application/json: { schema: { type: array, items: { type: object } } } } }
+  /repos/{owner}/{repo}/issues/{issue_number}:
+    get:
+      operationId: getIssue
+      tags: [issues]
+      summary: Read one issue (also works for a pull request number)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: issue_number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: "issue", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/issues/{issue_number}/comments:
+    get:
+      operationId: listIssueComments
+      tags: [issues]
+      summary: List the comments of an issue or pull request, oldest first
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: issue_number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: since, in: query, required: false, schema: { type: string }, description: "Only comments updated at or after this ISO 8601 time" }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "[ comment ]", content: { application/json: { schema: { type: array, items: { type: object } } } } }
+  /repos/{owner}/{repo}/actions/runs:
+    get:
+      operationId: listWorkflowRuns
+      tags: [actions]
+      summary: List the GitHub Actions workflow runs of a repository, newest first
+      description: "Filter with status (queued, in_progress, completed) or by conclusion (success, failure, cancelled, ...), branch, event, actor, head_sha. The result is capped at 1000 runs when a filter is used."
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: actor, in: query, required: false, schema: { type: string }, description: "Login of the user that triggered the run" }
+        - { name: branch, in: query, required: false, schema: { type: string } }
+        - { name: event, in: query, required: false, schema: { type: string }, description: "push, pull_request, schedule, workflow_dispatch, ..." }
+        - { name: status, in: query, required: false, schema: { type: string }, description: "A run status (queued, in_progress, completed, waiting, requested, pending) or a conclusion (success, failure, cancelled, skipped, timed_out, neutral, action_required, stale)" }
+        - { name: created, in: query, required: false, schema: { type: string }, description: "Creation date or range, e.g. >=2026-01-01 or 2026-01-01..2026-01-31" }
+        - { name: head_sha, in: query, required: false, schema: { type: string } }
+        - { name: exclude_pull_requests, in: query, required: false, schema: { type: boolean, default: false } }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "{ total_count, workflow_runs: [ run ] }", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs:
+    get:
+      operationId: listWorkflowRunsForWorkflow
+      tags: [actions]
+      summary: List the runs of one workflow (id or file name such as ci.yml), newest first
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: workflow_id, in: path, required: true, schema: { type: string }, description: "Workflow id or its file name, e.g. ci.yml" }
+        - { name: actor, in: query, required: false, schema: { type: string } }
+        - { name: branch, in: query, required: false, schema: { type: string } }
+        - { name: event, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string }, description: "A run status or a conclusion, as for listWorkflowRuns" }
+        - { name: created, in: query, required: false, schema: { type: string } }
+        - { name: head_sha, in: query, required: false, schema: { type: string } }
+        - { name: exclude_pull_requests, in: query, required: false, schema: { type: boolean, default: false } }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "{ total_count, workflow_runs: [ run ] }", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/actions/runs/{run_id}:
+    get:
+      operationId: getWorkflowRun
+      tags: [actions]
+      summary: Read one workflow run (status, conclusion, branch, commit, attempt)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: run_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: "run", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/actions/runs/{run_id}/jobs:
+    get:
+      operationId: listWorkflowRunJobs
+      tags: [actions]
+      summary: List the jobs (and their steps) of a workflow run
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: run_id, in: path, required: true, schema: { type: integer } }
+        - { name: filter, in: query, required: false, schema: { type: string, enum: [latest, all], default: latest }, description: "latest: only the latest attempt of each job; all: every attempt" }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "{ total_count, jobs: [ job ] }", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/actions/jobs/{job_id}:
+    get:
+      operationId: getWorkflowJob
+      tags: [actions]
+      summary: Read one job of a workflow run (status, conclusion, steps)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: job_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: "job", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/pulls:
+    get:
+      operationId: listPullRequests
+      tags: [pulls]
+      summary: List the pull requests of a repository (needs Pull requests read on a private repository)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: state, in: query, required: false, schema: { type: string, enum: [open, closed, all], default: open } }
+        - { name: head, in: query, required: false, schema: { type: string }, description: "user:branch or organization:branch" }
+        - { name: base, in: query, required: false, schema: { type: string }, description: "Base branch name" }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [created, updated, popularity, long-running], default: created } }
+        - { name: direction, in: query, required: false, schema: { type: string, enum: [asc, desc] } }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "[ pull request ]", content: { application/json: { schema: { type: array, items: { type: object } } } } }
+  /repos/{owner}/{repo}/pulls/{pull_number}:
+    get:
+      operationId: getPullRequest
+      tags: [pulls]
+      summary: Read one pull request (state, draft, merged, mergeable state, branches)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: pull_number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: "pull request", content: { application/json: { schema: { type: object } } } }
+  /repos/{owner}/{repo}/commits/{ref}/check-runs:
+    get:
+      operationId: listCheckRunsForRef
+      tags: [checks]
+      summary: List the check runs of a commit, branch or tag (the CI status of a pull request head; needs Checks read)
+      parameters:
+        - $ref: "#/components/parameters/owner"
+        - $ref: "#/components/parameters/repo"
+        - { name: ref, in: path, required: true, schema: { type: string }, description: "Commit SHA, branch name or tag name" }
+        - { name: check_name, in: query, required: false, schema: { type: string } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [queued, in_progress, completed] } }
+        - { name: filter, in: query, required: false, schema: { type: string, enum: [latest, all], default: latest } }
+        - $ref: "#/components/parameters/perPage"
+        - $ref: "#/components/parameters/page"
+      responses:
+        "200": { description: "{ total_count, check_runs: [ check run ] }", content: { application/json: { schema: { type: object } } } }

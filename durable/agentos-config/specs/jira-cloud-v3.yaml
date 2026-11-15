@@ -1,0 +1,114 @@
+# Minimal OpenAPI 3 document of the Jira Cloud REST API v3, for the AgentOS HTTP_API integration `JIRA`.
+# Only the operations coday-durable and the Factory agents need: the full Atlassian document has hundreds of
+# operations (far above HTTP_API maxTools) and deeply nested schemas. Paths, parameters and bodies follow
+# https://developer.atlassian.com/cloud/jira/platform/rest/v3/ ; responses are left open (the caller reads JSON).
+#
+# Tool names (integration `JIRA`): JIRA__searchIssues, JIRA__getIssue, JIRA__getTransitions, JIRA__getMyself
+# (read), JIRA__doTransition, JIRA__addComment, JIRA__createIssue (write, need allowMutations).
+openapi: 3.0.3
+info:
+  title: Jira Cloud REST API v3 (coday-durable subset)
+  version: "3"
+servers:
+  - url: https://your-site.atlassian.net
+components:
+  securitySchemes:
+    basicAuth: { type: http, scheme: basic }
+    oauth: { type: http, scheme: bearer }
+security:
+  - basicAuth: []
+  - oauth: []
+paths:
+  /rest/api/3/search/jql:
+    get:
+      operationId: searchIssues
+      tags: [read]
+      summary: Search issues with a JQL (enhanced search, token pagination)
+      parameters:
+        - { name: jql, in: query, required: true, schema: { type: string }, description: "JQL, e.g. filter = 10042 AND statusCategory != Done" }
+        - { name: fields, in: query, required: false, schema: { type: string }, description: "Comma-separated field names, e.g. summary,status,priority,assignee,description,created,updated" }
+        - { name: maxResults, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: nextPageToken, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: "{ issues: [ { id, key, fields } ], nextPageToken?, isLast }", content: { application/json: { schema: { type: object } } } }
+  /rest/api/3/issue/{issueIdOrKey}:
+    get:
+      operationId: getIssue
+      tags: [read]
+      summary: Read one issue
+      parameters:
+        - { name: issueIdOrKey, in: path, required: true, schema: { type: string } }
+        - { name: fields, in: query, required: false, schema: { type: string }, description: "Comma-separated field names" }
+        - { name: expand, in: query, required: false, schema: { type: string }, description: "e.g. renderedFields" }
+      responses:
+        "200": { description: "{ id, key, fields }", content: { application/json: { schema: { type: object } } } }
+  /rest/api/3/issue/{issueIdOrKey}/transitions:
+    get:
+      operationId: getTransitions
+      tags: [read]
+      summary: Transitions available from the issue's current status
+      parameters:
+        - { name: issueIdOrKey, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "{ transitions: [ { id, name, to: { name } } ] }", content: { application/json: { schema: { type: object } } } }
+    post:
+      operationId: doTransition
+      tags: [write]
+      summary: Move the issue through one of its available transitions
+      parameters:
+        - { name: issueIdOrKey, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transition]
+              properties:
+                transition:
+                  type: object
+                  required: [id]
+                  properties: { id: { type: string } }
+      responses:
+        "204": { description: Transitioned }
+  /rest/api/3/issue/{issueIdOrKey}/comment:
+    post:
+      operationId: addComment
+      tags: [write]
+      summary: Add a comment (body in Atlassian Document Format)
+      parameters:
+        - { name: issueIdOrKey, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: object, description: "ADF document: { type: doc, version: 1, content: [ { type: paragraph, content: [ { type: text, text: ... } ] } ] }" }
+      responses:
+        "201": { description: "{ id }", content: { application/json: { schema: { type: object } } } }
+  /rest/api/3/issue:
+    post:
+      operationId: createIssue
+      tags: [write]
+      summary: Create an issue
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fields]
+              properties:
+                fields: { type: object, description: "project { key }, issuetype { name }, summary, description (ADF), labels [ ]" }
+      responses:
+        "201": { description: "{ id, key }", content: { application/json: { schema: { type: object } } } }
+  /rest/api/3/myself:
+    get:
+      operationId: getMyself
+      tags: [read]
+      summary: The user the credentials belong to (connection check)
+      responses:
+        "200": { description: "{ accountId, displayName, emailAddress }", content: { application/json: { schema: { type: object } } } }

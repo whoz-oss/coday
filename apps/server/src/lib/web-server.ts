@@ -5,7 +5,7 @@
  *
  * Order matters and is kept from the original server.ts:
  *   1. /api/setup/*   answers before AgentOS exists (wizard API)
- *   2. /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
+ *   2. /api/agentos, /api/factory and /api/durable proxies, BEFORE express.json() so the body is not consumed
  *   3. express.json(), dev proxies or static client, SPA catch-all, error handler
  */
 
@@ -17,6 +17,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
 import { CodayOptions } from './coday-options-utils'
+import { createDurableApiProxy, createDurableAppProxy, isDurableAgentPath, isDurableAppPath } from './durable-proxy'
 import { createFactoryProxy } from './factory-proxy'
 import { debugLog } from './log'
 import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
@@ -72,6 +73,9 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   const FACTORY_URL_ENV = process.env.FACTORY_URL
   if (AGENTOS_URL_ENV) validateAgentOsUrl(AGENTOS_URL_ENV)
   if (FACTORY_URL_ENV) validateAgentOsUrl(FACTORY_URL_ENV)
+  // coday-durable is a standalone service Coday never starts: it is only reachable when its URL is given.
+  const DURABLE_URL_ENV = process.env.DURABLE_URL
+  if (DURABLE_URL_ENV) validateAgentOsUrl(DURABLE_URL_ENV)
 
   const managedUrl = (key: 'agentos' | 'factory', fallbackPort: number): string =>
     `http://127.0.0.1:${readState(configDir)?.ports[key] ?? fallbackPort}`
@@ -152,8 +156,29 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   debugLog(
     'INIT',
     `Proxies: /api/agentos -> ${AGENTOS_URL_ENV ?? 'managed AgentOS (state.json)'}, ` +
-      `/api/factory -> ${FACTORY_URL_ENV ?? (factoryDisabled ? 'none (CODAY_NO_FACTORY)' : 'managed Factory (state.json)')}`
+      `/api/factory -> ${FACTORY_URL_ENV ?? (factoryDisabled ? 'none (CODAY_NO_FACTORY)' : 'managed Factory (state.json)')}, ` +
+      `/api/durable -> ${DURABLE_URL_ENV ?? 'not configured (DURABLE_URL)'}`
   )
+
+  // coday-durable (external only): its API, with the same caller identity hook as the Factory. The agent routes
+  // (steering, sweeps, contract) are never forwarded: AgentOS reaches them directly, with a personal credential.
+  if (DURABLE_URL_ENV) {
+    app.use(
+      createDurableApiProxy(() => DURABLE_URL_ENV, {
+        onProxyReq: (proxyReq, req) => {
+          debugLog('DURABLE', `[PROXY] ${req.method} ${req.url}`)
+          forwardIdentity(proxyReq, req)
+        },
+      })
+    )
+  }
+  app.use((req, res, next) => {
+    if (!isDurableAgentPath(req.path)) {
+      next()
+      return
+    }
+    res.status(404).send('Not found')
+  })
 
   // 3. Body parsing for everything that follows.
   app.use(express.json({ limit: '20mb' }))
@@ -171,6 +196,7 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     // reached only through this Express.
     const ANGULAR_DEV_SERVER = `http://localhost:${process.env.ANGULAR_CLIENT_PORT ?? profilePorts.client}`
     const FACTORY_COCKPIT_DEV_SERVER = `http://localhost:${process.env.FACTORY_COCKPIT_PORT ?? profilePorts.factoryCockpit}`
+    const DURABLE_COCKPIT_DEV_SERVER = `http://localhost:${process.env.DURABLE_COCKPIT_PORT ?? '4310'}`
     const isFactoryPath = (p: string) => p === '/factory' || p.startsWith('/factory/')
     const isBackendPath = (p: string) => p.startsWith('/api') || p.startsWith('/events')
 
@@ -184,15 +210,35 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     )
     app.use(
       createProxyMiddleware({
+        target: DURABLE_COCKPIT_DEV_SERVER,
+        changeOrigin: true,
+        ws: true,
+        // Only when coday-durable is configured: `web:dev` does not start its cockpit dev server, and without DURABLE_URL
+        // /durable must say so (404 below) instead of failing to reach a server that is not there.
+        pathFilter: (p) => !!DURABLE_URL_ENV && isDurableAppPath(p),
+      })
+    )
+    if (!DURABLE_URL_ENV) {
+      app.use((req, res, next) => {
+        if (!isDurableAppPath(req.path)) {
+          next()
+          return
+        }
+        res.status(404).send('coday-durable is not configured: set DURABLE_URL')
+      })
+    }
+    app.use(
+      createProxyMiddleware({
         target: ANGULAR_DEV_SERVER,
         changeOrigin: true,
         ws: true,
-        pathFilter: (p) => !isBackendPath(p) && !isFactoryPath(p),
+        pathFilter: (p) => !isBackendPath(p) && !isFactoryPath(p) && !isDurableAppPath(p),
       })
     )
     debugLog(
       'INIT',
-      `Development mode: /factory → ${FACTORY_COCKPIT_DEV_SERVER}, other non-API routes → ${ANGULAR_DEV_SERVER}`
+      `Development mode: /factory → ${FACTORY_COCKPIT_DEV_SERVER}, /durable → ${DURABLE_COCKPIT_DEV_SERVER}, ` +
+        `other non-API routes → ${ANGULAR_DEV_SERVER}`
     )
   } else {
     // Production mode: serve static Angular apps. CODAY_CLIENT_PATH is set by the web launcher;
@@ -211,6 +257,19 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
 
     // The factory cockpit goes before the main client so /factory assets are not intercepted by the root app.
     app.use('/factory', express.static(factoryCockpitPath))
+    // The durable cockpit is embedded in durable-service (its own jar): its pages and deep links are served by the
+    // service, through the proxy. Without DURABLE_URL there is nothing to serve, and the answer says why.
+    if (DURABLE_URL_ENV) {
+      app.use(createDurableAppProxy(() => DURABLE_URL_ENV))
+    } else {
+      app.use((req, res, next) => {
+        if (!isDurableAppPath(req.path)) {
+          next()
+          return
+        }
+        res.status(404).send('coday-durable is not configured: set DURABLE_URL')
+      })
+    }
     app.use(express.static(clientPath))
 
     const indexPath = path.resolve(clientPath, 'index.html')

@@ -34,6 +34,9 @@ class WorkspacePrecheckService(
 
     private val logger = KotlinLogging.logger {}
 
+    /** Whether the pre-check does anything at all; a disabled one needs no caller identity. */
+    val isEnabled: Boolean get() = properties.enabled
+
     /**
      * Runs every applicable check and returns the report. Throws
      * [WorkspacePrecheckException] on the FIRST unmet prerequisite.

@@ -1,10 +1,15 @@
 package io.whozoss.durable.web
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.whozoss.durable.agentos.AgentOsAgentOption
+import io.whozoss.durable.agentos.AgentOsDirectory
+import io.whozoss.durable.agentos.AgentOsNamespaceOption
 import io.whozoss.durable.agentos.AppConnections
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.factory.FactoryWorkflowOption
+import io.whozoss.durable.factory.FactoryWorkflows
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -20,6 +25,8 @@ data class ConnectionsView(
     val datadogMode: String,
     val datadogIntegration: String,
     val jiraIntegration: String,
+    /** The read-only GitHub integration the GitHub sources read through (issues, Actions runs). */
+    val githubIntegration: String,
     /** AgentOS's view: one entry per integration coday-durable is granted (status, canAuthorize…). */
     val connections: JsonNode,
 )
@@ -27,6 +34,32 @@ data class ConnectionsView(
 data class AuthorizeInput(val namespaceId: String)
 
 data class ProbeInput(val namespaceId: String, val tool: String, val payload: Map<String, Any?> = emptyMap())
+
+/**
+ * Names for the cockpit's pickers: the AgentOS namespaces the caller can read, and the agents of one, so that nobody has to
+ * copy a UUID. AgentOS being unreachable gives empty lists, never an error: the forms then keep a text field.
+ */
+@RestController
+@RequestMapping("/api/durable/agentos")
+class AgentOsDirectoryController(private val directory: AgentOsDirectory) {
+    @GetMapping("/namespaces")
+    fun namespaces(http: HttpServletRequest): List<AgentOsNamespaceOption> = directory.namespaces(http.callerIdentity())
+
+    @GetMapping("/agents")
+    fun agents(@RequestParam namespaceId: String, http: HttpServletRequest): List<AgentOsAgentOption> =
+        directory.agents(namespaceId, http.callerIdentity())
+}
+
+/**
+ * Names for the watch form's workflow type picker: the workflow definitions registered in Factory (one entry per type and version).
+ * Factory being unreachable gives an empty list, never an error: the form then keeps a text field.
+ */
+@RestController
+@RequestMapping("/api/durable/factory")
+class FactoryDirectoryController(private val factory: FactoryWorkflows) {
+    @GetMapping("/workflow-types")
+    fun workflowTypes(): List<FactoryWorkflowOption> = factory.definitions()
+}
 
 /**
  * The cockpit's Connections page: Datadog and Jira are connected once per user through AgentOS (OAuth,
@@ -46,7 +79,8 @@ class ConnectionController(
             namespaceId = namespaceId,
             datadogMode = if (properties.datadog.useApi) "api" else "agentos",
             datadogIntegration = properties.datadog.integration,
-            jiraIntegration = properties.jira.integration,
+            jiraIntegration = properties.jira.integrationName,
+            githubIntegration = properties.github.integrationName,
             connections = connections.list(namespaceId, http.callerIdentity()),
         )
 

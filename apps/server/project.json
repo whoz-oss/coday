@@ -60,7 +60,9 @@
       "executor": "nx:run-commands",
       "options": {
         "env": {
-          "BUILD_ENV": "development"
+          "BUILD_ENV": "development",
+          "AGENTOS_URL": "http://localhost:8124",
+          "FACTORY_URL": "http://localhost:8141"
         },
         "commands": ["tsx watch apps/server/src/server.ts"]
       }

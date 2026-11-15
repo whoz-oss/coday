@@ -1,0 +1,29 @@
+# TEMPLATE, not a deployed agent. ADDITIVE grant of the read-only GitHub tools to an agent that already exists. Nothing
+# here creates or edits an agent by itself.
+#
+#  - Merge the single entry `GITHUB_API` UNDER the agent's existing `integrations:` map. Keep every other key the agent
+#    already has (`GITHUB` for the gh CLI, `JIRA`, `CODAY_DURABLE_STEERING`, `FACTORY_WORKSTREAM`...) and every tool
+#    already listed for them: do not replace the map, do not remove anything.
+#  - A grant is explicit, one allowlist per integration. All these tools are GET only, so no confirmation is needed and
+#    the agent's executionMode is NOT part of this template and must stay as it is (SIMPLE stays SIMPLE).
+#  - If the agent should also know HOW to use them, add `coday-pilotage` to its `skillSelectors` LIST if it is not already
+#    there (append, never replace the list). A skill grants no tool.
+#  - The integration GITHUB_API (integrations/GITHUB_API.yaml) must exist in the namespace and the Auth Setting
+#    GITHUB_TOKEN must be usable by the user; see durable/README.md, "GitHub read-only through AgentOS".
+integrations:
+  GITHUB_API:
+    # Issues, repository, Actions (needs Issues read / Actions read on the token for private repositories).
+    - searchIssues
+    - listRepoIssues
+    - getIssue
+    - listIssueComments
+    - getRepository
+    - listWorkflowRuns
+    - listWorkflowRunsForWorkflow
+    - getWorkflowRun
+    - listWorkflowRunJobs
+    - getWorkflowJob
+    # Only if the token also has Pull requests read / Checks read:
+    # - listPullRequests
+    # - getPullRequest
+    # - listCheckRunsForRef

@@ -1,9 +1,17 @@
 import { SlicePipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 import { FormsModule } from '@angular/forms'
+import {
+  BlueprintDirective,
+  EmptyStateComponent,
+  SectionHeaderComponent,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
-import { Connection, ConnectionsView, ToolDescription, ToolResult } from '../../core/models'
+import { unlisted } from '../../core/lists'
+import { Connection, ConnectionsView, NamespaceOption, ToolDescription, ToolResult } from '../../core/models'
 import { NamespaceStore } from '../../core/namespace'
+import { statusClass } from '../../shared/pills'
 
 /** How long the page keeps checking for a connection after the popup opened (AgentOS waits 2 min by default). */
 const WAIT_MS = 150_000
@@ -16,24 +24,39 @@ const CHECK_EVERY_MS = 2_000
  */
 @Component({
   selector: 'dc-connections',
-  imports: [FormsModule, SlicePipe],
+  imports: [FormsModule, SlicePipe, SectionHeaderComponent, EmptyStateComponent, SpinnerComponent, BlueprintDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="head">
-      <h1>Connections</h1>
-    </div>
+    <ds-section-header
+      class="section"
+      title="Connections"
+      description="Datadog, Jira and GitHub are reached through AgentOS with your own connections: connect once, every sweep and ticket reuses it."
+    />
 
     <section class="card stack ns">
       <label class="field">
         AgentOS namespace
         <div class="row nowrap">
-          <input
-            [ngModel]="namespace()"
-            (ngModelChange)="draft.set($event)"
-            (keyup.enter)="useNamespace()"
-            placeholder="Namespace id (UUID)"
-          />
-          <button type="button" class="btn" (click)="useNamespace()" [disabled]="loading()">
+          @if (namespaces().length > 0) {
+            <select class="input" [ngModel]="namespace()" (ngModelChange)="pickNamespace($event)">
+              <option value="">Select a namespace…</option>
+              @for (ns of namespaces(); track ns.id) {
+                <option [value]="ns.id">{{ ns.name }}</option>
+              }
+              @if (unlistedNamespace(); as current) {
+                <option [value]="current">{{ current }}</option>
+              }
+            </select>
+          } @else {
+            <input
+              class="input"
+              [ngModel]="namespace()"
+              (ngModelChange)="draft.set($event)"
+              (keyup.enter)="useNamespace()"
+              placeholder="Namespace id (UUID)"
+            />
+          }
+          <button type="button" class="btn btn-secondary" (click)="useNamespace()" [disabled]="loading()">
             {{ loading() ? 'Checking…' : 'Check' }}
           </button>
         </div>
@@ -42,7 +65,7 @@ const CHECK_EVERY_MS = 2_000
     </section>
 
     @if (error()) {
-      <div class="alert">{{ error() }}</div>
+      <div class="alert" role="alert">{{ error() }}</div>
     }
 
     @if (view(); as v) {
@@ -52,12 +75,21 @@ const CHECK_EVERY_MS = 2_000
           below is not used. Unset the keys or set DURABLE_DATADOG_MODE=agentos to use it.
         </div>
       }
+      @if (v.githubIntegration; as github) {
+        <div class="note" role="note">
+          GitHub (<span class="mono">{{ github }}</span
+          >, read-only) is read with <b>your</b> <span class="mono">GITHUB_TOKEN</span> Auth Setting: an external
+          credential created in AgentOS, not from this page, and allowed to read the repository. The integration must be
+          installed in the namespace and granted to the coday-durable app; after changing either, AgentOS has to reload
+          it (restart for the app grant).
+        </div>
+      }
       <div class="grid">
         @for (c of v.connections; track c.integration) {
-          <article class="card stack">
+          <article class="card-blueprint stack" dsBlueprint>
             <div class="row">
               <b>{{ roleOf(v, c) }}</b>
-              <span class="pill" [class]="pillClass(c)">{{ statusLabel(c) }}</span>
+              <span [class]="pillClass(c)">{{ statusLabel(c) }}</span>
             </div>
             <div class="muted">
               Integration <span class="mono">{{ c.integration }}</span>
@@ -75,13 +107,17 @@ const CHECK_EVERY_MS = 2_000
               <div class="muted">{{ c.detail }}</div>
             }
             @if (waiting() === c.integration) {
-              <div class="muted">Waiting for the consent in the popup…</div>
+              <div class="row muted" role="status">
+                <ds-spinner size="sm" label="Waiting for the consent" />
+                Waiting for the consent in the popup…
+              </div>
             }
             <div class="row">
               @if (c.canAuthorize || (c.status === 'CONNECTED' && isOAuth(c))) {
                 <button
                   class="btn"
-                  [class.primary]="c.status !== 'CONNECTED'"
+                  [class.btn-primary]="c.status !== 'CONNECTED'"
+                  [class.btn-secondary]="c.status === 'CONNECTED'"
                   (click)="connect(c)"
                   [disabled]="waiting() !== null"
                 >
@@ -89,7 +125,7 @@ const CHECK_EVERY_MS = 2_000
                 </button>
               }
               @if (c.status === 'CONNECTED' || c.status === 'NOT_NEEDED') {
-                <button class="btn" (click)="toggleTools(c)">
+                <button class="btn btn-secondary" (click)="toggleTools(c)">
                   {{ toolsOf() === c.integration ? 'Hide tools' : 'Tools' }}
                 </button>
               }
@@ -102,7 +138,11 @@ const CHECK_EVERY_MS = 2_000
         <section class="card stack">
           <h2>{{ integration }} tools</h2>
           @if (tools().length === 0) {
-            <div class="muted">{{ toolsLoading() ? 'Loading…' : 'No granted tool listed.' }}</div>
+            @if (toolsLoading()) {
+              <div class="empty"><ds-spinner size="md" label="Loading tools" /></div>
+            } @else {
+              <ds-empty-state icon="build" title="No granted tool listed" />
+            }
           }
           @for (t of tools(); track t.name) {
             <details>
@@ -117,7 +157,7 @@ const CHECK_EVERY_MS = 2_000
             <h3>Try a tool</h3>
             <label class="field">
               Tool
-              <select [ngModel]="probeTool()" (ngModelChange)="probeTool.set($event)">
+              <select class="input" [ngModel]="probeTool()" (ngModelChange)="probeTool.set($event)">
                 @for (t of tools(); track t.name) {
                   <option [value]="t.name">{{ t.name }}</option>
                 }
@@ -125,14 +165,21 @@ const CHECK_EVERY_MS = 2_000
             </label>
             <label class="field">
               Payload (JSON)
-              <textarea rows="4" [ngModel]="probePayload()" (ngModelChange)="probePayload.set($event)"></textarea>
+              <textarea
+                class="input"
+                rows="4"
+                [ngModel]="probePayload()"
+                (ngModelChange)="probePayload.set($event)"
+              ></textarea>
             </label>
             <div class="row">
-              <button class="btn" (click)="probe()" [disabled]="probing()">{{ probing() ? 'Running…' : 'Run' }}</button>
+              <button class="btn btn-secondary" (click)="probe()" [disabled]="probing()">
+                {{ probing() ? 'Running…' : 'Run' }}
+              </button>
             </div>
             @if (probeResult(); as r) {
               <div class="row">
-                <span class="pill" [class.ok]="r.success" [class.bad]="!r.success">
+                <span [class]="resultClass(r.success)">
                   {{ r.success ? 'Success' : r.errorType || 'Failed' }}
                 </span>
               </div>
@@ -141,42 +188,43 @@ const CHECK_EVERY_MS = 2_000
           }
         </section>
       }
+    } @else if (loading()) {
+      <div class="empty"><ds-spinner size="lg" label="Checking the connections" /></div>
+    } @else if (!error()) {
+      <div class="card">
+        <ds-empty-state
+          icon="link"
+          title="No namespace checked yet"
+          hint="Enter the AgentOS namespace id above to see the state of the Datadog and Jira connections."
+        />
+      </div>
     }
   `,
   styles: `
     .ns {
       margin-bottom: 16px;
     }
-    .ns .row input {
+    .ns .row input,
+    .ns .row select {
       flex: 1;
       min-width: 0;
-    }
-    .note {
-      padding: 10px 14px;
-      border-radius: var(--radius);
-      background: var(--info-bg);
-      margin-bottom: 16px;
     }
     .grid {
       margin-bottom: 16px;
     }
     pre {
-      font-family: var(--mono);
-      font-size: 12px;
-      background: var(--surface-2);
-      padding: 10px;
-      border-radius: var(--radius);
-      overflow-x: auto;
       max-height: 420px;
-      white-space: pre-wrap;
-      word-break: break-word;
+      padding: 10px;
+      border-radius: var(--radius-md, 0);
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.04));
+      overflow-x: auto;
     }
     summary {
-      cursor: pointer;
       padding: 4px 0;
+      cursor: pointer;
     }
     textarea {
-      font-family: var(--mono);
+      font-family: var(--font-heading, monospace);
     }
   `,
 })
@@ -187,6 +235,9 @@ export class ConnectionsComponent {
 
   protected readonly namespace = this.store.namespaceId
   protected readonly draft = signal(this.store.namespaceId())
+  /** The AgentOS namespaces the user can read; empty (not loaded, or AgentOS unreachable) = the field stays a text input. */
+  protected readonly namespaces = signal<NamespaceOption[]>([])
+  protected readonly unlistedNamespace = computed(() => unlisted(this.namespace(), this.namespaces()))
   protected readonly view = signal<ConnectionsView | null>(null)
   protected readonly loading = signal(false)
   protected readonly error = signal<string | null>(null)
@@ -203,8 +254,15 @@ export class ConnectionsComponent {
   private waitTimer: ReturnType<typeof setInterval> | null = null
 
   constructor() {
+    this.api.namespaces().subscribe((list) => this.namespaces.set(list))
     if (this.namespace()) this.load()
     this.destroyRef.onDestroy(() => this.stopWaiting())
+  }
+
+  /** A namespace picked in the list is checked right away: no Check click needed. */
+  protected pickNamespace(id: string): void {
+    this.draft.set(id)
+    if (id) this.useNamespace()
   }
 
   protected useNamespace(): void {
@@ -324,7 +382,9 @@ export class ConnectionsComponent {
 
   protected roleOf(v: ConnectionsView, c: Connection): string {
     if (c.integration === v.datadogIntegration) return 'Datadog — dashboards and log sweeps'
-    if (c.integration === v.jiraIntegration) return 'Jira — incident tickets'
+    if (c.integration === v.jiraIntegration) return 'Jira — tickets (source and incident tickets)'
+    if (v.githubIntegration && c.integration === v.githubIntegration)
+      return 'GitHub — issues and Actions runs (read-only)'
     return c.integration
   }
 
@@ -341,12 +401,15 @@ export class ConnectionsComponent {
     }
   }
 
+  /** Semantic tones: success when usable, warning when the user has to connect, error when not configured. */
   protected pillClass(c: Connection): string {
-    return c.status === 'CONNECTED' || c.status === 'NOT_NEEDED'
-      ? 'pill ok'
-      : c.status === 'NOT_CONFIGURED'
-        ? 'pill bad'
-        : 'pill warn'
+    return statusClass(
+      c.status === 'CONNECTED' || c.status === 'NOT_NEEDED' ? 'ok' : c.status === 'NOT_CONFIGURED' ? 'bad' : 'warn'
+    )
+  }
+
+  protected resultClass(success: boolean): string {
+    return statusClass(success ? 'ok' : 'bad')
   }
 
   protected isOAuth(c: Connection): boolean {

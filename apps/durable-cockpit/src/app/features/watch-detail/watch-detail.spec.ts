@@ -1,7 +1,7 @@
 import { Incident } from '../../core/models'
-import { breakdownRows, logLines } from './watch-detail.component'
-import { splitList } from '../watch-form/watch-form.component'
-import { pullRequestNumber } from '../incident/incident.component'
+import { pullRequestNumber } from '../../core/links'
+import { splitList } from '../../core/lists'
+import { breakdownRows, jiraCountsOf, logLines } from './watch-detail.helpers'
 
 function incident(id: string, samples: { timestamp: string; message: string }[], critical = false): Incident {
   return {
@@ -36,6 +36,19 @@ describe('cockpit helpers', () => {
     expect(lines[0]).toMatchObject({ incidentId: 'b', critical: true, category: 'CODE' })
   })
 
+  it('reads the evidence of a generic item and tolerates an item without samples', () => {
+    const generic: Incident = {
+      ...incident('t', [{ timestamp: '2026-11-01T09:00:00Z', message: 'old' }]),
+      samples: undefined,
+      evidence: [{ timestamp: '2026-11-01T12:00:00Z', message: 'summary of the ticket' }],
+    }
+    const bare: Incident = {
+      ...incident('u', [{ timestamp: '2026-11-01T08:00:00Z', message: 'x' }]),
+      samples: undefined,
+    }
+    expect(logLines([generic, bare]).map((l) => l.message)).toEqual(['summary of the ticket'])
+  })
+
   it('sorts breakdown rows and scales them to the biggest', () => {
     expect(breakdownRows({ CODE: 2, INFRA: 4, NOISE: 0 })).toEqual([
       { key: 'INFRA', count: 4, pct: 100 },
@@ -43,6 +56,30 @@ describe('cockpit helpers', () => {
       { key: 'NOISE', count: 0, pct: 0 },
     ])
     expect(breakdownRows({})).toEqual([])
+  })
+
+  it('counts a Jira watch by status from the breakdown of all its items', () => {
+    expect(jiraCountsOf({ NEEDS_INFO: 3, FIXING: 2, TICKETED: 1, DETECTED: 4, IN_REVIEW: 5, MUTED: 9 }, [])).toEqual({
+      needsInfo: 3,
+      fixing: 7,
+      inReview: 5,
+    })
+    expect(jiraCountsOf({}, [incident('a', [{ timestamp: 't', message: 'm' }])])).toEqual({
+      needsInfo: 0,
+      fixing: 0,
+      inReview: 0,
+    })
+  })
+
+  it('falls back on the listed items when the breakdown is not there', () => {
+    const listed = [
+      { ...incident('a', [{ timestamp: 't', message: 'm' }]), status: 'NEEDS_INFO' as const },
+      { ...incident('b', [{ timestamp: 't', message: 'm' }]), status: 'NEEDS_INFO' as const },
+      { ...incident('c', [{ timestamp: 't', message: 'm' }]), status: 'FIXING' as const },
+      { ...incident('d', [{ timestamp: 't', message: 'm' }]), status: 'IN_REVIEW' as const },
+      incident('e', [{ timestamp: 't', message: 'm' }]),
+    ]
+    expect(jiraCountsOf(undefined, listed)).toEqual({ needsInfo: 2, fixing: 2, inReview: 1 })
   })
 
   it('splits comma or line separated lists', () => {

@@ -1,29 +1,42 @@
 package io.whozoss.durable.pipeline
 
+import com.fasterxml.jackson.annotation.JsonAlias
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.datadog.DashboardInspection
-import io.whozoss.durable.datadog.DashboardParser
 import io.whozoss.durable.datadog.DatadogAccess
-import io.whozoss.durable.datadog.DatadogClient
-import io.whozoss.durable.domain.DashboardTarget
+import io.whozoss.durable.datadog.DatadogLogsAdapter
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchActions
+import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.domain.WatchRules
 import io.whozoss.durable.domain.WatchSchedule
+import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.store.WatchRepository
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 
 /** What the cockpit sends to create or edit a watch. */
 data class WatchInput(
     val name: String,
     val namespaceId: String,
-    /** Dashboard id (`abc-def-ghi`) or a Datadog dashboard URL. */
-    val dashboard: String,
-    /** Source ids to watch; empty = every log source of the dashboard. */
+    /** Kind of the sources: what [dashboard] is (and which adapter inspects it). */
+    val kind: SourceKind = SourceKind.DATADOG_LOGS,
+    /**
+     * What was pasted: a Datadog dashboard id or URL; for Jira a filter URL, a dashboard URL or a JQL.
+     * (Named `dashboard` since the first cockpit; `url` is accepted too.)
+     */
+    @param:JsonAlias("url") val dashboard: String = "",
+    /** Source ids to watch; empty = every source of the pasted URL. Ignored when [sources] is given. */
     val sourceIds: List<String> = emptyList(),
+    /**
+     * The sources as edited in the cockpit (enabled, config such as `onlyMine`), usually the ones the inspect
+     * returned. Empty = the inspected ones (create) or the current ones (update), filtered by [sourceIds].
+     */
+    val sources: List<WatchSource> = emptyList(),
     val schedule: WatchSchedule = WatchSchedule(),
     val rules: WatchRules = WatchRules(),
     val actions: WatchActions = WatchActions(),
@@ -32,65 +45,143 @@ data class WatchInput(
 
 /**
  * Watches CRUD plus start / stop, which only drive the watch's AgentOS ScheduledPrompt
- * (coday-durable has no scheduler of its own).
+ * (coday-durable has no scheduler of its own). The sources of a pasted URL come from the adapter of the
+ * watch's [SourceKind].
  */
 @Service
 class WatchService(
     private val watches: WatchRepository,
-    private val datadog: DatadogClient,
+    private val adapters: SourceAdapters,
     private val scheduler: AgentOsScheduler,
     private val clock: Clock,
 ) {
-    fun inspect(dashboard: String, access: DatadogAccess): DashboardInspection {
-        val id = dashboardId(dashboard)
-        val inspection = DashboardParser.parse(datadog.getDashboard(id, access))
-        return inspection.copy(url = inspection.url?.let { if (it.startsWith("http")) it else null } ?: datadog.dashboardUrl(id))
+    private fun inspectResult(kind: SourceKind?, url: String, namespaceId: String, owner: String?): InspectResult =
+        adapters.resolve(kind, url).inspect(namespaceId, owner, url)
+
+    /**
+     * Generic inspect: the pasted URL of any kind with an adapter. A null [kind] is detected from the URL; the
+     * result's `origin.kind` is the kind actually used.
+     */
+    fun inspect(kind: SourceKind?, url: String, namespaceId: String, owner: String?): InspectResult =
+        inspectResult(kind, url, namespaceId, owner)
+
+    /** The kind a pasted text is of ([kind] when forced, else detected, else null), without reading anything. */
+    fun kindOf(kind: SourceKind?, text: String): SourceKind? = kind ?: adapters.detect(text)?.kind
+
+    /**
+     * Old clients never sent a kind and so got the default DATADOG_LOGS: when the pasted text is not a Datadog one but
+     * is recognised as another kind, that kind is used instead.
+     */
+    private fun withDetectedKind(input: WatchInput): WatchInput {
+        if (input.kind != SourceKind.DATADOG_LOGS || adapters.find(SourceKind.DATADOG_LOGS)?.recognizes(input.dashboard) == true) return input
+        val detected = adapters.detect(input.dashboard)?.kind ?: return input
+        return input.copy(kind = detected)
     }
 
-    fun create(input: WatchInput, owner: String?): Watch {
-        validate(input)
-        val inspection = inspect(input.dashboard, DatadogAccess(input.namespaceId, owner))
-        val now = clock.instant()
-        return watches.save(
-            Watch(
-                id = UUID.randomUUID().toString(),
-                name = input.name.trim(),
-                namespaceId = input.namespaceId,
-                owner = owner,
-                dashboard = DashboardTarget(inspection.dashboardId, inspection.title, inspection.url),
-                sources = inspection.sources.map { it.copy(enabled = input.sourceIds.isEmpty() || it.id in input.sourceIds) },
-                schedule = input.schedule,
-                rules = input.rules,
-                actions = input.actions,
-                status = WatchStatus.PAUSED,
-                agentConfigId = input.agentConfigId,
-                createdAt = now,
-                updatedAt = now,
-            ),
+    /** The Datadog-only inspect of the first cockpit (`/datadog/inspect`), kept as it was. */
+    fun inspect(dashboard: String, access: DatadogAccess): DashboardInspection {
+        val result = inspectResult(SourceKind.DATADOG_LOGS, dashboard, access.namespaceId, access.owner)
+        return DashboardInspection(
+            dashboardId = result.origin.ref.orEmpty(),
+            title = result.origin.title.orEmpty(),
+            url = result.origin.url,
+            sources = result.sources,
+            ignoredWidgets = result.ignored,
         )
     }
 
-    fun update(id: String, input: WatchInput): Watch {
-        validate(input)
-        val current = get(id)
-        val dashboardChanged = dashboardId(input.dashboard) != current.dashboard.dashboardId
-        val sources = if (dashboardChanged) {
-            inspect(input.dashboard, DatadogAccess(input.namespaceId, current.owner)).sources
+    /**
+     * The sources of a watch: the provided ones (enabled flag and config laid over what the inspection proposed for
+     * the same id, whose title and query stay authoritative; an id the inspection does not know is kept as given),
+     * else the inspected ones filtered by id. The kind is the watch's, the cursor the one already stored.
+     */
+    private fun sourcesOf(input: WatchInput, proposed: List<WatchSource>, known: Map<String, WatchSource> = emptyMap()): List<WatchSource> {
+        val byId = proposed.associateBy { it.id } + known
+        val chosen = if (input.sources.isNotEmpty()) {
+            input.sources.map { given ->
+                byId[given.id]?.let { base -> base.copy(enabled = given.enabled, config = base.config + given.config) }
+                    ?: given.copy(kind = input.kind)
+            }
         } else {
-            current.sources
-        }.map { it.copy(enabled = input.sourceIds.isEmpty() || it.id in input.sourceIds) }
-        val dashboard = if (dashboardChanged) {
-            inspect(input.dashboard, DatadogAccess(input.namespaceId, current.owner)).let { DashboardTarget(it.dashboardId, it.title, it.url) }
-        } else {
-            current.dashboard
+            proposed.map { it.copy(enabled = input.sourceIds.isEmpty() || it.id in input.sourceIds) }
         }
-        val updated = current.copy(
+        return chosen.map { it.copy(kind = input.kind, cursor = known[it.id]?.cursor) }
+    }
+
+    /**
+     * The watch [create] would store, built but NOT stored (id is blank): nothing is written, no ScheduledPrompt is
+     * touched. [inspection] is the already-read source of the pasted URL (the agent preview reads it once and reuses it).
+     */
+    fun draft(request: WatchInput, owner: String?, inspection: InspectResult? = null): Watch {
+        val input = withDetectedKind(request)
+        validate(input)
+        require(input.dashboard.isNotBlank()) { "dashboard (the pasted URL) is required" }
+        val inspected = inspection ?: inspectResult(input.kind, input.dashboard, input.namespaceId, owner)
+        val now = clock.instant()
+        return draftOf(input, owner, inspected, now)
+    }
+
+    fun create(request: WatchInput, owner: String?, inspection: InspectResult? = null): Watch =
+        watches.save(draft(request, owner, inspection).copy(id = UUID.randomUUID().toString()))
+
+    /**
+     * Replaces the rules of a watch, nothing else: status, schedule, actions and sources are untouched, and the
+     * ScheduledPrompt is not called (rules are read by the next sweep).
+     */
+    fun updateRules(id: String, rules: WatchRules): Watch {
+        validateRules(rules)
+        return watches.save(get(id).copy(rules = rules, updatedAt = clock.instant()))
+    }
+
+    private fun draftOf(input: WatchInput, owner: String?, inspection: InspectResult, now: Instant): Watch {
+        val sources = sourcesOf(input, inspection.sources)
+        checkSources(input.kind, sources)
+        return Watch(
+            id = "",
             name = input.name.trim(),
-            dashboard = dashboard,
+            namespaceId = input.namespaceId,
+            owner = owner,
+            origin = inspection.origin,
             sources = sources,
             schedule = input.schedule,
-            rules = input.rules,
-            actions = input.actions,
+            // A new watch starts with a baseline (the items already there are not treated: only read by the item
+            // profiles) unless the input says otherwise. Not a Jira or GitHub issues one: whoever points a watch at a filter
+            // expects the tickets already in it (the Ready ones, the unassigned issues) to be picked up, the baseline is then asked for explicitly.
+            rules = input.rules.copy(baseline = input.rules.baseline ?: (input.kind != SourceKind.JIRA && input.kind != SourceKind.GITHUB_ISSUES)),
+            actions = cleanActions(input.actions),
+            status = WatchStatus.PAUSED,
+            agentConfigId = input.agentConfigId,
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    /** The options and query of every source are checked by the adapter of the kind (GitHub: scoped search, known options). */
+    private fun checkSources(kind: SourceKind, sources: List<WatchSource>) {
+        val adapter = adapters.find(kind) ?: return
+        sources.forEach { adapter.validate(it) }
+    }
+
+    fun update(id: String, request: WatchInput): Watch {
+        val input = withDetectedKind(request)
+        validate(input)
+        val current = get(id)
+        val known = current.sources.associateBy { it.id }
+        val fresh = if (originChanged(input, current)) inspectResult(input.kind, input.dashboard, input.namespaceId, current.owner) else null
+        val sources = when {
+            fresh != null -> sourcesOf(input, fresh.sources)
+            input.sources.isNotEmpty() -> sourcesOf(input, current.sources, known)
+            else -> current.sources.map { it.copy(enabled = input.sourceIds.isEmpty() || it.id in input.sourceIds) }
+        }
+        checkSources(input.kind, sources)
+        val updated = current.copy(
+            name = input.name.trim(),
+            origin = fresh?.origin ?: current.origin,
+            sources = sources,
+            schedule = input.schedule,
+            // An edit that does not mention the baseline (the cockpit form) keeps the one the watch has.
+            rules = input.rules.copy(baseline = input.rules.baseline ?: current.rules.baseline),
+            actions = cleanActions(input.actions),
             agentConfigId = input.agentConfigId,
             updatedAt = clock.instant(),
         )
@@ -99,21 +190,50 @@ class WatchService(
         return watches.save(updated)
     }
 
-    /** Re-reads the dashboard: new widgets appear (disabled), cursors and choices of known ones are kept. */
+    /** The pasted URL (or the kind) differs from the one the watch was built from. */
+    private fun originChanged(input: WatchInput, current: Watch): Boolean {
+        val origin = current.origin ?: return true
+        if (origin.kind != input.kind) return true
+        val pasted = input.dashboard.trim()
+        // Nothing pasted (the cockpit only edits the sources): the origin stays.
+        if (pasted.isEmpty()) return false
+        return if (input.kind == SourceKind.DATADOG_LOGS) {
+            runCatching { dashboardId(pasted) }.getOrNull() != origin.ref
+        } else {
+            pasted != origin.ref && pasted != origin.url
+        }
+    }
+
+    /** Re-reads the dashboard: new widgets appear (disabled), cursors, choices and options of known ones are kept. */
     fun refreshSources(id: String): Watch {
         val current = get(id)
-        val fresh = inspect(current.dashboard.dashboardId, DatadogAccess(current.namespaceId, current.owner))
+        val origin = current.origin
+        val ref = origin?.ref ?: throw IllegalStateException("Watch ${current.name} has no dashboard to re-read")
+        val fresh = inspectResult(origin.kind, ref, current.namespaceId, current.owner)
         val known = current.sources.associateBy { it.id }
         val merged = fresh.sources.map { source ->
-            known[source.id]?.let { source.copy(enabled = it.enabled, cursor = it.cursor) } ?: source.copy(enabled = false)
+            known[source.id]?.let { source.copy(enabled = it.enabled, cursor = it.cursor, config = source.config + it.config) }
+                ?: source.copy(enabled = false)
         }
-        return watches.save(current.copy(sources = merged, dashboard = current.dashboard.copy(title = fresh.title), updatedAt = clock.instant()))
+        return watches.save(
+            current.copy(
+                sources = merged,
+                origin = current.origin?.copy(title = fresh.origin.title),
+                updatedAt = clock.instant(),
+            ),
+        )
     }
 
     fun start(id: String): Watch {
         val watch = get(id)
+        // A watch stored before (or outside) the checks of create / update is checked again before anything is scheduled.
+        watch.sources.filter { it.enabled }.forEach { source ->
+            unsupportedActionReason(source.kind, watch.actions.mode)?.let { throw IllegalArgumentException(it) }
+            adapters.find(source.kind)?.validate(source)
+        }
         val promptId = scheduler.upsert(watch, enabled = true)
-        if (watch.scheduledPromptId != null) scheduler.setEnabled(watch.copy(scheduledPromptId = promptId), true)
+        // upsert may have adopted a ScheduledPrompt the watch had lost track of: always enable the returned id (idempotent).
+        scheduler.setEnabled(watch.copy(scheduledPromptId = promptId), true)
         return watches.save(watch.copy(scheduledPromptId = promptId, status = WatchStatus.ACTIVE, updatedAt = clock.instant()))
     }
 
@@ -133,26 +253,52 @@ class WatchService(
 
     fun list(): List<Watch> = watches.findAll()
 
+    /** A blank Factory destination is no destination: stored as null (the watch's namespace is used). */
+    private fun cleanActions(actions: WatchActions): WatchActions =
+        actions.copy(factoryNamespaceId = actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() })
+
     private fun validate(input: WatchInput) {
         require(input.name.isNotBlank()) { "name is required" }
         require(input.namespaceId.isNotBlank()) { "namespaceId is required" }
         require(input.schedule.everyMinutes in 1..1440) { "schedule.everyMinutes must be between 1 and 1440" }
-        require(input.rules.criticalScore in 0.0..1.0) { "rules.criticalScore must be between 0 and 1" }
-        require(input.rules.minOccurrences >= 1) { "rules.minOccurrences must be >= 1" }
-        input.rules.ignorePatterns.forEach { pattern ->
+        validateRules(input.rules)
+        unsupportedActionReason(input.kind, input.actions.mode)?.let { throw IllegalArgumentException(it) }
+        input.actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            require(UUID_FORMAT.matches(it)) { "actions.factoryNamespaceId must be a namespace id (UUID), got: $it" }
+        }
+    }
+
+    private fun validateRules(rules: WatchRules) {
+        require(rules.criticalScore in 0.0..1.0) { "rules.criticalScore must be between 0 and 1" }
+        require(rules.minOccurrences >= 1) { "rules.minOccurrences must be >= 1" }
+        rules.readiness.criteria.let { criteria ->
+            require(criteria.all { it.id.isNotBlank() }) { "rules.readiness.criteria: every criterion needs an id" }
+            require(criteria.map { it.id }.distinct().size == criteria.size) { "rules.readiness.criteria: ids must be unique" }
+            require(!rules.readiness.enabled || criteria.isNotEmpty()) { "rules.readiness.criteria: at least one criterion is needed" }
+        }
+        rules.ignorePatterns.forEach { pattern ->
             require(runCatching { Regex(pattern) }.isSuccess) { "invalid ignore pattern: $pattern" }
         }
     }
 
     companion object {
-        private val DASHBOARD_URL = Regex("/dashboard/([a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3})")
-        private val DASHBOARD_ID = Regex("^[a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3}$")
+        private val UUID_FORMAT = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-        fun dashboardId(input: String): String {
-            val trimmed = input.trim()
-            if (DASHBOARD_ID.matches(trimmed)) return trimmed
-            return DASHBOARD_URL.find(trimmed)?.groupValues?.get(1)
-                ?: throw IllegalArgumentException("Not a Datadog dashboard id or URL: $input")
+        /**
+         * Why [mode] cannot be used with a source of [kind], or null. GitHub Actions is alert-only (a CI run gets no Jira ticket, no
+         * Factory run, no rerun, no cancel). GitHub issues support ALERT and FIX (the Factory run is given a `GH-<number>` ticket key,
+         * see [EvidenceBrief.factoryTicketKey]) but never TICKET: coday-durable never creates a Jira ticket for an issue, it already is the
+         * ticket. Nothing is silently accepted and degraded: the watch is refused.
+         */
+        fun unsupportedActionReason(kind: SourceKind, mode: WatchMode): String? = when {
+            kind.alertOnly && mode != WatchMode.ALERT ->
+                "Mode $mode is not supported for $kind: only ALERT (Slack only). A CI run gets no Jira ticket, no Factory run, no rerun " +
+                    "and no cancel from coday-durable. Use mode ALERT."
+            kind == SourceKind.GITHUB_ISSUES && mode == WatchMode.TICKET ->
+                "Mode TICKET is not supported for GITHUB_ISSUES: use ALERT (Slack only) or FIX (Slack + Factory workflow)."
+            else -> null
         }
+
+        fun dashboardId(input: String): String = DatadogLogsAdapter.dashboardId(input)
     }
 }

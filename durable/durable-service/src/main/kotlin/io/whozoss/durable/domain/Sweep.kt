@@ -30,12 +30,37 @@ data class PhaseState(
 )
 
 /** What the agent must do for one incident during this sweep. */
-enum class ActionKind { CREATE_TICKET, START_WORKFLOW }
+enum class ActionKind {
+    CREATE_TICKET,
+    START_WORKFLOW,
+
+    /**
+     * Moves the Jira ticket of the item to [RequiredAction.target] (a transition name or a target status name).
+     * Always performed in code (never handed to the agent), see the Jira source.
+     */
+    TRANSITION_TICKET,
+
+    /**
+     * Comments the Jira ticket of the item: today, what an incomplete ticket still lacks (readiness). At most once per
+     * (item, content hash). Always performed in code.
+     */
+    COMMENT_TICKET,
+    REQUEST_RETRY,
+
+    /** Tells Slack about the item (readiness verdict), at most once per (item, content hash). Always performed in code. */
+    NOTIFY,
+    ;
+
+    /** Done by coday-durable itself whoever runs the sweep, never handed to the agent (it has no tool for them). */
+    val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY
+}
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class RequiredAction(
     val incidentId: String,
     val kind: ActionKind,
+    /** TRANSITION_TICKET: the transition or status name to reach. */
+    val target: String? = null,
     /** Filled when the action is done (ticket key, workflow id) or skipped. */
     val doneRef: String? = null,
     val skippedReason: String? = null,

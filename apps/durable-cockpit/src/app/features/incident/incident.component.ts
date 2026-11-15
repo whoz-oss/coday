@@ -1,55 +1,120 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core'
 import { DecimalPipe } from '@angular/common'
 import { RouterLink } from '@angular/router'
+import { BlueprintDirective, EmptyStateComponent, SpinnerComponent, TableDirective } from '@whoz-oss/design-system'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
-import { STATUS_LABELS } from '../../core/labels'
-import { Incident } from '../../core/models'
-import { CategoryComponent, IncidentStatusComponent } from '../../shared/pills'
+import {
+  itemAttributeRows,
+  itemDetail,
+  itemErrorType,
+  itemExternalLinks,
+  itemKind,
+  itemOtherKey,
+  itemSamples,
+  itemService,
+  itemSourceStatus,
+  itemStatusNote,
+  itemTicketKey,
+  itemTitle,
+  jiraIssueUrl,
+  watchOrigin,
+} from '../../core/items'
+import { STATUS_LABELS, watchStatusLabel } from '../../core/labels'
+import { pullRequestNumber } from '../../core/links'
+import { Incident, IncidentStatus, KIND_DATADOG, KIND_GITHUB_ACTIONS, Watch, isGithubKind } from '../../core/models'
+import {
+  CategoryComponent,
+  IncidentStatusComponent,
+  SourceKindComponent,
+  SourceStatusComponent,
+  statusClass,
+} from '../../shared/pills'
 
-/** "https://github.com/org/repo/pull/42" → 42. */
-export function pullRequestNumber(url: string): number | undefined {
-  const match = /\/pull\/(\d+)/.exec(url)
-  return match ? Number(match[1]) : undefined
-}
-
-/** One incident: its evidence (samples, judge verdicts), its history and the links Jira / factory / PR. */
+/**
+ * One item: its evidence (log samples, ticket fields, judge verdicts), its history and the links Jira / factory / PR.
+ * Reads the generic fields (`title`, `externalKey`, `attributes`, `evidence`) and falls back on the log-shaped ones.
+ */
 @Component({
   selector: 'dc-incident',
-  imports: [RouterLink, DecimalPipe, IncidentStatusComponent, CategoryComponent],
+  imports: [
+    RouterLink,
+    DecimalPipe,
+    IncidentStatusComponent,
+    SourceStatusComponent,
+    CategoryComponent,
+    SourceKindComponent,
+    EmptyStateComponent,
+    SpinnerComponent,
+    TableDirective,
+    BlueprintDirective,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (incident(); as i) {
+      <a [routerLink]="['/watches', i.watchId]" class="back">← Watch</a>
       <div class="head">
         <div>
-          <a [routerLink]="['/watches', i.watchId]" class="muted">← Watch</a>
           <div class="row">
-            <h1>{{ i.errorType || 'Incident' }}{{ i.service ? ' · ' + i.service : '' }}</h1>
-            <dc-incident-status [status]="i.status" />
-            <dc-category [category]="i.category" [critical]="i.critical" />
+            <h1>{{ title() }}</h1>
+            @if (isLog()) {
+              <dc-incident-status [status]="i.status" />
+              <dc-category [category]="i.category" [critical]="i.critical" />
+            } @else {
+              @if (sourceStatus(); as ss) {
+                <dc-source-status [status]="ss" />
+              }
+              <dc-incident-status [status]="i.status" [kind]="kind()" [note]="statusNote()" />
+            }
+            <dc-source-kind [kind]="kind()" />
           </div>
+          @if (ticketKey(); as key) {
+            <div class="row">
+              @if (ticketUrl(); as url) {
+                <a [class]="tag('info')" [href]="url" target="_blank" rel="noopener">{{ key }} ↗</a>
+              } @else {
+                <span [class]="tag('info')">{{ key }}</span>
+              }
+            </div>
+          }
         </div>
         <div class="actions">
           @if (isOpen()) {
-            <button class="btn" (click)="act('resolve')" [disabled]="busy()">Mark resolved</button>
-            <button class="btn" (click)="act('mute')" [disabled]="busy()">Mute</button>
+            <button class="btn btn-secondary" (click)="act('resolve')" [disabled]="busy()">Mark resolved</button>
+            <button class="btn btn-secondary" (click)="act('mute')" [disabled]="busy()">Mute</button>
           } @else {
-            <button class="btn" (click)="act('reopen')" [disabled]="busy()">Reopen</button>
+            <button class="btn btn-secondary" (click)="act('reopen')" [disabled]="busy()">Reopen</button>
           }
         </div>
       </div>
 
       @if (error()) {
-        <div class="alert">{{ error() }}</div>
+        <div class="alert" role="alert">{{ error() }}</div>
       }
 
       <div class="grid">
-        <section class="card">
+        <section class="card-blueprint" dsBlueprint>
           <h2>Summary</h2>
           <dl>
-            <dt>Pattern</dt>
-            <dd>
-              <code>{{ i.pattern }}</code>
-            </dd>
+            @if (detail(); as pattern) {
+              <dt>Pattern</dt>
+              <dd>
+                <code>{{ pattern }}</code>
+              </dd>
+            }
+            @if (service(); as svc) {
+              <dt>Service</dt>
+              <dd>{{ svc }}</dd>
+            }
+            @if (otherKey(); as key) {
+              <dt>Reference</dt>
+              <dd>
+                <code>{{ key }}</code>
+              </dd>
+            }
+            @for (row of attributeRows(); track row.label) {
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            }
             <dt>Occurrences</dt>
             <dd>{{ i.occurrences }} (last slot: {{ i.lastWindowOccurrences }})</dd>
             <dt>Criticality</dt>
@@ -72,90 +137,114 @@ export function pullRequestNumber(url: string): number | undefined {
           </dl>
         </section>
 
-        <section class="card">
+        <section class="card-blueprint" dsBlueprint>
           <h2>Follow-up</h2>
           <dl>
-            <dt>Datadog</dt>
-            <dd>
-              @if (i.datadogUrl) {
-                <a [href]="i.datadogUrl" target="_blank" rel="noopener">Log Explorer ↗</a>
-              } @else {
-                —
+            @for (link of externalLinks(); track link.url) {
+              <dt>{{ link.label }}</dt>
+              <dd>
+                <a [href]="link.url" target="_blank" rel="noopener">open ↗</a>
+              </dd>
+            }
+            @if (!isRuns()) {
+              @if (!isGithub()) {
+                <dt>Jira ticket</dt>
+                <dd>
+                  @if (ticketKey(); as key) {
+                    @if (ticketUrl(); as url) {
+                      <a [href]="url" target="_blank" rel="noopener">{{ key }} ↗</a>
+                    } @else {
+                      <span [class]="tag('info')">{{ key }}</span>
+                    }
+                  } @else {
+                    <span class="muted">{{ i.critical ? 'waiting for the agent' : 'not critical' }}</span>
+                  }
+                </dd>
               }
-            </dd>
-            <dt>Jira ticket</dt>
-            <dd>
-              @if (i.jiraKey) {
-                <span class="pill info">{{ i.jiraKey }}</span>
-              } @else {
-                <span class="muted">{{ i.critical ? 'waiting for the agent' : 'not critical' }}</span>
-              }
-            </dd>
-            <dt>Factory workflow</dt>
-            <dd>
-              @if (i.workflowId) {
-                <code>{{ i.workflowId }}</code>
-              } @else {
-                —
-              }
-            </dd>
-            <dt>Pull request</dt>
-            <dd>
-              @if (i.pullRequestUrl) {
-                <a [href]="i.pullRequestUrl" target="_blank" rel="noopener"> PR #{{ i.pullRequestNumber ?? '' }} ↗ </a>
-              } @else {
-                <form class="row" (submit)="declarePr($event, prUrl.value)">
-                  <input #prUrl placeholder="https://github.com/…/pull/42" style="flex: 1; min-width: 180px" />
-                  <button class="btn small" type="submit" [disabled]="busy()">Declare</button>
-                </form>
-              }
-            </dd>
+              <dt>Factory workflow</dt>
+              <dd>
+                @if (i.workflowId) {
+                  <code>{{ i.workflowId }}</code>
+                } @else {
+                  —
+                }
+              </dd>
+              <dt>Pull request</dt>
+              <dd>
+                @if (i.pullRequestUrl) {
+                  <a [href]="i.pullRequestUrl" target="_blank" rel="noopener">
+                    PR #{{ i.pullRequestNumber ?? '' }} ↗
+                  </a>
+                } @else {
+                  <form class="row nowrap" (submit)="declarePr($event, prUrl.value)">
+                    <input
+                      #prUrl
+                      class="input"
+                      aria-label="Pull request URL"
+                      placeholder="https://github.com/…/pull/42"
+                      style="flex: 1; min-width: 180px"
+                    />
+                    <button class="btn btn-secondary btn-sm" type="submit" [disabled]="busy()">Declare</button>
+                  </form>
+                }
+              </dd>
+            } @else {
+              <dt>Reported</dt>
+              <dd class="muted">
+                On Slack only: no Jira ticket, no Factory workflow, no pull request is created for a CI run.
+              </dd>
+            }
           </dl>
         </section>
       </div>
 
-      <section class="card" style="margin-top: 16px">
+      <section class="card-blueprint" dsBlueprint style="margin-top: 16px">
         <h2>Judge verdicts</h2>
         @if (i.verdicts.length) {
           <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Command</th>
-                  <th>Verdict</th>
-                  <th>Score</th>
-                  <th>Reason</th>
-                  <th>Date</th>
+            <table dsTable role="table" aria-label="Judge verdicts">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader">Command</th>
+                  <th role="columnheader">Verdict</th>
+                  <th role="columnheader">Score</th>
+                  <th role="columnheader">Reason</th>
+                  <th role="columnheader">Date</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 @for (v of i.verdicts; track $index) {
-                  <tr>
-                    <td>
+                  <tr role="row">
+                    <td role="cell" data-label="Command" data-title>
                       <code>{{ v.command }}&#64;{{ v.version }}</code>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Verdict">
                       <b>{{ v.value }}</b>
                     </td>
-                    <td>{{ (v.score ?? null) !== null ? (v.score | number: '1.2-2') : '—' }}</td>
-                    <td>{{ v.reason || '—' }}</td>
-                    <td class="muted">{{ time(v.at) }}</td>
+                    <td role="cell" data-label="Score">
+                      {{ (v.score ?? null) !== null ? (v.score | number: '1.2-2') : '—' }}
+                    </td>
+                    <td role="cell" data-label="Reason">{{ v.reason || '—' }}</td>
+                    <td role="cell" data-label="Date" class="muted">{{ time(v.at) }}</td>
                   </tr>
                 }
               </tbody>
             </table>
           </div>
         } @else {
-          <div class="muted">No judge call (incident decided by the rules alone).</div>
+          <div class="muted">No judge call (item decided by the rules alone).</div>
         }
       </section>
 
-      <section class="card" style="margin-top: 16px">
-        <h2>Log samples</h2>
-        @for (l of i.samples; track $index) {
+      <section class="card-blueprint" dsBlueprint style="margin-top: 16px">
+        <h2>{{ isLog() ? 'Log samples' : 'Evidence' }}</h2>
+        @for (l of samples(); track $index) {
           <div class="sample">
             <div class="muted mono">
-              {{ time(l.timestamp) }} · {{ l.service || '—' }} · {{ l.status || '?' }}
+              {{ time(l.timestamp) }}
+              @if (l.service || l.status) {
+                · {{ l.service || '—' }} · {{ l.status || '?' }}
+              }
               @if (l.host) {
                 · {{ l.host }}
               }
@@ -163,17 +252,17 @@ export function pullRequestNumber(url: string): number | undefined {
             <pre>{{ l.message }}</pre>
           </div>
         } @empty {
-          <div class="muted">No sample.</div>
+          <ds-empty-state icon="subject" title="No evidence stored" />
         }
       </section>
 
-      <section class="card" style="margin-top: 16px">
+      <section class="card-blueprint" dsBlueprint style="margin-top: 16px">
         <h2>History</h2>
         <ol class="history">
           @for (h of history(); track $index) {
             <li>
               <span class="muted">{{ time(h.at) }}</span>
-              <b>{{ statusLabels[h.status] }}</b>
+              <b>{{ statusLabel(h.status, h.note) }}</b>
               @if (h.note) {
                 <span class="muted">— {{ h.note }}</span>
               }
@@ -182,34 +271,21 @@ export function pullRequestNumber(url: string): number | undefined {
         </ol>
       </section>
     } @else if (error()) {
-      <div class="alert">{{ error() }}</div>
+      <div class="alert" role="alert">{{ error() }}</div>
     } @else {
-      <div class="empty">Loading…</div>
+      <div class="empty"><ds-spinner size="lg" label="Loading item" /></div>
     }
   `,
   styles: `
-    dl {
-      display: grid;
-      grid-template-columns: max-content 1fr;
-      gap: 6px 16px;
-      margin: 0;
-    }
-    dt {
-      color: var(--muted);
-    }
-    dd {
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
     .sample {
       padding: 8px 0;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid color-mix(in srgb, var(--color-text, #1d1f20) 8%, transparent);
     }
     .history {
-      margin: 0;
-      padding-left: 18px;
       display: grid;
       gap: 6px;
+      margin: 0;
+      padding-left: 18px;
     }
     .history li span,
     .history li b {
@@ -222,19 +298,87 @@ export class IncidentComponent implements OnInit {
 
   private readonly api = inject(DurableApiService)
   protected readonly incident = signal<Incident | null>(null)
+  /** The watch of the item, read once to know where its pasted address points (Jira site of a source ticket). */
+  private readonly watch = signal<Watch | null>(null)
   protected readonly error = signal<string | null>(null)
   protected readonly busy = signal(false)
-  protected readonly statusLabels = STATUS_LABELS
+  protected readonly statusLabels = STATUS_LABELS as Record<string, string>
+  /** History entries are named after what the watch reads, like the status pill. */
+  protected statusLabel(status: IncidentStatus, note?: string): string {
+    return watchStatusLabel(status, this.isLog() ? undefined : this.kind(), note)
+  }
+  protected readonly tag = statusClass
 
   protected readonly isOpen = computed(() =>
-    ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW'].includes(this.incident()?.status ?? '')
+    ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', 'BLOCKED', 'NEEDS_INFO'].includes(this.incident()?.status ?? '')
   )
   /** Newest first. */
   protected readonly history = computed(() => [...(this.incident()?.history ?? [])].reverse())
 
+  protected readonly title = computed(() => {
+    const i = this.incident()
+    return i ? itemTitle(i) : ''
+  })
+  protected readonly kind = computed(() => {
+    const i = this.incident()
+    return i ? itemKind(i) : KIND_DATADOG
+  })
+  protected readonly isGithub = computed(() => isGithubKind(this.kind()))
+  /** A CI run is only reported on Slack; a GitHub issue can start a Factory workflow (mode Fix). */
+  protected readonly isRuns = computed(() => this.kind() === KIND_GITHUB_ACTIONS)
+  protected readonly isLog = computed(() => {
+    const i = this.incident()
+    return !!i && (!!itemService(i) || !!itemErrorType(i) || this.kind() === KIND_DATADOG)
+  })
+  protected readonly samples = computed(() => {
+    const i = this.incident()
+    return i ? itemSamples(i) : []
+  })
+  protected readonly detail = computed(() => {
+    const i = this.incident()
+    return i ? itemDetail(i) : undefined
+  })
+  protected readonly service = computed(() => {
+    const i = this.incident()
+    return i ? itemService(i) : undefined
+  })
+  protected readonly otherKey = computed(() => {
+    const i = this.incident()
+    return i ? itemOtherKey(i) : undefined
+  })
+  protected readonly sourceStatus = computed(() => {
+    const i = this.incident()
+    return i ? itemSourceStatus(i) : undefined
+  })
+  protected readonly statusNote = computed(() => {
+    const i = this.incident()
+    return i ? itemStatusNote(i) : undefined
+  })
+  protected readonly attributeRows = computed(() => {
+    const i = this.incident()
+    return i ? itemAttributeRows(i) : []
+  })
+  protected readonly ticketKey = computed(() => {
+    const i = this.incident()
+    return i ? itemTicketKey(i) : undefined
+  })
+  protected readonly ticketUrl = computed(() => {
+    const i = this.incident()
+    const w = this.watch()
+    return i ? jiraIssueUrl(itemTicketKey(i), i, w ? watchOrigin(w).url : undefined) : undefined
+  })
+  protected readonly externalLinks = computed(() => {
+    const i = this.incident()
+    return i ? itemExternalLinks(i, this.ticketUrl()) : []
+  })
+
   ngOnInit(): void {
     this.api.incident(this.id()).subscribe({
-      next: (i) => this.incident.set(i),
+      next: (i) => {
+        this.incident.set(i)
+        // Best effort: without the watch, a source ticket is simply shown without a link.
+        this.api.watch(i.watchId).subscribe({ next: (s) => this.watch.set(s.watch), error: () => undefined })
+      },
       error: (e) => this.error.set(errorMessage(e)),
     })
   }

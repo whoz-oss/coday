@@ -58,7 +58,7 @@ class AgentQuestionAnswerServiceTest {
     @Test
     fun `accepted answer forwards exact correlation and actual answering identity without state transition`() {
         every { attempts.findLatestForStep(scope, namespace, workflowId, stepId) } returns attempt()
-        every { adapter.persistedEvents(caseId) } returns listOf(question())
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(question())
         every { adapter.answerQuestion(caseId, "question-1", "custom", attemptId, "alice") } returns Unit
 
         val result = service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "custom", "alice")
@@ -72,7 +72,7 @@ class AgentQuestionAnswerServiceTest {
     @Test
     fun `internal recipient id is delegated to AgentOS identity resolution`() {
         every { attempts.findLatestForStep(scope, namespace, workflowId, stepId) } returns attempt()
-        every { adapter.persistedEvents(caseId) } returns listOf(question(userId = "agentos-internal-user-uuid"))
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(question(userId = "agentos-internal-user-uuid"))
         every { adapter.answerQuestion(caseId, "question-1", "answer", attemptId, "alice") } returns Unit
 
         val result = service.submitAgentQuestionAnswer(
@@ -86,7 +86,7 @@ class AgentQuestionAnswerServiceTest {
     @Test
     fun `blank authenticated identity is denied without forwarding`() {
         every { attempts.findLatestForStep(scope, namespace, workflowId, stepId) } returns attempt()
-        every { adapter.persistedEvents(caseId) } returns listOf(question(userId = "agentos-internal-user-uuid"))
+        every { adapter.persistedEvents(caseId, null) } returns listOf(question(userId = "agentos-internal-user-uuid"))
 
         val error = assertThrows(FactoryException::class.java) {
             service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "answer", "")
@@ -98,7 +98,7 @@ class AgentQuestionAnswerServiceTest {
     @Test
     fun `duplicate persisted answer is rejected`() {
         every { attempts.findLatestForStep(scope, namespace, workflowId, stepId) } returns attempt()
-        every { adapter.persistedEvents(caseId) } returns listOf(
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(
             question(),
             CaseEventView("answer-1", CaseEventView.ANSWER_EVENT, caseId, null, mapOf("questionId" to "question-1")),
         )
@@ -113,16 +113,16 @@ class AgentQuestionAnswerServiceTest {
     @Test
     fun `single choice validates options while open choice permits custom text and oauth fails closed`() {
         every { attempts.findLatestForStep(scope, namespace, workflowId, stepId) } returns attempt()
-        every { adapter.persistedEvents(caseId) } returns listOf(question("SINGLE_CHOICE", listOf("A", "B")))
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(question("SINGLE_CHOICE", listOf("A", "B")))
         assertThat(assertThrows(FactoryException::class.java) {
             service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "custom", "alice")
         }.errorCode).isEqualTo("INVALID_AGENT_ANSWER")
 
-        every { adapter.persistedEvents(caseId) } returns listOf(question("OPEN_CHOICE", listOf("A", "B")))
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(question("OPEN_CHOICE", listOf("A", "B")))
         every { adapter.answerQuestion(caseId, "question-1", "custom", attemptId, "alice") } returns Unit
         assertThat(service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "custom", "alice").status).isEqualTo(202)
 
-        every { adapter.persistedEvents(caseId) } returns listOf(question("OAUTH_AUTHORIZE"))
+        every { adapter.persistedEvents(caseId, "alice") } returns listOf(question("OAUTH_AUTHORIZE"))
         assertThat(assertThrows(FactoryException::class.java) {
             service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "authorize", "alice")
         }.errorCode).isEqualTo("UNSUPPORTED_AGENT_QUESTION_TYPE")
@@ -134,6 +134,6 @@ class AgentQuestionAnswerServiceTest {
         assertThat(assertThrows(FactoryException::class.java) {
             service.submitAgentQuestionAnswer(scope, namespace, workflowId, stepId, "question-1", "answer", "alice")
         }.errorCode).isEqualTo("AGENT_QUESTION_STALE")
-        verify(exactly = 0) { adapter.persistedEvents(any()) }
+        verify(exactly = 0) { adapter.persistedEvents(any(), any()) }
     }
 }

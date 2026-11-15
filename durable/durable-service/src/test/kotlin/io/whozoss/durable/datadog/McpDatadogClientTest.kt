@@ -77,6 +77,32 @@ class McpDatadogClientTest {
     }
 
     @Test
+    fun `empty Datadog MCP envelope gives an empty page`() {
+        val envelope = """
+            <METADATA>
+              <displayed_items>0</displayed_items>
+              <count>0</count>
+              <logs_explorer_url>https://app.datadoghq.eu/logs?from_ts=1793826972591&live=false&query=%28%2A%29+status%3A%28error+OR+critical+OR+alert+OR+emergency%29&stream_sort=asc&to_ts=1793830572591</logs_explorer_url>
+            </METADATA>
+            <TSV_DATA>
+            </TSV_DATA>
+        """.trimIndent()
+        val page = client(Tools { _, _ -> AppToolResult(true, envelope) }).searchLogs("q", from, to, 100, access)
+        assertTrue(page.events.isEmpty())
+    }
+
+    @Test
+    fun `Datadog MCP envelope with rows reads only the TSV block`() {
+        val envelope = "<METADATA>\n  <displayed_items>2</displayed_items>\n  <count>2</count>\n  <logs_explorer_url>https://app.datadoghq.eu/logs?query=a,b</logs_explorer_url>\n</METADATA>\n" +
+            "<TSV_DATA>\ntimestamp\tservice\tstatus\tmessage\n" +
+            "2026-11-02T10:01:00Z\tapi\terror\tfirst\n" +
+            "2026-11-02T10:02:00Z\tweb\tcritical\tsecond\n</TSV_DATA>\n"
+        val events = client(Tools { _, _ -> AppToolResult(true, envelope) }).searchLogs("q", from, to, 100, access).events
+        assertEquals(listOf("first", "second"), events.map { it.message })
+        assertEquals(listOf("api", "web"), events.map { it.service })
+    }
+
+    @Test
     fun `time window sent in the schema's names and types`() {
         val tools = Tools { _, _ -> AppToolResult(true, """{"logs":[]}""") }
         val schema = """{"properties":{"query":{"type":"string"},"start_time":{"type":"integer","description":"epoch milliseconds"},"end_time":{"type":"integer"},"max_results":{"type":"integer"}}}"""

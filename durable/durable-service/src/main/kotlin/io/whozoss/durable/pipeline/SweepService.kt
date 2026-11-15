@@ -3,17 +3,13 @@ package io.whozoss.durable.pipeline
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
-import io.whozoss.durable.datadog.DatadogAccess
-import io.whozoss.durable.datadog.DatadogClient
 import io.whozoss.durable.domain.ActionExecutor
 import io.whozoss.durable.domain.ActionKind
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
-import io.whozoss.durable.domain.JudgeVerdict
-import io.whozoss.durable.domain.LogSample
 import io.whozoss.durable.domain.PhaseState
 import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.ReadinessVerdict
 import io.whozoss.durable.domain.RequiredAction
 import io.whozoss.durable.domain.StatusChange
 import io.whozoss.durable.domain.Sweep
@@ -21,10 +17,14 @@ import io.whozoss.durable.domain.SweepCost
 import io.whozoss.durable.domain.SweepPhase
 import io.whozoss.durable.domain.SweepStatus
 import io.whozoss.durable.domain.SweepTrigger
+import io.whozoss.durable.domain.TriageProfile
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WatchSource
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.WatchStatus
+import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.domain.factoryNamespaceId
 import io.whozoss.durable.factory.FactoryWorkflows
-import io.whozoss.durable.judge.Judge
 import io.whozoss.durable.judge.JudgeScope
 import io.whozoss.durable.notify.Notifier
 import io.whozoss.durable.store.CheckpointRepository
@@ -32,8 +32,10 @@ import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.JudgeLedger
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
+import io.whozoss.durable.tracker.CommentOutcome
 import io.whozoss.durable.tracker.TicketOutcome
 import io.whozoss.durable.tracker.TicketTracker
+import io.whozoss.durable.tracker.TransitionOutcome
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -73,15 +75,16 @@ data class SweepRun(
 class NotFoundException(message: String) : RuntimeException(message)
 
 /**
- * The durable, checkpointed sweep (pi-durable's run_news_sweep, for logs):
+ * The durable, checkpointed sweep (pi-durable's run_news_sweep), independent of what it watches:
  *
- * RECONCILE (Factory workflows → PR, stalled sweeps, resolved incidents) → GATHER (dashboard log
- * queries since each source cursor, grouped by fingerprint) → GATE (rules, then judge criticality)
- * → DEDUPE (exact fingerprint, then judge for near-duplicates) → RANK (impact, in code) → TRIAGE
- * (judge fixability, incident upsert) → PLAN (required agent actions, in code) → NOTIFY (Slack).
+ * RECONCILE (Factory workflows → PR, stalled sweeps, resolved items) → GATHER (each source's
+ * [SourceAdapter] reads since its cursor) → GATE (the [TriagePolicy] of the watch's profile)
+ * → DEDUPE (policy) → RANK (impact, in code) → TRIAGE (policy, item upsert) → PLAN (required
+ * agent actions, in code) → NOTIFY (Slack).
  *
  * Each phase stores its output as a checkpoint; a sweep interrupted mid-way resumes after the last
- * completed phase. One sweep per (watch, slot).
+ * completed phase. One sweep per (watch, slot). A source kind without adapter fails the sweep with a
+ * clear message (STALLED/FAILED sweep in the cockpit), the service itself keeps running.
  */
 @Service
 class SweepService(
@@ -90,8 +93,8 @@ class SweepService(
     private val incidents: IncidentRepository,
     private val checkpoints: CheckpointRepository,
     private val ledger: JudgeLedger,
-    private val datadog: DatadogClient,
-    private val judge: Judge,
+    private val adapters: SourceAdapters,
+    private val policies: TriagePolicies,
     private val notifier: Notifier,
     private val factory: FactoryWorkflows,
     private val tickets: TicketTracker,
@@ -161,7 +164,7 @@ class SweepService(
                 "Sweep ${sweep.slot} already ran (${sweep.status.name.lowercase()}): nothing to do, do not call complete_sweep.",
                 emptyList(),
             )
-            phasesDone && sweep.actions.any { !it.settled } -> SweepRun(
+            phasesDone && sweep.actions.any { !it.settled && !it.kind.performedInCode } -> SweepRun(
                 sweep, false,
                 "Sweep ${sweep.slot} is waiting for its actions: perform them, then call complete_sweep.",
                 briefs(watch, sweep),
@@ -206,14 +209,15 @@ class SweepService(
             )
             return SweepRun(sweep, false, "Sweep failed: ${sweep.error}. Do not call complete_sweep.", emptyList())
         } finally {
-            judge.forget(sweep.id)
+            policies.release(sweep.id)
         }
 
-        watches.save(watch.copy(lastSweepAt = clock.instant()))
+        updateOwnedFields(watch.id) { it.copy(lastSweepAt = clock.instant()) }
         if (!sweep.closedByAgent) {
             val undone = sweep.actions.filterNot { it.settled }
             // Agent executor + manual trigger: nobody performs actions, they wait for the next agent sweep.
-            val waiting = sweep.executor == ActionExecutor.AGENT && undone.isNotEmpty()
+            // (Ticket moves, comments and Slack messages are never the agent's: they are done in ACT, whoever runs the sweep.)
+            val waiting = sweep.executor == ActionExecutor.AGENT && undone.any { !it.kind.performedInCode }
             if (!waiting) {
                 sweep = finish(
                     watch, sweep,
@@ -237,7 +241,11 @@ class SweepService(
     // Phases
     // ---------------------------------------------------------------------------------------
 
-    /** Factory workflows → PR / failure, IN_REVIEW incidents quiet for a day → RESOLVED. */
+    /**
+     * Factory workflows → PR / failure, IN_REVIEW log incidents quiet for a day → RESOLVED. (A ticket is not
+     * resolved by silence: its `lastSeen` is the ticket's own update date. The pull request of a ticket moves
+     * the ticket in PLAN / ACT of the same sweep, planned from the item's state.)
+     */
     private fun reconcile(watch: Watch, sweep: Sweep): String {
         val now = clock.instant()
         var prs = 0
@@ -245,7 +253,7 @@ class SweepService(
         var resolved = 0
         incidents.findByWatch(watch.id, setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW)).forEach { incident ->
             if (incident.status == IncidentStatus.FIXING && incident.workflowId != null) {
-                val state = runCatching { factory.get(watch.namespaceId, incident.workflowId) }
+                val state = runCatching { factory.get(watch.factoryNamespaceId, incident.workflowId) }
                     .onFailure { logger.warn { "[Sweep] Factory unreachable for ${incident.workflowId}: ${it.message}" } }
                     .getOrNull() ?: return@forEach
                 when {
@@ -264,6 +272,7 @@ class SweepService(
                     }
                 }
             } else if (incident.status == IncidentStatus.IN_REVIEW &&
+                incident.sourceKind.profile == TriageProfile.LOG &&
                 Duration.between(incident.lastSeen, now) > RESOLVE_AFTER_QUIET
             ) {
                 incidents.save(incident.withStatus(IncidentStatus.RESOLVED, now, "no occurrence for ${RESOLVE_AFTER_QUIET.toHours()}h"))
@@ -275,179 +284,161 @@ class SweepService(
 
     private fun gather(watch: Watch, sweep: Sweep): Triple<Watch, Sweep, String> {
         val to = sweep.windowTo ?: clock.instant()
-        val maxLookback = to.minus(MAX_LOOKBACK)
         var from = to
         var events = 0
         var truncated = 0
-        val groups = linkedMapOf<String, LogGroup>()
+        val candidates = linkedMapOf<String, Candidate>()
+        val cursors = mutableMapOf<String, String?>()
         val sources = watch.sources.filter { it.enabled }
-        require(sources.isNotEmpty()) { "Watch ${watch.name} has no enabled log source" }
+        require(sources.isNotEmpty()) { "Watch ${watch.name} has no enabled source" }
+        // Known open items, read only when a source hands over its whole content (a snapshot).
+        val openItems by lazy { incidents.findByWatch(watch.id, IncidentStatus.entries.filter { it.open }.toSet()) }
+        val goneFingerprints = linkedSetOf<String>()
+        val warnings = linkedSetOf<String>()
 
         for (source in sources) {
-            val sourceFrom = maxOf(source.cursor ?: to.minus(Duration.ofMinutes(sweepProps.firstLookbackMinutes)), maxLookback)
-            if (sourceFrom < from) from = sourceFrom
-            if (!sourceFrom.isBefore(to)) continue
-            val query = withStatusFilter(source.query, watch.rules.statuses)
-            val page = datadog.searchLogs(query, sourceFrom, to, sweepProps.maxEventsPerSource, DatadogAccess(watch.namespaceId, watch.owner))
-            events += page.events.size
+            val page = adapters.require(source.kind).gather(watch, source, to)
+            warnings += page.warnings
+            page.windowFrom?.let { if (it < from) from = it }
+            events += page.candidates.sumOf { it.count }.toInt()
             if (page.truncated) truncated++
-            for (event in page.events) {
-                val fp = Fingerprinter.of(event)
-                val sample = LogSample(
-                    timestamp = event.timestamp,
-                    service = event.service,
-                    status = event.status,
-                    message = Scrubber.scrub(listOfNotNull(event.message, event.errorStack).joinToString("\n").take(4000)),
-                    host = event.host,
-                    logId = event.id,
-                )
-                val current = groups[fp.value]
-                groups[fp.value] = if (current == null) {
-                    LogGroup(
-                        fingerprint = fp.value, service = fp.service, errorType = fp.errorType, pattern = fp.pattern,
-                        frames = fp.frames, sourceId = source.id, sourceQuery = source.query, status = event.status,
-                        count = 1, firstSeen = event.timestamp, lastSeen = event.timestamp, samples = listOf(sample),
-                    )
+            cursors[source.id] = page.nextCursor
+            goneFingerprints += page.gone
+            if (page.snapshot) {
+                // A complete read: the known open items of this source it no longer lists have left it.
+                val listed = page.candidates.map { it.fingerprint }.toSet()
+                openItems.filter { it.sourceId == source.id && it.sourceKind == source.kind && it.fingerprint !in listed }
+                    .forEach { goneFingerprints += it.fingerprint }
+            }
+            for (candidate in page.candidates) {
+                val current = candidates[candidate.fingerprint]
+                candidates[candidate.fingerprint] = if (current == null) {
+                    candidate
                 } else {
                     current.copy(
-                        count = current.count + 1,
-                        firstSeen = minOf(current.firstSeen, event.timestamp),
-                        lastSeen = maxOf(current.lastSeen, event.timestamp),
+                        count = current.count + candidate.count,
+                        firstSeen = minOf(current.firstSeen, candidate.firstSeen),
+                        lastSeen = maxOf(current.lastSeen, candidate.lastSeen),
                         // Keep the most recent samples.
-                        samples = (current.samples + sample).sortedByDescending { it.timestamp }.take(sweepProps.samplesPerIncident),
+                        evidence = (current.evidence + candidate.evidence).sortedByDescending { it.timestamp }.take(sweepProps.samplesPerIncident),
                     )
                 }
             }
         }
 
-        val result = GatherResult(events, truncated, from, to, groups.values.toList())
+        // Listed by another source of the watch: not gone.
+        val result = GatherResult(events, truncated, from, to, candidates.values.toList(), (goneFingerprints - candidates.keys).toList())
         checkpoints.save(sweep.id, SweepPhase.GATHER.name, mapper.writeValueAsString(result))
-        // The groups are checkpointed: the cursors can move now, a resumed sweep never re-reads the window.
-        val updatedWatch = watches.save(watch.copy(sources = watch.sources.map { if (it.enabled) it.copy(cursor = to) else it }))
+        // The candidates are checkpointed: the cursors can move now, a resumed sweep never re-reads the window.
+        val updatedWatch = updateOwnedFields(watch.id) { fresh ->
+            fresh.copy(sources = fresh.sources.map { if (it.id in cursors) it.copy(cursor = cursors[it.id] ?: it.cursor) else it })
+        } ?: watch
         val updatedSweep = sweep.copy(
             windowFrom = from,
             windowTo = to,
-            counts = sweep.counts.copy(events = events, groups = groups.size, truncatedSources = truncated),
+            counts = sweep.counts.copy(events = events, groups = candidates.size, truncatedSources = truncated),
         )
-        val note = "$events events → ${groups.size} groups from ${sources.size} source(s)" +
-            if (truncated > 0) " ($truncated truncated at ${sweepProps.maxEventsPerSource})" else ""
+        val note = "$events events → ${candidates.size} groups from ${sources.size} source(s)" +
+            (if (truncated > 0) " ($truncated truncated at ${sweepProps.maxEventsPerSource})" else "") +
+            (if (warnings.isEmpty()) "" else " — warning: ${warnings.joinToString("; ")}")
+        if (warnings.isNotEmpty()) logger.warn { "[Sweep] ${sweep.id}: ${warnings.joinToString("; ")}" }
         return Triple(updatedWatch, updatedSweep, note)
     }
 
+    /**
+     * The only way the sweep writes a watch. A sweep owns two fields of it, the cursors of its sources and `lastSweepAt`;
+     * everything else (status, scheduledPromptId, schedule, edits...) belongs to whoever changed it meanwhile. A sweep can
+     * last long (Jira, Factory) and a Start / Stop / edit may land during it: saving the watch read at the start would
+     * silently revert them. So the watch is read again right before the write and only [change] is applied to it.
+     * Returns the stored watch, or null when it was deleted in the meantime (nothing is written then).
+     */
+    private fun updateOwnedFields(watchId: String, change: (Watch) -> Watch): Watch? =
+        watches.findById(watchId)?.let { watches.save(change(it)) }
+
     private fun gate(watch: Watch, sweep: Sweep, scope: JudgeScope): Pair<Sweep, String> {
         val gathered = load<GatherResult>(sweep, SweepPhase.GATHER)
-        val rules = RuleGate.apply(gathered.groups, watch.rules)
-        val judged = rules.kept.map { group ->
-            // Known incident already judged: reuse its score instead of paying for a new verdict.
-            val known = incidents.findByFingerprint(watch.id, group.fingerprint)
-            if (known?.criticality != null) {
-                group.copy(criticality = known.criticality, critical = known.criticality >= watch.rules.criticalScore)
-            } else {
-                val verdict = judge.criticality(group, scope)
-                val score = verdict.value
-                val critical = score?.let { it >= watch.rules.criticalScore } ?: rulesOnlyCritical(group, watch)
-                group.copy(
-                    criticality = score,
-                    criticalityReason = verdict.verdict?.reason ?: if (score == null) "rules only (judge unavailable)" else null,
-                    critical = critical,
-                )
-            }
-        }
+        val judged = policies.forWatch(watch).gate(gathered.candidates, watch, scope)
         save(sweep, SweepPhase.GATE, judged)
         val critical = judged.count { it.critical }
         return sweep.copy(counts = sweep.counts.copy(gated = judged.size, critical = critical)) to
-            "rules kept ${judged.size}/${gathered.groups.size}, $critical critical"
+            "rules kept ${judged.size}/${gathered.candidates.size}, $critical critical"
     }
 
     private fun dedupe(watch: Watch, sweep: Sweep, scope: JudgeScope): Pair<Sweep, String> {
-        val groups = loadList(sweep, SweepPhase.GATE)
-        val open = incidents.findByWatch(watch.id, IncidentStatus.entries.filter { it.open }.toSet())
-        var duplicates = 0
-        val deduped = groups.map { group ->
-            val exact = incidents.findByFingerprint(watch.id, group.fingerprint)
-            if (exact != null) {
-                return@map group.copy(
-                    incidentId = exact.id,
-                    isNew = false,
-                    reopened = exact.status == IncidentStatus.RESOLVED,
-                )
-            }
-            // Near-duplicates: same service and error type, different fingerprint. Judge a few only.
-            val candidates = open.filter {
-                it.service == group.service && it.errorType == group.errorType && it.fingerprint != group.fingerprint
-            }.take(MAX_SAME_INCIDENT_CANDIDATES)
-            val match = candidates.firstOrNull { candidate ->
-                val other = (listOf(candidate.pattern) + candidate.samples.take(1).map { it.message.take(600) }).joinToString("\n")
-                judge.sameIncident(group, other, scope).value
-            }
-            if (match != null) {
-                duplicates++
-                group.copy(incidentId = match.id, isNew = false)
-            } else {
-                group
-            }
-        }
-        save(sweep, SweepPhase.DEDUPE, deduped)
-        return sweep.copy(counts = sweep.counts.copy(duplicates = duplicates)) to
-            "${deduped.count { it.isNew }} new, ${deduped.count { !it.isNew }} known ($duplicates near-duplicates)"
+        val outcome = policies.forWatch(watch).dedupe(loadList(sweep, SweepPhase.GATE), watch, scope)
+        save(sweep, SweepPhase.DEDUPE, outcome.candidates)
+        return sweep.copy(counts = sweep.counts.copy(duplicates = outcome.duplicates)) to
+            "${outcome.candidates.count { it.isNew }} new, ${outcome.candidates.count { !it.isNew }} known (${outcome.duplicates} near-duplicates)"
     }
 
     private fun rank(watch: Watch, sweep: Sweep): String {
         val ranked = Ranker.rank(loadList(sweep, SweepPhase.DEDUPE), watch.rules)
         save(sweep, SweepPhase.RANK, ranked)
-        return ranked.firstOrNull()?.let { "top: ${it.service ?: "?"} ${it.errorType ?: it.pattern.take(40)} (%.2f)".format(it.impact) }
-            ?: "no group"
+        return ranked.firstOrNull()?.let {
+            if (it.sourceKind.profile == TriageProfile.LOG) {
+                "top: ${it.service ?: "?"} ${it.errorType ?: it.pattern.take(40)} (%.2f)".format(it.impact)
+            } else {
+                "top: ${it.title.take(60)} (%.2f)".format(it.impact)
+            }
+        } ?: "no group"
     }
 
     private fun triage(watch: Watch, sweep: Sweep, scope: JudgeScope): Pair<Sweep, String> {
         val now = clock.instant()
+        val policy = policies.forWatch(watch)
         val ranked = loadList(sweep, SweepPhase.RANK)
         val touched = mutableListOf<String>()
         var created = 0
-        for (group in ranked) {
-            val existing = group.incidentId?.let { incidents.findById(it) }
-            val newVerdicts = mutableListOf<JudgeVerdict>()
-            if (group.criticality != null && existing?.criticality == null) {
-                newVerdicts += JudgeVerdict(
-                    command = "criticality", version = "1", value = "%.2f".format(group.criticality),
-                    score = group.criticality, reason = group.criticalityReason, at = now,
-                )
-            }
-            val category = when {
-                existing != null && existing.category != IncidentCategory.UNKNOWN -> existing.category
-                // Fixability is only worth a judge call for critical groups.
-                group.critical -> judge.fixability(group, scope).also { judged -> judged.verdict?.let(newVerdicts::add) }.value
-                else -> IncidentCategory.UNKNOWN
-            }
-            val incident = upsertIncident(watch, group, existing, category, newVerdicts, now)
-            incidents.linkToSweep(incident.id, sweep.id)
-            touched += incident.id
+        for (candidate in ranked) {
+            val existing = candidate.incidentId?.let { incidents.findById(it) }
+            val outcome = policy.triage(candidate, existing, scope, now)
+            val item = upsertIncident(watch, candidate, existing, outcome, now)
+            incidents.linkToSweep(item.id, sweep.id)
+            touched += item.id
             if (existing == null) created++
         }
+        // Open items the source no longer lists (a ticket reassigned or closed): the policy decides what to do.
+        var left = 0
+        for (fingerprint in load<GatherResult>(sweep, SweepPhase.GATHER).gone) {
+            val item = incidents.findByFingerprint(watch.id, fingerprint)?.takeIf { it.status.open } ?: continue
+            policy.gone(item, watch, now)?.let {
+                incidents.save(it)
+                left++
+            }
+        }
         return sweep.copy(incidentIds = touched, counts = sweep.counts.copy(newIncidents = created)) to
-            "$created new incident(s), ${touched.size - created} updated"
+            "$created new incident(s), ${touched.size - created} updated" + if (left > 0) ", $left left the source" else ""
     }
 
     private fun upsertIncident(
         watch: Watch,
-        group: LogGroup,
-        existing: Incident?,
-        category: IncidentCategory,
-        verdicts: List<JudgeVerdict>,
+        group: Candidate,
+        existing: WorkItem?,
+        outcome: TriageOutcome,
         now: Instant,
-    ): Incident {
-        val link = datadog.logExplorerUrl(group.sourceQuery, group.firstSeen.minusSeconds(60), group.lastSeen.plusSeconds(60))
+    ): WorkItem {
+        val category = outcome.category
+        val verdicts = outcome.verdicts
+        val link = linkOf(watch, group)
+        // A ticket read from its source (Jira) already IS the item's ticket: nothing is ever created for it.
+        val sourceTicket = group.externalKey.takeIf { group.sourceKind.profile == TriageProfile.TICKET }
         if (existing == null) {
-            val initialStatus = statusFor(category)
+            // The policy may decide the status of a new item (BASELINE, NEEDS_INFO, MUTED); else the engine does.
+            val initialStatus = outcome.status
+                ?: statusFor(category).let { if (sourceTicket != null && it == IncidentStatus.DETECTED) IncidentStatus.TICKETED else it }
             return incidents.save(
-                Incident(
+                WorkItem(
                     id = UUID.randomUUID().toString(),
                     watchId = watch.id,
                     fingerprint = group.fingerprint,
+                    sourceKind = group.sourceKind,
+                    sourceId = group.sourceId,
+                    title = group.title,
+                    externalKey = group.externalKey,
                     service = group.service,
                     errorType = group.errorType,
                     pattern = group.pattern,
-                    sourceId = group.sourceId,
+                    attributes = group.attributes + outcome.attributes,
                     category = category,
                     criticality = group.criticality,
                     critical = group.critical,
@@ -457,9 +448,10 @@ class SweepService(
                     lastWindowOccurrences = group.count,
                     firstSeen = group.firstSeen,
                     lastSeen = group.lastSeen,
-                    samples = group.samples,
+                    samples = group.evidence,
                     verdicts = verdicts,
-                    history = listOf(StatusChange(initialStatus, now, "detected")),
+                    history = listOf(StatusChange(initialStatus, now, outcome.note ?: "detected")),
+                    jiraKey = sourceTicket,
                     datadogUrl = link,
                     createdAt = now,
                     updatedAt = now,
@@ -467,28 +459,52 @@ class SweepService(
             )
         }
         var updated = existing.copy(
-            occurrences = existing.occurrences + group.count,
+            title = existing.title ?: group.title,
+            externalKey = existing.externalKey ?: group.externalKey,
+            // Logs: what the first sighting said. Other kinds: what the source says now (a ticket's status moves).
+            attributes = if (group.sourceKind.profile == TriageProfile.LOG) {
+                existing.attributes.ifEmpty { group.attributes }
+            } else {
+                existing.attributes + group.attributes + outcome.attributes
+            },
+            jiraKey = existing.jiraKey ?: sourceTicket,
+            occurrences = if (group.sourceKind.profile == TriageProfile.LOG) existing.occurrences + group.count else group.count,
             lastWindowOccurrences = group.count,
             lastSeen = maxOf(existing.lastSeen, group.lastSeen),
-            samples = (group.samples + existing.samples).distinctBy { it.logId ?: it.message }.take(sweepProps.samplesPerIncident),
+            samples = (group.evidence + existing.samples).distinctBy { it.logId ?: it.message }.take(sweepProps.samplesPerIncident),
             verdicts = existing.verdicts + verdicts,
             criticality = existing.criticality ?: group.criticality,
             critical = existing.critical || group.critical,
             impact = group.impact,
             category = if (existing.category == IncidentCategory.UNKNOWN) category else existing.category,
-            datadogUrl = link,
+            datadogUrl = link ?: existing.datadogUrl,
             updatedAt = now,
         )
         if (group.reopened) {
             // Regression after a fix: back to DETECTED, a new ticket / workflow is planned.
-            updated = updated.copy(reopenCount = existing.reopenCount + 1, jiraKey = null, workflowId = null)
+            updated = updated.copy(reopenCount = existing.reopenCount + 1, jiraKey = null, workflowId = null, appliedTransitions = emptyList())
                 .withStatus(IncidentStatus.DETECTED, now, REOPENED_NOTE)
+        } else if (outcome.status != null) {
+            // The policy has a say on the item's life (readiness: NEEDS_INFO, back to TICKETED once completed, MUTED).
+            updated = updated.withStatus(outcome.status, now, outcome.note)
         } else if (existing.category == IncidentCategory.UNKNOWN && category != IncidentCategory.UNKNOWN &&
             existing.status == IncidentStatus.DETECTED
         ) {
-            updated = updated.withStatus(statusFor(category), now, "triaged $category")
+            // A ticket of a source is TICKETED, like a new one (it already has its ticket): a reopened baseline one included.
+            val target = statusFor(category).let { if (sourceTicket != null && it == IncidentStatus.DETECTED) IncidentStatus.TICKETED else it }
+            updated = updated.withStatus(target, now, "triaged $category")
         }
         return incidents.save(updated)
+    }
+
+    /** Deep link of a candidate through the adapter of its source kind (null when the kind has none). */
+    private fun linkOf(watch: Watch, candidate: Candidate): String? {
+        val adapter = adapters.find(candidate.sourceKind) ?: return null
+        val source = watch.sources.firstOrNull { it.id == candidate.sourceId }
+            ?: WatchSource(
+                id = candidate.sourceId, kind = candidate.sourceKind, title = candidate.title, query = candidate.sourceQuery.orEmpty(),
+            )
+        return adapter.link(source, candidate)
     }
 
     private fun statusFor(category: IncidentCategory): IncidentStatus = when (category) {
@@ -501,7 +517,7 @@ class SweepService(
         val all = incidents.findByWatch(watch.id)
         val touched = sweep.incidentIds.toSet()
         val criticalThisSweep = all.count {
-            it.id in touched && it.critical && (it.createdAt >= sweep.createdAt || it.reopenCount > 0 && it.updatedAt >= sweep.createdAt)
+            it.id in touched && it.critical && (it.createdAt >= sweep.createdAt || (it.reopenCount > 0 || completedIn(it, sweep)) && it.updatedAt >= sweep.createdAt)
         }
         val startOfDay = clock.instant().atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant()
         val workflowsToday = all.count { incident ->
@@ -517,11 +533,16 @@ class SweepService(
     /**
      * Direct executor: performs the planned actions in code, in plan order (a ticket before its
      * workflow). A failed action keeps its error and stays unsettled: the sweep ends STALLED and the
-     * next one plans it again from the incident's state. Agent executor: nothing to do here.
+     * next one plans it again from the incident's state. Agent executor: nothing to do here, except the
+     * ticket moves (the agent has no tool for them).
      */
     private fun act(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
         if (sweep.executor == ActionExecutor.AGENT) {
-            return sweep to if (sweep.actions.isEmpty()) "no action" else "${sweep.actions.size} action(s) handed to the agent"
+            val actions = sweep.actions.map { if (it.kind.performedInCode && !it.settled) perform(watch, it) else it }
+            val inCode = actions.filter { it.kind.performedInCode }
+            val note = if (actions.isEmpty()) "no action" else "${actions.size - inCode.size} action(s) handed to the agent"
+            return sweep.copy(actions = actions) to
+                (note + if (inCode.isEmpty()) "" else ", ${inCode.count { it.settled }}/${inCode.size} ticket move(s), comment(s) or message(s) done")
         }
         val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) }
         val failed = done.filter { !it.settled }
@@ -533,6 +554,16 @@ class SweepService(
     private fun perform(watch: Watch, action: RequiredAction): RequiredAction {
         val incident = incidents.findById(action.incidentId) ?: return action.copy(skippedReason = "incident deleted")
         val now = clock.instant()
+        // The Jira / Factory actions of an item of a kind that is alert-only (GitHub Actions): never, whatever a stored plan says.
+        if (incident.sourceKind.alertOnly && action.kind != ActionKind.NOTIFY) {
+            return action.copy(skippedReason = "${action.kind} is not supported for ${incident.sourceKind}: alert only")
+        }
+        // A GitHub issue never gets a Jira ticket, comment or transition, whatever a stored plan says.
+        if (incident.sourceKind.profile == TriageProfile.ISSUE &&
+            action.kind in setOf(ActionKind.CREATE_TICKET, ActionKind.COMMENT_TICKET, ActionKind.TRANSITION_TICKET)
+        ) {
+            return action.copy(skippedReason = "${action.kind} is not supported for ${incident.sourceKind}: nothing is written to Jira for a GitHub issue")
+        }
         return when (action.kind) {
             ActionKind.CREATE_TICKET -> {
                 if (incident.jiraKey != null) return action.copy(doneRef = incident.jiraKey, error = null)
@@ -545,32 +576,136 @@ class SweepService(
             }
             ActionKind.START_WORKFLOW -> {
                 if (incident.workflowId != null) return action.copy(doneRef = incident.workflowId, error = null)
-                val ticket = incident.jiraKey ?: return action.copy(error = "no Jira ticket yet")
+                val ticket = incident.jiraKey
+                    ?: incident.externalKey?.takeIf { incident.sourceKind == SourceKind.GITHUB_ISSUES }?.let(EvidenceBrief::factoryTicketKey)
+                    ?: return action.copy(error = "no ticket key yet")
                 val started = factory.start(
-                    watch.namespaceId, watch.actions.workflowType, EvidenceBrief.title(incident), ticket, idempotencyKey(incident),
+                    watch.factoryNamespaceId, watch.actions.workflowType, EvidenceBrief.title(incident), ticket, idempotencyKey(incident),
                 )
                 started.workflowId?.let { id ->
                     incidents.save(withWorkflow(incident, id, now))
                     action.copy(doneRef = id, error = null)
                 } ?: action.copy(error = started.error)
             }
+            // Moves the ticket; the workflow does not wait for it (see ActionPlanner): a transition Jira refuses
+            // stalls the sweep with its reason and is planned again, the run goes on.
+            ActionKind.TRANSITION_TICKET -> {
+                val target = action.target?.takeIf { it.isNotBlank() } ?: return action.copy(skippedReason = "no transition target")
+                val done = ActionPlanner.transitionKey(target)
+                if (done in incident.appliedTransitions) return action.copy(doneRef = "already done: $target", error = null)
+                val outcome = runCatching { tickets.transition(watch, incident, target) }
+                    .getOrElse { TransitionOutcome(null, "Jira: ${it.message}") }
+                outcome.ref?.let { ref ->
+                    incidents.save(
+                        incident.copy(
+                            appliedTransitions = incident.appliedTransitions + done,
+                            // The status the source will report from now on (the next gather refreshes it anyway).
+                            attributes = if (incident.sourceKind == SourceKind.JIRA && outcome.status != null) {
+                                incident.attributes + ("status" to outcome.status)
+                            } else {
+                                incident.attributes
+                            },
+                            updatedAt = now,
+                        ),
+                    )
+                    action.copy(doneRef = ref, error = null)
+                } ?: action.copy(error = outcome.error)
+            }
+            // Asks the author of an incomplete ticket for what it lacks, once per content hash (remembered on the item,
+            // so a comment Jira refused is planned again from state, a comment posted never is).
+            ActionKind.COMMENT_TICKET -> {
+                val hash = Readiness.hashOf(incident)
+                if (incident.attributes[Readiness.COMMENTED_HASH] == hash) return action.copy(doneRef = "already commented", error = null)
+                if (incident.status != IncidentStatus.NEEDS_INFO) return action.copy(skippedReason = "no longer waiting for information")
+                val outcome = runCatching { tickets.comment(watch, incident, Readiness.comment(watch, incident)) }
+                    .getOrElse { CommentOutcome(null, "Jira: ${it.message}") }
+                outcome.ref?.let { ref ->
+                    incidents.save(incident.copy(attributes = incident.attributes + (Readiness.COMMENTED_HASH to hash), updatedAt = now))
+                    action.copy(doneRef = ref, error = null)
+                } ?: action.copy(error = outcome.error)
+            }
+            // The Slack message of the readiness verdict (incomplete ticket, ticket that is not a bug), once per content hash.
+            ActionKind.NOTIFY -> {
+                // A CI run: the message of its event, once per event (`runNotified`), whatever restarts happen.
+                if (incident.sourceKind.profile == TriageProfile.RUN) return notifyRun(watch, incident, action, now)
+                val hash = Readiness.hashOf(incident)
+                if (incident.attributes[Readiness.NOTIFIED_HASH] == hash) return action.copy(doneRef = "already notified", error = null)
+                val text = when {
+                    incident.status == IncidentStatus.NEEDS_INFO ->
+                        SlackMessages.needsInfo(watch, incident, Readiness.missingDescriptions(watch, incident))
+                    incident.status == IncidentStatus.MUTED && incident.attributes[Readiness.VERDICT] == ReadinessVerdict.NOT_A_BUG.name ->
+                        SlackMessages.notABug(watch, incident, incident.attributes[Readiness.REASON] as? String)
+                    // A GitHub issue that is ready (or simply new, when readiness is off): there is no Factory run to start for it,
+                    // so the message IS the outcome. Sent again until Slack accepted it (at-least-once, see Readiness.NOTIFIED_HASH).
+                    incident.sourceKind.profile == TriageProfile.ISSUE && incident.status == IncidentStatus.DETECTED && incident.critical ->
+                        SlackMessages.issueReady(watch, incident)
+                    else -> return action.copy(skippedReason = "nothing to tell about this item anymore")
+                }
+                if (notifier.send(watch.actions.slackChannel, text)) {
+                    incidents.save(incident.copy(attributes = incident.attributes + (Readiness.NOTIFIED_HASH to hash), updatedAt = now))
+                    action.copy(doneRef = "slack", error = null)
+                } else {
+                    action.copy(error = "Slack refused the message")
+                }
+            }
+            // Declared for the next steps of the generalisation; the planner never plans it yet.
+            ActionKind.REQUEST_RETRY ->
+                action.copy(skippedReason = "${action.kind} is not supported yet")
         }
     }
 
-    private fun withTicket(incident: Incident, jiraKey: String, now: Instant): Incident =
+    /**
+     * A CI run that reached an event worth telling. Sent, THEN remembered: a message Slack refuses is planned again, one Slack accepted is not.
+     * That is at-least-once, not exactly-once: if the service dies between Slack's answer and the save of `runNotified`, the message goes
+     * out a second time at the next sweep. There is no cooldown: one message per (run, attempt, conclusion), as long as this save succeeds.
+     */
+    private fun notifyRun(watch: Watch, run: WorkItem, action: RequiredAction, now: Instant): RequiredAction {
+        val event = RunState.eventOf(run.attributes)
+        if (event.isEmpty()) return action.copy(skippedReason = "nothing to tell about this run anymore")
+        if (RunState.notifiedOf(run.attributes) == event) return action.copy(doneRef = "already notified", error = null)
+        return if (notifier.send(watch.actions.slackChannel, SlackMessages.runEvent(watch, run))) {
+            incidents.save(run.copy(attributes = run.attributes + (RunState.NOTIFIED to event), updatedAt = now))
+            action.copy(doneRef = "slack", error = null)
+        } else {
+            action.copy(error = "Slack refused the message")
+        }
+    }
+
+    /** A ticket that was waiting for information and was completed: it counts as new for the storm threshold. */
+    private fun completedIn(item: WorkItem, sweep: Sweep) =
+        item.history.any {
+            (it.note == TicketTriagePolicy.COMPLETED_NOTE || it.note == TicketTriagePolicy.TRIAGED_NOTE || it.note == TicketTriagePolicy.LEFT_BASELINE_NOTE) &&
+                it.at >= sweep.createdAt
+        }
+
+    private fun withTicket(incident: WorkItem, jiraKey: String, now: Instant): WorkItem =
         incident.copy(jiraKey = jiraKey).let {
             if (it.status == IncidentStatus.DETECTED) it.withStatus(IncidentStatus.TICKETED, now, jiraKey) else it
         }
 
-    private fun withWorkflow(incident: Incident, workflowId: String, now: Instant): Incident =
+    private fun withWorkflow(incident: WorkItem, workflowId: String, now: Instant): WorkItem =
         incident.copy(workflowId = workflowId).withStatus(IncidentStatus.FIXING, now, "workflow $workflowId")
 
-    private fun idempotencyKey(incident: Incident) = "durable-${incident.fingerprint}-${incident.reopenCount}"
+    /**
+     * Factory's `Idempotency-Key` is `[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}`: the fingerprint of a GitHub issue (`github-issue:owner/repo#12`)
+     * is mapped to it (`/` becomes `@`, `#` becomes `:`, neither can be in a repository name, so two issues never share a key).
+     * The other kinds keep the key they always had.
+     */
+    private fun idempotencyKey(incident: WorkItem): String {
+        val key = "durable-${incident.fingerprint}-${incident.reopenCount}"
+        return if (incident.sourceKind == SourceKind.GITHUB_ISSUES) {
+            key.replace('/', '@').replace('#', ':').replace(Regex("[^A-Za-z0-9._:@-]"), "_").take(128)
+        } else {
+            key
+        }
+    }
 
     private fun notifyDetected(watch: Watch, sweep: Sweep): String {
         val fresh = sweep.incidentIds.mapNotNull { incidents.findById(it) }.filter { incident ->
             incident.critical && incident.status.open && incident.updatedAt >= sweep.createdAt &&
-                (incident.createdAt >= sweep.createdAt || incident.history.lastOrNull()?.note == REOPENED_NOTE)
+                // A GitHub issue is announced by its own NOTIFY action (retried until Slack accepts it), never by this one-shot message.
+                incident.sourceKind.profile != TriageProfile.ISSUE &&
+                (incident.createdAt >= sweep.createdAt || incident.history.lastOrNull()?.note == REOPENED_NOTE || completedIn(incident, sweep))
         }
         if (fresh.isEmpty()) return "nothing new to report"
         val sent = notifier.send(watch.actions.slackChannel, SlackMessages.detected(watch, sweep, fresh))
@@ -581,21 +716,21 @@ class SweepService(
     // Agent reports and complete_sweep
     // ---------------------------------------------------------------------------------------
 
-    fun recordTicket(incidentId: String, jiraKey: String): Incident {
+    fun recordTicket(incidentId: String, jiraKey: String): WorkItem {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         val updated = incidents.save(withTicket(incident, jiraKey, clock.instant()))
         settle(incident.watchId, incidentId, ActionKind.CREATE_TICKET, doneRef = jiraKey)
         return updated
     }
 
-    fun recordWorkflow(incidentId: String, workflowId: String): Incident {
+    fun recordWorkflow(incidentId: String, workflowId: String): WorkItem {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         val updated = incidents.save(withWorkflow(incident, workflowId, clock.instant()))
         settle(incident.watchId, incidentId, ActionKind.START_WORKFLOW, doneRef = workflowId)
         return updated
     }
 
-    fun recordPullRequest(incidentId: String, url: String, number: Int?): Incident {
+    fun recordPullRequest(incidentId: String, url: String, number: Int?): WorkItem {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         return incidents.save(
             incident.copy(pullRequestUrl = url, pullRequestNumber = number)
@@ -607,7 +742,7 @@ class SweepService(
      * The PR author (the Factory bug-fix workflow's PR step) declares the PR for the ticket the
      * workflow runs for. Idempotent: the same URL again changes nothing and sends no second message.
      */
-    fun recordPullRequestForTicket(jiraKey: String, url: String, number: Int?, summary: String?): Incident {
+    fun recordPullRequestForTicket(jiraKey: String, url: String, number: Int?, summary: String?): WorkItem {
         val incident = incidents.findByJiraKey(jiraKey) ?: throw NotFoundException("No incident with ticket $jiraKey")
         if (incident.pullRequestUrl == url) return incident
         val updated = recordPullRequest(incident.id, url, number)
@@ -640,9 +775,14 @@ class SweepService(
     private fun finish(watch: Watch, sweep: Sweep, status: SweepStatus, error: String?): Sweep {
         val now = clock.instant()
         val done = sweeps.save(sweep.copy(status = status, error = error, endedAt = now, updatedAt = now, cost = costOf(sweep.id)))
-        val settled = done.actions.filter { it.doneRef != null }
+        // Moving a ticket, commenting it, telling Slack about it: not worth a Slack message of their own; a stalled
+        // sweep (a failed one included) still is.
+        val settled = done.actions.filter { it.doneRef != null && !it.kind.performedInCode }
         if (settled.isNotEmpty() || status == SweepStatus.STALLED) {
-            notifier.send(watch.actions.slackChannel, SlackMessages.completed(watch, done, settled.mapNotNull { incidents.findById(it.incidentId) }))
+            notifier.send(
+                watch.actions.slackChannel,
+                SlackMessages.completed(watch, done, settled.map { it.incidentId }.distinct().mapNotNull { incidents.findById(it) }),
+            )
         }
         return done
     }
@@ -686,7 +826,9 @@ class SweepService(
     // Helpers
     // ---------------------------------------------------------------------------------------
 
-    fun briefs(watch: Watch, sweep: Sweep): List<ActionBrief> = sweep.actions.filterNot { it.settled }.mapNotNull { action ->
+    fun briefs(watch: Watch, sweep: Sweep): List<ActionBrief> =
+        // Ticket moves, comments and Slack messages are done in code, never handed to the agent.
+        sweep.actions.filterNot { it.settled || it.kind.performedInCode }.mapNotNull { action ->
         val incident = incidents.findById(action.incidentId) ?: return@mapNotNull null
         ActionBrief(
             incidentId = incident.id,
@@ -697,20 +839,15 @@ class SweepService(
             criticality = incident.criticality,
             occurrences = incident.occurrences,
             jiraProjectKey = watch.actions.jiraProjectKey,
-            jiraKey = incident.jiraKey,
+            // The key the Factory run is started for: the Jira key, or `GH-<number>` for a GitHub issue.
+            jiraKey = incident.jiraKey
+                ?: incident.externalKey?.takeIf { incident.sourceKind == SourceKind.GITHUB_ISSUES }?.let(EvidenceBrief::factoryTicketKey),
             ticketBody = if (action.kind == ActionKind.CREATE_TICKET) EvidenceBrief.body(incident, watch) else null,
             workflowType = if (action.kind == ActionKind.START_WORKFLOW) watch.actions.workflowType else null,
             idempotencyKey = if (action.kind == ActionKind.START_WORKFLOW) idempotencyKey(incident) else null,
             datadogUrl = incident.datadogUrl,
         )
     }
-
-    private fun rulesOnlyCritical(group: LogGroup, watch: Watch): Boolean =
-        group.service?.lowercase() in watch.rules.criticalServices.map { it.lowercase() } ||
-            group.count >= watch.rules.minOccurrences * RULES_ONLY_VOLUME_FACTOR
-
-    private fun withStatusFilter(query: String, statuses: List<String>): String =
-        if (statuses.isEmpty()) query else "($query) status:(${statuses.joinToString(" OR ")})"
 
     private fun costOf(sweepId: String): SweepCost = ledger.findBySweep(sweepId).fold(SweepCost()) { acc, call ->
         acc + SweepCost(judgeCalls = 1, tokensIn = call.tokensIn, tokensOut = call.tokensOut, judgeUsd = call.usd)
@@ -737,13 +874,13 @@ class SweepService(
         )
     }
 
-    private fun save(sweep: Sweep, phase: SweepPhase, groups: List<LogGroup>) =
+    private fun save(sweep: Sweep, phase: SweepPhase, groups: List<Candidate>) =
         checkpoints.save(sweep.id, phase.name, mapper.writeValueAsString(groups))
 
     private inline fun <reified T> load(sweep: Sweep, phase: SweepPhase): T =
         mapper.readValue(checkpoints.find(sweep.id, phase.name) ?: error("Missing ${phase.name} checkpoint for sweep ${sweep.id}"))
 
-    private fun loadList(sweep: Sweep, phase: SweepPhase): List<LogGroup> = load(sweep, phase)
+    private fun loadList(sweep: Sweep, phase: SweepPhase): List<Candidate> = load(sweep, phase)
 
     private fun placeholder(watch: Watch): Sweep {
         val now = clock.instant()
@@ -751,10 +888,7 @@ class SweepService(
     }
 
     companion object : KLogging() {
-        private val MAX_LOOKBACK: Duration = Duration.ofHours(24)
         private val RESOLVE_AFTER_QUIET: Duration = Duration.ofHours(24)
-        private const val MAX_SAME_INCIDENT_CANDIDATES = 3
-        private const val RULES_ONLY_VOLUME_FACTOR = 10
         const val REOPENED_NOTE = "reopened: seen again after resolution"
     }
 }

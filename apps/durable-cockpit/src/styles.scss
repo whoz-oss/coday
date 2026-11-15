@@ -1,0 +1,550 @@
+@use '@angular/material' as mat;
+// The AgentOS design tokens (Industry, Terminal, Whoz OSS, light + dark), scoped under the `agentos-shell` element, which
+// index.html wraps around <dc-root>. Single source of truth with the Coday client: nothing is copied here.
+@use 'apps/client/src/app/styles/colors';
+@use 'libs/design-system/src/styles/primitives';
+@use 'libs/design-system/src/styles' as ds;
+
+/*
+ * coday-durable cockpit — global styles.
+ *
+ * Everything visual comes from agentos-ui: tokens (colors.scss, through <agentos-shell>), primitives (.btn, .btn-primary,
+ * .input, .tag, blueprint corners: ds.agentos-primitives), `ds-*` components, `table dsTable`, ds.surface-* mixins.
+ * What remains here is what the cockpit alone needs: the secondary / danger buttons, the semantic status tag, the
+ * layout utilities and the page typography. Always var(--token), never a color of its own (only var fallbacks).
+ *
+ * The legacy glass palette that colors.scss also defines on :root is not used by anything here: html and body carry no
+ * color, the background and text color are set from inside agentos-shell.
+ */
+
+/* Angular Material system tokens (ds-icon-button, ds-spinner...), like apps/client. */
+html {
+  color-scheme: light;
+
+  &[data-theme='dark'],
+  &[data-theme$='-dark'] {
+    color-scheme: dark;
+  }
+
+  @include mat.theme(
+    (
+      color: mat.$azure-palette,
+      typography: "Barlow, system-ui, -apple-system, 'Segoe UI', sans-serif",
+      density: 0,
+    )
+  );
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+body {
+  margin: 0;
+}
+
+agentos-shell {
+  display: block;
+  min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+
+  /* .btn, .btn-primary, .btn-icon, .input, .tag, .tag-neutral, .blueprint-corner (+ Terminal / Whoz OSS rules) */
+  @include ds.agentos-primitives;
+
+  /* Secondary and danger buttons: same box as .btn-primary, built with the same tokens. */
+  .btn-secondary,
+  .btn-danger {
+    background: transparent;
+    color: var(--color-text);
+    border: 1px solid var(--color-divider);
+    font-family: var(--font-heading);
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: 0.04em;
+    padding: 0 14px;
+    height: 34px;
+    gap: 7px;
+    white-space: nowrap;
+
+    &:hover:not(:disabled) {
+      background: var(--color-bg-hover);
+    }
+
+    &:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+  }
+
+  .btn-danger {
+    color: var(--red);
+    border-color: var(--red);
+
+    &:hover:not(:disabled) {
+      background: var(--red-bg);
+      border-color: var(--red-deep);
+      color: var(--red-deep);
+    }
+  }
+
+  .btn-primary {
+    white-space: nowrap;
+  }
+
+  /* Icon-only secondary / danger button: square, after the padding of the rule above. */
+  .btn-secondary.btn-icon,
+  .btn-danger.btn-icon {
+    padding: 0;
+    width: 32px;
+  }
+
+  /* Compact variant of any button. */
+  .btn-sm {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  /* A textarea is as tall as its rows, not as an input; the `input` class only sets a single line. */
+  textarea.input {
+    height: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  select.input {
+    cursor: pointer;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--color-accent);
+  }
+
+  /* Semantic status tag (ok / warn / bad / info): ds.status-tag with the tones of the contract. */
+  .dc-status {
+    line-height: 1.4;
+
+    @include ds.status-tag;
+
+    &--ok {
+      color: color-mix(in srgb, var(--color-success) 70%, var(--color-text));
+    }
+    &--warn {
+      color: color-mix(in srgb, var(--color-warning) 70%, var(--color-text));
+    }
+    &--bad {
+      color: var(--red-deep);
+    }
+    &--info {
+      color: var(--color-accent-700);
+    }
+  }
+
+  /* ds-tag with a leading icon. */
+  ds-tag {
+    gap: 4px;
+  }
+
+  /* Cards: ds.surface-card, the blueprint one (corner marks by the dsBlueprint directive) for the main ones. */
+  .card {
+    padding: 16px 18px;
+
+    @include ds.surface-card;
+
+    // surface-card clips its content; a card here may hold overflowing controls (selects, focus rings).
+    & {
+      overflow: visible;
+    }
+
+    &:not(.clickable):hover {
+      border-color: var(--color-divider);
+    }
+
+    &.clickable:hover {
+      border-color: var(--color-accent);
+    }
+  }
+
+  .card-blueprint {
+    padding: 16px 18px;
+
+    @include ds.surface-blueprint;
+  }
+}
+
+/* Terminal dark: bright amber links on the near-black background, like the Coday client. */
+:is([data-theme='terminal-dark']) agentos-shell a:not(.btn):not(.dc-status) {
+  color: var(--color-link);
+}
+
+/* CRT scanlines overlay, terminal dark only, like the Coday client. */
+:is([data-theme='terminal-dark']) agentos-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 3px,
+    rgba(255, 255, 255, 0.025) 3px,
+    rgba(255, 255, 255, 0.025) 6px
+  );
+}
+
+/* Tables: `table dsTable` (primitives of design-system, with its cards layout on small screens). */
+table.ds-table td {
+  vertical-align: top;
+}
+
+table.ds-table th {
+  white-space: nowrap;
+}
+
+tr.link {
+  cursor: pointer;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.card.table-wrap {
+  padding: 4px 10px;
+}
+
+/* ─── Typography ─────────────────────────────────────────────────────────────────── */
+
+a:where(:not(.btn, .dc-status)) {
+  color: var(--color-link, #416180);
+  text-underline-offset: 3px;
+}
+
+a:where(:not(.btn, .dc-status)):hover {
+  color: var(--color-accent-700, #416180);
+}
+
+h1 {
+  margin: 0;
+  color: var(--color-text, #1d1f20);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+h2 {
+  margin: 0 0 12px;
+  color: var(--color-text, #1d1f20);
+  font-family: var(--font-heading, monospace);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-heading, ui-monospace, monospace);
+  font-size: 12.5px;
+}
+
+code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-code-bg, rgba(29, 31, 32, 0.06));
+  color: var(--color-code-text, #ec3013);
+}
+
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+pre code,
+.muted code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+.muted {
+  color: var(--color-text-secondary, #5c5c5f);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent, #5980a6);
+  outline-offset: 2px;
+}
+
+/* ─── Layout ─────────────────────────────────────────────────────────────────── */
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.head .actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ds-section-header: its own :host margin is smaller; the class wins on specificity. */
+ds-section-header.section {
+  margin-bottom: 16px;
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 6px;
+  color: var(--color-text-secondary, #5c5c5f);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+a.back:hover {
+  color: var(--color-accent-700, #416180);
+  text-decoration: underline;
+}
+
+.stack {
+  display: grid;
+  gap: 16px;
+}
+
+.grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row.nowrap {
+  flex-wrap: nowrap;
+}
+
+/* Material icon inline in a tag, a button or a line of text. */
+.material-icons.ico {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.material-icons.ico.lg {
+  font-size: 18px;
+}
+
+/* ─── Feedback ───────────────────────────────────────────────────────────────── */
+
+.alert,
+.note {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  border-left-width: 3px;
+  border-radius: var(--radius-md, 0);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--color-text, #1d1f20);
+  overflow-wrap: anywhere;
+}
+
+.alert {
+  --tone: var(--color-error, #ec3013);
+}
+
+.note {
+  --tone: var(--color-info, #5ac8fa);
+}
+
+.empty {
+  padding: 32px;
+  text-align: center;
+  color: var(--color-text-secondary, #5c5c5f);
+}
+
+/* ─── Stats, bars ───────────────────────────────────────────────────────────────── */
+
+.stats {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.stat b {
+  display: block;
+  font-family: var(--font-heading, monospace);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.stat b.crit {
+  color: var(--color-error, #ec3013);
+}
+
+.stat span {
+  color: var(--color-neutral-600, #7a7a7d);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bar {
+  height: 8px;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-accent, #5980a6);
+  min-width: 2px;
+}
+
+/* ─── Key / value lists ───────────────────────────────────────────────────────── */
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+dt {
+  color: var(--color-text-secondary, #5c5c5f);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ─── Forms (the controls themselves are the `input` class of agentos-ui) ──────────────── */
+
+label.field,
+div.field {
+  display: grid;
+  gap: 6px;
+  color: var(--color-text, #1d1f20);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+label.field small,
+div.field small,
+small.hint {
+  color: var(--color-text-secondary, #5c5c5f);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+small.bad {
+  color: var(--color-error, #ec3013);
+}
+
+/* ─── Tabs (settings-nav of agentos-ui: accent underline on the active one) ────────────────── */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  overflow-x: auto;
+}
+
+.tabs button {
+  appearance: none;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text, #1d1f20);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  background: var(--color-bg-hover, rgba(29, 31, 32, 0.06));
+}
+
+.tabs button.active {
+  border-bottom-color: var(--color-accent, #5980a6);
+  background: var(--color-accent-100, #eef6ff);
+  color: var(--color-accent-800, #2c455d);
+  font-weight: 600;
+}
+
+/* ─── Misc ─────────────────────────────────────────────────────────────────── */
+
+.action-list {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.action-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  h1 {
+    font-size: 22px;
+    overflow-wrap: anywhere;
+  }
+
+  agentos-shell .input {
+    font-size: 16px;
+  }
+
+  .stats {
+    gap: 20px;
+  }
+
+  .head .actions {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

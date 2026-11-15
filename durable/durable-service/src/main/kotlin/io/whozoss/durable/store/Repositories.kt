@@ -1,10 +1,10 @@
 package io.whozoss.durable.store
 
-import io.whozoss.durable.domain.Incident
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WorkItem
 import java.time.Instant
 
 interface WatchRepository {
@@ -22,15 +22,16 @@ interface SweepRepository {
     fun findByWatch(watchId: String, limit: Int = 50): List<Sweep>
 }
 
+/** The tracked items (stored under the Neo4j label `DurableIncident`). */
 interface IncidentRepository {
-    fun save(incident: Incident): Incident
-    fun findById(id: String): Incident?
-    fun findByFingerprint(watchId: String, fingerprint: String): Incident?
+    fun save(incident: WorkItem): WorkItem
+    fun findById(id: String): WorkItem?
+    fun findByFingerprint(watchId: String, fingerprint: String): WorkItem?
 
-    /** The most recently seen incident carrying this Jira key (the key a Factory workflow runs for). */
-    fun findByJiraKey(jiraKey: String): Incident?
-    fun findByWatch(watchId: String, statuses: Set<IncidentStatus>? = null): List<Incident>
-    /** Links the incident to a sweep that saw it (graph edge `SEEN_IN`). */
+    /** The most recently seen item carrying this Jira key (the key a Factory workflow runs for). */
+    fun findByJiraKey(jiraKey: String): WorkItem?
+    fun findByWatch(watchId: String, statuses: Set<IncidentStatus>? = null): List<WorkItem>
+    /** Links the item to a sweep that saw it (graph edge `SEEN_IN`). */
     fun linkToSweep(incidentId: String, sweepId: String)
 }
 

@@ -4,13 +4,43 @@ export type WatchStatus = 'ACTIVE' | 'PAUSED'
 export type WatchMode = 'ALERT' | 'TICKET' | 'FIX'
 export type DayOfWeek = 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY'
 
-export interface LogSource {
+/**
+ * What a watch source reads (DATADOG_LOGS, JIRA, TESTRAIL, FACTORY_RUNS, KIBANA...). Kept open on purpose: the
+ * backend decides which kinds exist (GET /source-kinds) and the cockpit must not break on a new one.
+ */
+export type SourceKind = string
+
+export const KIND_DATADOG: SourceKind = 'DATADOG_LOGS'
+export const KIND_JIRA: SourceKind = 'JIRA'
+export const KIND_GITHUB_ISSUES: SourceKind = 'GITHUB_ISSUES'
+export const KIND_GITHUB_ACTIONS: SourceKind = 'GITHUB_ACTIONS'
+
+/** The GitHub kinds are read-only on GitHub (no comment, rerun, assignment...); only runs are Slack-only, issues can start a Factory workflow. */
+export function isGithubKind(kind: SourceKind | undefined): boolean {
+  return kind === KIND_GITHUB_ISSUES || kind === KIND_GITHUB_ACTIONS
+}
+
+/** One thing a watch reads: a Datadog log query, a Jira JQL... (formerly LogSource). */
+export interface WatchSource {
   id: string
-  widgetId: string
+  /** Absent on documents written before the generalisation = DATADOG_LOGS. */
+  kind?: SourceKind
+  /** Datadog only, still written by the backend. */
+  widgetId?: string
   title: string
   query: string
+  /** Specific to the kind (Datadog: widgetId; Jira: onlyMine). */
+  config?: Record<string, unknown>
   enabled: boolean
   cursor?: string
+}
+
+/** Where the sources of a watch came from (the URL pasted in the form). */
+export interface WatchOrigin {
+  kind?: SourceKind
+  ref?: string
+  title?: string
+  url?: string
 }
 
 export interface WatchSchedule {
@@ -24,16 +54,63 @@ export interface WatchRules {
   statuses: string[]
   ignorePatterns: string[]
   criticalScore: number
+  /** Jira tickets: readiness analysis (absent on documents written before it existed = defaults on the service). */
+  readiness?: ReadinessRules
+  /** Jira tickets present at the first sweep are recorded as BASELINE (absent = never set = off). */
+  baseline?: boolean
+}
+
+export interface ReadinessCriterion {
+  id: string
+  description?: string
+  required?: boolean
+}
+
+export interface ReadinessRules {
+  enabled?: boolean
+  criteria?: ReadinessCriterion[]
+}
+
+/**
+ * The criteria JEV checks on a Jira ticket when the watch sets none (same ids as durable-service's defaults: the judge and the
+ * stored verdicts reference them).
+ */
+export const DEFAULT_READINESS_CRITERIA: ReadinessCriterion[] = [
+  {
+    id: 'symptom',
+    description: 'the observed behaviour, described concretely (error message, screen, result)',
+    required: true,
+  },
+  {
+    id: 'reproduction',
+    description: 'the steps to reproduce, or a precise occurrence (date, id, URL, account or tenant)',
+    required: true,
+  },
+  { id: 'location', description: 'the area concerned: screen, feature, endpoint or service', required: true },
+  { id: 'expected', description: 'the expected behaviour', required: false },
+  { id: 'environment', description: 'the environment: version, browser...', required: false },
+]
+
+/** Jira statuses (or transition names) the watch moves a ticket to. */
+export interface TicketTransitions {
+  onStart?: string
+  onPullRequest?: string
 }
 
 export interface WatchActions {
   mode: WatchMode
   jiraProjectKey?: string
   slackChannel?: string
+  /** Slack id of the user to mention. */
+  notifyUser?: string
   workflowType: string
+  /** Namespace of the Factory runs (needs a Git repository); absent = the watch namespace. */
+  factoryNamespaceId?: string
   maxWorkflowsPerSweep: number
   maxWorkflowsPerDay: number
   stormThreshold: number
+  /** Jira sources only. */
+  ticketTransitions?: TicketTransitions
 }
 
 export interface Watch {
@@ -41,11 +118,15 @@ export interface Watch {
   name: string
   namespaceId: string
   owner?: string
-  dashboard: { dashboardId: string; title?: string; url?: string }
-  sources: LogSource[]
+  /** Where the sources came from. Written by the generic backend. */
+  origin?: WatchOrigin
+  /** Former shape of a Datadog origin, still written by the backend for Datadog watches. */
+  dashboard?: { dashboardId: string; title?: string; url?: string }
+  sources: WatchSource[]
   schedule: WatchSchedule
   rules: WatchRules
   actions: WatchActions
+  lifecycle?: 'RECURRING' | 'FINITE'
   status: WatchStatus
   scheduledPromptId?: string
   agentConfigId?: string
@@ -56,7 +137,13 @@ export interface Watch {
 
 export type SweepStatus = 'RUNNING' | 'COMPLETED' | 'STALLED' | 'FAILED'
 export type PhaseStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED'
-export type ActionKind = 'CREATE_TICKET' | 'START_WORKFLOW'
+export type ActionKind =
+  | 'CREATE_TICKET'
+  | 'START_WORKFLOW'
+  | 'COMMENT_TICKET'
+  | 'TRANSITION_TICKET'
+  | 'REQUEST_RETRY'
+  | 'NOTIFY'
 
 export interface PhaseState {
   phase: string
@@ -137,6 +224,10 @@ export interface WatchSummary {
   criticalOpen: number
   lastSweep?: SweepView
   costTodayUsd: number
+  /** Next run of the AgentOS ScheduledPrompt (ISO instant); only for an ACTIVE watch AgentOS could be read for. */
+  nextSweepAt?: string
+  /** False when the ScheduledPrompt is disabled in AgentOS although the watch is ACTIVE. */
+  scheduleEnabled?: boolean
 }
 
 export type IncidentStatus =
@@ -148,8 +239,13 @@ export type IncidentStatus =
   | 'MUTED'
   | 'NOT_CODE'
   | 'FAILED'
+  | 'BLOCKED'
+  | 'DONE'
+  | 'NEEDS_INFO'
+  | 'BASELINE'
 export type IncidentCategory = 'CODE' | 'INFRA' | 'THIRD_PARTY' | 'NOISE' | 'UNKNOWN'
 
+/** One piece of evidence of an item: for logs a scrubbed log line, for a ticket its summary / description... */
 export interface LogSample {
   timestamp: string
   service?: string
@@ -157,7 +253,10 @@ export interface LogSample {
   message: string
   host?: string
   logId?: string
+  attributes?: Record<string, unknown>
 }
+
+export type EvidenceSample = LogSample
 
 export interface JudgeVerdict {
   command: string
@@ -168,13 +267,23 @@ export interface JudgeVerdict {
   at: string
 }
 
+/**
+ * What a watch tracks (WorkItem on the backend, still called Incident here). The generic fields (`title`,
+ * `sourceKind`, `externalKey`, `attributes`, `evidence`) are all optional: an item written before the
+ * generalisation only has the log-shaped ones (`service`, `errorType`, `pattern`, `samples`, `datadogUrl`).
+ */
 export interface Incident {
   id: string
   watchId: string
   fingerprint: string
+  sourceKind?: SourceKind
+  title?: string
+  /** Key of the thing in its own system: source Jira ticket, TestRail case, supervised workflow. */
+  externalKey?: string
   service?: string
   errorType?: string
-  pattern: string
+  pattern?: string
+  attributes?: Record<string, unknown>
   sourceId?: string
   category: IncidentCategory
   criticality?: number
@@ -185,13 +294,16 @@ export interface Incident {
   lastWindowOccurrences: number
   firstSeen: string
   lastSeen: string
-  samples: LogSample[]
+  samples?: LogSample[]
+  evidence?: EvidenceSample[]
   verdicts: JudgeVerdict[]
   history: { status: IncidentStatus; at: string; note?: string }[]
   jiraKey?: string
   workflowId?: string
   pullRequestUrl?: string
   pullRequestNumber?: number
+  /** Shape not fixed by the backend yet: read defensively. */
+  links?: unknown
   reopenCount: number
   datadogUrl?: string
   createdAt: string
@@ -206,18 +318,64 @@ export interface CategoryBreakdown {
   total: number
 }
 
+/** Answer of the former Datadog-only inspect endpoint. */
 export interface DashboardInspection {
   dashboardId: string
   title: string
   url?: string
-  sources: LogSource[]
+  sources: WatchSource[]
   ignoredWidgets: string[]
+}
+
+/** Answer of POST /api/durable/inspect: what a pasted URL offers. */
+export interface InspectResult {
+  origin: WatchOrigin
+  sources: WatchSource[]
+  ignored: string[]
+}
+
+/** Answer of POST /api/durable/detect: the kind an address belongs to (null when unrecognized). */
+export interface DetectResult {
+  kind: SourceKind | null
+  label: string | null
+}
+
+/** One per-source option a kind offers (a field of the watch form, stored in `WatchSource.config`). */
+export interface SourceOptionInfo {
+  key: string
+  label: string
+  type: 'boolean' | 'string' | string
+  default?: unknown
+}
+
+/** One source type offered by GET /api/durable/source-kinds. */
+export interface SourceKindInfo {
+  kind: SourceKind
+  profile?: string
+  label?: string
+  description?: string
+  /** What can be pasted for this kind: addresses and queries (placeholder of the form). */
+  examples?: string[]
+  /** What Inspect reads for this kind, shown under the detected type. */
+  inspectHint?: string
+  options?: Record<string, unknown>
+  /** The options as the service describes them (a list), for the kinds whose options are plain fields. */
+  optionFields?: SourceOptionInfo[]
+  /** The modes the kind supports; absent = every mode. GitHub Actions is ALERT only, GitHub issues ALERT or FIX. */
+  modes?: WatchMode[]
+  /** Why the other modes are refused. */
+  modesNote?: string
 }
 
 export interface WatchInput {
   name: string
   namespaceId: string
+  kind: SourceKind
+  /** The pasted dashboard id / URL / filter URL / JQL. */
   dashboard: string
+  /** Every inspected source, `enabled` telling which ones are watched (queries may have been edited). */
+  sources: WatchSource[]
+  /** Ids of the watched sources (backends that predate `sources` only read this). */
   sourceIds: string[]
   schedule: WatchSchedule
   rules: WatchRules
@@ -252,6 +410,8 @@ export interface ConnectionsView {
   datadogMode: 'api' | 'agentos'
   datadogIntegration: string
   jiraIntegration: string
+  /** Absent on a service that predates the GitHub sources. */
+  githubIntegration?: string
   connections: Connection[]
 }
 
@@ -272,6 +432,29 @@ export interface ToolResult {
   structuredOutput?: unknown
   errorType?: string | null
   errorMessage?: string | null
+}
+
+/** An AgentOS namespace the user can read (GET /api/durable/agentos/namespaces), to pick instead of typing its UUID. */
+export interface NamespaceOption {
+  id: string
+  name: string
+  default?: boolean
+}
+
+/** An agent stored in an AgentOS namespace (GET /api/durable/agentos/agents), to pick instead of typing its UUID. */
+export interface AgentOption {
+  id: string
+  name: string
+  namespaceId?: string | null
+  description?: string | null
+}
+
+/** One workflow definition registered in Factory (GET /api/durable/factory/workflow-types): a type at one version. */
+export interface WorkflowTypeOption {
+  workflowType: string
+  version: string
+  definitionHash?: string | null
+  title?: string | null
 }
 
 export interface ApiError {
