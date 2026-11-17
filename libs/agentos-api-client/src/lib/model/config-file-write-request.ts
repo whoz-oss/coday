@@ -10,7 +10,7 @@
 
 export interface ConfigFileWriteRequest {
   /**
-   * The fileHash of the diff the user looked at: the write is refused if the file changed since.
+   * The hash of the diff the user looked at: the write is refused if the file or the copy changed since.
    */
-  expectedFileHash: string
+  expectedHash: string
 }

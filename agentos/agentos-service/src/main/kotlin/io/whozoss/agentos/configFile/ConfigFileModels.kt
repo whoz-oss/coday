@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.FilesystemAgentConfigRepository
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
+import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.tokenizeConfigPath
 import io.whozoss.agentos.prompt.FilesystemPromptRepository
 import io.whozoss.agentos.prompt.Prompt
@@ -54,13 +55,8 @@ internal fun agentFileModel(
             put("docs", if (fileDirectory == null) docs else docs.map { relativeDoc(it, fileDirectory) })
         }
         entity.skillSelectors?.takeIf { it.isNotEmpty() }?.let { put("skillSelectors", it) }
+        entity.loopConfig?.let { put("loopConfig", it) }
     }
-
-/** What of [entity] its file cannot hold, in words for the user. */
-internal fun agentFileLosses(entity: AgentConfig): List<String> =
-    listOfNotNull(
-        entity.loopConfig?.let { "The agent file format has no loopConfig: the file cannot hold this agent's loop payload." },
-    )
 
 /**
  * Writes an absolute `docs` entry relative to [fileDirectory], keeping the trailing slash or slash-star
@@ -134,14 +130,23 @@ private fun PromptParameter.fileModel(): Map<String, Any?> =
         put("defaultValue", defaultValue)
     }
 
-/** What of [entity] its file cannot hold, in words for the user. */
+/**
+ * What of [entity] its file cannot hold, in words for the user. Its translations are not listed: they are
+ * a cache, translated again from the content when needed.
+ */
 internal fun promptFileLosses(entity: Prompt): List<String> =
     listOfNotNull(
         entity.agentConfigId?.let {
             "A prompt file cannot target an agent: start its content with @agentName to keep the targeting."
         },
         entity.title?.takeIf { it.isNotBlank() }?.let { "The prompt file format has no title: the file cannot hold it." },
+        entity.sourceLanguage.takeIf { it != DEFAULT_PROMPT_LANGUAGE }?.let {
+            "The prompt file format has no source language: the file cannot say that this prompt is written in '$it'."
+        },
     )
+
+/** The language of a prompt read from a file: the default of [Prompt.sourceLanguage]. */
+private const val DEFAULT_PROMPT_LANGUAGE = "en"
 
 /**
  * The `SKILL.md` of a skill, as [io.whozoss.agentos.skill.SkillFileParser] reads it: a YAML frontmatter
@@ -156,3 +161,78 @@ internal fun skillFileContent(
         yamlMapper.writeValueAsString(mapOf("name" to entity.name, "description" to entity.description)) +
         "---\n\n" +
         entity.body
+
+// ---------------------------------------------------------------- what AgentOS does not read
+
+/** The keys of an agent file that [FilesystemAgentConfigRepository] reads into the agent. */
+private val AGENT_FILE_KEYS =
+    setOf(
+        "name",
+        "description",
+        "instructions",
+        "executionMode",
+        "advancedExecution",
+        "modelName",
+        "integrations",
+        "subAgents",
+        "delegationTimeoutSeconds",
+        "docs",
+        "skillSelectors",
+        "loopConfig",
+    )
+
+/** The keys of an integration file that its repository reads. */
+private val INTEGRATION_FILE_KEYS = setOf("name", "integrationType", "description", "parameters", "authSettingName", "autoGrant")
+
+/** The keys of a prompt file, and of each of its parameters, that [FilesystemPromptRepository] reads. */
+private val PROMPT_FILE_KEYS = setOf("name", "description", "content", "parameters")
+private val PROMPT_PARAMETER_KEYS = setOf("name", "description", "defaultValue")
+
+/** The keys of a `SKILL.md` frontmatter that [io.whozoss.agentos.skill.SkillFileParser] reads. */
+private val SKILL_FRONTMATTER_KEYS = setOf("name", "description")
+
+/**
+ * The fields of the agent, integration or prompt file [content] that AgentOS does not read: writing the
+ * copy over the file removes them, since the copy never had them.
+ */
+internal fun unreadYamlFields(
+    kind: FilesystemEntityKind,
+    content: String,
+    yamlMapper: ObjectMapper,
+): List<String> {
+    val tree = runCatching { yamlMapper.readTree(content) }.getOrNull()?.takeIf { it.isObject } ?: return emptyList()
+    val known =
+        when (kind) {
+            FilesystemEntityKind.AGENT -> AGENT_FILE_KEYS
+            FilesystemEntityKind.INTEGRATION -> INTEGRATION_FILE_KEYS
+            FilesystemEntityKind.PROMPT -> PROMPT_FILE_KEYS
+            FilesystemEntityKind.SKILL -> return emptyList()
+        }
+    val topLevel = tree.properties().map { it.key }.filter { it !in known }
+    val parameters = tree["parameters"]?.takeIf { kind == FilesystemEntityKind.PROMPT && it.isArray } ?: return topLevel
+    return topLevel +
+        parameters.flatMapIndexed { index, parameter ->
+            parameter.properties().map { it.key }.filter { it !in PROMPT_PARAMETER_KEYS }.map { "parameters[$index].$it" }
+        }
+}
+
+/**
+ * The frontmatter fields of the `SKILL.md` [content] that AgentOS does not read, and its description when
+ * AgentOS reads it changed (whitespace collapsed, shortened) from what [parsed] holds.
+ */
+internal fun unreadSkillFields(
+    content: String,
+    parsed: Skill,
+    yamlMapper: ObjectMapper,
+): List<String> {
+    val lines = content.trimStart().lines()
+    if (lines.firstOrNull()?.trim() != "---") return emptyList()
+    val end = lines.drop(1).indexOfFirst { it.trim() == "---" }.takeIf { it >= 0 } ?: return emptyList()
+    val frontmatter =
+        runCatching { yamlMapper.readTree(lines.subList(1, end + 1).joinToString("\n")) }.getOrNull()?.takeIf { it.isObject }
+            ?: return emptyList()
+    val unknown = frontmatter.properties().map { it.key }.filter { it !in SKILL_FRONTMATTER_KEYS }
+    val description = frontmatter["description"]?.asText()
+    return unknown + listOfNotNull("description (AgentOS reads it reformatted or shortened)".takeIf { description != null && description != parsed.description })
+}
+

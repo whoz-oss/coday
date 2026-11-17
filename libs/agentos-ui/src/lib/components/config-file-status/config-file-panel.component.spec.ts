@@ -34,7 +34,8 @@ describe('ConfigFilePanelComponent', () => {
       },
     ],
     notes: [],
-    fileHash: 'hash',
+    hash: 'hash',
+    unread: [],
     alsoReadBy: [],
     cannotWrite: [],
     cannotDiscard: [],
@@ -180,5 +181,18 @@ describe('ConfigFilePanelComponent', () => {
 
     expect(discard).toHaveBeenCalledWith(ConfigFileKindEnum.AGENT, 'copy')
     expect(settled).toHaveBeenCalled()
+  })
+
+  it('says, before the write and in its confirmation, what the file holds that AgentOS does not read', async () => {
+    const { fixture, element, button } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, true), {
+      diff: jest.fn().mockReturnValue(of(diff({ unread: ['aiProvider', 'mandatoryDocs'] }))),
+    })
+
+    expect(element.textContent).toContain(
+      'Writing the file also removes what AgentOS does not read in it: aiProvider, mandatoryDocs.'
+    )
+    button('Write to file').click()
+    fixture.detectChanges()
+    expect(element.querySelector('[role="dialog"]')?.textContent).toContain('aiProvider, mandatoryDocs')
   })
 })

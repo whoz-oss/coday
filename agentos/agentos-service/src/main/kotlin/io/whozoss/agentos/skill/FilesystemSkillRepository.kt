@@ -3,6 +3,7 @@ package io.whozoss.agentos.skill
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntry
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
@@ -134,26 +135,27 @@ class FilesystemSkillRepository(
      * skill of the namespace that masks it, if any (the rule of [findByNamespaceId]).
      */
     override fun configFiles(namespaceId: UUID): List<ConfigFile<Skill>> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val entries = distinctSkillEntries(Path.of(configPath, SKILLS_SUBDIR))
         if (entries.isEmpty()) return emptyList()
         val persisted = delegate.findByNamespaceId(namespaceId).associateBy { it.name.lowercase() }
-        return entries
-            .take(MAX_SKILL_COUNT)
+        // The masked skills, then the ones the listings load: those, as in filesystemSkills, capped after
+        // the masked names are left out.
+        val (masked, loaded) = entries.partition { it.value.name.lowercase() in persisted }
+        return (masked + loaded.take(MAX_SKILL_COUNT))
+            .sortedBy { it.value.name }
             .map { ConfigFile(it.value.inNamespace(namespaceId), Path.of(configPath), it.file, persisted[it.value.name.lowercase()]) }
     }
 
     override fun reloadConfigFiles(namespaceId: UUID) {
-        configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, SKILLS_SUBDIR)) }
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, SKILLS_SUBDIR)) }
     }
-
-    private fun configPathOf(namespaceId: UUID): String? = namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
 
     private fun filesystemSkills(
         namespaceId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<Skill> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val skillsRoot = Path.of(configPath, SKILLS_SUBDIR)
         val distinct = distinctSkillEntries(skillsRoot)
         if (distinct.size > MAX_SKILL_COUNT) {
@@ -188,7 +190,8 @@ class FilesystemSkillRepository(
         )
 
     companion object : KLogging() {
-        private const val SKILLS_SUBDIR = "skills"
+        /** The folder of the skills under a namespace's `configPath`. */
+        const val SKILLS_SUBDIR = "skills"
 
         const val MAX_SKILL_COUNT = 500
         const val MAX_WALK_DEPTH = 2

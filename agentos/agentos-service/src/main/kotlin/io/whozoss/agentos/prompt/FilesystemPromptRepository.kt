@@ -6,6 +6,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
@@ -166,7 +167,7 @@ class FilesystemPromptRepository(
      * masks it, if any (the rule of [findByParent]). Personal prompts never mask a file.
      */
     override fun configFiles(namespaceId: UUID): List<ConfigFile<Prompt>> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val entries = cacheRegistry.getEntries(Path.of(configPath, PROMPTS_SUBDIR))
         if (entries.isEmpty()) return emptyList()
         val persisted = delegate.findByParent(namespaceId).associateBy { it.name.lowercase() }
@@ -176,16 +177,14 @@ class FilesystemPromptRepository(
     }
 
     override fun reloadConfigFiles(namespaceId: UUID) {
-        configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, PROMPTS_SUBDIR)) }
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, PROMPTS_SUBDIR)) }
     }
-
-    private fun configPathOf(namespaceId: UUID): String? = namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
 
     private fun filesystemPrompts(
         namespaceId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<Prompt> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val directory = Path.of(configPath, PROMPTS_SUBDIR)
         return cacheRegistry
             .getAll(directory)

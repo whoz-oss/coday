@@ -10,7 +10,7 @@
 /* tslint:disable:no-unused-variable member-ordering */
 
 import { Inject, Injectable, Optional } from '@angular/core'
-import { HttpClient, HttpResponse, HttpEvent, HttpContext } from '@angular/common/http'
+import { HttpClient, HttpParams, HttpResponse, HttpEvent, HttpContext } from '@angular/common/http'
 import { Observable } from 'rxjs'
 
 // @ts-ignore
@@ -643,29 +643,34 @@ export class ConfigFileControllerService extends BaseService {
    * List the config files of a namespace
    * One entry per agent, integration, skill and prompt file of the namespace\&#39;s configPath, with whether AgentOS reads the file (FILE) or a database copy of the same name that masks it (OVERRIDDEN). Empty when the namespace has no configPath.
    * @param namespaceId
+   * @param kind Only the files of this kind. Every kind when omitted.
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public listConfigFiles(
     namespaceId: string,
+    kind?: 'AGENT' | 'PROMPT' | 'INTEGRATION' | 'SKILL',
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<Array<ConfigFile>>
   public listConfigFiles(
     namespaceId: string,
+    kind?: 'AGENT' | 'PROMPT' | 'INTEGRATION' | 'SKILL',
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpResponse<Array<ConfigFile>>>
   public listConfigFiles(
     namespaceId: string,
+    kind?: 'AGENT' | 'PROMPT' | 'INTEGRATION' | 'SKILL',
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpEvent<Array<ConfigFile>>>
   public listConfigFiles(
     namespaceId: string,
+    kind?: 'AGENT' | 'PROMPT' | 'INTEGRATION' | 'SKILL',
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -673,6 +678,9 @@ export class ConfigFileControllerService extends BaseService {
     if (namespaceId === null || namespaceId === undefined) {
       throw new Error('Required parameter namespaceId was null or undefined when calling listConfigFiles.')
     }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>kind, 'kind')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -701,6 +709,7 @@ export class ConfigFileControllerService extends BaseService {
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<Array<ConfigFile>>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
+      params: localVarQueryParameters,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,

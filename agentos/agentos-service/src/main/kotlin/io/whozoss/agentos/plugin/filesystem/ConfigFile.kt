@@ -1,5 +1,6 @@
 package io.whozoss.agentos.plugin.filesystem
 
+import io.whozoss.agentos.namespace.NamespaceRepository
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.io.path.invariantSeparatorsPathString
@@ -38,3 +39,6 @@ interface ConfigFileSource<T> {
     /** Reads the config files of [namespaceId] again on the next call, after AgentOS wrote one of them. */
     fun reloadConfigFiles(namespaceId: UUID) {}
 }
+
+/** The `configPath` of [namespaceId], or null when the namespace has none (or does not exist). */
+fun NamespaceRepository.configPathOf(namespaceId: UUID): String? = findByIds(listOf(namespaceId)).firstOrNull()?.configPath

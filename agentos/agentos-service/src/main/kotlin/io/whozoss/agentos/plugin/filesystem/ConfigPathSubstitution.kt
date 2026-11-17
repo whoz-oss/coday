@@ -60,15 +60,15 @@ fun substituteConfigPath(
  * appears in a text node of [node], so a config rendered for its file carries the portable token
  * rather than this host's path.
  *
- * Only a whole path is replaced: an occurrence followed by a character that would continue its last
- * segment (`/repo/cfg` inside `/repo/cfg-old`) is left alone. A path that merely contains [configPath]
- * cannot be told apart from one built with the token, so both render the same way.
+ * Only a whole path is replaced: an occurrence preceded by a character of a path (`/repo/cfg` inside
+ * `/backup/repo/cfg`), or followed by one that would continue its last segment (`/repo/cfg` inside
+ * `/repo/cfg-old`), is left alone.
  */
 fun tokenizeConfigPath(
     node: JsonNode?,
     configPath: String,
 ): JsonNode? {
-    val occurrence = Regex(Regex.escape(configPath) + "(?![A-Za-z0-9._-])")
+    val occurrence = Regex("(?<![A-Za-z0-9._/-])" + Regex.escape(configPath) + "(?![A-Za-z0-9._-])")
     fun walk(current: JsonNode?): JsonNode? =
         when (current) {
             is TextNode -> TextNode.valueOf(current.textValue().replace(occurrence) { NAMESPACE_CONFIG_PATH_TOKEN })

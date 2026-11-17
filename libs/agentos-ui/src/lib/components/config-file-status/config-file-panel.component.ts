@@ -33,6 +33,7 @@ import {
   forkJoin,
   from,
   map,
+  Observable,
   of,
   startWith,
   Subject,
@@ -154,7 +155,7 @@ export class ConfigFilePanelComponent {
     this.actionError.set(null)
     const request =
       action === 'write' && result.modified
-        ? this.service.writeToFile(file.kind, file.configId, result.fileHash)
+        ? this.service.writeToFile(file.kind, file.configId, result.hash)
         : this.service.discard(file.kind, file.configId)
     request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (outcome) => {
@@ -177,7 +178,7 @@ export class ConfigFilePanelComponent {
     return 'differs'
   }
 
-  private load(file: ConfigFile) {
+  private load(file: ConfigFile): Observable<ConfigFileDiff | null> {
     this.loading.set(true)
     this.loadError.set(false)
     return forkJoin([this.service.diff(file.kind, file.configId), from(import('diff'))]).pipe(
@@ -197,6 +198,13 @@ export class ConfigFilePanelComponent {
     )
   }
 
+  /** What the file holds that AgentOS does not read, which a write removes: shown before the write and in its confirmation. */
+  protected readonly unread = computed(() => this.diff()?.unread ?? [])
+
+  private unreadSentence(result: ConfigFileDiff): string {
+    return result.unread.length > 0 ? `, nor what AgentOS does not read in it: ${result.unread.join(', ')}` : ''
+  }
+
   private confirmationOf(action: Action | null): { title: string; message: string; label: string } {
     const result = this.diff()
     const path = result?.path ?? 'the file'
@@ -208,7 +216,8 @@ export class ConfigFilePanelComponent {
         title: `Write this ${this.noun()} to ${path}?`,
         message:
           `The file is replaced by this copy, then the copy is deleted: AgentOS reads the file again. ` +
-          `The file's comments and formatting are not kept. Commit the file as you usually do.${others}`,
+          `The file's comments and formatting are not kept${this.unreadSentence(result)}. ` +
+          `Commit the file as you usually do.${others}`,
         label: 'Write to file',
       }
     }

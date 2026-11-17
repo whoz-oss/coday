@@ -19,9 +19,9 @@ export type ConfigFileKind = ConfigFileKindEnum
 export class ConfigFilesService {
   private readonly api = inject(ConfigFileControllerService)
 
-  /** The config files of a namespace. Empty when they cannot be read: a failure only hides the tags. */
-  list(namespaceId: string): Observable<ConfigFile[]> {
-    return this.api.listConfigFiles(namespaceId).pipe(catchError(() => of([] as ConfigFile[])))
+  /** The config files of a namespace, of one kind. Empty when they cannot be read: a failure only hides the tags. */
+  list(namespaceId: string, kind: ConfigFileKind): Observable<ConfigFile[]> {
+    return this.api.listConfigFiles(namespaceId, kind).pipe(catchError(() => of([] as ConfigFile[])))
   }
 
   /** A database copy and the file it masks, both in the file format. */
@@ -38,9 +38,9 @@ export class ConfigFilesService {
     }
   }
 
-  /** Writes the copy to its file, refused if the file no longer has [expectedFileHash], then deletes the copy. */
-  writeToFile(kind: ConfigFileKind, id: string, expectedFileHash: string): Observable<ConfigFileWriteResult> {
-    const request = { expectedFileHash }
+  /** Writes the copy to its file, refused if the file or the copy changed since the diff of [expectedHash]. */
+  writeToFile(kind: ConfigFileKind, id: string, expectedHash: string): Observable<ConfigFileWriteResult> {
+    const request = { expectedHash }
     switch (kind) {
       case ConfigFileKindEnum.AGENT:
         return this.api.agentConfigWriteToFileConfigFile(id, request)
@@ -72,12 +72,12 @@ export class ConfigFilesService {
 export interface ConfigFileStatuses {
   /** The entry of the config a list shows under [id], if a file defines that config. */
   of(id: string | undefined): ConfigFile | undefined
-  /** True when the namespace has at least one config file: its other configs then live only in the database. */
+  /** True when the namespace has at least one file of this kind: its other configs of the kind live only in the database. */
   readonly any: Signal<boolean>
 }
 
 /**
- * Loads the config files of [namespaceId], again each time [reload$] emits, and keeps those of [kind].
+ * Loads the config files of [kind] of [namespaceId], again each time [reload$] emits.
  * Must run in an injection context, like a field initializer.
  */
 export function injectConfigFileStatuses(
@@ -86,11 +86,10 @@ export function injectConfigFileStatuses(
   reload$: Observable<unknown> = of(undefined)
 ): ConfigFileStatuses {
   const service = inject(ConfigFilesService)
-  const files = toSignal(reload$.pipe(switchMap(() => (namespaceId ? service.list(namespaceId) : of([])))), {
+  const files = toSignal(reload$.pipe(switchMap(() => (namespaceId ? service.list(namespaceId, kind) : of([])))), {
     initialValue: [] as ConfigFile[],
   })
-  const ofKind = computed(() => files().filter((file) => file.kind === kind))
-  const byId = computed(() => new Map(ofKind().map((file) => [file.configId, file])))
+  const byId = computed(() => new Map(files().map((file) => [file.configId, file])))
   return {
     of: (id) => (id ? byId().get(id) : undefined),
     any: computed(() => files().length > 0),

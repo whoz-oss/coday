@@ -63,8 +63,18 @@ data class ConfigFileDiffDto(
     val files: List<ConfigFileDiffEntryDto>,
     @field:Schema(description = "What of the database copy its file cannot hold, in words for the user.")
     val notes: List<String> = emptyList(),
-    @field:Schema(description = "Hash of the files as AgentOS read them, to send back with write-to-file.")
-    val fileHash: String,
+    @field:Schema(
+        description =
+            "Fields of the file that AgentOS does not read (a key of another tool, a frontmatter field, a " +
+                "description AgentOS shortens): writing the copy over the file removes them.",
+    )
+    val unread: List<String> = emptyList(),
+    @field:Schema(
+        description =
+            "Hash of the file as AgentOS read it and of the copy, to send back with write-to-file: the write is " +
+                "refused when either changed since.",
+    )
+    val hash: String,
     @field:Schema(description = "Names of the other namespaces that read the same configPath: writing the file changes them too.")
     val alsoReadBy: List<String> = emptyList(),
     @field:Schema(
@@ -80,8 +90,8 @@ data class ConfigFileDiffDto(
 @Schema(name = "ConfigFileWriteRequest")
 data class ConfigFileWriteRequestDto(
     @field:NotBlank
-    @field:Schema(description = "The fileHash of the diff the user looked at: the write is refused if the file changed since.")
-    val expectedFileHash: String,
+    @field:Schema(description = "The hash of the diff the user looked at: the write is refused if the file or the copy changed since.")
+    val expectedHash: String,
 )
 
 @Schema(name = "ConfigFileWriteResult")

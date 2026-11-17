@@ -68,9 +68,9 @@ class ConfigFileControllerPermissionIntegrationSpec : StringSpec() {
     private lateinit var integration: IntegrationConfig
     private lateinit var configRoot: java.nio.file.Path
 
-    private fun fileHashOf(diffPath: String): String {
+    private fun hashOf(diffPath: String): String {
         val body = mockMvc.perform(get(diffPath)).andExpect(status().isOk).andReturn().response.contentAsString
-        return Regex("\"fileHash\":\"([0-9a-f]+)\"").find(body)!!.groupValues[1]
+        return Regex("\"hash\":\"([0-9a-f]+)\"").find(body)!!.groupValues[1]
     }
 
     private fun user(isAdmin: Boolean = false): User {
@@ -162,13 +162,13 @@ class ConfigFileControllerPermissionIntegrationSpec : StringSpec() {
     
         "a namespace admin writes a copy to its file, and AgentOS reads the file again" {
             grant(PermissionRelation.ADMIN)
-            val hash = fileHashOf("/api/agent-configs/${agent.id}/file-diff")
+            val hash = hashOf("/api/agent-configs/${agent.id}/file-diff")
 
             mockMvc
                 .perform(
                     post("/api/agent-configs/${agent.id}/write-to-file")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{"expectedFileHash":"$hash"}"""),
+                        .content("""{"expectedHash":"$hash"}"""),
                 ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.written").value(true))
                 .andExpect(jsonPath("$.copyDeleted").value(true))
@@ -186,7 +186,7 @@ class ConfigFileControllerPermissionIntegrationSpec : StringSpec() {
                 .perform(
                     post("/api/agent-configs/${agent.id}/write-to-file")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{"expectedFileHash":"any"}"""),
+                        .content("""{"expectedHash":"any"}"""),
                 ).andExpect(status().isNotFound)
             mockMvc.perform(post("/api/agent-configs/${agent.id}/discard-copy")).andExpect(status().isNotFound)
             mockMvc.perform(get("/api/agent-configs/${agent.id}/file")).andExpect(status().isNotFound)

@@ -205,13 +205,16 @@ class ConfigFileServiceUnitSpec :
             entry.configContent!! shouldNotContain root.toString()
         }
 
-        "an agent with a loop payload is noted as one its file cannot hold" {
+        "an agent's loop payload goes to its file like its other fields" {
             write("agents/coday.yaml", agentFile)
             val copy = agentCopy().copy(loopConfig = JsonNodeFactory.instance.objectNode().put("steps", 3))
             every { agents.findByParent(namespaceId, true) } returns listOf(copy)
             every { agents.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
 
-            service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).notes.single() shouldContain "loopConfig"
+            val diff = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id)
+
+            diff.notes.shouldBeEmpty()
+            diff.files.single().configContent!! shouldContain "loopConfig"
         }
 
         "an integration path written with the configPath token matches the same absolute path in the database" {
@@ -346,7 +349,7 @@ class ConfigFileServiceUnitSpec :
             Files.setPosixFilePermissions(root.resolve("agents/coday.yaml"), PosixFilePermissions.fromString("rw-rw-r--"))
             val copy = agentCopy(instructions = "Answer in French.")
             stubAgentCopy(copy)
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
 
             val result = service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash)
 
@@ -364,7 +367,7 @@ class ConfigFileServiceUnitSpec :
             write("agents/coday.yaml", agentFile)
             val copy = agentCopy()
             stubAgentCopy(copy)
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
 
             service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash).written shouldBe false
 
@@ -376,7 +379,7 @@ class ConfigFileServiceUnitSpec :
             write("agents/coday.yaml", agentFile)
             val copy = agentCopy(instructions = "Answer in French.")
             stubAgentCopy(copy)
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
             write("agents/coday.yaml", "$agentFile\n# edited by a git pull\n")
 
             shouldThrow<ConflictException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash) }
@@ -386,15 +389,24 @@ class ConfigFileServiceUnitSpec :
         }
 
         "what a file cannot hold refuses the write and keeps the copy" {
-            write("agents/coday.yaml", agentFile)
-            val copy = agentCopy().copy(loopConfig = JsonNodeFactory.instance.objectNode().put("steps", 3))
-            stubAgentCopy(copy)
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            write("prompts/plan.yaml", "name: plan\ncontent:\n  - Plan\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    content = listOf("Planifie"),
+                    sourceLanguage = "fr",
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+            every { prompts.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+            val diff = service.diff(FilesystemEntityKind.PROMPT, copy.metadata.id)
 
-            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash) }
+            diff.cannotWrite.single() shouldContain "'fr'"
+            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.PROMPT, copy.metadata.id, diff.hash) }
 
-            Files.readString(root.resolve("agents/coday.yaml")) shouldBe agentFile
-            verify(exactly = 0) { agentService.delete(any()) }
+            Files.readString(root.resolve("prompts/plan.yaml")) shouldBe "name: plan\ncontent:\n  - Plan\n"
+            verify(exactly = 0) { promptService.delete(any()) }
         }
 
         "an agent with prompts attached is neither written nor discarded: deleting it would delete them" {
@@ -406,7 +418,7 @@ class ConfigFileServiceUnitSpec :
 
             diff.cannotWrite.single() shouldContain "2 prompts are attached"
             diff.cannotDiscard shouldBe diff.cannotWrite
-            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, diff.fileHash) }
+            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, diff.hash) }
             shouldThrow<UnprocessableEntityException> { service.discard(FilesystemEntityKind.AGENT, copy.metadata.id) }
             verify(exactly = 0) { agentService.delete(any()) }
         }
@@ -428,7 +440,7 @@ class ConfigFileServiceUnitSpec :
             diff.cannotWrite.single() shouldContain "token"
             diff.cannotDiscard.shouldBeEmpty()
             shouldThrow<UnprocessableEntityException> {
-                service.writeToFile(FilesystemEntityKind.INTEGRATION, copy.metadata.id, diff.fileHash)
+                service.writeToFile(FilesystemEntityKind.INTEGRATION, copy.metadata.id, diff.hash)
             }
             Files.readString(root.resolve("integrations/jira.yaml")) shouldNotContain "s3cr3t"
         }
@@ -447,7 +459,7 @@ class ConfigFileServiceUnitSpec :
                 )
             every { skills.findByNamespaceId(namespaceId) } returns listOf(copy)
             every { skills.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
-            val hash = service.diff(FilesystemEntityKind.SKILL, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.SKILL, copy.metadata.id).hash
 
             service.writeToFile(FilesystemEntityKind.SKILL, copy.metadata.id, hash).copyDeleted shouldBe true
 
@@ -462,7 +474,7 @@ class ConfigFileServiceUnitSpec :
             write("agents/coday.yaml", agentFile)
             val copy = agentCopy(instructions = "Answer in French.")
             stubAgentCopy(copy)
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
             val folder = root.resolve("agents").toFile()
             folder.setWritable(false)
             try {
@@ -480,7 +492,7 @@ class ConfigFileServiceUnitSpec :
             val copy = agentCopy(instructions = "Answer in French.")
             stubAgentCopy(copy)
             every { agentService.delete(copy.metadata.id) } throws IllegalStateException("boom")
-            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileHash
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
 
             val result = service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash)
 
@@ -558,6 +570,154 @@ class ConfigFileServiceUnitSpec :
                 )
 
             shared.diff(FilesystemEntityKind.AGENT, copy.metadata.id).alsoReadBy shouldBe listOf("staging")
+        }
+
+        // ------------------------------------------------------------------ review of #1674
+
+        "the diff reads the file again, not the cached version a git pull left behind" {
+            write("agents/coday.yaml", agentFile)
+            val copy = agentCopy(instructions = "Answer in French.")
+            stubAgentCopy(copy)
+            service.list(namespaceId)
+            write("agents/coday.yaml", agentFile.replace("The default agent", "Pulled from git"))
+
+            val diff = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id)
+
+            diff.files.single().fileContent!! shouldContain "Pulled from git"
+        }
+
+        "a copy changed since the differences were shown is not written" {
+            write("agents/coday.yaml", agentFile)
+            val copy = agentCopy(instructions = "Answer in French.")
+            stubAgentCopy(copy)
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
+            stubAgentCopy(copy.copy(instructions = "Answer in German."))
+
+            shouldThrow<ConflictException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash) }
+
+            Files.readString(root.resolve("agents/coday.yaml")) shouldBe agentFile
+        }
+
+        "the fields of the file that AgentOS does not read are listed: a write removes them" {
+            write("agents/coday.yaml", "$agentFile\naiProvider: openai\nmandatoryDocs:\n  - ../docs/rules.md\n")
+            write(
+                "skills/review/SKILL.md",
+                "---\nname: review\ndescription: |\n  Review\n  code\nallowed-tools: Read\n---\n\nRead the diff.\n",
+            )
+            val copy = agentCopy(instructions = "Answer in French.")
+            stubAgentCopy(copy)
+            val skill = Skill(metadata = persisted(), namespaceId = namespaceId, name = "review", description = "Review code", body = "x\n")
+            every { skills.findByNamespaceId(namespaceId) } returns listOf(skill)
+            every { skills.findByIds(listOf(skill.metadata.id), false) } returns listOf(skill)
+
+            service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).unread shouldBe listOf("aiProvider", "mandatoryDocs")
+            service.diff(FilesystemEntityKind.SKILL, skill.metadata.id).unread shouldBe
+                listOf("allowed-tools", "description (AgentOS reads it reformatted or shortened)")
+        }
+
+        "a copy is kept when AgentOS does not read the written file back as the copy" {
+            write("skills/review/SKILL.md", "---\nname: review\ndescription: Review code\n---\n\nRead the diff.\n")
+            // The parser skips hidden files: this resource would vanish from AgentOS with the copy.
+            val copy =
+                Skill(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "review",
+                    description = "Review code",
+                    body = "Read the diff.\n",
+                    resources = mapOf(".hidden/notes.md" to "notes\n"),
+                )
+            every { skills.findByNamespaceId(namespaceId) } returns listOf(copy)
+            every { skills.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+            val hash = service.diff(FilesystemEntityKind.SKILL, copy.metadata.id).hash
+
+            val result = service.writeToFile(FilesystemEntityKind.SKILL, copy.metadata.id, hash)
+
+            result.written shouldBe true
+            result.copyDeleted shouldBe false
+            result.message!! shouldContain "the copy is kept"
+            verify(exactly = 0) { skillService.delete(any()) }
+        }
+
+        "a resource written under a path that differs only by ./ is not deleted as an old one" {
+            write("skills/review/SKILL.md", "---\nname: review\ndescription: Review code\n---\n\nRead the diff.\n")
+            write("skills/review/template.md", "# Old\n")
+            val copy =
+                Skill(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "review",
+                    description = "Review code",
+                    body = "Read the diff.\n",
+                    resources = mapOf("./template.md" to "# New\n"),
+                )
+            every { skills.findByNamespaceId(namespaceId) } returns listOf(copy)
+            every { skills.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+            val hash = service.diff(FilesystemEntityKind.SKILL, copy.metadata.id).hash
+
+            service.writeToFile(FilesystemEntityKind.SKILL, copy.metadata.id, hash)
+
+            Files.readString(root.resolve("skills/review/template.md")) shouldBe "# New\n"
+        }
+
+        "a symbolic link cannot take a write out of the config's folder" {
+            write("skills/review/SKILL.md", "---\nname: review\ndescription: Review code\n---\n\nRead the diff.\n")
+            val outside = Files.createTempDirectory("outside-config")
+            Files.createSymbolicLink(root.resolve("skills/review/link"), outside)
+            val copy =
+                Skill(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "review",
+                    description = "Review code",
+                    body = "Read the diff.\n",
+                    resources = mapOf("link/planted.md" to "x\n"),
+                )
+            every { skills.findByNamespaceId(namespaceId) } returns listOf(copy)
+            every { skills.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+            val hash = service.diff(FilesystemEntityKind.SKILL, copy.metadata.id).hash
+
+            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.SKILL, copy.metadata.id, hash) }
+
+            Files.exists(outside.resolve("planted.md")) shouldBe false
+        }
+
+        "a credential whose key only contains a credential word is not written either" {
+            write("integrations/github.yaml", "name: github\nintegrationType: MCP_STDIO\n")
+            val copy =
+                IntegrationConfig(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "github",
+                    integrationType = "MCP_STDIO",
+                    parameters =
+                        JsonNodeFactory.instance.objectNode().apply {
+                            putObject("env").put("GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_abc")
+                        },
+                )
+            every { integrations.findByNamespaceId(namespaceId) } returns listOf(copy)
+            every { integrations.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+
+            service.diff(FilesystemEntityKind.INTEGRATION, copy.metadata.id).cannotWrite.single() shouldContain
+                "env.GITHUB_PERSONAL_ACCESS_TOKEN"
+        }
+
+        "the list can keep a single kind" {
+            write("agents/coday.yaml", agentFile)
+            write("prompts/plan.yaml", "name: plan\ncontent:\n  - Plan\n")
+
+            service.list(namespaceId, FilesystemEntityKind.PROMPT).map { it.path } shouldBe listOf("prompts/plan.yaml")
+        }
+
+        "an agent's loop payload survives the write: the copy is deleted once the file reads back as it" {
+            write("agents/coday.yaml", agentFile)
+            val copy = agentCopy().copy(loopConfig = JsonNodeFactory.instance.objectNode().put("steps", 3))
+            stubAgentCopy(copy)
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
+
+            service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash).copyDeleted shouldBe true
+
+            Files.readString(root.resolve("agents/coday.yaml")) shouldContain "steps: 3"
         }
     })
 

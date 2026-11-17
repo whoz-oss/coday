@@ -37,6 +37,11 @@
           <p class="ds-hint">This copy says the same as the file.</p>
         }
 
+        @if (result.modified && unread().length > 0) {
+          <p class="ds-hint ds-hint--warning">
+            Writing the file also removes what AgentOS does not read in it: {{ unread().join(', ') }}.
+          </p>
+        }
         @for (reason of result.cannotWrite; track reason) {
           <p class="ds-hint ds-hint--warning">{{ reason }}</p>
         }

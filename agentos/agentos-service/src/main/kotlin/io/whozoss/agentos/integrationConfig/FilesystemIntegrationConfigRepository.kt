@@ -7,6 +7,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
@@ -146,7 +147,7 @@ class FilesystemIntegrationConfigRepository(
      * of the file by design and never mask it.
      */
     override fun configFiles(namespaceId: UUID): List<ConfigFile<IntegrationConfig>> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val entries = cacheRegistry.getEntries(Path.of(configPath, INTEGRATIONS_SUBDIR))
         if (entries.isEmpty()) return emptyList()
         val persisted = delegate.findByNamespaceId(namespaceId).associateBy { it.name.lowercase() }
@@ -156,16 +157,14 @@ class FilesystemIntegrationConfigRepository(
     }
 
     override fun reloadConfigFiles(namespaceId: UUID) {
-        configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, INTEGRATIONS_SUBDIR)) }
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, INTEGRATIONS_SUBDIR)) }
     }
-
-    private fun configPathOf(namespaceId: UUID): String? = namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
 
     private fun filesystemConfigs(
         namespaceId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<IntegrationConfig> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val directory = Path.of(configPath, INTEGRATIONS_SUBDIR)
         return cacheRegistry
             .getAll(directory)

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.configFile
 
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.Caller
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
@@ -50,7 +52,9 @@ class ConfigFileController(
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
     fun listConfigFiles(
         @PathVariable namespaceId: UUID,
-    ): List<ConfigFileDto> = configFileService.list(namespaceId)
+        @Parameter(description = "Only the files of this kind. Every kind when omitted.")
+        @RequestParam(required = false) kind: FilesystemEntityKind?,
+    ): List<ConfigFileDto> = configFileService.list(namespaceId, kind)
 
     // ---------------------------------------------------------------- agents
 
@@ -77,7 +81,7 @@ class ConfigFileController(
     fun agentConfigWriteToFile(
         @PathVariable id: UUID,
         @Valid @RequestBody request: ConfigFileWriteRequestDto,
-    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.AGENT, id, request.expectedFileHash)
+    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.AGENT, id, request.expectedHash)
 
     @Operation(summary = "Delete the database copy of an agent that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/agent-configs/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -120,7 +124,7 @@ class ConfigFileController(
         @Valid @RequestBody request: ConfigFileWriteRequestDto,
     ): ConfigFileWriteResultDto {
         requireIntegration(id, Action.WRITE)
-        return configFileService.writeToFile(FilesystemEntityKind.INTEGRATION, id, request.expectedFileHash)
+        return configFileService.writeToFile(FilesystemEntityKind.INTEGRATION, id, request.expectedHash)
     }
 
     @Operation(summary = "Delete the database copy of an integration that overrides a file: AgentOS reads the file again")
@@ -159,7 +163,7 @@ class ConfigFileController(
     fun skillWriteToFile(
         @PathVariable id: UUID,
         @Valid @RequestBody request: ConfigFileWriteRequestDto,
-    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.SKILL, id, request.expectedFileHash)
+    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.SKILL, id, request.expectedHash)
 
     @Operation(summary = "Delete the database copy of a skill that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/skills/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -194,7 +198,7 @@ class ConfigFileController(
     fun promptWriteToFile(
         @PathVariable id: UUID,
         @Valid @RequestBody request: ConfigFileWriteRequestDto,
-    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.PROMPT, id, request.expectedFileHash)
+    ): ConfigFileWriteResultDto = configFileService.writeToFile(FilesystemEntityKind.PROMPT, id, request.expectedHash)
 
     @Operation(summary = "Delete the database copy of a prompt that overrides a file: AgentOS reads the file again")
     @PostMapping("/api/prompts/{id}/discard-copy", produces = [MediaType.APPLICATION_JSON_VALUE])

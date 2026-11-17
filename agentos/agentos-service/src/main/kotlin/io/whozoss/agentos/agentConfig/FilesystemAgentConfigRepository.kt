@@ -1,11 +1,13 @@
 package io.whozoss.agentos.agentConfig
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
@@ -128,7 +130,7 @@ class FilesystemAgentConfigRepository(
      * masks it, if any: the same name rule as [findByParent], disabled agents included.
      */
     override fun configFiles(namespaceId: UUID): List<ConfigFile<AgentConfig>> {
-        val configPath = configPathOf(namespaceId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val entries = cacheRegistry.getEntries(Path.of(configPath, AGENTS_SUBDIR))
         if (entries.isEmpty()) return emptyList()
         val persisted = delegate.findByParent(namespaceId, withDisabled = true).associateBy { it.name.lowercase() }
@@ -138,10 +140,8 @@ class FilesystemAgentConfigRepository(
     }
 
     override fun reloadConfigFiles(namespaceId: UUID) {
-        configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, AGENTS_SUBDIR)) }
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, AGENTS_SUBDIR)) }
     }
-
-    private fun configPathOf(namespaceId: UUID): String? = namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
 
     /**
      * Loads and returns agent configs from the filesystem for [parentId].
@@ -153,7 +153,7 @@ class FilesystemAgentConfigRepository(
         parentId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<AgentConfig> {
-        val configPath = configPathOf(parentId) ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(parentId) ?: return emptyList()
         val directory = Path.of(configPath, AGENTS_SUBDIR)
         return cacheRegistry
             .getAll(directory)
@@ -230,6 +230,7 @@ class FilesystemAgentConfigRepository(
                             .toString() + suffix
                     }?.takeIf { it.isNotEmpty() },
             skillSelectors = model.skillSelectors.nullOrNotBlankItems(),
+            loopConfig = model.loopConfig,
             // Filesystem agents have no lifecycle — they are always published.
             enabled = true,
         )
@@ -268,6 +269,8 @@ private data class AgentConfigYamlModel(
     val delegationTimeoutSeconds: Int? = null,
     val docs: List<String>? = null,
     val skillSelectors: List<String>? = null,
+    /** Default payload of a LOOP agent, as on the API (`AgentConfigDto.loopConfig`). */
+    val loopConfig: JsonNode? = null,
     // mandatoryDocs kept for backward compat with existing YAML files
     val mandatoryDocs: List<String>? = null,
 )

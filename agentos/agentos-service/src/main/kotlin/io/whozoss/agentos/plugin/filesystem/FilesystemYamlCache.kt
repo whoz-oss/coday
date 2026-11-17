@@ -50,7 +50,13 @@ class FilesystemYamlCache<T>(
 
     fun getAll(): List<T> = getEntries().map { it.value }
 
-    /** Forgets the loaded entries: the next read scans the directory again, whatever the [ttl]. */
+    /**
+     * Forgets the loaded entries: the next read scans the directory again, whatever the [ttl].
+     *
+     * Synchronized with [reload]: a scan already running finishes first, so the entries it read before a
+     * write cannot be stored after this call.
+     */
+    @Synchronized
     fun invalidate() {
         entry = null
     }

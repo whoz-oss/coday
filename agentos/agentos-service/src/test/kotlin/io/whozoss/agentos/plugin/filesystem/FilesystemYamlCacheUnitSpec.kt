@@ -242,4 +242,17 @@ class FilesystemYamlCacheUnitSpec :
             registry.getEntries(dir).map { it.value to it.file }.toSet() shouldBe setOf("top" to top, "nested" to nested)
             registry.getAll(dir).toSet() shouldBe setOf("top", "nested")
         }
+
+        "invalidate makes the next read scan the directory again, whatever the ttl" {
+            val dir = tempDir()
+            writeYaml(dir, "a.yaml", "a")
+            val cache = FilesystemYamlCache(dir, stringParser, ttl = Duration.ofHours(1))
+            cache.getAll() shouldBe listOf("a")
+            writeYaml(dir, "a.yaml", "changed")
+
+            cache.getAll() shouldBe listOf("a")
+            cache.invalidate()
+            cache.getAll() shouldBe listOf("changed")
+        }
     })
+

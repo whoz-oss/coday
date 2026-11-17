@@ -30,10 +30,14 @@ describe('injectConfigFileStatuses', () => {
     return TestBed.inject(Injector)
   }
 
-  it('keeps the entries of one kind, by the id the lists show', () => {
-    const injector = setup(jest.fn().mockReturnValue(of(files)))
+  it('asks the server for the files of one kind, and finds them by the id the lists show', () => {
+    const listConfigFiles = jest.fn((_: string, kind: ConfigFileKindEnum) =>
+      of(files.filter((entry) => entry.kind === kind))
+    )
+    const injector = setup(listConfigFiles)
     const statuses = runInInjectionContext(injector, () => injectConfigFileStatuses('ns', ConfigFileKindEnum.AGENT))
 
+    expect(listConfigFiles).toHaveBeenCalledWith('ns', ConfigFileKindEnum.AGENT)
     expect(statuses.of('from-file')?.state).toBe(ConfigFileStateEnum.FILE)
     expect(statuses.of('prompt-copy')).toBeUndefined()
     expect(statuses.of(undefined)).toBeUndefined()

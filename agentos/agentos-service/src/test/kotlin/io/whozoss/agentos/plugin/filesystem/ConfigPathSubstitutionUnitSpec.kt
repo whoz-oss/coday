@@ -142,4 +142,17 @@ class ConfigPathSubstitutionUnitSpec :
 
             tokenizeConfigPath(input, configPath)!!.get("rootPath").textValue() shouldBe "$configPath-old/x"
         }
+
+        "tokenizeConfigPath leaves configPath alone inside a longer path or word" {
+            val input =
+                JsonNodeFactory.instance
+                    .objectNode()
+                    .put("backup", "/backup$configPath/data")
+                    .put("relative", "myconfig/x")
+
+            val result = tokenizeConfigPath(input, configPath)!!
+
+            result.get("backup").textValue() shouldBe "/backup$configPath/data"
+            tokenizeConfigPath(input, "config")!!.get("relative").textValue() shouldBe "myconfig/x"
+        }
     })

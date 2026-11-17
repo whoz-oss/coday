@@ -30,13 +30,13 @@ export interface ConfigFileDiff {
    */
   configId: string
   /**
-   * Hash of the files as AgentOS read them, to send back with write-to-file.
-   */
-  fileHash: string
-  /**
    * One entry per file: the file itself, plus the resources of a skill.
    */
   files: Array<ConfigFileDiffEntry>
+  /**
+   * Hash of the file as AgentOS read it and of the copy, to send back with write-to-file: the write is refused when either changed since.
+   */
+  hash: string
   kind: ConfigFileDiffKindEnum
   modified: boolean
   name: string
@@ -48,6 +48,10 @@ export interface ConfigFileDiff {
    * Path of the masked file relative to the namespace\'s configPath.
    */
   path: string
+  /**
+   * Fields of the file that AgentOS does not read (a key of another tool, a frontmatter field, a description AgentOS shortens): writing the copy over the file removes them.
+   */
+  unread: Array<string>
 }
 export enum ConfigFileDiffKindEnum {
   AGENT = 'AGENT',

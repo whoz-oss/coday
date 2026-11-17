@@ -1,11 +1,8 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.agentConfig.AgentConfigRepository
 import io.whozoss.agentos.agentConfig.AgentConfigService
-import io.whozoss.agentos.configAgent.ConfigSecretPolicy
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
@@ -18,8 +15,8 @@ import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.prompt.PromptRepository
 import io.whozoss.agentos.prompt.PromptService
 import io.whozoss.agentos.scheduledPrompt.ScheduledPromptRepository
-import io.whozoss.agentos.sdk.api.configChange.ConfigKind
 import io.whozoss.agentos.sdk.entity.Entity
+import io.whozoss.agentos.skill.FilesystemSkillRepository
 import io.whozoss.agentos.skill.SkillRepository
 import io.whozoss.agentos.skill.SkillService
 import mu.KLogging
@@ -30,6 +27,7 @@ import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -48,7 +46,8 @@ import kotlin.io.path.name
  * Both sides are rendered with the file models ([agentFileModel] and its siblings), the ones the YAML
  * exports write: a copy is "modified" only when it differs from its file in what AgentOS reads, never
  * because of the file's formatting or comments. The same rendering is what [writeToFile] writes and
- * [download] hands out, so the three always agree.
+ * [download] hands out, so the three always agree. What the file holds and AgentOS does not read is
+ * listed apart ([ConfigFileDiffDto.unread]): a write removes it.
  *
  * Permissions are the callers' concern.
  */
@@ -74,7 +73,8 @@ class ConfigFileService(
                 find = { agentConfigRepository.findByIds(listOf(it)).firstOrNull() },
                 sharedNamespaceOf = { it.namespaceId },
                 nameOf = { it.name },
-                render = { agent, file -> single(file, agentFileModel(agent, file.file.parent), agentFileLosses(agent)) },
+                render = { agent, file -> single(file, agentFileModel(agent, file.file.parent)) },
+                unread = { _, content -> unreadYamlFields(FilesystemEntityKind.AGENT, content, yamlMapper) },
                 delete = agentConfigService::delete,
                 deleteBlockers = { agent ->
                     val prompts = promptRepository.countActiveByAgentConfigId(agent.metadata.id)
@@ -94,8 +94,14 @@ class ConfigFileService(
                 sharedNamespaceOf = { config -> config.namespaceId.takeIf { config.userId == null } },
                 nameOf = { it.name },
                 render = { config, file -> single(file, integrationFileModel(config, file.root.toString())) },
+                unread = { _, content -> unreadYamlFields(FilesystemEntityKind.INTEGRATION, content, yamlMapper) },
                 delete = integrationConfigService::delete,
-                writeBlockers = { config -> clearTextCredentials(config.parameters) },
+                writeBlockers = { config ->
+                    credentialParameters(config.parameters).map { path ->
+                        "The parameter $path looks like a credential: a config file is meant to be committed. " +
+                            "Move it to an auth setting first."
+                    }
+                },
             ),
             KindSupport(
                 kind = FilesystemEntityKind.SKILL,
@@ -105,12 +111,13 @@ class ConfigFileService(
                 nameOf = { it.name },
                 render = { skill, file ->
                     val directory = file.root.relativize(file.file.parent).invariantSeparatorsPathString
+                    val resources = skill.resources.mapKeys { (resource, _) -> "$directory/$resource" }
                     RenderedConfig(
-                        files =
-                            mapOf(file.relativePath to skillFileContent(skill, yamlMapper)) +
-                                skill.resources.mapKeys { (resource, _) -> "$directory/$resource" },
+                        // A resource of the same path as SKILL.md would replace it: it comes first, SKILL.md wins.
+                        files = resources + mapOf(file.relativePath to skillFileContent(skill, yamlMapper)),
                     )
                 },
+                unread = { file, content -> unreadSkillFields(content, file.entity, yamlMapper) },
                 delete = skillService::delete,
             ),
             KindSupport(
@@ -120,6 +127,7 @@ class ConfigFileService(
                 sharedNamespaceOf = { prompt -> prompt.namespaceId.takeIf { prompt.userId == null } },
                 nameOf = { it.name },
                 render = { prompt, file -> single(file, promptFileModel(prompt), promptFileLosses(prompt)) },
+                unread = { _, content -> unreadYamlFields(FilesystemEntityKind.PROMPT, content, yamlMapper) },
                 delete = promptService::delete,
                 deleteBlockers = { prompt ->
                     listOfNotNull(
@@ -130,11 +138,15 @@ class ConfigFileService(
             ),
         ).associateBy { it.kind }
 
-    /** The config files of [namespaceId], every kind, sorted by kind then name. */
-    fun list(namespaceId: UUID): List<ConfigFileDto> = kinds.values.flatMap { it.statuses(namespaceId) }
+    /** The config files of [namespaceId], of one [kind] or of every kind, sorted by kind then name. */
+    fun list(
+        namespaceId: UUID,
+        kind: FilesystemEntityKind? = null,
+    ): List<ConfigFileDto> = kinds.values.filter { kind == null || it.kind == kind }.flatMap { it.statuses(namespaceId) }
 
     /**
-     * The differences between the database copy [configId] and the file it masks.
+     * The differences between the database copy [configId] and the file it masks, the file being read
+     * again from disk rather than from the cache, so that the user sees what a write would replace.
      *
      * @throws ResourceNotFoundException when [configId] is unknown or masks no file (a file config, a
      * database-only config, a platform or personal one).
@@ -154,15 +166,16 @@ class ConfigFileService(
      * Writes the database copy [configId] to the file it masks, then deletes the copy so that AgentOS
      * reads the file again, and later changes of the file (a `git pull`) are not masked anymore.
      *
-     * Nothing is written when [expectedFileHash] (from [diff]) no longer matches the file, when the copy
-     * holds something its file cannot (a loop payload, a credential in clear), or when deleting the copy
-     * would delete other configs with it. A failed write leaves the copy as it was.
+     * Nothing is written when [expectedHash] (from [diff]) no longer matches the file and the copy, when the
+     * copy holds something its file cannot (a credential, a prompt's targeting), or when deleting the copy
+     * would delete other configs with it. A failed write leaves the copy as it was. The copy is deleted only
+     * once AgentOS reads the written file back as the copy.
      */
     fun writeToFile(
         kind: FilesystemEntityKind,
         configId: UUID,
-        expectedFileHash: String,
-    ): ConfigFileWriteResultDto = support(kind).writeToFile(configId, expectedFileHash)
+        expectedHash: String,
+    ): ConfigFileWriteResultDto = support(kind).writeToFile(configId, expectedHash)
 
     /** Deletes the database copy [configId] without writing anything: AgentOS reads its file again. */
     fun discard(
@@ -177,14 +190,6 @@ class ConfigFileService(
         model: Map<String, Any?>,
         notes: List<String> = emptyList(),
     ) = RenderedConfig(mapOf(file.relativePath to yamlMapper.writeValueAsString(model)), notes)
-
-    private fun clearTextCredentials(parameters: JsonNode?): List<String> =
-        ConfigSecretPolicy
-            .clearTextSecrets(ConfigKind.INTEGRATION, null, JsonNodeFactory.instance.objectNode().set<JsonNode>("parameters", parameters), "")
-            .map { pointer ->
-                "The parameter ${pointer.removePrefix("/parameters/")} holds a credential in clear: a config file is meant " +
-                    "to be committed. Move it to an auth setting first."
-            }
 
     /** The other namespaces that read the files of [namespaceId]'s configPath: a write changes them too. */
     private fun alsoReadBy(namespaceId: UUID): List<String> {
@@ -205,6 +210,8 @@ class ConfigFileService(
         val sharedNamespaceOf: (T) -> UUID?,
         val nameOf: (T) -> String,
         val render: (T, ConfigFile<T>) -> RenderedConfig,
+        /** What the file's main [content] holds and AgentOS does not read: a write removes it. */
+        val unread: (ConfigFile<T>, String) -> List<String>,
         val delete: (UUID) -> Boolean,
         /** What, in the copy, a file cannot hold safely: refuses the write, not the discard. */
         val writeBlockers: (T) -> List<String> = { emptyList() },
@@ -227,6 +234,7 @@ class ConfigFileService(
         fun diff(configId: UUID): ConfigFileDiffDto {
             val override = resolve(configId)
             val paths = (listOf(override.file.relativePath) + (override.fileSide.files.keys + override.copySide.files.keys).sorted()).distinct()
+            val cannotDiscard = deleteBlockers(override.copy)
             return ConfigFileDiffDto(
                 kind = kind,
                 name = nameOf(override.copy),
@@ -235,10 +243,11 @@ class ConfigFileService(
                 modified = override.modified,
                 files = paths.map { ConfigFileDiffEntryDto(it, override.fileSide.files[it], override.copySide.files[it]) },
                 notes = override.copySide.notes,
-                fileHash = override.fileHash(),
+                unread = override.unread,
+                hash = override.hash,
                 alsoReadBy = alsoReadBy(override.namespaceId),
-                cannotWrite = override.copySide.notes + writeBlockers(override.copy) + deleteBlockers(override.copy),
-                cannotDiscard = deleteBlockers(override.copy),
+                cannotWrite = override.copySide.notes + writeBlockers(override.copy) + cannotDiscard,
+                cannotDiscard = cannotDiscard,
             )
         }
 
@@ -249,7 +258,7 @@ class ConfigFileService(
                 return ConfigFileDownload(override.file.file.name, files.getValue(override.file.relativePath).toByteArray())
             }
             // A skill is a folder: hand it out as a zip of that folder, to unpack under skills/.
-            val skillsFolder = override.file.root.resolve(SKILLS_FOLDER)
+            val skillsFolder = override.file.root.resolve(FilesystemSkillRepository.SKILLS_SUBDIR)
             val skillFolder = override.file.file.parent
             val zip = ByteArrayOutputStream()
             ZipOutputStream(zip).use { out ->
@@ -264,17 +273,37 @@ class ConfigFileService(
 
         fun writeToFile(
             configId: UUID,
-            expectedFileHash: String,
+            expectedHash: String,
         ): ConfigFileWriteResultDto {
             val override = resolve(configId)
-            if (override.fileHash() != expectedFileHash) {
-                throw ConflictException("The file ${override.file.relativePath} changed since you opened the differences: reload them.")
+            if (override.hash != expectedHash) {
+                throw ConflictException(
+                    "The file ${override.file.relativePath} or this copy changed since you opened the differences: reload them.",
+                )
             }
             val refusals = override.copySide.notes + writeBlockers(override.copy) + deleteBlockers(override.copy)
             if (refusals.isNotEmpty()) throw UnprocessableEntityException(refusals.joinToString(" "))
-            if (override.modified) write(override)
+            if (!override.modified) return deleteCopy(override, written = false)
+            write(override)
             source.reloadConfigFiles(override.namespaceId)
-            return deleteCopy(override, written = override.modified)
+            // Delete the copy only if AgentOS reads the written file back as the copy: what the parser skips
+            // (a hidden resource, a file too large) would otherwise vanish from AgentOS with it.
+            val readBack =
+                source
+                    .configFiles(override.namespaceId)
+                    .firstOrNull { it.relativePath == override.file.relativePath }
+                    ?.let { render(it.entity, it).files }
+            if (readBack != override.copySide.files) {
+                return ConfigFileWriteResultDto(
+                    path = override.file.relativePath,
+                    written = true,
+                    copyDeleted = false,
+                    message =
+                        "The file is written, but AgentOS does not read it back as this copy, so the copy is kept. " +
+                            "Compare them again to see what the file cannot hold.",
+                )
+            }
+            return deleteCopy(override, written = true)
         }
 
         fun discard(configId: UUID): ConfigFileWriteResultDto {
@@ -284,23 +313,59 @@ class ConfigFileService(
             return deleteCopy(override, written = false)
         }
 
+        /**
+         * Writes every file of the copy, then removes the files of the old version the copy no longer has.
+         * All the new contents are written to temporary files first, so a failure while writing replaces
+         * nothing; then each one is moved over its target.
+         */
         private fun write(override: Override<T>) {
             val root = override.file.root.toAbsolutePath().normalize()
             // The folder this config owns: the skill's folder, or the kind's folder of a single file.
             val owned = override.file.file.toAbsolutePath().normalize().parent
+            val folder = root.relativize(owned).invariantSeparatorsPathString
             val targets = override.copySide.files.mapKeys { (path, _) -> root.resolve(path).normalize() }
-            val stale = (override.fileSide.files.keys - override.copySide.files.keys).map { root.resolve(it).normalize() }
-            (targets.keys + stale).firstOrNull { !it.startsWith(owned) }?.let {
-                throw UnprocessableEntityException("${root.relativize(it).invariantSeparatorsPathString} is outside the folder of this config.")
-            }
+            val old = override.fileSide.files.keys.map { root.resolve(it).normalize() }
+            requireInside(owned, targets.keys + old, root)
+            val staged = mutableMapOf<Path, Path>()
             try {
-                targets.forEach { (target, content) -> writeAtomically(target, content) }
-                stale.forEach(Files::deleteIfExists)
+                targets.forEach { (target, content) -> staged[target] = stage(target, content) }
+                staged.forEach { (target, temporary) ->
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                }
+                // Compared once the new files exist, so that a resource whose path only differs by `./` or by
+                // case (on a case-insensitive disk) is not taken for an old one and deleted.
+                old
+                    .filter { previous -> targets.keys.none { it == previous || (Files.exists(previous) && Files.isSameFile(it, previous)) } }
+                    .forEach(Files::deleteIfExists)
             } catch (e: IOException) {
                 logger.warn(e) { "[ConfigFileService] Cannot write ${override.file.file}" }
-                throw ConfigFileWriteException(writeFailure(e, root.relativize(owned).invariantSeparatorsPathString))
+                throw ConfigFileWriteException(writeFailure(e, folder))
+            } finally {
+                staged.values.forEach { runCatching { Files.deleteIfExists(it) } }
             }
             logger.info { "[ConfigFileService] Wrote ${kind.name} '${nameOf(override.copy)}' to ${override.file.file}" }
+        }
+
+        /**
+         * Refuses a path outside [owned], judged on the real paths so that a symbolic link (a committed
+         * `link -> /`, a linked file) cannot take a write elsewhere.
+         */
+        private fun requireInside(
+            owned: Path,
+            paths: Collection<Path>,
+            root: Path,
+        ) {
+            val ownedReal =
+                try {
+                    owned.toRealPath()
+                } catch (e: IOException) {
+                    throw ConfigFileWriteException(writeFailure(e, root.relativize(owned).invariantSeparatorsPathString))
+                }
+            paths.firstOrNull { Files.isSymbolicLink(it) || !realLocation(it).startsWith(ownedReal) }?.let {
+                throw UnprocessableEntityException(
+                    "${root.relativize(it).invariantSeparatorsPathString} is a symbolic link or outside the folder of this config.",
+                )
+            }
         }
 
         private fun deleteCopy(
@@ -329,15 +394,18 @@ class ConfigFileService(
             )
         }
 
+        /** The copy [configId] and the file it masks, read again from disk. */
         private fun resolve(configId: UUID): Override<T> {
             val copy = find(configId) ?: throw ResourceNotFoundException("${kind.label} not found: $configId")
-            val namespaceId = sharedNamespaceOf(copy)
+            val namespaceId = sharedNamespaceOf(copy) ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
+            source.reloadConfigFiles(namespaceId)
             val file =
-                namespaceId
-                    ?.let { source.configFiles(it) }
-                    ?.firstOrNull { it.overriddenBy?.metadata?.id == configId }
+                source.configFiles(namespaceId).firstOrNull { it.overriddenBy?.metadata?.id == configId }
                     ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
-            return Override(copy, file, namespaceId, render(file.entity, file), render(copy, file))
+            val fileSide = render(file.entity, file)
+            val copySide = render(copy, file)
+            val content = runCatching { Files.readString(file.file) }.getOrDefault("")
+            return Override(copy, file, namespaceId, fileSide, copySide, unread(file, content), hashOf(file, fileSide, copySide))
         }
     }
 
@@ -348,24 +416,10 @@ class ConfigFileService(
         val namespaceId: UUID,
         val fileSide: RenderedConfig,
         val copySide: RenderedConfig,
+        val unread: List<String>,
+        val hash: String,
     ) {
         val modified: Boolean get() = fileSide.files != copySide.files
-
-        /**
-         * Hash of the bytes of the files AgentOS read for this config, so that a write is refused when one of
-         * them changed (or vanished) since the user looked at the differences.
-         */
-        fun fileHash(): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            fileSide.files.keys.sorted().forEach { path ->
-                digest.update(path.toByteArray())
-                digest.update(0)
-                val bytes = runCatching { Files.readAllBytes(file.root.resolve(path)) }.getOrNull()
-                digest.update(bytes ?: MISSING)
-                digest.update(0)
-            }
-            return digest.digest().joinToString("") { "%02x".format(it) }
-        }
     }
 
     /** A config in its file format: content by path relative to the namespace's `configPath`. */
@@ -375,32 +429,58 @@ class ConfigFileService(
     )
 
     companion object : KLogging() {
-        private const val SKILLS_FOLDER = "skills"
         private val MISSING = "\u0000missing\u0000".toByteArray()
 
         /** What a new config file gets on a POSIX file system: `rw-r--r--`, like a file a user creates. */
         private val NEW_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-r--r--")
 
         /**
-         * Writes [content] to a temporary file of the same folder, then moves it over [target]: never a
-         * half-written file. The temporary file is created private, so it takes the permissions of the file
-         * it replaces before the move, or those of a file a user creates.
+         * Hash of what the user compares: the bytes of the files AgentOS read for this config (missing ones
+         * included) and the copy in the file format. A write is refused when either changed since the diff.
          */
-        private fun writeAtomically(
+        private fun hashOf(
+            file: ConfigFile<*>,
+            fileSide: RenderedConfig,
+            copySide: RenderedConfig,
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            fileSide.files.keys.sorted().forEach { path ->
+                digest.update(path.toByteArray())
+                digest.update(0)
+                digest.update(runCatching { Files.readAllBytes(file.root.resolve(path)) }.getOrNull() ?: MISSING)
+                digest.update(0)
+            }
+            copySide.files.toSortedMap().forEach { (path, content) ->
+                digest.update(path.toByteArray())
+                digest.update(0)
+                digest.update(content.toByteArray())
+                digest.update(0)
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * Writes [content] to a temporary file of [target]'s folder, created private, then gives it the
+         * permissions of the file it will replace, or those of a file a user creates.
+         */
+        private fun stage(
             target: Path,
             content: String,
-        ) {
+        ): Path {
             Files.createDirectories(target.parent)
             val permissions = runCatching { Files.getPosixFilePermissions(target) }.getOrNull() ?: NEW_FILE_PERMISSIONS
             val temporary = Files.createTempFile(target.parent, ".${target.name}.", ".tmp")
-            try {
-                Files.writeString(temporary, content)
-                // A file system without POSIX permissions has nothing to keep.
-                runCatching { Files.setPosixFilePermissions(temporary, permissions) }
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } finally {
-                Files.deleteIfExists(temporary)
-            }
+            Files.writeString(temporary, content)
+            // A file system without POSIX permissions has nothing to keep.
+            runCatching { Files.setPosixFilePermissions(temporary, permissions) }
+            return temporary
+        }
+
+        /** Where [path] really is: its deepest existing ancestor resolved to its real path, then the rest. */
+        private fun realLocation(path: Path): Path {
+            var existing = path
+            while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.parent ?: return path
+            return existing.toRealPath().resolve(existing.relativize(path)).normalize()
         }
 
         /** The cause of a failed write, in words for the user, from the exception type rather than its raw message. */
