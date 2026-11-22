@@ -11,6 +11,7 @@ import {
   itemExternalLinks,
   itemKind,
   itemOtherKey,
+  itemProcessing,
   itemSamples,
   itemService,
   itemSourceStatus,
@@ -70,7 +71,12 @@ import {
               @if (sourceStatus(); as ss) {
                 <dc-source-status [status]="ss" />
               }
-              <dc-incident-status [status]="i.status" [kind]="kind()" [note]="statusNote()" />
+              <dc-incident-status
+                [status]="i.status"
+                [kind]="kind()"
+                [note]="statusNote()"
+                [processing]="processing()"
+              />
             }
             <dc-source-kind [kind]="kind()" />
           </div>
@@ -397,6 +403,11 @@ export class IncidentComponent implements OnInit {
   protected readonly diagnosis = computed(() => {
     const i = this.incident()
     return i ? itemDiagnosis(i) : undefined
+  })
+  /** Where a Factory execution is in its treatment, from what the item stores (see itemProcessing). */
+  protected readonly processing = computed(() => {
+    const i = this.incident()
+    return i ? itemProcessing(i) : undefined
   })
   protected phaseLabel(phase: keyof typeof DIAGNOSIS_PHASE_LABELS): string {
     return DIAGNOSIS_PHASE_LABELS[phase]

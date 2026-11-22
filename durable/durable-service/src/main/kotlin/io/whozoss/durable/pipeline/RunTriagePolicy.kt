@@ -18,7 +18,8 @@ import java.time.Instant
  * again. What Slack is told is the item's [RunState.EVENT], at most once ([RunState.NOTIFIED]): a failure once per attempt, a
  * success when it follows a rerun or when the source asks for every success (`notifySuccess`).
  *
- * Baseline: the runs already FINISHED when a baseline watch does its first sweep are recorded as BASELINE (history, never told);
+ * Baseline (GitHub Actions only: a Factory execution is NEVER baselined, `rules.baseline` is ignored for that kind because it used to be true by default
+ * and hidden in the cockpit, see [FactoryRunState]): the runs already FINISHED when a baseline watch does its first sweep are recorded as BASELINE (history, never told);
  * a run still in progress is followed, so it is told if it fails later. A baseline run that is rerun (attempt + 1) is live again.
  * Never planned for Jira, Factory, rerun, cancel or dispatch: the planner only plans the Slack message. A run is never reported "gone" by
  * its source (a 404 is ambiguous: deleted, or access lost), so an item that stays running is only ever closed by what GitHub says of it.
@@ -31,7 +32,9 @@ class RunTriagePolicy(private val incidents: IncidentRepository) : TriagePolicy 
         val firstSweep = watch.rules.baselineEnabled && watch.lastSweepAt == null && incidents.findByWatch(watch.id).isEmpty()
         return candidates.map { candidate ->
             val state = RunState.kindOf(candidate.attributes)
-            if (firstSweep && state != RunState.Kind.RUNNING && incidents.findByFingerprint(watch.id, candidate.fingerprint) == null) {
+            // Never a Factory execution: its failures are what the watch is for, whatever `rules.baseline` a stored watch carries.
+            val baselined = firstSweep && candidate.sourceKind != SourceKind.FACTORY_RUNS
+            if (baselined && state != RunState.Kind.RUNNING && incidents.findByFingerprint(watch.id, candidate.fingerprint) == null) {
                 candidate.copy(
                     baseline = true, critical = false, category = IncidentCategory.UNKNOWN,
                     gateReason = "finished before the watch started (baseline)",

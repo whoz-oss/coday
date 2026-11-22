@@ -106,7 +106,7 @@ object SlackMessages {
         val name = safe((item.title?.takeIf { it.isNotBlank() } ?: item.externalKey ?: item.fingerprint).take(120))
         val id = safe(a[FactoryRunState.FACTORY_ID]?.toString() ?: item.externalKey.orEmpty())
         val type = a[FactoryRunState.TYPE]?.toString()?.let { " (${safe(it)})" }.orEmpty()
-        val head = "$kind *$name*$type \u00b7 `$id`"
+        val head = "$kind *$name*$type \u00b7 `$id`" + workstreamOf(a)
         if (RunState.eventOf(a) == FactoryRunState.failedEvent()) {
             return ":x: *coday-durable \u00b7 ${watch.name}* \u2014 Factory $head failed" +
                 (a[FactoryRunState.FAILURE_NOTE]?.toString()?.takeIf { it.isNotBlank() }?.let { "\n_${safe(it)}_" }.orEmpty()) + mention(watch)
@@ -130,8 +130,12 @@ object SlackMessages {
         val name = safe((item.title?.takeIf { it.isNotBlank() } ?: item.externalKey ?: item.fingerprint).take(120))
         val id = safe(a[FactoryRunState.FACTORY_ID]?.toString() ?: item.externalKey.orEmpty())
         val type = a[FactoryRunState.TYPE]?.toString()?.let { " (${safe(it)})" }.orEmpty()
-        return "$kind *$name*$type \u00b7 `$id`"
+        return "$kind *$name*$type \u00b7 `$id`" + workstreamOf(a)
     }
+
+    /** ` \u00b7 workstream X` when the execution belongs to a named workstream (a watch of several), else nothing. */
+    private fun workstreamOf(attributes: Map<String, Any?>): String =
+        attributes[FactoryRunState.WORKSTREAM]?.toString()?.takeIf { it.isNotBlank() }?.let { " \u00b7 workstream ${safe(it)}" }.orEmpty()
 
     /**
      * A failed execution whose analysis is held back by a limit of the service: said once, so a failure is never silent while it waits. It is

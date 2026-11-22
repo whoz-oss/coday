@@ -71,6 +71,25 @@ class SteeringContractTest {
     }
 
     @Test
+    fun `a Factory executions watch needs no address, and the contract and the skill say so, with the optional workstream filter and no destination`() {
+        val request = contract().path("components").path("schemas").path("WatchRequest")
+        assertEquals(listOf("name", "namespaceId"), request.path("required").map { it.asText() }, "url is optional: Factory executions have none")
+        assertTrue(request.path("properties").has("factoryWorkstream") && request.path("properties").has("url"))
+        // The scope is derived by the service, never asked from the model.
+        assertTrue(!request.path("properties").has("factoryScope"))
+        val inspect = contract().path("paths").path("/api/durable/steering/sources/inspect").path("post")
+            .path("requestBody").path("content").path("application/json").path("schema")
+        assertEquals(listOf("namespaceId"), inspect.path("required").map { it.asText() })
+        val destination = request.path("properties").path("destinationNamespaceId").path("description").asText()
+        assertTrue("NOT used by FACTORY_RUNS" in destination, destination)
+
+        val skill = repoFile("agentos-config/skills/coday-pilotage/SKILL.md").readText()
+        assertTrue("factoryWorkstream" in skill && "never pass `destinationNamespaceId`" in skill, "the skill names the optional filter and forbids a destination")
+        assertTrue("authorizes nobody" in skill && "does **not** limit which" in skill, "the skill says who decides, and that the host namespace is not the scope")
+        assertTrue("paste the word" !in skill.lowercase() && "`destinationNamespaceId` when given" !in skill, "the former behaviours are gone from the skill")
+    }
+
+    @Test
     fun `the existing scheduled integration is unchanged, sweep tools only, with no personal token binding`() {
         val integration = yaml.readTree(repoFile("agentos-config/integrations/CODAY_DURABLE.yaml"))
         val included = integration.path("parameters").path("includeOperations").map { it.asText() }.toSet()

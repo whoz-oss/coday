@@ -131,6 +131,27 @@ class AgentOsClientTest {
     }
 
     @Test
+    fun `the prompt of a scheduled run does not order complete_sweep: it follows the message of the sweep`() {
+        val prompt = AgentOsClient.sweepPrompt(watch)
+
+        assertTrue(watch.id in prompt && "run_log_sweep" in prompt, prompt)
+        // The service tells the agent whether to call complete_sweep (the direct executor closes the sweep itself): the prompt must not contradict it.
+        assertTrue("then call complete_sweep" !in prompt && "handle every required action" !in prompt, prompt)
+        assertTrue("Call complete_sweep only when the result asks for it" in prompt, prompt)
+        // And what is sent to AgentOS is that text.
+        reply = { call ->
+            when (call) {
+                "GET /api/users/me" -> me
+                "POST /api/scheduled-prompts/search" -> 200 to emptyList<Any>()
+                "POST /api/scheduled-prompts" -> 201 to mapOf("id" to "sp-1")
+                else -> 404 to null
+            }
+        }
+        client.upsert(watch, enabled = true)
+        assertEquals(prompt, requests.single { it.first == "POST /api/scheduled-prompts" }.second!!.path("promptContent").asText())
+    }
+
+    @Test
     fun `a 409 without orphan Prompt is not masked`() {
         reply = { call ->
             when (call) {

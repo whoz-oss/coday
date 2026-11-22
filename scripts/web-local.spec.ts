@@ -13,10 +13,11 @@ import {
 } from './utils/web-local-helpers'
 
 describe('web-local helpers', () => {
-  it('packs the four npm packages of the published runtime', () => {
+  it('packs the five npm packages of the published runtime', () => {
     expect(NPM_PACKAGES.map((p) => p.name)).toEqual([
       '@whoz-oss/coday-client',
       '@whoz-oss/coday-factory-cockpit',
+      '@whoz-oss/coday-durable-cockpit',
       '@whoz-oss/coday-server',
       '@whoz-oss/coday-web',
     ])

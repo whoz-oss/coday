@@ -22,7 +22,7 @@ const __dirname = dirname(__filename);
 /**
  * Coday Web Launcher
  *
- * 1. Resolves the client, factory cockpit and server packages at runtime.
+ * 1. Resolves the client, factory cockpit, durable cockpit and server packages at runtime.
  * 2. Interactive terminal: writes a generated Nx workspace under <configDir>/runtime/ and runs the
  *    bundled `nx` on it, so the server, AgentOS and the Factory each get their own pane and log file.
  * 3. No TTY (desktop apps), --managed or CODAY_NO_NX=1: runs everything inside the server process,
@@ -105,11 +105,18 @@ const factoryCockpitPath = resolveStaticPackagePath(
   '../factory-cockpit/dist/browser',
   'Factory cockpit'
 );
+const durableCockpitPath = resolveStaticPackagePath(
+  '@whoz-oss/coday-durable-cockpit',
+  '../durable-cockpit/dist/browser',
+  'Durable cockpit'
+);
 process.env.CODAY_CLIENT_PATH = clientPath;
 process.env.CODAY_FACTORY_COCKPIT_PATH = factoryCockpitPath;
+process.env.CODAY_DURABLE_COCKPIT_PATH = durableCockpitPath;
 
 console.log(`Coday Web: Using client files from ${clientPath}`);
 console.log(`Coday Web: Using factory cockpit files from ${factoryCockpitPath}`);
+console.log(`Coday Web: Using durable cockpit files from ${durableCockpitPath}`);
 
 const serverMainPath = resolveServerMain();
 const rawArgs = process.argv.slice(2);

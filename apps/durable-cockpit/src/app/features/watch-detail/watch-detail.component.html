@@ -96,6 +96,12 @@
         <span>judge today</span>
       </div>
     }
+    @if (isFactory()) {
+      <div class="stat">
+        <b>{{ toTreat() }}</b>
+        <span>failures to treat (listed)</span>
+      </div>
+    }
     @if (s.lastSweep; as last) {
       <div class="stat">
         <b><dc-sweep-status [status]="last.sweep.status" /></b>
@@ -129,6 +135,19 @@
             <option [value]="o[0]">{{ o[1] }}</option>
           }
         </select>
+        @if (isFactory()) {
+          <select
+            class="input"
+            aria-label="Treatment stage filter"
+            [value]="stageFilter()"
+            (change)="setStageFilter($any($event.target).value)"
+          >
+            <option value="">All stages</option>
+            @for (o of stageOptions; track o[0]) {
+              <option [value]="o[0]">{{ o[1] }}</option>
+            }
+          </select>
+        }
         @if (isLog()) {
           <select
             class="input"
@@ -148,7 +167,7 @@
         </label>
       </div>
       <div class="card table-wrap">
-        @if (incidents().length === 0) {
+        @if (visibleIncidents().length === 0) {
           <ds-empty-state
             icon="inbox"
             title="Nothing for these filters"
@@ -177,7 +196,7 @@
               </tr>
             </thead>
             <tbody role="rowgroup">
-              @for (i of incidents(); track i.id) {
+              @for (i of visibleIncidents(); track i.id) {
                 <tr role="row" class="link" (click)="openIncident(i.id)">
                   @if (isLog()) {
                     <td role="cell" data-label="Status"><dc-incident-status [status]="i.status" /></td>
@@ -189,7 +208,17 @@
                       <dc-source-status [status]="sourceStatus(i)" />
                     </td>
                     <td role="cell" data-label="Watch status">
-                      <dc-incident-status [status]="i.status" [kind]="watchKindOf()" [note]="statusNote(i)" />
+                      <dc-incident-status
+                        [status]="i.status"
+                        [kind]="watchKindOf()"
+                        [note]="statusNote(i)"
+                        [processing]="processing(i)"
+                      />
+                      @if (processing(i); as p) {
+                        @for (n of p.notes; track n) {
+                          <small class="muted" style="display: block">{{ n }}</small>
+                        }
+                      }
                       @if (i.status === 'NEEDS_INFO' && readinessMissing(i).length > 0) {
                         <small class="muted" style="display: block"
                           >missing: {{ readinessMissing(i).join(', ') }}</small
@@ -561,6 +590,8 @@
             <dt>Slack</dt>
             <dd>{{ s.watch.actions.slackChannel || '—' }}</dd>
             @if (isFactory()) {
+              <dt>Reads</dt>
+              <dd>{{ factoryScopeLine() }}</dd>
               <dt>On a failure</dt>
               <dd>
                 {{ failureLabels[s.watch.actions.failureAnalysis?.response ?? 'ALERT_ONLY'] }}
@@ -610,7 +641,7 @@
                 {{ s.watch.actions.maxWorkflowsPerDay }}/day
               </dd>
             }
-            @if (s.watch.actions.factoryNamespaceId) {
+            @if (s.watch.actions.factoryNamespaceId && !isFactory()) {
               <dt>Factory namespace</dt>
               <dd>{{ s.watch.actions.factoryNamespaceId }}</dd>
             }
@@ -671,7 +702,12 @@
               <code>{{ s.watch.scheduledPromptId || 'not created yet (Start)' }}</code>
             </dd>
             <dt>Namespace</dt>
-            <dd>{{ s.watch.namespaceId }}</dd>
+            <dd>
+              {{ s.watch.namespaceId }}
+              @if (isFactory()) {
+                <span class="muted"> (hosts the schedule only: it does not limit which workstreams are watched)</span>
+              }
+            </dd>
             <dt>Agent</dt>
             <dd>{{ s.watch.agentConfigId || 'default' }}</dd>
           </dl>

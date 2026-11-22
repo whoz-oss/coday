@@ -17,6 +17,7 @@ import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.factory.FactoryEvidence
 import io.whozoss.durable.factory.FactoryRunsAdapter
+import io.whozoss.durable.factory.FactoryScopes
 import io.whozoss.durable.factory.FailureEvidenceCollector
 import io.whozoss.durable.notify.Notifier
 import io.whozoss.durable.pipeline.FailureDiagnosisService
@@ -70,11 +71,15 @@ class DiagnosisFixture(
     val jira = FakeDiagnosisTickets(journal)
     private val mapper = jacksonObjectMapper().registerModule(JavaTimeModule())
 
+    /** Namespaces the owner may read (none by default: a watch of ONE namespace, the legacy scope, needs no authorization). */
+    val access = FakeNamespaceAccess(emptyMap())
+    fun scopesFor(p: DurableProperties) = FactoryScopes(p, factory, access)
+
     fun serviceFor(p: DurableProperties): SweepService {
-        val diagnosis = FailureDiagnosisService(p, agentOs, FailureEvidenceCollector(p, factory), jira, notifier, incidents, clock)
+        val diagnosis = FailureDiagnosisService(p, agentOs, FailureEvidenceCollector(p, factory, scopesFor(p)), jira, notifier, incidents, clock)
         return SweepService(
             watches, sweeps, incidents, checkpoints, ledger,
-            SourceAdapters(listOf(FactoryRunsAdapter(p, factory, incidents))),
+            SourceAdapters(listOf(FactoryRunsAdapter(p, factory, incidents, scopesFor(p)))),
             TriagePolicies(listOf(RunTriagePolicy(incidents))),
             notifier, workflows, tickets, mapper, clock, p, diagnosis,
         )

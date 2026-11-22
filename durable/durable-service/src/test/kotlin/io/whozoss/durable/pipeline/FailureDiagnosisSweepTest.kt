@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.SweepStatus
 import io.whozoss.durable.factory.FactoryReadException
 import io.whozoss.durable.support.CreateMode
@@ -514,6 +515,71 @@ class FailureDiagnosisSweepTest {
     // ---------------------------------------------------------------------------------------------
     // Unchanged behaviour
     // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a failure an earlier version hid as baseline is released and analysed once, a watch in ALERT_ONLY only gets its plain alert, and nothing is repeated`() {
+        fun history(g: DiagnosisFixture, id: String) = g.incidents.save(
+            io.whozoss.durable.domain.WorkItem(
+                id = "i-$id", watchId = DiagnosisFixture.WATCH_ID, fingerprint = "factory-workflow:ns:$id", sourceKind = SourceKind.FACTORY_RUNS,
+                sourceId = io.whozoss.durable.factory.FactoryRunsAdapter.SOURCE_ID, externalKey = id,
+                attributes = mapOf(RunState.STATE to "FAILURE", RunState.EVENT to "", "namespace" to "ns", FactoryRunState.KIND to "workflow", FactoryRunState.FACTORY_ID to id),
+                status = IncidentStatus.BASELINE, firstSeen = g.start, lastSeen = g.start, createdAt = g.start, updatedAt = g.start,
+            ),
+        )
+
+        // The analysis was asked for: the released failure is analysed, ticketed and told once, in that order.
+        history(f, "wf-1")
+        f.fail("wf-1")
+        f.watches.save(f.watch())
+        f.sweep(0)
+        assertEquals(IncidentStatus.FAILED, f.item("wf-1").status)
+        assertEquals(DiagnosisPhase.ANALYSING, f.state("wf-1").phase)
+        f.agentOs.respond(f.caseOf("wf-1"), f.answer("TECHNICAL"))
+        f.sweep(1)
+        f.sweep(2)
+        f.sweep(3, f.serviceFor(f.properties))
+        assertEquals(1, f.agentOs.postAttempts.size)
+        assertEquals(1, f.jira.creates.size)
+        assertEquals(1, summaries())
+        assertEquals("failed", f.item("wf-1").attributes[RunState.NOTIFIED])
+
+        // The analysis was NOT asked for: nothing changes of that, the released failure gets the plain alert and no architect, no Jira.
+        val plain = DiagnosisFixture()
+        history(plain, "wf-2")
+        plain.fail("wf-2")
+        plain.watches.save(plain.watch(response = FailureResponse.ALERT_ONLY, agent = null, project = null))
+        plain.sweep(0)
+        plain.sweep(1)
+        assertEquals(IncidentStatus.FAILED, plain.item("wf-2").status)
+        assertEquals(1, plain.notifier.sent.size)
+        assertTrue(plain.agentOs.cases.isEmpty() && plain.jira.creates.isEmpty())
+    }
+
+    @Test
+    fun `an unavailable analysis and a ticket that failed stay visible on the item, neither is a conclusion`() {
+        f.fail("wf-1")
+        f.watches.save(f.watch())
+        f.sweep(0)
+        f.jira.createMode = CreateMode.REFUSED
+        f.agentOs.respond(f.caseOf("wf-1"), f.answer("TECHNICAL"))
+        (1L..4L).forEach { f.sweep(it) }
+
+        // The diagnosis is in, the ticket failed: both are on the item, the summary says so and was sent once.
+        assertEquals(DiagnosisPhase.DIAGNOSED, f.state("wf-1").phase)
+        assertEquals(TicketPhase.FAILED, f.state("wf-1").ticket)
+        assertTrue(f.state("wf-1").ticketNote!!.contains("could not be created"))
+        assertEquals(1, summaries())
+
+        // An architect that never answers is UNAVAILABLE with its reason, never a diagnosis.
+        val g = DiagnosisFixture()
+        g.fail("wf-1")
+        g.watches.save(g.watch())
+        g.sweep(0)
+        g.sweep(31)
+        assertEquals(DiagnosisPhase.UNAVAILABLE, g.state("wf-1").phase)
+        assertNull(g.state("wf-1").classification)
+        assertTrue(g.state("wf-1").unavailableReason!!.contains("no answer"))
+    }
 
     @Test
     fun `ALERT_ONLY keeps the plain alert and never touches AgentOS, Jira or the agent list`() {

@@ -17,12 +17,15 @@ import {
   itemHeadline,
   itemKind,
   itemOtherKey,
+  itemProcessing,
   itemReadinessMissing,
   itemReadinessReason,
   itemService,
   itemSourceStatus,
   itemStatusNote,
   itemTicketKey,
+  itemsInStage,
+  countToTreat,
   jiraIssueUrl,
   sourceKindOf,
   sourceOnlyMine,
@@ -30,6 +33,7 @@ import {
   watchOrigin,
   watchOriginTitle,
 } from '../../core/items'
+import type { ProcessingStage, StageFilterValue } from '../../core/items'
 import {
   ACTION_LABELS,
   CATEGORY_LABELS,
@@ -43,6 +47,7 @@ import {
   watchStatusLabel,
 } from '../../core/labels'
 import { runFilterTags } from '../../core/github'
+import { factoryScopeText } from '../../core/factory-scope'
 import {
   KIND_DATADOG,
   KIND_FACTORY_RUNS,
@@ -187,6 +192,23 @@ export class WatchDetailComponent implements OnInit {
   protected readonly notice = signal<string | null>(null)
 
   protected readonly statusFilter = signal<StatusFilter>('all')
+  /**
+   * Factory executions: the treatment stage to list (a client-side projection of what is stored, see itemProcessing); empty = every item. NONE lists what has
+   * no treatment stage (running, waiting for a human, completed...), so that every state of a Factory execution can be reached from this filter.
+   */
+  protected readonly stageFilter = signal<StageFilterValue>('')
+  protected readonly stageOptions: [ProcessingStage | 'NONE', string][] = [
+    ['READY', 'Ready'],
+    ['ANALYSING', 'Analysing'],
+    ['ANALYSED', 'Analysed'],
+    ['UNAVAILABLE', 'Analysis unavailable'],
+    ['ALERTED', 'Alerted (no analysis)'],
+    ['TICKETED', 'Ticketed'],
+    ['FIXING', 'Factory running'],
+    ['IN_REVIEW', 'PR in review'],
+    ['HISTORY', 'History (not treated)'],
+    ['NONE', 'No treatment (running, waiting, completed...)'],
+  ]
   protected readonly categoryFilter = signal<IncidentCategory | ''>('')
   protected readonly criticalOnly = signal(false)
 
@@ -212,6 +234,8 @@ export class WatchDetailComponent implements OnInit {
   protected readonly service = itemService
   protected readonly kindOfItem = itemKind
   protected readonly otherKey = itemOtherKey
+  /** Where a Factory execution is in its treatment (READY, ANALYSING, ANALYSED...); undefined for any other kind. */
+  protected readonly processing = itemProcessing
   protected readonly sourceKind = sourceKindOf
   protected readonly onlyMine = sourceOnlyMine
   protected readonly kindName = sourceKindLabel
@@ -219,6 +243,15 @@ export class WatchDetailComponent implements OnInit {
   protected readonly readinessReason = itemReadinessReason
 
   protected readonly logs = computed(() => logLines(this.incidents()))
+  /**
+   * The items shown: for a Factory watch, the listed ones narrowed to the treatment stage chosen (a projection, applied here: the API only filters by status, and
+   * FAILED alone covers Ready, Analysing, Analysed...). Any other watch shows what the API listed.
+   */
+  protected readonly visibleIncidents = computed(() =>
+    this.isFactory() ? itemsInStage(this.incidents(), this.stageFilter()) : this.incidents()
+  )
+  /** Factory executions: how many of the listed failures still wait for their treatment. */
+  protected readonly toTreat = computed(() => countToTreat(this.incidents()))
   protected readonly byCategory = computed(() => breakdownRows(this.categories()?.byCategory ?? {}))
   protected readonly byStatus = computed(() => breakdownRows(this.categories()?.byStatus ?? {}))
   protected readonly byService = computed(() => breakdownRows(this.categories()?.byService ?? {}).slice(0, 15))
@@ -238,6 +271,11 @@ export class WatchDetailComponent implements OnInit {
   protected readonly isRuns = computed(() => isAlertOnlyKind(this.watchKindOf()))
   /** Factory executions: the only kind that can have a failure analysis. */
   protected readonly isFactory = computed(() => this.watchKindOf() === KIND_FACTORY_RUNS)
+  /** What a Factory executions watch reads: its scope in words (the namespace that hosts the watch is not what is read). */
+  protected readonly factoryScopeLine = computed(() => {
+    const s = this.summary()
+    return s ? factoryScopeText(s.watch.actions, s.watch.namespaceId) : ''
+  })
   /** Who a GitHub issue is assigned to, as the source said at the last read (null = nobody / not an issue). */
   protected readonly assignee = itemAssignee
   protected readonly origin = computed(() => {
@@ -292,7 +330,22 @@ export class WatchDetailComponent implements OnInit {
 
   protected setStatusFilter(value: string): void {
     this.statusFilter.set(value as StatusFilter)
+    // The two filters are not combined: a status is what the engine stores, a stage is a projection of the listed items.
+    this.stageFilter.set('')
     this.loadIncidents()
+  }
+
+  /**
+   * The treatment stage of a Factory execution is not a status the API can filter on (FAILED covers READY, ANALYSING, ANALYSED...): every item is listed (status
+   * filter back on "all") and the stage is applied to the list here. The stages of an item that is not FAILED (Factory running, PR in review, history) and the
+   * executions without a stage (NONE) are not FAILED either, so they need the whole list as well. "Open" never lists a FAILED item, so it is not combined with a stage.
+   */
+  protected setStageFilter(value: string): void {
+    this.stageFilter.set(value as StageFilterValue)
+    if (value && this.statusFilter() !== 'all') {
+      this.statusFilter.set('all')
+      this.loadIncidents()
+    }
   }
 
   protected setCategoryFilter(value: string): void {

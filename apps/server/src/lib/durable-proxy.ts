@@ -53,8 +53,8 @@ export const isDurableAppPath = (p: string): boolean =>
  * already, so the complete request path is forwarded unchanged (mounted at the root with a `pathFilter`, see
  * ./factory-proxy.ts for why). The agent routes are not forwarded ([isDurableAgentPath]).
  *
- * coday-durable stays a standalone service: nothing here starts it, packages it or reaches into AgentOS. It is only
- * proxied when its URL is given (`DURABLE_URL`).
+ * coday-durable stays a standalone service: nothing here starts it or packages it, and nothing reaches into AgentOS. The
+ * target is `DURABLE_URL`, or the default address of the service (see web-server.ts).
  *
  * @param resolveTarget the service URL.
  * @param options optional hooks on the outgoing request (caller identity, logs).
@@ -72,8 +72,9 @@ export function createDurableApiProxy(resolveTarget: () => string, options: Upst
 }
 
 /**
- * Proxy for the cockpit pages and assets under /durable/ (production: durable-service embeds the built cockpit and
- * falls back to its index.html for deep links). Full path forwarded unchanged.
+ * Proxy for the cockpit pages and assets under /durable/ when they are served by durable-service itself (it embeds the
+ * built cockpit and falls back to its index.html for deep links). Full path forwarded unchanged. Not mounted by the web
+ * server any more (Express serves the cockpit statically, like the Factory one); kept for a deployment that prefers it.
  */
 export function createDurableAppProxy(resolveTarget: () => string): RequestHandler {
   return createProxyMiddleware({

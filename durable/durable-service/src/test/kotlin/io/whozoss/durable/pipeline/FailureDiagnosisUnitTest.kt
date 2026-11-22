@@ -154,11 +154,14 @@ class FailureDiagnosisUnitTest {
         override fun schedule(watch: Watch): ScheduleState? = null
     }
 
-    private fun service(properties: DurableProperties = DurableProperties()) = WatchService(
-        watches,
-        SourceAdapters(listOf(FactoryRunsAdapter(properties, FakeFactorySupervision(), InMemoryIncidentRepository()))),
-        scheduler, MutableClock(at), properties,
-    )
+    private fun service(properties: DurableProperties = DurableProperties()): WatchService {
+        val factory = FakeFactorySupervision()
+        return WatchService(
+            watches,
+            SourceAdapters(listOf(FactoryRunsAdapter(properties, factory, InMemoryIncidentRepository(), io.whozoss.durable.factory.FactoryScopes.namespaceOnly(properties, factory)))),
+            scheduler, MutableClock(at), properties,
+        )
+    }
 
     private fun input(analysis: FailureAnalysis, kind: SourceKind = SourceKind.FACTORY_RUNS) =
         WatchInput(name = "Factory", namespaceId = "ns", kind = kind, dashboard = "factory", actions = WatchActions(failureAnalysis = analysis))

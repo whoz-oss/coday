@@ -2,13 +2,14 @@ package io.whozoss.durable.factory
 
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.EvidenceSample
+import io.whozoss.durable.domain.FactoryScope
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchOrigin
 import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WorkItem
-import io.whozoss.durable.domain.factoryNamespaceId
+import io.whozoss.durable.domain.effectiveFactoryScope
 import io.whozoss.durable.pipeline.Candidate
 import io.whozoss.durable.pipeline.FactoryRunState
 import io.whozoss.durable.pipeline.FactoryWait
@@ -23,8 +24,11 @@ import org.springframework.stereotype.Component
 import java.time.Instant
 
 /**
- * The Factory executions source: every execution of the Factory workstream of the watch's Factory namespace, whoever launched it
- * (a parent Run of any selector, a workflow started from AgentOS, by durable, by hand...). Read only, on the configured Factory URL and
+ * The Factory executions source: every execution of the Factory workstream(s) the watch reads, whoever launched it
+ * (a parent Run of any selector, a workflow started from AgentOS, by durable, by hand...). Which workstreams, and so which Factory namespaces, is
+ * [FactoryScopes]' job (one namespace for a watch stored before the scope existed, one named workstream, or every workstream the watch OWNER may
+ * read, re-checked at every sweep); the paragraphs below describe the read of ONE namespace, which is done once per namespace of the sweep, each with its
+ * share of the bounds. Read only, on the configured Factory URL and
  * credential, with the existing routes (no new aggregate API): `GET /api/factory/runs`, `GET /api/factory/workstream-service/workflows`
  * (the facade of the configured workstream: `limit` is always sent, because its default is 50 and its maximum 200; it answers `truncated`)
  * and, for what is waiting or failed, the attempts, the open human actions and the unanswered AgentOS questions of ONE workflow.
@@ -36,7 +40,8 @@ import java.time.Instant
  * blocked. Nothing here claims that every open question of every workflow is reported.
  *
  * What is tracked, and alerted on Slack only (nothing is ever started, retried, answered, repaired or cancelled):
- * - a failed execution, once;
+ * - a failed execution, once (NEVER baselined: whatever `rules.baseline` a stored watch carries, a failure the watch finds is treated; a failure an earlier
+ *   version recorded as BASELINE history is released, within `durable.factory.max-baseline-releases` per sweep, see [FactoryRunState.triage]);
  * - a human wait that lasted `waitDelayMinutes` (5, 10 or 15, default 10): see [FactoryRunState] for the date used and the dedupe.
  *
  * One execution is one item: a parent Run (`factory-run:<ns>:<runId>`) or a standalone workflow (`factory-workflow:<ns>:<id>`). A fragment
@@ -56,30 +61,34 @@ class FactoryRunsAdapter(
     properties: DurableProperties,
     private val factory: FactorySupervision,
     private val incidents: IncidentRepository,
+    private val scopes: FactoryScopes,
 ) : SourceAdapter {
     private val props = properties.factory
 
     override val kind = SourceKind.FACTORY_RUNS
     override val label = "Factory executions"
     override val inspectHint =
-        "Factory executions: type `factory` (every run and workflow of the Factory namespace of the watch, whoever launched it). " +
-            "Failures and human waits are reported on Slack; nothing is started, retried or answered."
+        "Factory executions: nothing to paste, the Factory is the configured one. Every run and workflow of the Factory workstreams you may read " +
+            "(or of the one workstream you name) is watched, whoever launched it. Failures and human waits are reported on Slack; " +
+            "nothing is started, retried or answered."
     override val options = listOf(
         SourceOption(WAIT_DELAY, "Minutes a human wait lasts before it is reported (5, 10 or 15)", "choice", "10", ALLOWED_DELAYS.map { it.toString() }),
     )
-    override val examples = listOf("factory")
+    override val examples = emptyList<String>()
 
+    /** Only the legacy word is recognised (the stored text of the origin); a pasted address is never detected as this kind. */
     override fun recognizes(input: String): Boolean = FACTORY_TEXT.matches(input.trim())
 
+    /**
+     * A Factory executions watch needs nothing pasted: the Factory is the configured one and the namespaces read are decided by [FactoryScopes], never
+     * by a text. A blank text (the normal case) and the legacy word `factory` are accepted, an address or anything else is refused. No I/O here: what
+     * the owner may read is checked by [verify], which knows the watch.
+     */
     override fun inspect(namespaceId: String, owner: String?, url: String): InspectResult {
         val input = url.trim()
-        require(FACTORY_TEXT.matches(input)) {
-            "A Factory executions watch takes the word `factory`: the namespace is the Factory namespace of the watch, never an address read from data"
+        require(input.isEmpty() || FACTORY_TEXT.matches(input)) {
+            "A Factory executions watch needs no address: it reads the configured Factory, never a URL given or read from data"
         }
-        // A real read of both lists, in the Factory namespace given (the watch's Factory destination): an unmapped workstream, a refused
-        // credential or an unreachable Factory fails HERE with what happened.
-        val runs = factory.listRuns(namespaceId, 1)
-        val workflows = factory.listWorkflows(namespaceId, 1)
         val source = WatchSource(
             id = SOURCE_ID,
             kind = kind,
@@ -87,9 +96,24 @@ class FactoryRunsAdapter(
             query = "factory",
             config = mapOf(WAIT_DELAY to FactoryRunState.DEFAULT_DELAY_MINUTES),
         )
-        val seen = (if (runs.truncated) "more than 1 run" else "${runs.items.size} run(s)") + ", " +
-            (if (workflows.truncated) "more than 1 workflow" else "${workflows.items.size} workflow(s)")
-        return InspectResult(WatchOrigin(kind, "factory", "Factory executions ($seen)", null), listOf(source))
+        return InspectResult(WatchOrigin(kind, "factory", "Factory executions", null), listOf(source))
+    }
+
+    /**
+     * The watch as stored may read what it asks for: its workstream(s) against Factory's registry and the owner's allowed namespaces ([FactoryScopes]).
+     * A watch of ONE namespace (what every watch stored before the scope existed is) is not touched: no I/O, no new refusal.
+     */
+    override fun verify(watch: Watch) {
+        when (watch.actions.effectiveFactoryScope) {
+            FactoryScope.NAMESPACE -> Unit
+            FactoryScope.WORKSTREAM -> {
+                // A real read of both lists of the one namespace: an unmapped workstream, a refused credential or an unreachable Factory fails HERE.
+                val target = scopes.targetsOf(watch, null).targets.single()
+                factory.listRuns(target.namespaceId, 1)
+                factory.listWorkflows(target.namespaceId, 1)
+            }
+            FactoryScope.ALL -> scopes.verify(watch)
+        }
     }
 
     override fun validate(source: WatchSource) {
@@ -99,12 +123,102 @@ class FactoryRunsAdapter(
     }
 
     override fun gather(watch: Watch, source: WatchSource, until: Instant): GatherPage {
-        val ns = watch.factoryNamespaceId
         val delay = delayOf(source)
-        val warnings = mutableListOf<String>()
+        val ring = RingCursor.decode(source.cursor)
+        // What this sweep may read, decided NOW by the server for the owner of the watch (a revoked access stops here, and the sweep says so).
+        val plan = scopes.targetsOf(watch, ring.last)
+        val warnings = plan.warnings.toMutableList()
+        var truncated = plan.truncated
+        val candidates = ArrayList<Candidate>()
+        val allKnown = incidents.findByWatch(watch.id).filter { it.sourceId == source.id }.associateBy { it.fingerprint }
+        val seen = ring.seen.toMutableSet()
+        // The per-sweep bounds are SHARED between the namespaces read (see [allocate]: the shares add up to the bound at most, never more). A bound lower than the
+        // number of workstreams cannot give each of them a share, and a share rounded up to 1 each would exceed it: only as many workstreams as the smallest bound
+        // are read this sweep, and the ring (cursor) moves on to the others at the next sweeps, so that none starves. With the defaults (bounds of 30 and more,
+        // 20 namespaces at most) every workstream is read every sweep.
+        val runsBound = props.maxRuns.coerceAtLeast(1)
+        val smallestBound = listOf(runsBound, props.maxDetailReads, props.maxFollowUps).filter { it > 0 }.minOrNull() ?: 1
+        val targets = plan.targets.take(smallestBound.coerceAtLeast(1))
+        val deferredTargets = plan.targets.size - targets.size
+        if (deferredTargets > 0) {
+            truncated = true
+            warnings += "$deferredTargets of ${plan.targets.size} workstream(s) are not read this sweep: the smallest per-sweep bound (runs $runsBound, detail reads " +
+                "${props.maxDetailReads}, follow-ups ${props.maxFollowUps}) is $smallestBound, below the number of workstreams. They come in turn at the next sweeps"
+        }
+        val n = targets.size.coerceAtLeast(1)
+        val runShares = allocate(runsBound, n)
+        val detailShares = allocate(props.maxDetailReads, n)
+        val followUpShares = allocate(props.maxFollowUps, n)
+        val shares = List(n) { Share(runShares[it], detailShares[it], followUpShares[it]) }
+        // The failures an earlier version hid as BASELINE that are released this sweep: ONE budget for the whole sweep, taken from by every namespace in turn.
+        // Never a share per namespace: rounding each share up (at least 1) would exceed the global cap as soon as there are more namespaces than the cap.
+        val releases = Budget(props.maxBaselineReleases.coerceAtLeast(0))
+        var failed = 0
+        for ((index, target) in targets.withIndex()) {
+            val ns = target.namespaceId
+            val share = shares[index]
+            // No baseline for Factory executions (see FactoryRunState): a failure the watch finds, in a namespace read for the first time or not, is a
+            // failure to treat, whatever `rules.baseline` a stored watch carries (it used to be true by default and hidden in the cockpit).
+            val local = ArrayList<String>()
+            try {
+                val read = gatherNamespace(watch, source, target, delay, until, share, releases, allKnown, plan.failFast, local)
+                candidates += read.candidates
+                if (read.truncated) truncated = true
+                seen += ns.lowercase()
+            } catch (e: FactoryReadException) {
+                // One namespace or workstream: its list failing fails the sweep, nothing advances. Several: the others are still read, this one is said.
+                if (plan.failFast) throw e
+                failed++
+                truncated = true
+                local += "${e.message?.take(160)}: not read this sweep, kept as it was"
+            }
+            val prefix = if (plan.failFast) "" else "[${target.label ?: ns}] "
+            warnings += local.map { prefix + it }
+        }
+        if (!plan.failFast && targets.isNotEmpty() && failed == targets.size) {
+            // Never mistake "could not read any" for "nothing to see".
+            throw FactoryReadException("Factory could not be read for any of the ${targets.size} workstream(s): ${warnings.takeLast(targets.size).joinToString("; ")}")
+        }
+        if (!plan.failFast) {
+            val unread = allKnown.values.count { it.status.open && targets.none { t -> belongsTo(it.fingerprint, t.namespaceId) } }
+            if (unread > 0) {
+                truncated = true
+                warnings += "$unread known open execution(s) belong to workstreams not read this sweep (not examined yet, or not readable by the owner any more): kept as they were"
+            }
+        }
+        // The ring resumes after the last workstream actually READ: when some were deferred above, they are the next ones.
+        val resumeAfter = if (deferredTargets > 0) targets.last().namespaceId.lowercase() else plan.nextCursor ?: ring.last
+        val next = if (plan.failFast) null else RingCursor(resumeAfter, seen).encode()
+        return GatherPage(candidates, truncated, nextCursor = next, warnings = warnings)
+    }
+
+    private class Share(val runs: Int, val details: Int, val followUps: Int)
+
+    private class NamespaceRead(val candidates: List<Candidate>, val truncated: Boolean)
+
+    /** `factory-run:<ns>:<id>` or `factory-workflow:<ns>:<id>`: whether the fingerprint is an execution of [ns]. */
+    private fun belongsTo(fingerprint: String, ns: String): Boolean = fingerprint.split(':', limit = 3).getOrNull(1) == ns.lowercase()
+
+    /**
+     * The read of ONE Factory namespace of the sweep: its two lists (a failure throws [FactoryReadException]), the executions worth a candidate, the details
+     * within the share of the bounds, and the follow-ups by id of its known active executions. Everything it must say goes to [warnings].
+     */
+    private fun gatherNamespace(
+        watch: Watch,
+        source: WatchSource,
+        target: FactoryTarget,
+        delay: Int,
+        until: Instant,
+        share: Share,
+        releases: Budget,
+        allKnown: Map<String, WorkItem>,
+        single: Boolean,
+        warnings: MutableList<String>,
+    ): NamespaceRead {
+        val ns = target.namespaceId
         var truncated = false
 
-        // The two lists: a failure here fails the sweep (an empty answer must never be mistaken for "nothing to see").
+        // The two lists: a failure here fails the sweep of a single namespace (an empty answer must never be mistaken for "nothing to see").
         val runsRead = factory.listRuns(ns, props.maxRunsRead.coerceIn(1, MAX_READ))
         val workflowsRead = factory.listWorkflows(ns, props.maxWorkflows.coerceIn(1, MAX_READ))
         if (runsRead.truncated) {
@@ -116,8 +230,8 @@ class FactoryRunsAdapter(
             warnings += "Factory lists more workflows than the ${workflowsRead.items.size} read (no pagination): the others are not seen this sweep"
         }
 
-        val known = incidents.findByWatch(watch.id).filter { it.sourceId == source.id }.associateBy { it.fingerprint }
-        val firstSweep = watch.rules.baselineEnabled && watch.lastSweepAt == null && incidents.findByWatch(watch.id).isEmpty()
+        // A watch of several namespaces only knows the items of THIS one here; a single one keeps seeing all of them (it warns about the foreign ones).
+        val known = if (single) allKnown else allKnown.filterKeys { belongsTo(it, ns) }
 
         // Executions: parent Runs, and the workflows that are not the fragment of one.
         val fragmentIds = runsRead.items.flatMap { run -> run.fragments.map { it.fragmentId } }.toSet()
@@ -135,7 +249,7 @@ class FactoryRunsAdapter(
             val item = known[fingerprintOf(ns, e)]
             when (FactoryRunState.stateOf(e.status)) {
                 RunState.Kind.RUNNING -> isWaiting(e) || item != null
-                RunState.Kind.FAILURE -> item == null || item.status.open
+                RunState.Kind.FAILURE -> item == null || item.status.open || item.status == IncidentStatus.BASELINE
                 else -> item != null && item.status.open
             }
         }.sortedBy { e ->
@@ -143,28 +257,45 @@ class FactoryRunsAdapter(
             // so that the executions already known cannot starve the others of the detail budget, sweep after sweep.
             known[fingerprintOf(ns, e)]?.updatedAt ?: Instant.MIN
         }
-        val cap = props.maxRuns.coerceAtLeast(1)
-        if (relevant.size > cap) {
+        // A failure an earlier version recorded as BASELINE history is released (see FactoryRunState.triage) within the sweep's global release budget: the
+        // others wait, none is lost (a released one is no longer BASELINE, so the next sweep releases the following ones). Slack and the architect are never flooded.
+        var deferred = 0
+        val tracked = relevant.filter { e ->
+            if (known[fingerprintOf(ns, e)]?.status != IncidentStatus.BASELINE) {
+                true
+            } else if (releases.take()) {
+                true
+            } else {
+                deferred++
+                false
+            }
+        }
+        if (deferred > 0) {
             truncated = true
-            warnings += "${relevant.size - cap} execution(s) beyond the cap of $cap are not tracked this sweep"
+            warnings += "$deferred failed execution(s) recorded as history by an earlier version wait to be treated at the next sweeps (at most ${props.maxBaselineReleases} per sweep, all namespaces together)"
+        }
+        val cap = share.runs
+        if (tracked.size > cap) {
+            truncated = true
+            warnings += "${tracked.size - cap} execution(s) beyond the cap of $cap are not tracked this sweep"
         }
 
-        val budget = Budget(props.maxDetailReads.coerceAtLeast(0))
+        val budget = Budget(share.details)
         val candidates = ArrayList<Candidate>()
 
         fun emit(e: Execution) {
             val item = known[fingerprintOf(ns, e)]
-            val candidate = candidateOf(ns, source, e, item, delay, firstSweep, until, budget, warnings)
+            val candidate = candidateOf(ns, target, source, e, item, delay, until, budget, warnings)
             if (candidate == null) truncated = true else candidates += candidate
         }
-        relevant.take(cap).forEach(::emit)
+        tracked.take(cap).forEach(::emit)
 
         // Known active executions that no list returned (past a bound, or just not listed): read by id, never closed on absence.
-        val missing = known.values.filter { it.status.open && it.fingerprint !in listed }
-        val followUps = missing.take(props.maxFollowUps.coerceAtLeast(0))
+        val missing = known.values.filter { it.status.open && it.fingerprint !in listed && (single || belongsTo(it.fingerprint, ns)) }
+        val followUps = missing.take(share.followUps)
         if (missing.size > followUps.size) {
             truncated = true
-            warnings += "${missing.size - followUps.size} known active execution(s) are not checked again this sweep (cap ${props.maxFollowUps})"
+            warnings += "${missing.size - followUps.size} known active execution(s) are not checked again this sweep (cap ${share.followUps})"
         }
         for (item in followUps) {
             val parts = item.fingerprint.split(':', limit = 3)
@@ -196,7 +327,7 @@ class FactoryRunsAdapter(
             if (found == null) truncated = true else emit(found)
         }
 
-        return GatherPage(candidates, truncated, nextCursor = null, warnings = warnings)
+        return NamespaceRead(candidates, truncated)
     }
 
     override fun link(source: WatchSource, candidate: Candidate): String? = null
@@ -239,16 +370,16 @@ class FactoryRunsAdapter(
 
     /**
      * The candidate of one execution, or null when what it needs could not be read (the item then keeps its state and the sweep says so).
-     * A finished baseline execution and a settled one need no detail; a failure only reads the attempts (best effort, for its note);
+     * A settled execution needs no detail; a failure only reads the attempts (best effort, for its note);
      * a human wait reads the attempts, the open interactions and, when an attempt waits, its questions.
      */
     private fun candidateOf(
         ns: String,
+        target: FactoryTarget,
         source: WatchSource,
         e: Execution,
         item: WorkItem?,
         delay: Int,
-        firstSweep: Boolean,
         until: Instant,
         budget: Budget,
         warnings: MutableList<String>,
@@ -262,7 +393,7 @@ class FactoryRunsAdapter(
             state == RunState.Kind.RUNNING && (isWaiting(e) || item?.status == IncidentStatus.BLOCKED) -> {
                 waits = waitsOf(ns, e, budget, warnings, statusSaysWaiting = isWaiting(e)) ?: return null
             }
-            state == RunState.Kind.FAILURE -> failure = failureNote(ns, e, item, firstSweep, budget)
+            state == RunState.Kind.FAILURE -> failure = failureNote(ns, e, item, budget)
         }
         val waitsText = waits.joinToString("; ") { w -> "${w.kind} ${w.id}${w.stepId?.let { " (step $it)" }.orEmpty()}" }
         val message = "${if (e.kind == "run") "Run" else "Workflow"} ${e.id} (${e.type ?: "?"}): status ${e.status}" +
@@ -284,6 +415,7 @@ class FactoryRunsAdapter(
                 put(FactoryRunState.FACTORY_ID, e.id)
                 e.type?.let { put(FactoryRunState.TYPE, it) }
                 put("namespace", ns)
+                target.label?.let { put(FactoryRunState.WORKSTREAM, Scrubber.scrub(it).take(120)) }
                 e.ticket?.let { put("ticket", Scrubber.scrub(it)) }
                 if (e.fragments.isNotEmpty()) put("fragments", e.fragments.size)
                 put(FactoryRunState.WAITS, FactoryRunState.encode(waits))
@@ -370,13 +502,13 @@ class FactoryRunsAdapter(
     }
 
     /** Why an execution failed, as far as Factory says; best effort, the alert never depends on it. */
-    private fun failureNote(ns: String, e: Execution, item: WorkItem?, firstSweep: Boolean, budget: Budget): String? {
+    private fun failureNote(ns: String, e: Execution, item: WorkItem?, budget: Budget): String? {
         if (e.kind == "run") {
             val failed = e.fragments.lastOrNull { it.status.equals("failed", true) }
             return failed?.let { "Fragment ${it.flowType} (${it.fragmentId}) failed" }
                 ?: "Factory's run API does not say why a run failed (selector or loop bound)"
         }
-        if (firstSweep || RunState.notifiedOf(item?.attributes.orEmpty()).isNotEmpty() && item?.status?.open == false) return null
+        if (RunState.notifiedOf(item?.attributes.orEmpty()).isNotEmpty() && item?.status?.open == false) return null
         if (!budget.take()) return "failure detail not read: at most ${props.maxDetailReads} execution(s) per sweep"
         return try {
             val failed = factory.attempts(ns, e.id).items.filter { it.status.equals("failed", true) || it.status.equals("indeterminate", true) }
@@ -395,6 +527,16 @@ class FactoryRunsAdapter(
         private const val MAX_WAITING_FRAGMENTS = 3
         private const val EVIDENCE_MAX = 2000
 
+        /**
+         * Splits [total] between [n] namespaces: the quotient for each, the remainder given one by one to the first ones. The shares add up to [total] (never
+         * more, whatever [n]); a share is 0 when [total] is lower than [n]. A negative [total] is 0.
+         */
+        internal fun allocate(total: Int, n: Int): List<Int> {
+            val count = n.coerceAtLeast(1)
+            val bound = total.coerceAtLeast(0)
+            return List(count) { i -> bound / count + if (i < bound % count) 1 else 0 }
+        }
+
         /** The minutes a human wait lasts before it is reported: 5, 10 (default) or 15; anything else is refused, never rounded. */
         fun delayOf(source: WatchSource): Int {
             val raw = source.config[WAIT_DELAY] ?: return FactoryRunState.DEFAULT_DELAY_MINUTES
@@ -412,5 +554,23 @@ class FactoryRunsAdapter(
 
         /** Fragment ids of a parent Run, as Factory names them: `<runId>__f<ordinal>`. */
         private val FRAGMENT_ID = Regex("__f\\d+$")
+    }
+
+    /**
+     * The cursor of a watch of several workstreams, opaque for the engine: the last namespace examined (the ring resumes after it) and the namespaces
+     * already read (informational only: nothing is decided from it). `last|ns1,ns2`; anything unreadable is a fresh start, never an error.
+     */
+    private data class RingCursor(val last: String?, val seen: Set<String>) {
+        fun encode(): String = (last.orEmpty()) + "|" + seen.sorted().take(MAX_SEEN).joinToString(",")
+
+        companion object {
+            private const val MAX_SEEN = 2000
+
+            fun decode(raw: String?): RingCursor {
+                if (raw.isNullOrBlank() || '|' !in raw) return RingCursor(null, emptySet())
+                val last = raw.substringBefore('|').takeIf { it.isNotBlank() }
+                return RingCursor(last, raw.substringAfter('|').split(',').filter { it.isNotBlank() }.toSet())
+            }
+        }
     }
 }

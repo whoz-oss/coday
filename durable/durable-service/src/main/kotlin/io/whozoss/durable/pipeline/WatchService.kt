@@ -7,6 +7,7 @@ import io.whozoss.durable.datadog.DashboardInspection
 import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogLogsAdapter
 import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.FactoryScope
 import io.whozoss.durable.domain.FailureAnalysis
 import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.Watch
@@ -85,6 +86,9 @@ class WatchService(
      * is recognised as another kind, that kind is used instead.
      */
     private fun withDetectedKind(input: WatchInput): WatchInput {
+        // A Factory executions watch has nothing to paste: the configured Factory is read, the scope says which workstreams. Its stored text is only
+        // the historical word, kept so that the origin of every Factory watch looks the same.
+        if (input.kind == SourceKind.FACTORY_RUNS) return if (input.dashboard.isBlank()) input.copy(dashboard = FACTORY_WORD) else input
         if (input.kind != SourceKind.DATADOG_LOGS || adapters.find(SourceKind.DATADOG_LOGS)?.recognizes(input.dashboard) == true) return input
         val detected = adapters.detect(input.dashboard)?.kind ?: return input
         return input.copy(kind = detected)
@@ -132,7 +136,10 @@ class WatchService(
             input.kind, input.dashboard, readNamespace(input.kind, input.namespaceId, input.actions.factoryNamespaceId), owner,
         )
         val now = clock.instant()
-        return draftOf(input, owner, inspected, now)
+        val draft = draftOf(input, owner, inspected, now)
+        // What the watch may read (a Factory workstream, a namespace of its owner) is checked now, not at the first sweep.
+        verifyReadable(draft)
+        return draft
     }
 
     fun create(request: WatchInput, owner: String?, inspection: InspectResult? = null): Watch =
@@ -161,7 +168,10 @@ class WatchService(
             // A new watch starts with a baseline (the items already there are not treated: only read by the item
             // profiles) unless the input says otherwise. Not a Jira or GitHub issues one: whoever points a watch at a filter
             // expects the tickets already in it (the Ready ones, the unassigned issues) to be picked up, the baseline is then asked for explicitly.
-            rules = input.rules.copy(baseline = input.rules.baseline ?: (input.kind != SourceKind.JIRA && input.kind != SourceKind.GITHUB_ISSUES)),
+            // Factory executions never have a baseline (the source and the policy ignore it): stored as false, whatever is asked.
+            rules = input.rules.copy(
+                baseline = if (input.kind == SourceKind.FACTORY_RUNS) false else input.rules.baseline ?: (input.kind != SourceKind.JIRA && input.kind != SourceKind.GITHUB_ISSUES),
+            ),
             actions = cleanActions(input.actions),
             status = WatchStatus.PAUSED,
             agentConfigId = input.agentConfigId,
@@ -198,12 +208,14 @@ class WatchService(
             sources = sources,
             schedule = input.schedule,
             // An edit that does not mention the baseline (the cockpit form) keeps the one the watch has.
-            rules = input.rules.copy(baseline = input.rules.baseline ?: current.rules.baseline),
+            // A Factory executions watch stored with the old hidden default (true) is cleaned by any edit.
+            rules = input.rules.copy(baseline = if (input.kind == SourceKind.FACTORY_RUNS) false else input.rules.baseline ?: current.rules.baseline),
             actions = cleanActions(input.actions),
             agentConfigId = input.agentConfigId,
             updatedAt = clock.instant(),
         )
         // Keep the AgentOS schedule in step (interval, days, prompt).
+        verifyReadable(updated)
         if (updated.scheduledPromptId != null) scheduler.upsert(updated, enabled = updated.status == WatchStatus.ACTIVE)
         return watches.save(updated)
     }
@@ -253,6 +265,8 @@ class WatchService(
         val analysisKind = watch.sources.firstOrNull { it.enabled }?.kind
         if (analysisKind != null) failureAnalysisInvalid(analysisKind, watch.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
         failureAnalysisMissing(analysisKind, watch.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
+        // What a watch of Factory executions may read is checked again at the start: a watch stored a while ago must not start on an access that is gone.
+        verifyReadable(watch)
         val promptId = scheduler.upsert(watch, enabled = true)
         // upsert may have adopted a ScheduledPrompt the watch had lost track of: always enable the returned id (idempotent).
         scheduler.setEnabled(watch.copy(scheduledPromptId = promptId), true)
@@ -277,7 +291,15 @@ class WatchService(
 
     /** A blank Factory destination is no destination: stored as null (the watch's namespace is used). */
     private fun cleanActions(actions: WatchActions): WatchActions =
-        actions.copy(factoryNamespaceId = actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() })
+        actions.copy(
+            factoryNamespaceId = actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() },
+            factoryWorkstream = actions.factoryWorkstream?.trim()?.takeIf { it.isNotEmpty() },
+        )
+
+    /** The adapter of each kind may check, with I/O, what the watch is about to read (the Factory executions adapter: its workstreams). */
+    private fun verifyReadable(watch: Watch) {
+        watch.sources.firstOrNull { it.enabled }?.kind?.let { adapters.find(it)?.verify(watch) }
+    }
 
     private fun validate(input: WatchInput) {
         require(input.name.isNotBlank()) { "name is required" }
@@ -286,6 +308,7 @@ class WatchService(
         validateRules(input.rules)
         unsupportedActionReason(input.kind, input.actions.mode)?.let { throw IllegalArgumentException(it) }
         failureAnalysisInvalid(input.kind, input.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
+        factoryScopeInvalid(input.kind, input.actions)?.let { throw IllegalArgumentException(it) }
         input.actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(UUID_FORMAT.matches(it)) { "actions.factoryNamespaceId must be a namespace id (UUID), got: $it" }
         }
@@ -322,6 +345,35 @@ class WatchService(
     companion object {
         private val UUID_FORMAT = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private val JIRA_PROJECT = Regex("^[A-Z][A-Z0-9_]+$")
+
+        /** What the origin of a Factory executions watch holds as its pasted text: nobody types it any more. */
+        const val FACTORY_WORD = "factory"
+
+        /**
+         * Why the Factory scope of [actions] is invalid for a source of [kind], or null. Only a Factory executions watch has a scope. A scope other than
+         * [FactoryScope.NAMESPACE] reads workstreams (decided by the server for the owner), so it carries no namespace of its own; a watch with NO scope is
+         * the legacy one-namespace watch and is accepted as it is.
+         */
+        fun factoryScopeInvalid(kind: SourceKind, actions: WatchActions): String? {
+            val workstream = actions.factoryWorkstream?.trim().orEmpty()
+            if (kind != SourceKind.FACTORY_RUNS) {
+                return if (actions.factoryScope != null || workstream.isNotEmpty()) "actions.factoryScope and factoryWorkstream are only for FACTORY_RUNS, not $kind" else null
+            }
+            return when (actions.factoryScope) {
+                FactoryScope.WORKSTREAM -> when {
+                    workstream.isEmpty() -> "actions.factoryWorkstream is required when factoryScope is WORKSTREAM (a workstream id, name or namespace id)"
+                    !actions.factoryNamespaceId.isNullOrBlank() -> "actions.factoryNamespaceId is not used when factoryScope is WORKSTREAM: name the workstream"
+                    else -> null
+                }
+                FactoryScope.ALL -> when {
+                    workstream.isNotEmpty() -> "actions.factoryWorkstream is only for factoryScope WORKSTREAM: ALL reads every workstream you may read"
+                    !actions.factoryNamespaceId.isNullOrBlank() -> "actions.factoryNamespaceId is not used when factoryScope is ALL"
+                    else -> null
+                }
+                FactoryScope.NAMESPACE, null ->
+                    if (workstream.isNotEmpty()) "actions.factoryWorkstream is only for factoryScope WORKSTREAM" else null
+            }
+        }
 
         /** An agent is addressed in a case as `@name`, and AgentOS reads a mention as `[\w-]+`: a dot or a space would silently address another agent. */
         val AGENT_NAME = Regex("^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")

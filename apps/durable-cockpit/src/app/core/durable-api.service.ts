@@ -14,6 +14,7 @@ import {
   CategoryBreakdown,
   ConnectionsView,
   DashboardInspection,
+  FactoryWorkstreamOption,
   DetectResult,
   Incident,
   IncidentCategory,
@@ -119,6 +120,14 @@ export class DurableApiService {
   /** The workflow types registered in Factory, to pick the one a watch starts. Empty when Factory cannot be read: the form then keeps a text field. */
   workflowTypes(): Observable<WorkflowTypeOption[]> {
     return this.http.get<WorkflowTypeOption[]>(`${BASE}/factory/workflow-types`).pipe(catchError(() => of([])))
+  }
+
+  /**
+   * The Factory workstreams the user may read (the server decides it, per namespace), for the optional filter of a Factory executions watch.
+   * Empty when Factory or the authorization cannot be read: the form then keeps a text field, and the server checks what is typed anyway.
+   */
+  factoryWorkstreams(): Observable<FactoryWorkstreamOption[]> {
+    return this.http.get<FactoryWorkstreamOption[]>(`${BASE}/factory/workstreams`).pipe(catchError(() => of([])))
   }
 
   connections(namespaceId: string): Observable<ConnectionsView> {

@@ -70,6 +70,40 @@ class WatchServiceBaselineTest {
     }
 
     @Test
+    fun `a Factory executions watch never has a baseline: not by default, not when asked, not from a stored true, an edit cleans it`() {
+        val factoryService = WatchService(
+            watches,
+            SourceAdapters(listOf(io.whozoss.durable.support.FactoryRunsFixture().let { fixture ->
+                io.whozoss.durable.factory.FactoryRunsAdapter(fixture.properties, fixture.factory, fixture.incidents, fixture.scopes)
+            })),
+            scheduler,
+            MutableClock(now),
+        )
+        fun factoryInput(rules: WatchRules = WatchRules()) = WatchInput(
+            name = "Factory", namespaceId = "ns", kind = SourceKind.FACTORY_RUNS,
+            actions = io.whozoss.durable.domain.WatchActions(factoryScope = io.whozoss.durable.domain.FactoryScope.NAMESPACE),
+            rules = rules,
+        )
+
+        // Nothing said (the service default used to be true), explicitly true (what the cockpit used to send from its hidden field), explicitly false.
+        assertEquals(false, factoryService.create(factoryInput(), "me").rules.baseline)
+        val created = factoryService.create(factoryInput(WatchRules(baseline = true)), "me")
+        assertEquals(false, created.rules.baseline)
+        assertEquals(false, factoryService.create(factoryInput(WatchRules(baseline = false)), "me").rules.baseline)
+
+        // A watch stored with the old hidden default is cleaned by any edit, even one that sends true or nothing.
+        val stored = created.copy(id = "legacy", rules = created.rules.copy(baseline = true))
+        watches.save(stored)
+        assertEquals(false, factoryService.update("legacy", factoryInput(WatchRules(baseline = true))).rules.baseline)
+        watches.save(stored)
+        assertEquals(false, factoryService.update("legacy", factoryInput()).rules.baseline)
+
+        // Every other kind keeps its default and its explicit value.
+        assertEquals(true, service.create(input(WatchRules(baseline = true)), "me").rules.baseline)
+        assertEquals(false, service.create(input(), "me").rules.baseline)
+    }
+
+    @Test
     fun `criteria need unique ids, and at least one while readiness is on`() {
         val duplicated = WatchRules(readiness = ReadinessRules(criteria = listOf(ReadinessCriterion("a"), ReadinessCriterion("a"))))
         assertFailsWith<IllegalArgumentException> { service.create(input(duplicated), "me") }

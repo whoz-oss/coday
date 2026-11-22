@@ -36,11 +36,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [namespaceId, url]
+              required: [namespaceId]
               properties:
                 namespaceId: { type: string, description: 'Namespace whose Jira / Datadog connection of the user is used (UUID or exact namespace name).' }
-                url: { type: string, description: 'A Jira filter URL, a Jira board URL, a JQL text, a Datadog dashboard URL or id, a GitHub issues address / search, a GitHub Actions address, or the word `factory` (Factory executions of the namespace).' }
-                kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: Only to force the type; detected from url when absent. }
+                url: { type: string, description: 'A Jira filter URL, a Jira board URL, a JQL text, a Datadog dashboard URL or id, a GitHub issues address / search, or a GitHub Actions address. NOT needed (leave it out) for Factory executions: the Factory is the configured one, nobody gives an address; an address given for them is refused.' }
+                kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: Only to force the type; detected from url when absent. Required for Factory executions when no url is given. }
       responses:
         '200': { description: The origin and the proposed sources. }
         '400': { description: Unreadable or unrecognised source; the message says what to paste instead. }
@@ -316,12 +316,13 @@ components:
   schemas:
     WatchRequest:
       type: object
-      required: [name, namespaceId, url]
+      required: [name, namespaceId]
       properties:
         name: { type: string }
-        namespaceId: { type: string, description: 'Namespace where the watch lives (UUID or exact namespace name).' }
-        url: { type: string, description: 'Jira filter URL, Jira board URL (.../projects/KEY/boards/ID?filter=...), JQL, Datadog dashboard URL or id, GitHub issues address or search, GitHub Actions address, or the word `factory` (every Factory run and workflow of a namespace, whoever launched it).' }
-        kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: 'Source type (JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS); detected from url when absent.' }
+        namespaceId: { type: string, description: 'Namespace where the watch lives, i.e. that hosts its schedule and its Slack / Jira / GitHub connections (UUID or exact namespace name). For Factory executions it does NOT limit which Factory workstreams are watched.' }
+        url: { type: string, description: 'Required for every kind but Factory executions: Jira filter URL, Jira board URL (.../projects/KEY/boards/ID?filter=...), JQL, Datadog dashboard URL or id, GitHub issues address or search, GitHub Actions address. For Factory executions leave it out (the Factory is the configured one, an address is refused; the legacy word `factory` is still accepted).' }
+        kind: { type: string, enum: [JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS], description: 'Source type (JIRA, DATADOG_LOGS, GITHUB_ISSUES, GITHUB_ACTIONS, FACTORY_RUNS); detected from url when absent. Always send FACTORY_RUNS for Factory executions (they have no url to detect it from).' }
+        factoryWorkstream: { type: string, description: 'FACTORY_RUNS only, OPTIONAL monitoring filter: restrict the watch to ONE Factory workstream (its id, its name or its namespace id, as Factory lists them). Absent = every Factory workstream the owner may read; which ones is decided by the server, namespace by namespace, at every sweep, from the owner server-side allowed namespaces and the AgentOS read of the owner (the Factory credential lists the whole tenant and authorizes nobody). A workstream the owner may not read, that does not exist, is not active or is ambiguous is refused. Not the same as namespaceId, which only hosts the schedule.' }
         sourceIds: { type: array, items: { type: string }, description: 'Datadog only: widget ids from inspect_source to watch; omit or leave empty for Jira and GitHub.' }
         options:
           type: object
@@ -338,11 +339,11 @@ components:
           description: >-
             ALERT (default) reports on Slack only. FIX also starts a Factory workflow for each ready item and needs
             destinationNamespaceId. TICKET also creates a Jira ticket per log incident and needs jiraProjectKey.
-            GITHUB_ACTIONS and FACTORY_RUNS only support ALERT: nothing is ever created in Jira, started, retried, answered, rerun, cancelled or
-            dispatched for what they watch, so TICKET and FIX are REFUSED (400) with the reason, never downgraded. GITHUB_ISSUES supports ALERT
-            and FIX, never TICKET. For FACTORY_RUNS, `destinationNamespaceId` (else namespaceId) is the Factory namespace that is watched, and it
-            must be in the owner's server-side catalogue like any namespace.
-        destinationNamespaceId: { type: string, description: 'Namespace the Factory runs are created in (UUID or exact namespace name). Optional in mode FIX: defaults to namespaceId when omitted.' }
+            GITHUB_ACTIONS and FACTORY_RUNS only support ALERT: nothing is ever started, retried, answered, rerun, cancelled or dispatched for what
+            they watch, and no ticket is created for the items they watch, so TICKET and FIX are REFUSED (400) with the reason, never downgraded.
+            The one explicit exception, separate from mode: a FACTORY_RUNS watch with failureResponse DIAGNOSE_AND_TICKET may create ONE Jira
+            ticket per technical failure analysed, in failureJiraProjectKey (see failureResponse). GITHUB_ISSUES supports ALERT and FIX, never TICKET.
+        destinationNamespaceId: { type: string, description: 'Namespace the Factory runs are created in (UUID or exact namespace name). Optional in mode FIX: defaults to namespaceId when omitted. NOT used by FACTORY_RUNS (refused with a message): use the optional factoryWorkstream to narrow a Factory executions watch.' }
         workflowType: { type: string, description: Workflow type of the runs. Only the types the service allows (default bug-fix). }
         slackChannel: { type: string, description: Where durable reports. Required. }
         notifyUser: { type: string, description: Slack user id to mention. }

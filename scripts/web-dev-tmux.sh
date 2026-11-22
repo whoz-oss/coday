@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Start the full Coday dev stack in dedicated tmux sessions.
 #
-# Three processes are started, each in its own tmux session:
+# Five processes are started, each in its own tmux session:
 #   1. AgentOS (Spring Boot)  — session: agentos_<branch>_<port>
 #   2. Express server (Node)  — session: server_<branch>_<port>
 #   3. Angular client         — session: client_<branch>_<port>
+#   4. Factory cockpit        — session: factory_<branch>_<port>
+#   5. Durable cockpit        — session: durable_<branch>   (its dev port is fixed, see below)
 #
 # Port allocation: the DEV profile of the Coday port scheme. The numbers (dev base, block size, step, offsets) are NOT
 # written here: they are read from apps/server/src/lib/runtime/port-scheme.json, the single source of truth.
@@ -47,6 +49,12 @@ PROCESSES STARTED
   Client    Angular dev server with HMR.
             Ready signal in logs: "Local: http://localhost:<port>"
             Session name: client_<branch>_<CLIENT_PORT>
+
+  Durable   Angular dev server of the coday-durable cockpit (served at /durable of the Express server).
+            Its port is the one of apps/durable-cockpit/project.json, which Express proxies to by default:
+            it is not part of the port block, so only one stack at a time can run it. coday-durable itself
+            (its API) is not started here: Express proxies /api/durable to it at its default address.
+            Session name: durable_<branch>
 
 PORT ALLOCATION
   DEV block of the port scheme (apps/server/src/lib/runtime/port-scheme.json, read at start): one
@@ -157,6 +165,7 @@ SESSION_AGENTOS="agentos_${BRANCH_SLUG}_${AGENTOS_PORT}"
 SESSION_SERVER="server_${BRANCH_SLUG}_${SERVER_PORT}"
 SESSION_CLIENT="client_${BRANCH_SLUG}_${CLIENT_PORT}"
 SESSION_FACTORY="factory_${BRANCH_SLUG}_${COCKPIT_PORT}"
+SESSION_DURABLE="durable_${BRANCH_SLUG}"
 
 # ---------------------------------------------------------------------------
 # Summary (human + machine readable)
@@ -174,13 +183,14 @@ echo "AgentOS session   : ${SESSION_AGENTOS}"
 echo "Server session    : ${SESSION_SERVER}"
 echo "Client session    : ${SESSION_CLIENT}"
 echo "Cockpit session   : ${SESSION_FACTORY}"
+echo "Durable session   : ${SESSION_DURABLE}"
 
 # ---------------------------------------------------------------------------
 # Kill any existing sessions for this worktree (any port variant)
 # A previous run may have used a different port, leaving a stale session that
 # still holds the Neo4j store_lock. Match on branch slug prefix to catch all.
 # ---------------------------------------------------------------------------
-for PREFIX in "agentos_${BRANCH_SLUG}_" "server_${BRANCH_SLUG}_" "client_${BRANCH_SLUG}_" "factory_${BRANCH_SLUG}_"; do
+for PREFIX in "agentos_${BRANCH_SLUG}_" "server_${BRANCH_SLUG}_" "client_${BRANCH_SLUG}_" "factory_${BRANCH_SLUG}_" "durable_${BRANCH_SLUG}"; do
   tmux list-sessions -F '#{session_name}' 2>/dev/null \
     | grep "^${PREFIX}" \
     | while read -r SESSION; do
@@ -223,10 +233,19 @@ tmux new-session -d -s "${SESSION_FACTORY}" \
   "pnpm nx run factory-cockpit:serve --port=${COCKPIT_PORT}"
 
 # ---------------------------------------------------------------------------
+# Session: Durable cockpit dev server (baseHref /durable/, reached via Express). Its port is the one of
+# apps/durable-cockpit/project.json, which Express proxies to by default (DURABLE_COCKPIT_PORT): no number here.
+# The coday-durable service (/api/durable) is not started: Express reaches it at its default address, or DURABLE_URL.
+# ---------------------------------------------------------------------------
+tmux new-session -d -s "${SESSION_DURABLE}" \
+  "pnpm nx run durable-cockpit:serve"
+
+# ---------------------------------------------------------------------------
 # Done
 # ---------------------------------------------------------------------------
 echo
 echo "Started. Open: http://localhost:${SERVER_PORT}/   (Express; client ${CLIENT_PORT} and cockpit ${COCKPIT_PORT} are internal dev servers)"
 echo "Attach with : tmux attach -t ${SESSION_SERVER}"
 echo "Cockpit     : http://localhost:${SERVER_PORT}/factory/"
-echo "Stop with   : tmux kill-session -t ${SESSION_AGENTOS} && tmux kill-session -t ${SESSION_SERVER} && tmux kill-session -t ${SESSION_CLIENT} && tmux kill-session -t ${SESSION_FACTORY}"
+echo "Durable     : http://localhost:${SERVER_PORT}/durable/   (needs coday-durable on its default address for its API)"
+echo "Stop with   : tmux kill-session -t ${SESSION_AGENTOS} && tmux kill-session -t ${SESSION_SERVER} && tmux kill-session -t ${SESSION_CLIENT} && tmux kill-session -t ${SESSION_FACTORY} && tmux kill-session -t ${SESSION_DURABLE}"

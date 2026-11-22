@@ -6,6 +6,7 @@ import io.whozoss.durable.agentos.NamespaceAccess
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.LocalSteering
 import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.FactoryScope
 import io.whozoss.durable.domain.FailureAnalysis
 import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentCategory
@@ -25,6 +26,7 @@ import io.whozoss.durable.domain.WatchRules
 import io.whozoss.durable.domain.WatchSchedule
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.domain.effectiveFactoryScope
 import io.whozoss.durable.domain.factoryNamespaceId
 import io.whozoss.durable.factory.FactoryRunsAdapter
 import io.whozoss.durable.factory.FactoryWorkflows
@@ -50,7 +52,7 @@ data class SteeringWatchRequest(
     val name: String = "",
     /** Namespace the watch lives in (UUID or exact namespace name): its connections (Jira, Datadog), its schedule, its tool calls. */
     val namespaceId: String = "",
-    /** What was pasted: a Jira filter / dashboard URL or a JQL, or a Datadog dashboard URL / id. */
+    /** What was pasted: a Jira filter / dashboard URL or a JQL, or a Datadog dashboard URL / id. NOT needed for Factory executions (kind FACTORY_RUNS): the Factory is the configured one. */
     val url: String = "",
     /** Optional: forced kind of the source; detected from [url] when absent. */
     val kind: SourceKind? = null,
@@ -61,7 +63,7 @@ data class SteeringWatchRequest(
     val everyMinutes: Int? = null,
     /** ALERT (Slack only, default), TICKET (+ Jira ticket for log sources) or FIX (+ Factory workflow). */
     val mode: WatchMode? = null,
-    /** Namespace where the Factory runs are created (UUID or exact namespace name). Optional in mode FIX: defaults to [namespaceId]. */
+    /** Namespace where the Factory runs are created (UUID or exact namespace name). Optional in mode FIX: defaults to [namespaceId]. Not used by Factory executions: see [factoryWorkstream]. */
     val destinationNamespaceId: String? = null,
     val workflowType: String? = null,
     /** Where durable reports what it finds. Required. */
@@ -73,7 +75,7 @@ data class SteeringWatchRequest(
     val onPullRequestTransition: String? = null,
     val maxWorkflowsPerSweep: Int? = null,
     val maxWorkflowsPerDay: Int? = null,
-    /** Absent = true for GitHub Actions and Datadog, false for Jira and GitHub issues (they treat the items already in their source). */
+    /** Absent = true for GitHub Actions and Datadog, false for Jira, GitHub issues and Factory executions (they treat the items already in their source; Factory executions have no baseline at all). */
     val baseline: Boolean? = null,
     /** Jira only: replaces the default readiness criteria. */
     val readinessCriteria: List<ReadinessCriterion>? = null,
@@ -99,6 +101,12 @@ data class SteeringWatchRequest(
     val architectAgent: String? = null,
     /** Jira project of the technical tickets; required by DIAGNOSE_AND_TICKET, never guessed. */
     val failureJiraProjectKey: String? = null,
+    /**
+     * Factory executions only, OPTIONAL: restrict the watch to ONE Factory workstream (its id, its name or its namespace id, as Factory lists them). Absent = every
+     * Factory workstream the owner may read, decided by the server namespace by namespace (never by the Factory credential). Not the same as [namespaceId], which only
+     * hosts the schedule of the watch.
+     */
+    val factoryWorkstream: String? = null,
 )
 
 /** The only rules an agent may change on an existing watch. */
@@ -142,6 +150,9 @@ data class ResolvedWatch(
     val rules: WatchRules,
     /** What a failed Factory execution triggers (ALERT_ONLY unless the watch asked for more). */
     val failureAnalysis: FailureAnalysis = FailureAnalysis(),
+    /** Factory executions: what is read (ALL workstreams the owner may read, ONE workstream, or the ONE namespace of a watch stored before the scope existed). */
+    val factoryScope: FactoryScope? = null,
+    val factoryWorkstream: String? = null,
 )
 
 data class DryRunStatus(val supported: Boolean, val reason: String)
@@ -183,6 +194,8 @@ data class SteeringWatchView(
     val lastSweep: SteeringSweepBrief?,
     val nextStep: String?,
     val failureAnalysis: FailureAnalysis = FailureAnalysis(),
+    val factoryScope: FactoryScope? = null,
+    val factoryWorkstream: String? = null,
 )
 
 data class SteeringItemView(
@@ -282,7 +295,7 @@ class SteeringService(
     /** What a pasted URL or JQL offers (reads Jira / Datadog as the owner, writes nothing). */
     fun inspectSource(owner: String, namespaceId: String, url: String, kind: SourceKind?): InspectResult {
         require(namespaceId.isNotBlank()) { "namespaceId is required" }
-        require(url.isNotBlank()) { "url is required: paste a Jira filter / dashboard URL, a JQL, a Datadog dashboard URL, a GitHub issues or Actions address" }
+        require(url.isNotBlank() || kind == SourceKind.FACTORY_RUNS) { "url is required: paste a Jira filter / dashboard URL, a JQL, a Datadog dashboard URL, a GitHub issues or Actions address (Factory executions need none)" }
         val resolved = resolveNamespaceId(namespaceId, owner)
         access.require(resolved, owner)
         return watchService.inspect(kind, url, resolved, owner)
@@ -492,7 +505,16 @@ class SteeringService(
         require(request.name.isNotBlank()) { "name is required" }
         require(request.namespaceId.isNotBlank()) { "namespaceId is required" }
         val namespaceId = resolveNamespaceId(request.namespaceId, owner)
-        require(request.url.isNotBlank()) { "url is required: paste a Jira filter / dashboard URL, a JQL, a Datadog dashboard URL, a GitHub issues or Actions address" }
+        // Factory executions need no address: the Factory is the configured one and the workstreams read are decided by the server for the owner.
+        val detectedKind = if (request.url.isBlank()) request.kind else watchService.kindOf(request.kind, request.url)
+        val isFactory = detectedKind == SourceKind.FACTORY_RUNS
+        require(request.url.isNotBlank() || isFactory) { "url is required: paste a Jira filter / dashboard URL, a JQL, a Datadog dashboard URL, a GitHub issues or Actions address (only Factory executions need none)" }
+        val workstream = request.factoryWorkstream?.trim()?.takeIf { it.isNotEmpty() }
+        require(isFactory || workstream == null) { "factoryWorkstream is only for Factory executions (kind FACTORY_RUNS)" }
+        require(!isFactory || request.destinationNamespaceId.isNullOrBlank()) {
+            "destinationNamespaceId is not used for Factory executions: leave it out to watch every Factory workstream you may read, or name ONE with factoryWorkstream. " +
+                "namespaceId only says where the schedule of the watch lives."
+        }
         val explicitDestination = request.destinationNamespaceId?.takeIf { it.isNotBlank() }?.let { resolveNamespaceId(it, owner) }
         // Shape first (a clear 400 for "my-repo-namespace"), then access: an id that merely looks right is not an authorisation.
         explicitDestination?.let {
@@ -522,12 +544,7 @@ class SteeringService(
             WatchService.failureAnalysisInvalid(kind, failureAnalysisOf(request))?.let { throw IllegalArgumentException(it) }
         }
 
-        val inspection = watchService.inspect(
-            request.kind, request.url,
-            // A Factory executions watch reads the Factory namespace it watches (its destination), already checked above.
-            if ((watchService.kindOf(request.kind, request.url)) == SourceKind.FACTORY_RUNS) destination ?: namespaceId else namespaceId,
-            owner,
-        )
+        val inspection = watchService.inspect(request.kind, request.url, namespaceId, owner)
         val kind = inspection.origin.kind
         val chosen = if (request.sourceIds.isEmpty()) {
             inspection.sources
@@ -548,7 +565,7 @@ class SteeringService(
         val rules = WatchRules(
             // Same default as the cockpit: a Jira or GitHub issues watch treats what is in its source (a human puts a ticket in Ready,
             // the issues are the unassigned ones), the other kinds hide what was already there.
-            baseline = request.baseline ?: (kind != SourceKind.JIRA && kind != SourceKind.GITHUB_ISSUES),
+            baseline = request.baseline ?: (kind != SourceKind.JIRA && kind != SourceKind.GITHUB_ISSUES && kind != SourceKind.FACTORY_RUNS),
             // Named statuses win. The Datadog default of the log statuses is no filter of tickets or issues: no status filter unless a log source.
             statuses = request.statuses?.map { it.trim() }?.filter { it.isNotEmpty() }
                 ?: if (kind == SourceKind.DATADOG_LOGS) WatchRules().statuses else emptyList(),
@@ -576,6 +593,8 @@ class SteeringService(
                 ),
                 workflowType = workflowType,
                 factoryNamespaceId = destination,
+                factoryScope = if (isFactory) (if (workstream != null) FactoryScope.WORKSTREAM else FactoryScope.ALL) else null,
+                factoryWorkstream = workstream,
                 maxWorkflowsPerSweep = perSweep,
                 maxWorkflowsPerDay = perDay,
                 failureAnalysis = failureAnalysisOf(request),
@@ -625,11 +644,20 @@ class SteeringService(
             add("GitHub is read-only here: this watch only reports on Slack. It never comments, reruns, cancels, creates a Jira ticket or starts a Factory run.")
         }
         if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) {
+            val scope = when (watch.actions.effectiveFactoryScope) {
+                FactoryScope.ALL ->
+                    "every Factory workstream you may read (the server decides it namespace by namespace, at every sweep, from your allowed namespaces: " +
+                        "the Factory credential only lists them and authorizes nobody)"
+                FactoryScope.WORKSTREAM -> "the Factory workstream '${watch.actions.factoryWorkstream}'"
+                FactoryScope.NAMESPACE -> "the Factory namespace ${watch.factoryNamespaceId}"
+            }
             add(
                 "Factory executions are only observed: a failure and a human wait of ${watch.sources.firstOrNull { it.kind == SourceKind.FACTORY_RUNS }?.let { FactoryRunsAdapter.delayOf(it) }} minutes or more " +
                     "are reported on Slack. coday-durable never starts, retries, answers, repairs or cancels anything in Factory, and watches every " +
-                    "execution of the Factory namespace ${watch.factoryNamespaceId}, whoever launched it.",
+                    "execution of $scope, whoever launched it.",
             )
+            add("The AgentOS namespace ${watch.namespaceId} only hosts the schedule of this watch and its Slack / Jira connections: it does not limit which Factory workstreams are watched.")
+            add("Factory executions have no baseline: every FAILED execution the watch finds is treated (alerted or analysed), bounded per sweep, nothing is hidden as history.")
         }
         if (watch.sources.any { it.kind == SourceKind.FACTORY_RUNS }) {
             val analysis = watch.actions.failureAnalysis
@@ -691,6 +719,8 @@ class SteeringService(
         readiness = watch.rules.readiness,
         rules = watch.rules,
         failureAnalysis = watch.actions.failureAnalysis,
+        factoryScope = watch.actions.factoryScope,
+        factoryWorkstream = watch.actions.factoryWorkstream,
     )
 
     private fun sourceView(source: io.whozoss.durable.domain.WatchSource) =
@@ -737,6 +767,8 @@ class SteeringService(
                 null
             },
             failureAnalysis = watch.actions.failureAnalysis,
+            factoryScope = watch.actions.factoryScope,
+            factoryWorkstream = watch.actions.factoryWorkstream,
         )
     }
 

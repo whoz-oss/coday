@@ -230,6 +230,23 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
         return runOf(read("the run $id", "/api/factory/runs/{id}?namespaceId={ns}", id, ns).path("data"))
     }
 
+    override fun listWorkstreams(): FactoryRead<FactoryWorkstream> {
+        val root = read("the list of workstreams", "/api/factory/workstreams")
+        val list = listOf(root, root.path("data"), root.path("data").path("items"), root.path("items")).firstOrNull(JsonNode::isArray)
+            ?: throw FactoryReadException("Factory: unexpected answer to the list of workstreams (no list)")
+        val all = list.toList()
+        val items = all.take(WORKSTREAM_LIST_CAP).map { w ->
+            FactoryWorkstream(
+                workstreamId = (w.path("workstreamId").textValue() ?: w.path("slug").textValue())?.takeIf { it.isNotBlank() }
+                    ?: throw FactoryReadException("Factory: a workstream of the answer has no workstreamId"),
+                name = (w.path("name").textValue() ?: w.path("title").textValue())?.takeIf { it.isNotBlank() },
+                status = w.path("status").asText(""),
+                namespaceId = w.path("namespaceId").textValue()?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+        return FactoryRead(items, truncated = all.size > WORKSTREAM_LIST_CAP)
+    }
+
     override fun listWorkflows(namespaceId: String, limit: Int): FactoryRead<FactoryWorkflow> {
         val ns = safeId("namespace", namespaceId)
         val asked = limit.coerceIn(1, WORKFLOW_LIST_CAP)
@@ -344,6 +361,9 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
 
         /** What Factory itself caps the list of workflows at (no pagination: it says `truncated` when it cut). */
         private const val WORKFLOW_LIST_CAP = 200
+
+        /** Workstreams read from the registry (it has no pagination either): more than this is flagged `truncated`, never silently dropped. */
+        private const val WORKSTREAM_LIST_CAP = 500
 
         private val FINISHED_RUN = setOf("completed", "failed", "cancelled")
 

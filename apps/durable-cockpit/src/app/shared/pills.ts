@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { TagComponent } from '@whoz-oss/design-system'
 import { sourceKindIcon, sourceKindLabel, watchStatusLabel, CATEGORY_LABELS, SWEEP_LABELS } from '../core/labels'
 import { IncidentCategory, IncidentStatus, SourceKind, SweepStatus } from '../core/models'
+import type { FactoryProcessing } from '../core/items'
 
 /**
  * Semantic tones of the Coday contract, drawn by `.dc-status` (styles.scss, built on ds.status-tag):
@@ -87,7 +88,7 @@ const SWEEP_TONE: Record<SweepStatus, StatusTone> = { RUNNING: 'info', COMPLETED
 @Component({
   selector: 'dc-incident-status',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<span [class]="tone()" [attr.title]="note() || null">{{ label() }}</span>`,
+  template: `<span [class]="tone()" [attr.title]="title()">{{ label() }}</span>`,
 })
 export class IncidentStatusComponent {
   readonly status = input.required<IncidentStatus>()
@@ -95,8 +96,19 @@ export class IncidentStatusComponent {
   readonly kind = input<SourceKind | undefined>(undefined)
   /** Why the item has this status (last history note), shown on hover and used to tell a muted item's reason. */
   readonly note = input<string | undefined>(undefined)
-  protected readonly label = computed(() => watchStatusLabel(this.status(), this.kind(), this.note()))
-  protected readonly tone = computed(() => statusClass(INCIDENT_TONE[this.status()] ?? ''))
+  /** Where a Factory execution is in its treatment (READY, ANALYSING, ANALYSED...), when it is a failure: replaces the label of the source status. */
+  readonly processing = input<FactoryProcessing | undefined>(undefined)
+  protected readonly label = computed(
+    () => this.processing()?.label ?? watchStatusLabel(this.status(), this.kind(), this.note())
+  )
+  protected readonly tone = computed(() => {
+    const p = this.processing()
+    return statusClass(p ? p.tone : (INCIDENT_TONE[this.status()] ?? ''))
+  })
+  protected readonly title = computed(() => {
+    const notes = this.processing()?.notes ?? []
+    return notes.length > 0 ? notes.join(' · ') : (this.note() ?? null)
+  })
 }
 
 /** The status an item has in its source system (Jira status of a ticket...), not the one it has in the watch. */

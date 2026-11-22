@@ -62,7 +62,8 @@
         "env": {
           "BUILD_ENV": "development",
           "AGENTOS_URL": "http://localhost:8124",
-          "FACTORY_URL": "http://localhost:8141"
+          "FACTORY_URL": "http://localhost:8141",
+          "DURABLE_URL": "http://localhost:8142"
         },
         "commands": ["tsx watch apps/server/src/server.ts"]
       }

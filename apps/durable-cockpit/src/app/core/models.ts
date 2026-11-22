@@ -144,7 +144,16 @@ export interface FailureDiagnosis {
   ticketMayExist: boolean
   label?: string
   summarySent: boolean
+  /** Last failure of a step of the analysis that is retried by the next sweep (never a conclusion). */
+  lastError?: string
 }
+
+/**
+ * What a watch of Factory executions reads. The Factory is always the configured one: nobody gives an address.
+ * ALL = every Factory workstream the watch owner may read (decided by the server, namespace by namespace, at every sweep);
+ * WORKSTREAM = the one workstream named in `factoryWorkstream`; NAMESPACE = the ONE namespace of a watch stored before scopes existed.
+ */
+export type FactoryScope = 'NAMESPACE' | 'WORKSTREAM' | 'ALL'
 
 export interface WatchActions {
   mode: WatchMode
@@ -162,6 +171,10 @@ export interface WatchActions {
   ticketTransitions?: TicketTransitions
   /** Factory executions only; absent = ALERT_ONLY. */
   failureAnalysis?: FailureAnalysis
+  /** Factory executions only. Absent = a watch stored before scopes existed: it keeps reading its ONE namespace, never more. */
+  factoryScope?: FactoryScope
+  /** Factory executions, scope WORKSTREAM only: the optional monitoring filter (a workstream id, name or namespace id). Not the namespace that hosts the watch. */
+  factoryWorkstream?: string
 }
 
 export interface Watch {
@@ -499,6 +512,14 @@ export interface AgentOption {
   name: string
   namespaceId?: string | null
   description?: string | null
+}
+
+/** A Factory workstream the caller may read (GET /api/durable/factory/workstreams), to pick the optional filter of a Factory executions watch. */
+export interface FactoryWorkstreamOption {
+  workstreamId: string
+  name?: string | null
+  status: string
+  namespaceId?: string | null
 }
 
 /** One workflow definition registered in Factory (GET /api/durable/factory/workflow-types): a type at one version. */

@@ -32,12 +32,20 @@ data class FailureEvidence(
 class FailureEvidenceCollector(
     properties: DurableProperties,
     private val factory: FactorySupervision,
+    private val scopes: FactoryScopes,
 ) {
     private val maxWorkflows = properties.diagnosis.maxEvidenceWorkflows.coerceIn(1, 10)
 
     fun collect(watch: Watch, item: WorkItem): FailureEvidence {
-        val ns = watch.factoryNamespaceId
         val a = item.attributes
+        // The namespace of THIS execution (a watch of several workstreams has items of several namespaces), else the one of the watch (an item stored
+        // before the scope existed). It is read only if the watch may still read it: the owner's access is checked again here, never assumed.
+        val ns = a["namespace"]?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: watch.factoryNamespaceId
+        if (!scopes.permits(watch, ns)) {
+            val note = "the Factory namespace of this execution is not readable by the owner of the watch (any more): nothing was read from Factory"
+            val head = "Execution: ${a[FactoryRunState.KIND] ?: "workflow"} ${a[FactoryRunState.FACTORY_ID] ?: item.externalKey.orEmpty()}"
+            return FailureEvidence(Lines().also { it.header(head) }.text(), emptyList(), complete = false, notes = listOf(note), factsRead = 0, readFailures = 1)
+        }
         val kind = a[FactoryRunState.KIND]?.toString() ?: "workflow"
         val id = a[FactoryRunState.FACTORY_ID]?.toString() ?: item.externalKey.orEmpty()
         val lines = Lines()

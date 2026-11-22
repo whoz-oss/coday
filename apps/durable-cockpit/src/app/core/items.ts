@@ -4,6 +4,7 @@ import {
   FailureDiagnosis,
   Incident,
   KIND_DATADOG,
+  KIND_FACTORY_RUNS,
   KIND_JIRA,
   LogSample,
   SourceKind,
@@ -221,7 +222,119 @@ export function itemDiagnosis(item: Incident): FailureDiagnosis | undefined {
     ticketMayExist: raw['ticketMayExist'] === true,
     label: text(raw['label']),
     summarySent: raw['summarySent'] === true,
+    lastError: text(raw['lastError']),
   }
+}
+
+export type ProcessingStage =
+  | 'HISTORY'
+  | 'READY'
+  | 'ALERTED'
+  | 'ANALYSING'
+  | 'ANALYSED'
+  | 'UNAVAILABLE'
+  | 'TICKETED'
+  | 'FIXING'
+  | 'IN_REVIEW'
+
+/**
+ * Where a Factory execution is in its TREATMENT, as opposed to what Factory says of the execution itself (`item.status` FAILED = the execution failed).
+ * A projection of what is already stored (status, `runEvent` / `runNotified`, the `failureDiagnosis` state, the PR), never a status of its own: nothing
+ * is written for it, and nothing is claimed that the stored state does not prove.
+ */
+export interface FactoryProcessing {
+  stage: ProcessingStage
+  label: string
+  tone: 'ok' | 'warn' | 'bad' | 'info' | ''
+  /** What the stage alone does not say (a ticket that failed, a summary Slack has not got, the last error of a step). */
+  notes: string[]
+}
+
+function processing(
+  stage: ProcessingStage,
+  label: string,
+  tone: FactoryProcessing['tone'],
+  notes: string[] = []
+): FactoryProcessing {
+  return { stage, label, tone, notes }
+}
+
+/**
+ * The treatment stage of a Factory execution item (undefined for every other kind, and for an execution that is not a failure: running, waiting, completed
+ * without anything to treat). READY: a failure nobody has treated yet. ANALYSING: the architect works on it (queued: still READY). ANALYSED: the diagnosis
+ * is in, whatever happened to Slack or Jira (those are said in the notes, a ticket that failed is never hidden by it). UNAVAILABLE: the analysis could not
+ * be done, never ANALYSED. TICKETED: a Jira ticket was CREATED for the diagnosis. FIXING / IN_REVIEW: only with the proof stored on the item (a workflow id,
+ * a declared pull request URL), never from the status alone. There is NO resolved stage: the status RESOLVED of an execution only says that Factory reports
+ * it completed (the source), it is not a repair, and nothing stores a repair being confirmed. Nothing here starts a repair.
+ */
+export function itemProcessing(item: Incident): FactoryProcessing | undefined {
+  if (itemKind(item) !== KIND_FACTORY_RUNS) return undefined
+  switch (item.status) {
+    case 'BASELINE':
+      return processing('HISTORY', 'History (not treated)', '', [
+        'recorded as history by an earlier version: a failure is treated again at one of the next sweeps',
+      ])
+    case 'IN_REVIEW':
+      return item.pullRequestUrl ? processing('IN_REVIEW', 'PR in review', 'info') : undefined
+    case 'FIXING':
+      return item.workflowId ? processing('FIXING', 'Factory running', 'info') : undefined
+    case 'FAILED':
+      break
+    default:
+      return undefined
+  }
+  const d = itemDiagnosis(item)
+  if (!d) {
+    const event = attribute(item, 'runEvent')
+    if (!event) return undefined
+    return attribute(item, 'runNotified') === event
+      ? processing('ALERTED', 'Alerted (no analysis)', '')
+      : processing('READY', 'Ready', 'warn')
+  }
+  const notes: string[] = []
+  const ticketProblem = d.ticket === 'FAILED' || d.ticket === 'UNCERTAIN' || d.ticket === 'PENDING'
+  if (d.ticket === 'FAILED') notes.push(`Jira ticket failed${d.ticketNote ? `: ${d.ticketNote}` : ''}`)
+  if (d.ticket === 'UNCERTAIN') notes.push('Jira ticket unconfirmed: it may exist, reconcile it by hand')
+  if (d.ticket === 'PENDING') notes.push('Jira ticket pending')
+  if ((d.phase === 'DIAGNOSED' || d.phase === 'UNAVAILABLE') && !d.summarySent) notes.push('Slack summary not sent yet')
+  if (d.phase !== 'DIAGNOSED' && d.phase !== 'UNAVAILABLE' && d.lastError) notes.push(`last error: ${d.lastError}`)
+  switch (d.phase) {
+    case 'QUEUED':
+      return processing('READY', 'Ready', 'warn', ['queued: waiting for analysis capacity', ...notes])
+    case 'STARTING':
+    case 'ANALYSING':
+      return processing('ANALYSING', 'Analysing', 'info', notes)
+    case 'UNAVAILABLE':
+      return processing('UNAVAILABLE', 'Analysis unavailable', 'warn', [
+        d.unavailableReason ?? 'the analysis could not be done',
+        ...notes,
+      ])
+    case 'DIAGNOSED':
+      return d.ticket === 'CREATED'
+        ? processing('TICKETED', 'Ticketed', 'info', notes)
+        : processing('ANALYSED', 'Analysed', ticketProblem ? 'warn' : 'ok', notes)
+  }
+}
+
+/**
+ * What the stage filter of a Factory watch can ask for: a treatment stage, or NONE = the executions that have no treatment stage (running, waiting for a human,
+ * completed, finished otherwise, or a failure with nothing to treat), which the stages alone cannot reach. Empty = every item.
+ */
+export type StageFilterValue = ProcessingStage | 'NONE' | ''
+
+/** The listed items that are in [stage] of their treatment (all of them for an empty stage, the ones without any stage for NONE). Client side: the stage is a projection, the API only filters by status. */
+export function itemsInStage(items: Incident[], stage: StageFilterValue): Incident[] {
+  if (!stage) return items
+  if (stage === 'NONE') return items.filter((i) => itemProcessing(i) === undefined)
+  return items.filter((i) => itemProcessing(i)?.stage === stage)
+}
+
+/** How many of the listed Factory failures still wait for their treatment (READY, or the architect working on them). */
+export function countToTreat(items: Incident[]): number {
+  return items.filter((i) => {
+    const stage = itemProcessing(i)?.stage
+    return stage === 'READY' || stage === 'ANALYSING'
+  }).length
 }
 
 /** Scalar attributes worth a row (the log-shaped and the internal ones are left out), "jira_status" → "Jira status". */

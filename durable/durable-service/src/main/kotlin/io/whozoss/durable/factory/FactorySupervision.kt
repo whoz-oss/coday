@@ -27,6 +27,12 @@ data class FactoryRun(
     val fragments: List<FactoryFragment>,
 )
 
+/**
+ * A workstream of Factory's registry, as `GET /api/factory/workstreams` lists it: [namespaceId] is the AgentOS namespace it is mapped to (unique per
+ * organization) and [status] its lifecycle (`active`, `paused`, `archived`); only an active one can be read through the workstream facade.
+ */
+data class FactoryWorkstream(val workstreamId: String, val name: String?, val status: String, val namespaceId: String?)
+
 /** A workflow as the projection lists it. */
 data class FactoryWorkflow(
     val workflowId: String,
@@ -77,6 +83,13 @@ interface FactorySupervision {
     fun listRuns(namespaceId: String, limit: Int): FactoryRead<FactoryRun>
 
     fun getRun(namespaceId: String, runId: String): FactoryRun
+
+    /**
+     * The workstreams of the organization of the configured Factory credential (`GET /api/factory/workstreams`: Factory lists the TENANT of the token,
+     * it has no per-user view). Who may read which one is NOT known here: see [FactoryScopes], which is the only caller allowed to use it
+     * to decide what a watch reads.
+     */
+    fun listWorkstreams(): FactoryRead<FactoryWorkstream>
 
     /** The workflows of the namespace, at most [limit] (Factory caps at 200, has no pagination, and says when it cut). */
     fun listWorkflows(namespaceId: String, limit: Int): FactoryRead<FactoryWorkflow>

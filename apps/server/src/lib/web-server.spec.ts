@@ -13,9 +13,11 @@ import { createWebApp } from './web-server'
  */
 describe('createWebApp without AgentOS', () => {
   const html = '<!doctype html><title>fake client</title><app-root></app-root>'
+  const durableHtml = '<!doctype html><title>fake durable cockpit</title><dc-root></dc-root>'
   const saved = {
     client: process.env['CODAY_CLIENT_PATH'],
     cockpit: process.env['CODAY_FACTORY_COCKPIT_PATH'],
+    durableCockpit: process.env['CODAY_DURABLE_COCKPIT_PATH'],
     agentosUrl: process.env['AGENTOS_URL'],
     factoryUrl: process.env['FACTORY_URL'],
     durableUrl: process.env['DURABLE_URL'],
@@ -29,17 +31,23 @@ describe('createWebApp without AgentOS', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-app-'))
     const client = path.join(dir, 'client')
     const cockpit = path.join(dir, 'cockpit')
+    const durableCockpit = path.join(dir, 'durable-cockpit')
     for (const d of [client, cockpit]) {
       fs.mkdirSync(d)
       fs.writeFileSync(path.join(d, 'index.html'), html)
     }
+    fs.mkdirSync(durableCockpit)
+    fs.writeFileSync(path.join(durableCockpit, 'index.html'), durableHtml)
+    fs.writeFileSync(path.join(durableCockpit, 'main.js'), 'console.log("durable")')
     process.env['CODAY_CLIENT_PATH'] = client
     process.env['CODAY_FACTORY_COCKPIT_PATH'] = cockpit
-    // Hermetic: an AGENTOS_URL / FACTORY_URL of the developer's shell (e.g. a running dev stack) would make the
+    process.env['CODAY_DURABLE_COCKPIT_PATH'] = durableCockpit
+    // Hermetic: an AGENTOS_URL / FACTORY_URL / DURABLE_URL of the developer's shell (e.g. a running dev stack) would make the
     // proxies reach a real service instead of the dead ports provisioned below.
     delete process.env['AGENTOS_URL']
     delete process.env['FACTORY_URL']
-    delete process.env['DURABLE_URL']
+    // Nothing listens on this port (1 is refused at once): coday-durable is "down".
+    process.env['DURABLE_URL'] = 'http://127.0.0.1:1'
     delete process.env['CODAY_NO_FACTORY']
     // Provisioned, but nothing listens on the AgentOS / Factory ports (1 is refused at once).
     updateState(
@@ -58,6 +66,7 @@ describe('createWebApp without AgentOS', () => {
     for (const [key, value] of [
       ['CODAY_CLIENT_PATH', saved.client],
       ['CODAY_FACTORY_COCKPIT_PATH', saved.cockpit],
+      ['CODAY_DURABLE_COCKPIT_PATH', saved.durableCockpit],
       ['AGENTOS_URL', saved.agentosUrl],
       ['FACTORY_URL', saved.factoryUrl],
       ['DURABLE_URL', saved.durableUrl],
@@ -144,14 +153,23 @@ describe('createWebApp without AgentOS', () => {
     expect(res.status).toBeGreaterThanOrEqual(500)
   })
 
-  it('says coday-durable is not configured, instead of serving the Coday app, on /durable and /api/durable', async () => {
-    const page = await get('/durable/watches/abc')
-    expect(page.status).toBe(404)
-    expect(page.body).toContain('DURABLE_URL')
-    expect(page.body).not.toBe(html)
+  // A bare /durable is redirected to /durable/ by express.static (like /factory); the SPA fallback serves the deep links.
+  it.each(['/durable/', '/durable/watches/abc'])('serves the durable cockpit index.html on %s', async (urlPath) => {
+    const res = await get(urlPath)
+    expect(res.status).toBe(200)
+    expect(res.type).toContain('text/html')
+    expect(res.body).toBe(durableHtml)
+  })
 
-    // Its API and its agent routes are plain 404s too.
-    expect((await get('/api/durable/watches')).status).toBe(404)
+  it('serves the static assets of the durable cockpit under /durable', async () => {
+    const res = await get('/durable/main.js')
+    expect(res.status).toBe(200)
+    expect(res.body).toContain('durable')
+  })
+
+  it('proxies /api/durable to coday-durable (an error, not a hang, while it is down) and never its agent routes', async () => {
+    expect((await get('/api/durable/watches')).status).toBeGreaterThanOrEqual(500)
     expect((await get('/api/durable/steering/watches')).status).toBe(404)
+    expect((await get('/api/durable/agent/sweeps')).status).toBe(404)
   })
 })

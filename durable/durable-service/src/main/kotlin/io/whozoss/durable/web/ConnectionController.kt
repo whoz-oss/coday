@@ -8,8 +8,10 @@ import io.whozoss.durable.agentos.AppConnections
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.factory.FactoryScopes
 import io.whozoss.durable.factory.FactoryWorkflowOption
 import io.whozoss.durable.factory.FactoryWorkflows
+import io.whozoss.durable.factory.FactoryWorkstream
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -56,9 +58,16 @@ class AgentOsDirectoryController(private val directory: AgentOsDirectory) {
  */
 @RestController
 @RequestMapping("/api/durable/factory")
-class FactoryDirectoryController(private val factory: FactoryWorkflows) {
+class FactoryDirectoryController(private val factory: FactoryWorkflows, private val scopes: FactoryScopes) {
     @GetMapping("/workflow-types")
     fun workflowTypes(): List<FactoryWorkflowOption> = factory.definitions()
+
+    /**
+     * The Factory workstreams the caller may read (active ones whose namespace the server lets the caller use), for the optional workstream filter of a
+     * Factory executions watch. Empty when Factory or the authorization cannot be read, or the caller is not identified: the form then keeps a text field.
+     */
+    @GetMapping("/workstreams")
+    fun workstreams(http: HttpServletRequest): List<FactoryWorkstream> = scopes.readableBy(http.callerIdentity())
 }
 
 /**

@@ -213,6 +213,15 @@ data class FailureAnalysis(
     val jiraProjectKey: String? = null,
 )
 
+/**
+ * What a watch of Factory executions reads (only `FACTORY_RUNS` has one). The Factory it reads is always the configured one: nobody gives an address.
+ * - [NAMESPACE]: ONE Factory namespace, [Watch.factoryNamespaceId]. What every watch stored before the scope existed reads (see [effectiveFactoryScope]).
+ * - [WORKSTREAM]: the one Factory workstream named in [WatchActions.factoryWorkstream] (its id, its name or its namespace id), through its namespace.
+ * - [ALL]: every Factory workstream the watch OWNER may read. Which ones is decided by the server, namespace by namespace, at every sweep
+ *   (`FactoryScopes`): the configured Factory credential only lists them, it never authorizes anybody.
+ */
+enum class FactoryScope { NAMESPACE, WORKSTREAM, ALL }
+
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class WatchActions(
     val mode: WatchMode = WatchMode.ALERT,
@@ -234,4 +243,15 @@ data class WatchActions(
     val stormThreshold: Int = 10,
     /** Factory executions only: what a failed execution triggers beyond the plain alert (default: nothing, see [FailureResponse]). */
     val failureAnalysis: FailureAnalysis = FailureAnalysis(),
+    /**
+     * Factory executions only. Null = a watch stored before the scope existed: it keeps reading its ONE namespace ([factoryNamespaceId], else the
+     * watch's own), never silently more. New watches (cockpit, steering) always set it explicitly. Read it through [effectiveFactoryScope].
+     */
+    val factoryScope: FactoryScope? = null,
+    /** Factory executions, scope [FactoryScope.WORKSTREAM] only: the workstream (id, name or namespace id as Factory lists it). */
+    val factoryWorkstream: String? = null,
 )
+
+/** The scope a watch reads: what it stored, or, for a watch stored before the scope existed, its single namespace. */
+val WatchActions.effectiveFactoryScope: FactoryScope
+    get() = factoryScope ?: FactoryScope.NAMESPACE

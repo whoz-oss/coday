@@ -23,9 +23,11 @@ import io.whozoss.durable.factory.FactoryRead
 import io.whozoss.durable.factory.FactoryReadException
 import io.whozoss.durable.factory.FactoryRun
 import io.whozoss.durable.factory.FactoryRunsAdapter
+import io.whozoss.durable.factory.FactoryScopes
 import io.whozoss.durable.factory.FactorySupervision
 import io.whozoss.durable.factory.FactoryWorkflow
 import io.whozoss.durable.factory.FactoryWorkflowRead
+import io.whozoss.durable.factory.FactoryWorkstream
 import io.whozoss.durable.pipeline.RunTriagePolicy
 import io.whozoss.durable.pipeline.SourceAdapters
 import io.whozoss.durable.pipeline.SweepRun
@@ -58,6 +60,17 @@ class FakeFactorySupervision : FactorySupervision {
     /** Detail lists Factory cut (`attempts`, `openInteractions`, `agentQuestions`): they answer `truncated`. */
     val cutDetails = mutableSetOf<String>()
 
+    /** The workstreams of the registry, and whether Factory says it cut the list. */
+    val workstreams = mutableListOf<FactoryWorkstream>()
+    var workstreamsCut = false
+
+    /** Namespaces whose lists fail (a whole namespace unreadable), by namespace id. */
+    val failingNamespaces = mutableSetOf<String>()
+
+    /** Runs and workflows of other namespaces than the default one: `ns` -> items. The default lists above answer every namespace not named here. */
+    val runsByNamespace = mutableMapOf<String, MutableList<FactoryRun>>()
+    val workflowsByNamespace = mutableMapOf<String, MutableList<FactoryWorkflow>>()
+
     fun called(operation: String) = calls.filter { it.first == operation }
 
     private fun enter(operation: String, argument: String) {
@@ -65,25 +78,37 @@ class FakeFactorySupervision : FactorySupervision {
         failing[operation]?.let { throw it }
     }
 
+    private fun enterNamespace(operation: String, namespaceId: String) {
+        enter(operation, namespaceId)
+        if (namespaceId in failingNamespaces) throw FactoryReadException("Factory 503 on $operation of $namespaceId")
+    }
+
+    override fun listWorkstreams(): FactoryRead<FactoryWorkstream> {
+        enter("listWorkstreams", "")
+        return FactoryRead(workstreams.toList(), truncated = workstreamsCut)
+    }
+
     override fun listRuns(namespaceId: String, limit: Int): FactoryRead<FactoryRun> {
-        enter("listRuns", namespaceId)
-        return FactoryRead(runs.take(limit), truncated = runsCut > 0 || runs.size > limit)
+        enterNamespace("listRuns", namespaceId)
+        val all = runsByNamespace[namespaceId] ?: runs
+        return FactoryRead(all.take(limit), truncated = runsCut > 0 || all.size > limit)
     }
 
     override fun getRun(namespaceId: String, runId: String): FactoryRun {
         enter("getRun", runId)
-        return runs.firstOrNull { it.runId == runId } ?: throw FactoryReadException("Factory 404 on the run $runId", notFound = true)
+        return (runsByNamespace[namespaceId] ?: runs).firstOrNull { it.runId == runId } ?: throw FactoryReadException("Factory 404 on the run $runId", notFound = true)
     }
 
     override fun listWorkflows(namespaceId: String, limit: Int): FactoryRead<FactoryWorkflow> {
-        enter("listWorkflows", namespaceId)
-        return FactoryRead(workflows.take(limit), truncated = workflowsCut || workflows.size > limit)
+        enterNamespace("listWorkflows", namespaceId)
+        val all = workflowsByNamespace[namespaceId] ?: workflows
+        return FactoryRead(all.take(limit), truncated = workflowsCut || all.size > limit)
     }
 
     override fun getWorkflow(namespaceId: String, workflowId: String): FactoryWorkflowRead {
         enter("getWorkflow", workflowId)
         workflowState[workflowId]?.let { return FactoryWorkflowRead(it, null) }
-        val found = workflows.firstOrNull { it.workflowId == workflowId }
+        val found = (workflowsByNamespace[namespaceId] ?: workflows).firstOrNull { it.workflowId == workflowId }
         return if (found != null) FactoryWorkflowRead("existing", found) else FactoryWorkflowRead("absent", null)
     }
 
@@ -156,9 +181,16 @@ class FactoryRunsFixture(val properties: DurableProperties = DurableProperties()
     val tickets = FakeTickets()
     private val mapper = jacksonObjectMapper().registerModule(JavaTimeModule())
 
+    /**
+     * Which namespaces each owner may read, as the server would decide (the catalogue and the AgentOS read of the existing mechanism): by default none, so that
+     * a watch of ONE namespace (the legacy scope) is what works without any authorization and every other scope has to be granted explicitly.
+     */
+    val access = FakeNamespaceAccess(emptyMap())
+    val scopes = FactoryScopes(properties, factory, access)
+
     fun serviceFor(props: DurableProperties) = SweepService(
         watches, sweeps, incidents, checkpoints, ledger,
-        SourceAdapters(listOf(FactoryRunsAdapter(props, factory, incidents))),
+        SourceAdapters(listOf(FactoryRunsAdapter(props, factory, incidents, scopes))),
         TriagePolicies(listOf(RunTriagePolicy(incidents))),
         notifier, workflows, tickets, mapper, clock, props,
     )

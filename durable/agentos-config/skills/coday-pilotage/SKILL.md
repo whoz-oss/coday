@@ -47,8 +47,8 @@ read GitHub through the user's own `GITHUB_TOKEN` and never write to it (no comm
 
 ## Factory executions: a watch only observes
 
-**`FACTORY_RUNS`** (paste the word `factory`, or `kind: FACTORY_RUNS`) watches every run (parent Run of any selector) and every standalone
-workflow of one Factory namespace, whoever launched it (AgentOS, durable, by hand). It is `ALERT` only (Slack): `TICKET` and `FIX` are
+**`FACTORY_RUNS`** (`kind: FACTORY_RUNS`, **no url**: the Factory is the configured one, nobody gives an address, and an address is refused) watches every run (parent Run of any selector) and every standalone
+workflow of the Factory workstreams **the user may read**, whoever launched them (AgentOS, durable, by hand). It is `ALERT` only (Slack): `TICKET` and `FIX` are
 refused with the reason, never downgraded. durable never starts, retries, answers, repairs or cancels anything in Factory: a human
 validation or question stays in Factory, tell the user it waits, never answer it.
 
@@ -58,10 +58,21 @@ validation or question stays in Factory, tell the user it waits, never answer it
   message says "at least". A parent Run and its fragments, and a step merely blocked behind a waiting step, never alert twice. A workflow whose
   status says `running` while one parallel branch waits is not seen waiting until its status says so: never tell the user that every open
   question is reported.
-- **Which namespace.** The Factory namespace watched is `destinationNamespaceId` when given, else `namespaceId`; it goes through the same
-  server-side catalogue as any namespace. Never invent one.
+- **Which workstreams.** By default **every Factory workstream the user may read**: the server decides it, namespace by namespace, at every sweep, from the user's
+  server-side allowed namespaces and the AgentOS read of the user (the Factory credential lists the whole tenant and authorizes nobody, so a workstream the
+  user may not read is never read, and a revoked access stops the read at the next sweep). Do **not** ask for a Factory namespace, a URL or a destination, and
+  never pass `destinationNamespaceId` (it is refused for this kind). Only if the user wants **one** workstream, set the optional `factoryWorkstream` (its id,
+  name or namespace id as Factory lists it): it is a filter, it never widens what the user may read, and one that does not exist, is not active, is ambiguous or
+  is not readable by the user is refused. `namespaceId` is only where the watch lives (its schedule and its Slack / Jira connections): it does **not** limit which
+  workstreams are watched, say so. A watch created before workstream scopes existed keeps reading its one namespace and is never widened; to watch more, propose a new one.
+  Each reported execution names its workstream. Reads are shared fairly and bounded per sweep: when there are more workstreams than the per-sweep cap, the others come
+  in turn at the next sweeps, and the sweep says so.
 - **Honest reads.** Factory lists have caps and no pagination: a truncated read is warned about in the sweep, executions are never
   considered gone or recovered from an incomplete read, and each sweep reads a bounded number of details.
+- **No baseline.** A Factory executions watch hides nothing as history: every FAILED execution it finds is treated (the plain alert, or the analysis the watch asked
+  for), whatever `baseline` is sent. In the cockpit a failure shows where its treatment is (Ready, Analysing, Analysed, Analysis unavailable, Ticketed...), computed from
+  what is stored; a failure whose analysis is unavailable is never presented as analysed, and a Jira ticket that failed is said next to the diagnosis. Never claim that a failure
+  is repaired or resolved: nothing here starts a repair.
 
 ### Failure analysis of a failed execution (opt-in, off by default)
 
@@ -124,7 +135,7 @@ answer "what are the open bugs of repo X", "did the last CI run of main pass", "
    example `["Ready"]`; empty = every non-Done ticket) and `readinessEnabled` (whether the JEV readiness check of ticket
    completeness runs before a Factory run; default true, `false` skips it). Both are also changeable later with
    `update_watch_rules`.
-   Use the defaults (every 15 minutes, `ALERT` mode, caps 2 per sweep and 5 per day; baseline off for Jira and GitHub issues, on for
+   Use the defaults (every 15 minutes, `ALERT` mode, caps 2 per sweep and 5 per day; baseline off for Jira, GitHub issues and Factory executions, on for
    GitHub Actions and Datadog) unless the user asks otherwise, and say which defaults you used. When the user wants the tickets of a Jira
    board or filter sent to Factory, use `mode: FIX` (with the destination namespace they name) and leave `baseline`
    off: a ticket a human puts in a `Ready` status is then fixed at once, a baseline would only hide what is already there.

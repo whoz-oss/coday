@@ -76,7 +76,7 @@ data class InspectRequest(val dashboard: String, val namespaceId: String = "")
  * Generic inspect: [url] is what was pasted (a Datadog dashboard URL or id, a Jira filter / dashboard URL or a JQL),
  * [kind] which adapter reads it (null = detected from the url), [namespaceId] whose connection to read it with.
  */
-data class GenericInspectRequest(val kind: SourceKind? = null, val url: String, val namespaceId: String = "")
+data class GenericInspectRequest(val kind: SourceKind? = null, val url: String = "", val namespaceId: String = "")
 
 /** What is being typed in the watch form, to detect its kind while typing. */
 data class DetectRequest(val url: String = "")
@@ -230,7 +230,7 @@ class WatchController(
     fun mute(@PathVariable id: String): WorkItem = transition(id, IncidentStatus.MUTED, "muted from the cockpit")
 
     @PostMapping("/incidents/{id}/reopen")
-    fun reopen(@PathVariable id: String): WorkItem = transition(id, IncidentStatus.DETECTED, "reopened from the cockpit")
+    fun reopen(@PathVariable id: String): WorkItem = sweepService.reopen(id)
 
     @PostMapping("/incidents/{id}/resolve")
     fun resolve(@PathVariable id: String): WorkItem = transition(id, IncidentStatus.RESOLVED, "resolved from the cockpit")

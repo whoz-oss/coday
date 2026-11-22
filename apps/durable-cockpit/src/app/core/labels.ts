@@ -42,6 +42,10 @@ export function watchStatusLabel(status: IncidentStatus, kind?: SourceKind, last
     if (lastNote?.startsWith('not a bug')) return 'Not a bug'
     return 'Muted'
   }
+  // A CI run or a Factory execution has no readiness to wait for: BASELINE is history an earlier version recorded, not a "not ready" item.
+  if (status === 'BASELINE' && (kind === 'FACTORY_RUNS' || kind === 'GITHUB_ACTIONS')) return 'History (not treated)'
+  // A Factory execution that completed is only that (the source says it ended well): no repair is confirmed by it.
+  if (status === 'RESOLVED' && kind === 'FACTORY_RUNS') return 'Completed'
   return SOURCE_STATUS_LABELS[status] ?? STATUS_LABELS[status] ?? status
 }
 

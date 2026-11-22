@@ -36,6 +36,18 @@ object FactoryRunState {
     const val KIND = "factoryKind"
     const val TYPE = "factoryType"
     const val FACTORY_ID = "factoryId"
+
+    /** Attribute of an item of a watch of several workstreams: the name of the workstream the execution belongs to (absent on a single-namespace watch). */
+    const val WORKSTREAM = "workstream"
+
+    /**
+     * Legacy marker: an execution recorded as baseline history by an earlier version (a Factory executions watch used to hide the failures it found at its
+     * first sweep, `rules.baseline` being true by default and hidden). Nothing sets it any more; [triage] RELEASES such an item (see [RELEASED_NOTE]).
+     */
+    const val BASELINE = "baselineRun"
+
+    /** History note of a FAILED execution that an earlier version had recorded as BASELINE and that is now treated like any new failure. */
+    const val RELEASED_NOTE = "released from the baseline: failed"
     const val DEFAULT_DELAY_MINUTES = 10
     val ALLOWED_DELAYS = listOf(5, 10, 15)
 
@@ -79,10 +91,9 @@ object FactoryRunState {
     /** The outcome of one triage of a Factory execution, [existing] being what the item already holds. */
     fun triage(candidate: Candidate, existing: WorkItem?, now: Instant): TriageOutcome {
         val state = RunState.kindOf(candidate.attributes)
-        // A finished execution recorded as baseline (history before the watch started) stays so: never alerted.
-        if (existing?.status == IncidentStatus.BASELINE && state != RunState.Kind.RUNNING) {
-            return TriageOutcome(IncidentCategory.UNKNOWN, emptyList(), attributes = mapOf(RunState.EVENT to ""))
-        }
+        // No baseline for Factory executions: a failure recorded as BASELINE by an earlier version is released here, once (its status becomes FAILED, the
+        // planner then plans its alert or analysis from the empty `runNotified`, and the source never emits it again).
+        val released = existing?.status == IncidentStatus.BASELINE && state == RunState.Kind.FAILURE
         val waits = if (state == RunState.Kind.RUNNING) waitsOf(candidate.attributes) else emptyList()
         // First observation of every wait still open, persisted: a later sweep never moves it. What is no longer open is dropped.
         val before = observedOf(existing?.attributes)
@@ -133,7 +144,7 @@ object FactoryRunState {
         val note = when (target) {
             IncidentStatus.BLOCKED -> "waiting for a human"
             IncidentStatus.DETECTED -> if (existing?.status == IncidentStatus.BLOCKED) "answered: no longer waiting" else "running"
-            IncidentStatus.FAILED -> "failed"
+            IncidentStatus.FAILED -> if (released) RELEASED_NOTE else "failed"
             IncidentStatus.RESOLVED -> "completed"
             else -> candidate.attributes[RunState.STATUS]?.toString() ?: "finished"
         }

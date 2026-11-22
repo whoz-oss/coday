@@ -56,6 +56,22 @@
         }
       }
     },
+    "dev-durable": {
+      "continuous": true,
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "./gradlew :durable-service:bootRun",
+        "cwd": "{workspaceRoot}/durable",
+        "env": {
+          "DURABLE_PORT": "8142",
+          "AGENTOS_URL": "http://localhost:4005",
+          "FACTORY_URL": "http://localhost:4006",
+          "DURABLE_LOCAL_STEERING": "true",
+          "DURABLE_BIND_HOST": "127.0.0.1"
+        }
+      }
+    },
     "serve:dev": {
       "continuous": true,
       "executor": "nx:noop",
@@ -63,7 +79,8 @@
         { "target": "serve", "projects": ["client", "factory-cockpit", "durable-cockpit"] },
         "dev-server",
         "dev-agentos",
-        "dev-factory"
+        "dev-factory",
+        "dev-durable"
       ]
     },
     "test": {

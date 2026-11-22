@@ -61,7 +61,7 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | `DURABLE_JIRA_ISSUE_TYPE` | issue type of the tickets coday-durable creates (`Bug`) |
 | `DURABLE_JIRA_CLOUD_ID` | `mcp` mode only (required there): Atlassian cloud id or site host (`acme.atlassian.net`) for the Atlassian MCP tools |
 | `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode); also the only address the Factory executions watches read (never a URL taken from data) |
-| `DURABLE_FACTORY_MAX_RUNS` (100), `_MAX_RUNS_READ` (500), `_MAX_WORKFLOWS` (200), `_MAX_DETAIL_READS` (60), `_MAX_FOLLOW_UPS` (30) | per Factory executions source and sweep: executions tracked, parent Runs read, workflows listed (Factory caps at 200), executions whose details (attempts, human actions, questions) are read, known active executions read again by id. See [Factory executions watches](#factory-executions-watches) |
+| `DURABLE_FACTORY_MAX_RUNS` (100), `_MAX_RUNS_READ` (500), `_MAX_WORKFLOWS` (200), `_MAX_DETAIL_READS` (60), `_MAX_FOLLOW_UPS` (30), `_MAX_NAMESPACES` (20), `_MAX_WORKSTREAMS` (100), `_MAX_BASELINE_RELEASES` (10) | per sweep and Factory executions source: executions tracked, parent Runs read, workflows listed (Factory caps at 200), executions whose details (attempts, human actions, questions) are read, known active executions read again by id (these five are shared between the namespaces of a sweep: the shares add up to the bound at most, and when a bound is lower than the number of workstreams only that many are read per sweep, the others come in turn by cursor, said in the sweep note), then namespaces read and workstreams examined for authorization, then the failures recorded as baseline history by an earlier version that are released per sweep (one budget for the whole sweep). See [Factory executions watches](#factory-executions-watches) |
 | `DURABLE_DIAGNOSIS_ARCHITECT_AGENT` | architect agent used when a watch with a failure analysis names none (blank = the watch must name one). See [Failure analysis](#failure-analysis-of-a-failed-factory-execution) |
 | `DURABLE_DIAGNOSIS_MAX_STARTS_PER_SWEEP` (2), `_MAX_IN_FLIGHT` (3), `_MAX_PER_DAY` (20) | per watch: analyses started per sweep, running at once, started since 00:00 UTC; the others wait and are announced once on Slack |
 | `DURABLE_DIAGNOSIS_TIMEOUT_MINUTES` (30), `_MAX_START_ATTEMPTS` (3), `_MESSAGE_SETTLE_MINUTES` (2) | the architect has this long to answer from the moment its question was confirmed delivered; attempts to open its case; delay before looking for the marker of a question whose delivery is unknown (it is never sent again) |
@@ -111,7 +111,8 @@ ScheduledPrompt) and incident page (verdicts, samples, history, Jira / workflow
 5. Agent `Durablay`: [`agentos-config/agents/Durablay.yaml`](agentos-config/agents/Durablay.yaml), as a
    **simple** agent (unattended runs: the HTTP_API write tools ask for confirmation only in the advanced
    agent). With the direct executor it only needs `run_log_sweep`. Put its AgentConfig id in
-   `DURABLE_AGENTOS_AGENT_CONFIG_ID`.
+   `DURABLE_AGENTOS_AGENT_CONFIG_ID`. The prompt of the ScheduledPrompt only says to call `run_log_sweep` and to follow its message
+   (`complete_sweep` only when the result asks for it): a ScheduledPrompt created before that text keeps its old prompt until the watch is edited or restarted (both rewrite it).
 6. In the cockpit: new watch → paste the dashboard URL → pick the widgets → interval → Start.
    Start creates (or re-enables) the ScheduledPrompt in the watch's namespace, for the creator only.
 
@@ -121,6 +122,12 @@ Jira ticket goes through AgentOS' Jira integration (the owner's credentials, the
 grants the app), never a separate Jira token in coday-durable. Idempotent: every ticket carries a per-occurrence label
 (`durable-<fingerprint>-<reopenCount>`) searched before creating, and the workflow start reuses the
 Factory Idempotency-Key.
+
+A cockpit **Reopen** of a `FAILED` item that still carries its dead `workflowId` starts a new attempt (`SweepService.reopen`): the id is
+dropped, `reopenCount` is incremented (the Factory key `durable-<fingerprint>-<reopenCount>` must change, or Factory replays the failed run
+instead of creating one) and `appliedTransitions` is emptied, like a regression. The same repair applies to a `DETECTED` item that still
+carries a workflow id (what an earlier version of Reopen left behind), but only once Factory itself says that run is `failed` / `cancelled`
+and opened no pull request; a run that is active, completed, unknown or unreadable resets nothing. Any other reopen only changes the status.
 
 ## Safety
 
@@ -165,8 +172,9 @@ cannot say. This needs Factory on the same host (filesystem) as AgentOS.
 Setup:
 - **Destination namespace**: the Factory runs are created in the namespace `actions.factoryNamespaceId` of the watch
   (a namespace id, UUID), by default the watch's own `namespaceId`. Use it when the namespace of the connections
-  (Jira, Datadog) and of the ScheduledPrompt has no Git repository: Factory refuses the run otherwise
-  (`WorkspacePrecheckException: The namespace '<id>' has no repository associated`). The destination namespace needs
+  (Jira, Datadog) and of the ScheduledPrompt is not the one that holds the Git repository: Factory no longer checks
+  the repository association when a run starts (the worktree is created by the agent of the first step), so a
+  namespace without one fails later, at the step that needs the worktree. The destination namespace needs
   the repository associated (`PUT /api/namespaces/{id}/git`), the three agents below, the `JIRA` integration (the
   agents read the ticket) and a Factory workstream mapped to it. The same namespace is used to follow the run
   (`get_workflow`); everything else (ScheduledPrompt, connections, tool calls) stays on `namespaceId`.
@@ -396,10 +404,21 @@ multiple repositories in one watch, and, if a Factory workflow ever reads a GitH
 
 ## Factory executions watches
 
-**Status: written and covered by unit tests on an in-memory engine (`FactoryRunsSweepTest`); see the report of the change for what was actually compiled and run.
+**Status: written and covered by unit tests on an in-memory engine (`FactoryRunsSweepTest`, `FactoryScopesTest`, `FactorySteeringTest`); see the report of the change for what was actually compiled and run.
 Never tried against a real Factory.** The kind `FACTORY_RUNS` watches every execution of one Factory namespace, **whoever launched it** (a
-parent Run of any selector, a workflow started from AgentOS, by coday-durable or by hand), and **only reports on Slack**. Paste the word
-`factory` (or force `kind: FACTORY_RUNS`); nothing else is accepted, an address is never taken from data.
+parent Run of any selector, a workflow started from AgentOS, by coday-durable or by hand), and **only reports on Slack**. Nothing is pasted: the Factory is the configured one (`FACTORY_URL`), an address is never taken from the user nor from data (the legacy word `factory` is still accepted as the stored text of the origin).
+
+**Which workstreams a watch reads** (`actions.factoryScope`, read by `FactoryScopes`, the one rule at creation, start, every sweep and when failure evidence is read):
+
+| Scope | Reads | Authorization |
+|---|---|---|
+| `ALL` (default of every new watch: cockpit, steering) | every **active** workstream of Factory's registry (`GET /api/factory/workstreams`) whose namespace the watch **owner** may read | per namespace, at every sweep |
+| `WORKSTREAM` (optional filter `actions.factoryWorkstream`, steering `factoryWorkstream`) | the ONE workstream named (id, name or namespace id), if active, mapped to a valid namespace, unambiguous and readable by the owner | same |
+| `NAMESPACE` (no scope stored: every watch created before scopes existed) | its ONE namespace (`actions.factoryNamespaceId`, else its own `namespaceId`), exactly as before | none new: **no registry read, no new refusal**, an edit never widens it |
+
+**Authorization is never the Factory credential**: it is configured once for the service and lists the whole tenant of its token. What a watch may read is decided by the existing owner mechanism (`NamespaceAccess`: the server-side catalogue `DURABLE_AGENT_NAMESPACES`, then the AgentOS read of the owner; in the explicit local steering mode with no catalogue, the AgentOS read only, for the fixed local owner), namespace by namespace, and again at every sweep, so a revoked access stops the read. A watch with no identified owner reads no workstream (outside the explicit local mode); anything that cannot be confirmed (AgentOS or Factory down) is a refusal, never a grant. The failure analysis reads Factory with the namespace recorded on the **item** and only if the scope still permits it for the owner; otherwise nothing is read and the summary says so. The namespace that **hosts** the watch (`namespaceId`: its schedule, its Slack / Jira connections) is **not** what is read, and it is distinct from the optional workstream filter. Each item records its `namespace` and, for ALL / WORKSTREAM, its `workstream` (shown in the cockpit and on Slack).
+
+Bounds, in addition to the ones below: `DURABLE_FACTORY_MAX_WORKSTREAMS` (100) workstreams are examined and `DURABLE_FACTORY_MAX_NAMESPACES` (20) namespaces read per sweep, in a ring ordered by namespace id that resumes after the last one examined (cursor kept in the source), so none starves; the per-sweep bounds of runs, detail reads and follow-ups below are shared between the namespaces of the sweep. What is left for the next turn is reported (warning and `truncatedSources`), never silent. One unreadable namespace of several is reported and the others are still read; if none can be read the sweep fails. A Factory executions watch has **no baseline** (see [Baseline policy of Factory executions](#baseline-policy-of-factory-executions-and-what-the-cockpit-shows-of-their-treatment)).
 
 | What | Reported |
 |---|---|
@@ -424,8 +443,7 @@ human, an open interaction or an unanswered question counts).
 performs anything but the Slack message for an item of this kind. coday-durable never starts, retries, answers, repairs or cancels anything in
 Factory; the client behind it (`FactorySupervision`) only has read operations.
 
-**Reads, bounds and honesty** (all on the configured `FACTORY_URL` and credential, the namespace being the watch's Factory destination, else its
-namespace, and every id that reaches a URL is validated):
+**Reads, bounds and honesty** (all on the configured `FACTORY_URL` and credential, one namespace at a time as the scope above decides, and every id that reaches a URL is validated):
 
 - Factory has **no pagination** on these lists. Parent Runs are all returned (at most `DURABLE_FACTORY_MAX_RUNS_READ` are kept, unfinished first);
   workflows come from the facade `GET /api/factory/workstream-service/workflows` (the configured workstream), which answers 50 items by default
@@ -442,9 +460,7 @@ namespace, and every id that reaches a URL is validated):
   from its first three.
 - The workstream aggregated view of Factory (it only scans the last 50) is **not** used.
 
-**Cockpit and steering.** The cockpit offers the type, the delay (5 / 10 / 15) and the Factory namespace (the destination field); the steering
-tools accept `kind: FACTORY_RUNS` or the word `factory`, `options.waitDelayMinutes`, and `destinationNamespaceId` for the namespace watched (it
-goes through the same server-side catalogue and AgentOS check as any namespace). Nothing is installed on the Factory side.
+**Cockpit and steering.** The cockpit shows no address field for this kind: a new watch reads every workstream its owner may read, with an optional "Only this workstream" picker (the workstreams the user may read, `GET /api/durable/factory/workstreams`, a text field when it cannot be listed: the server checks what is typed anyway), the delay (5 / 10 / 15), and the failure response. A watch created before scopes existed shows its one namespace field and a note, and keeps it. The steering tools take `kind: FACTORY_RUNS` with no `url`, `options.waitDelayMinutes` and the optional `factoryWorkstream`; `destinationNamespaceId` is refused for this kind. The AgentOS namespace named (`namespaceId`) goes through the same server-side catalogue and AgentOS check as any namespace. Nothing is installed on the Factory side.
 
 **Known limits.** Factory's run API does not say why a run failed (selector or loop bound), the message says so. **Parallel branches:** the
 aggregate status of a workflow can say `running` while one branch waits for a human, and the workflow list carries no step statuses (only
@@ -455,6 +471,49 @@ claim to report every open question of every workflow. An attempt that waits wit
 its `waitingSince`, so a new waiting interval of the same attempt is a new wait. No date exists for an AgentOS
 question nor an interaction: they take the date of the attempt of their step, else the first observation. At-least-once, not exactly-once
 (a crash between Slack's answer and the save can send one message twice), like the GitHub runs.
+
+## Baseline policy of Factory executions, and what the cockpit shows of their treatment
+
+**Baseline.** A Factory executions watch never has a baseline: every FAILED execution the watch finds is treated (alerted, or analysed when the watch asked for
+the analysis), in a namespace read for the first time or not. Before this, `rules.baseline` was `true` by default for this kind (the service defaulted to it, and the
+cockpit sent it from a field it hides for Factory), so the failures a watch found at its first sweep were recorded as `BASELINE` history, never told and never
+analysed. The exact policy now:
+
+| What | Policy |
+|---|---|
+| New watch (cockpit, API, steering) | stored with `baseline: false`, whatever is asked (`true` included). The steering preview says it has no baseline |
+| Watch stored with `baseline: true` (the old hidden default) | the value is **ignored** by the source and the policy (`FactoryRunsAdapter`, `RunTriagePolicy`); any edit (cockpit or API) stores `false`. No runtime watch is changed by the service on its own |
+| Item already recorded as `BASELINE` and FAILED in Factory | **released**: at the next sweeps its status becomes `FAILED` (history note `released from the baseline: failed`), then the normal rules apply (plain alert, or analysis for a watch with `failureAnalysis`), once, deduped by `runNotified`. At most `DURABLE_FACTORY_MAX_BASELINE_RELEASES` (10, shared between the namespaces of a sweep) per sweep; the others wait, none is lost, and the sweep says how many wait |
+| Item recorded as `BASELINE` that is not FAILED (completed, cancelled) | left as history, untouched |
+| `GITHUB_ACTIONS`, Jira, GitHub issues, Datadog | **unchanged** (their baseline, their defaults) |
+
+The list of Factory has no date: nothing can tell a failure of last week from one of today, so the first sweeps after this change may alert or analyse a backlog.
+The release bound, the per-sweep and per-day analysis limits (`durable.diagnosis.*`) and Slack's message per failure are what keeps it bounded; lower
+`DURABLE_FACTORY_MAX_BASELINE_RELEASES` (0 releases nothing) before the first sweep if the backlog is large. The analysis itself stays explicit: a watch in `ALERT_ONLY`
+stays in `ALERT_ONLY` (a plain alert per released failure), the response is never changed by this.
+
+**Treatment stage in the cockpit (a projection, not a new status).** The status of an item stays what the engine stores (`FAILED` = the execution failed in Factory).
+For a Factory execution the watch page and the item page show, in its place, where the treatment is, computed from what is already stored (`itemProcessing` in
+`apps/durable-cockpit/src/app/core/items.ts`): the `runEvent` / `runNotified` markers, the `failureDiagnosis` state, the workflow and the pull request.
+
+| Shown | What the stored state says |
+|---|---|
+| Ready | a failure nobody treated (event `failed` not yet told), or an analysis queued behind a limit |
+| Analysing | the architect works on it (`STARTING` / `ANALYSING`); a step that failed is shown as `last error`, never as a conclusion |
+| Analysed | the diagnosis is in (`DIAGNOSED`). Slack not told yet, a Jira ticket that is pending, failed or unconfirmed are said next to it, never hidden by it |
+| Analysis unavailable | the analysis could not be done (reason shown): **never** shown as Analysed |
+| Alerted (no analysis) | the plain alert went (a watch that did not ask for the analysis) |
+| Ticketed | a Jira ticket was **created** for the diagnosis (`ticket: CREATED`) |
+| Factory running / PR in review | only when the item stores the proof: a workflow id for `FIXING`, a declared pull request URL for `IN_REVIEW`; the status alone shows nothing. Nothing starts a repair: those states exist for the items other flows already feed |
+| (no stage) | an execution that is running, waiting for a human, completed, cancelled or removed, and a failure with no event to treat. A **completed** execution (status `RESOLVED`) is shown as "Completed" and **never** as a resolved or repaired failure: it only says that Factory reports the execution ended well, and nothing stores a confirmed repair. The stage filter of the watch page lists them with "No treatment" |
+| History (not treated) | an item an earlier version recorded as baseline, waiting to be released |
+
+Dedupe is unchanged and is what guarantees a failure is treated once: the architect case, the Jira ticket and the Slack summary are keyed on the execution
+(`FailureDiagnosisState`), and `runNotified = runEvent` is written only after Slack **accepted** the summary (or the plain alert). A Slack refusal is sent again at the
+next sweep **without** a new analysis or a new ticket (`summarySent`, tested in `FailureDiagnosisSweepTest`).
+
+**Possible later work, not implemented:** an optional, explicit and bounded automatic repair of a technical failure (a Factory run opened for a technical diagnosis,
+with its own caps and a human review) would need its own source mode, caps and tests. Today a Factory executions watch starts, retries and repairs nothing in Factory.
 
 ## Failure analysis of a failed Factory execution
 

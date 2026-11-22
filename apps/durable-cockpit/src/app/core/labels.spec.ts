@@ -50,4 +50,16 @@ describe('watchStatusLabel', () => {
     expect(watchStatusLabel('BASELINE', 'GITHUB_ISSUES')).toBe('Ignored (not ready)')
     expect(watchStatusLabel('MUTED', 'SOME_NEW_KIND', 'left the source')).toBe('Left filter')
   })
+
+  it('does not call the history of a CI run or a Factory execution "not ready": it has no readiness to wait for', () => {
+    expect(watchStatusLabel('BASELINE', 'FACTORY_RUNS')).toBe('History (not treated)')
+    expect(watchStatusLabel('BASELINE', 'GITHUB_ACTIONS')).toBe('History (not treated)')
+    expect(watchStatusLabel('BASELINE', 'JIRA')).toBe('Ignored (not ready)')
+  })
+
+  it('calls a completed Factory execution Completed, not Resolved: the source ending well is no confirmed repair', () => {
+    expect(watchStatusLabel('RESOLVED', 'FACTORY_RUNS')).toBe('Completed')
+    expect(watchStatusLabel('RESOLVED', 'JIRA')).toBe('Resolved')
+    expect(watchStatusLabel('RESOLVED', 'GITHUB_ACTIONS')).toBe('Resolved')
+  })
 })

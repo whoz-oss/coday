@@ -80,6 +80,11 @@ durable:
     max-workflows: ${DURABLE_FACTORY_MAX_WORKFLOWS:200}
     max-detail-reads: ${DURABLE_FACTORY_MAX_DETAIL_READS:60}
     max-follow-ups: ${DURABLE_FACTORY_MAX_FOLLOW_UPS:30}
+    # Scope ALL (every workstream the owner may read): namespaces read per sweep (rotated by cursor), workstreams examined for authorization.
+    max-namespaces: ${DURABLE_FACTORY_MAX_NAMESPACES:20}
+    max-workstreams: ${DURABLE_FACTORY_MAX_WORKSTREAMS:100}
+    # Failed executions recorded as baseline history by an earlier version, released (alerted / analysed) per sweep; the rest follows at the next sweeps.
+    max-baseline-releases: ${DURABLE_FACTORY_MAX_BASELINE_RELEASES:10}
   security:
     api-token: ${DURABLE_API_TOKEN:}
     # Agent steering (CODAY_DURABLE business tools): `<owner>=<sha256 hex of the bearer token>`, comma separated. Blank = disabled.

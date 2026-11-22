@@ -5,20 +5,11 @@
   "compilerOptions": {
     "module": "esnext",
     "outDir": "../../dist/out-tsc",
-    "types": ["node"],
-    "rootDir": "../.."
+    "rootDir": "../..",
+    "types": ["node"]
   },
-  "exclude": [
-    "jest.config.ts",
-    "**/*.spec.ts",
-    "**/*.test.ts",
-    "libs/**/*.test.tsx",
-    "libs/**/*.spec.tsx",
-    "libs/**/*.test.js",
-    "libs/**/*.spec.js",
-    "libs/**/*.test.jsx",
-    "libs/**/*.spec.jsx"
-  ],
-  "extends": "./tsconfig.json",
-  "include": ["**/*.ts", "../shared/*.ts"]
+  "exclude": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.test.ts", "node_modules", "tmp"],
+  "extends": "../../tsconfig.base.json",
+  "files": [],
+  "include": ["src/**/*.ts"]
 }

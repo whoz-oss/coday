@@ -17,6 +17,7 @@ import {
 import { watchOrigin } from '../../core/items'
 import { MODE_LABELS, FAILURE_RESPONSE_LABELS, sourceKindIcon } from '../../core/labels'
 import { failureAnalysisProblem } from '../../core/failure'
+import { factoryScopeInput, isLegacyFactoryActions } from '../../core/factory-scope'
 import { splitList, unlisted, workflowChoices } from '../../core/lists'
 import { NamespaceStore } from '../../core/namespace'
 import {
@@ -24,6 +25,7 @@ import {
   DayOfWeek,
   DEFAULT_READINESS_CRITERIA,
   DetectResult,
+  FactoryWorkstreamOption,
   FailureAnalysis,
   FailureResponse,
   isGithubKind,
@@ -117,29 +119,31 @@ const AGENTS_DEBOUNCE_MS = 300
             }
           </div>
         }
-        <label class="field">
-          URL or query
-          <div class="row nowrap">
-            <textarea
-              class="input grow"
-              rows="2"
-              formControlName="dashboard"
-              [placeholder]="placeholder()"
-              (keydown.control.enter)="inspect()"
-            ></textarea>
-            @if (isLog()) {
-              <button
-                type="button"
-                class="btn btn-secondary"
-                (click)="inspect()"
-                [disabled]="inspecting() || !form.value.dashboard"
-              >
-                {{ inspecting() ? 'Reading…' : 'Inspect' }}
-              </button>
-            }
-          </div>
-          <small>{{ help() }}</small>
-        </label>
+        @if (!isFactory()) {
+          <label class="field">
+            URL or query
+            <div class="row nowrap">
+              <textarea
+                class="input grow"
+                rows="2"
+                formControlName="dashboard"
+                [placeholder]="placeholder()"
+                (keydown.control.enter)="inspect()"
+              ></textarea>
+              @if (isLog()) {
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  (click)="inspect()"
+                  [disabled]="inspecting() || !form.value.dashboard"
+                >
+                  {{ inspecting() ? 'Reading…' : 'Inspect' }}
+                </button>
+              }
+            </div>
+            <small>{{ help() }}</small>
+          </label>
+        }
 
         @if (editing()) {
           <div class="row">
@@ -163,11 +167,45 @@ const AGENTS_DEBOUNCE_MS = 300
         }
         @if (isFactory() && kindKnown()) {
           <div class="note" role="note">
-            Reads every run and workflow of the <b>Factory namespace</b> chosen below ("Factory destination namespace";
-            the watch namespace when empty), whoever launched it. A failure, and a human wait that lasted the delay
-            below, are reported on Slack: coday-durable never starts, retries, answers, repairs or cancels anything in
-            Factory.
+            Nothing to paste: this watch reads the <b>configured Factory</b>, never an address. By default it watches
+            every run and workflow of <b>every Factory workstream you may read</b>, whoever launched it: the server
+            decides this for you, workstream by workstream, at every sweep, from the namespaces you are allowed to use.
+            A failure, and a human wait that lasted the delay below, are reported on Slack: coday-durable never starts,
+            retries, answers, repairs or cancels anything in Factory.
           </div>
+          @if (legacyFactory()) {
+            <div class="note" role="note">
+              This watch was created before workstream scopes existed: it keeps reading its
+              <b>one Factory namespace</b> (set below) and is never widened by an edit. To watch more, create a new
+              watch.
+            </div>
+          } @else {
+            <label class="field">
+              Only this workstream (optional)
+              @if (workstreamChoices().length > 0) {
+                <select class="input" formControlName="factoryWorkstream">
+                  <option value="">All the workstreams I may read</option>
+                  @for (w of workstreamChoices(); track w.id) {
+                    <option [value]="w.id">{{ w.label }}</option>
+                  }
+                  @if (unlistedWorkstream(); as current) {
+                    <option [value]="current">{{ current }}</option>
+                  }
+                </select>
+              } @else {
+                <input
+                  class="input"
+                  formControlName="factoryWorkstream"
+                  placeholder="empty = every workstream I may read (a workstream id, name or namespace id)"
+                />
+              }
+              <small>
+                A filter, not a place: leave it empty to watch every workstream you may read. It never widens what you
+                may read: the server refuses a workstream you cannot use. It is not the AgentOS namespace below, which
+                only hosts the schedule of the watch.
+              </small>
+            </label>
+          }
           <label class="field">
             Minutes a human wait lasts before it is reported
             <select class="input" formControlName="waitDelay">
@@ -359,11 +397,17 @@ const AGENTS_DEBOUNCE_MS = 300
               Namespace of the ScheduledPrompt and of the Datadog / Jira / GitHub
               <a routerLink="/connections">connections</a>; also of the Factory runs unless a destination namespace is
               set. Set it first: it is used to read the source.
+              @if (isFactory()) {
+                <b
+                  >For Factory executions it only hosts the schedule of the watch and its Slack / Jira connections: it
+                  does not limit which workstreams are watched.</b
+                >
+              }
             </small>
           </label>
-          @if (!isRuns()) {
+          @if (!isRuns() && (!isFactory() || legacyFactory())) {
             <label class="field">
-              Factory destination namespace
+              {{ isFactory() ? 'Factory namespace read (this watch only)' : 'Factory destination namespace' }}
               @if (namespaces().length > 0) {
                 <select class="input" formControlName="factoryNamespaceId">
                   <option value="">Same as watch namespace</option>
@@ -789,6 +833,8 @@ export class WatchFormComponent implements OnInit {
     jiraProjectKey: [''],
     workflowType: ['bug-fix'],
     factoryNamespaceId: [''],
+    // Factory executions: the OPTIONAL monitoring filter (one workstream). Empty = every workstream the owner may read.
+    factoryWorkstream: [''],
     maxWorkflowsPerSweep: [2],
     maxWorkflowsPerDay: [5],
     stormThreshold: [10],
@@ -820,6 +866,16 @@ export class WatchFormComponent implements OnInit {
   /** The workflow definitions registered in Factory; empty (not loaded, or Factory unreachable) = the field stays a text input. */
   protected readonly workflowTypes = signal<WorkflowTypeOption[]>([])
   protected readonly workflowOptions = computed(() => workflowChoices(this.workflowTypes()))
+  /** The Factory workstreams the user may read; empty (not loaded, or unreadable) = the filter stays a text input. */
+  protected readonly workstreams = signal<FactoryWorkstreamOption[]>([])
+  protected readonly workstreamChoices = computed(() =>
+    this.workstreams().map((w) => ({ id: w.workstreamId, label: w.name || w.workstreamId }))
+  )
+  protected readonly unlistedWorkstream = computed(() =>
+    unlisted(this.formValues().factoryWorkstream, this.workstreamChoices())
+  )
+  /** A Factory executions watch stored before scopes existed: it reads its ONE namespace and an edit never widens it. */
+  protected readonly legacyFactory = signal(false)
   /** The namespace being asked its agents (typed or picked), debounced. */
   private readonly agentsOf = new Subject<string>()
 
@@ -980,6 +1036,7 @@ export class WatchFormComponent implements OnInit {
       if (!this.editing()) this.selectDefaultNamespace(list)
     })
     this.api.workflowTypes().subscribe((list) => this.workflowTypes.set(list))
+    this.api.factoryWorkstreams().subscribe((list) => this.workstreams.set(list))
     const id = this.id()
     if (!id) {
       // A new watch starts on Jira, with the defaults of a ticket source (the form fields start with the log ones).
@@ -1104,7 +1161,9 @@ export class WatchFormComponent implements OnInit {
     // read once here to get it.
     const read$ =
       (this.isRuns() || this.isFactory()) && this.sources().length === 0
-        ? this.api.inspect(this.kind(), v.dashboard.trim(), this.readNamespace(v)).pipe(map((result) => result.sources))
+        ? this.api
+            .inspect(this.kind(), this.isFactory() ? '' : v.dashboard.trim(), this.readNamespace(v))
+            .pipe(map((result) => result.sources))
         : of<WatchSource[]>([])
     read$
       .pipe(
@@ -1181,6 +1240,16 @@ export class WatchFormComponent implements OnInit {
     if (kind === this.kind()) return
     if (!this.filling) this.applyKindDefaults(kind)
     else this.kind.set(kind)
+    this.syncDashboardRequired()
+  }
+
+  /** A Factory executions watch needs nothing pasted: the address field is hidden and not required. Every other kind needs it. */
+  private syncDashboardRequired(): void {
+    const control = this.form.controls.dashboard
+    if (this.kind() === KIND_FACTORY_RUNS) control.clearValidators()
+    else control.setValidators(Validators.required)
+    control.updateValueAndValidity({ emitEvent: false })
+    this.formValid.set(this.form.valid)
   }
 
   /** Switch to a type and set the form fields whose default depends on it. */
@@ -1189,11 +1258,11 @@ export class WatchFormComponent implements OnInit {
     // GitHub Actions only supports ALERT: the form never offers, nor keeps, another mode. A new Jira or GitHub issues watch starts in
     // FIX, so that a ticket put in the filter (or an unassigned issue) really launches a Factory workflow; the other kinds start in ALERT.
     // A Jira or GitHub issues watch treats the items already in its source (a human puts a ticket in Ready, the issues are the
-    // unassigned ones); the other kinds hide what was there.
+    // unassigned ones); the other kinds hide what was there. A Factory executions watch has NO baseline at all (nothing hidden, the form has no field for it).
     const treatsExisting = kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES
     this.form.patchValue({
       mode: treatsExisting ? 'FIX' : 'ALERT',
-      baseline: !treatsExisting,
+      baseline: !treatsExisting && kind !== KIND_FACTORY_RUNS,
       ...(kind === KIND_DATADOG
         ? { statuses: LOG_STATUSES, minOccurrences: LOG_MIN_OCCURRENCES }
         : { statuses: '', minOccurrences: 1 }),
@@ -1208,12 +1277,11 @@ export class WatchFormComponent implements OnInit {
   }
 
   /**
-   * The namespace a source is READ in: the connections of the watch's namespace for every kind, except Factory executions, which read the
-   * Factory namespace they watch (the destination below, the watch namespace when empty).
+   * The namespace a source is READ in: the connections of the watch's namespace. (A Factory executions watch reads no namespace of its own here:
+   * which Factory namespaces it reads is decided by the server from its scope and its owner.)
    */
-  private readNamespace(v: { namespaceId: string; factoryNamespaceId: string }): string {
-    const factory = v.factoryNamespaceId.trim()
-    return this.isFactory() && factory ? factory : v.namespaceId.trim()
+  private readNamespace(v: { namespaceId: string }): string {
+    return v.namespaceId.trim()
   }
 
   private currentRunOptions(): GithubRunOptions {
@@ -1283,6 +1351,9 @@ export class WatchFormComponent implements OnInit {
     this.origin.set(origin)
     if (kind === KIND_GITHUB_ACTIONS) this.applyRunOptions(runOptionsOf(watch.sources[0]))
     if (kind === KIND_FACTORY_RUNS) {
+      // A watch stored before scopes existed reads ONE namespace: it is shown as such and never widened by an edit.
+      this.legacyFactory.set(isLegacyFactoryActions(watch.actions))
+      this.form.patchValue({ factoryWorkstream: watch.actions.factoryWorkstream ?? '' })
       const stored = Number(watch.sources[0]?.config?.['waitDelayMinutes'])
       this.form.patchValue({ waitDelay: this.waitDelays.includes(stored) ? stored : 10 })
       // A watch stored before the analysis existed has none: it reads ALERT_ONLY, nothing is activated by opening and saving it.
@@ -1294,6 +1365,7 @@ export class WatchFormComponent implements OnInit {
       })
     }
     this.selectedDays.set(new Set(watch.schedule.days))
+    this.syncDashboardRequired()
     this.formValid.set(this.form.valid)
   }
 
@@ -1314,7 +1386,7 @@ export class WatchFormComponent implements OnInit {
       name: v.name.trim(),
       namespaceId: v.namespaceId.trim(),
       kind,
-      dashboard: v.dashboard.trim(),
+      dashboard: factory ? '' : v.dashboard.trim(),
       sources,
       sourceIds,
       agentConfigId: blankToUndefined(v.agentConfigId),
@@ -1325,7 +1397,9 @@ export class WatchFormComponent implements OnInit {
         statuses: splitList(v.statuses).map((s) => (ticketLike ? s : s.toLowerCase())),
         criticalServices: splitList(v.criticalServices),
         ignorePatterns: splitList(v.ignorePatterns, /\n/),
-        baseline: v.baseline,
+        // A Factory executions watch never has a baseline: false is sent whatever the (hidden) field holds, so an edit also cleans a watch stored with the
+        // old hidden default (true). The service ignores the value for that kind anyway.
+        baseline: factory ? false : v.baseline,
         // The criteria stay as stored (the form only switches the analysis on or off); a Jira or GitHub issues watch has the switch.
         readiness: ticketLike ? { ...this.storedReadiness, enabled: v.readinessEnabled } : this.storedReadiness,
       },
@@ -1337,7 +1411,15 @@ export class WatchFormComponent implements OnInit {
         // No Jira ticket is ever created for a GitHub item: nothing Jira-specific is sent for it.
         jiraProjectKey: jira || isGithubKind(kind) || factory ? undefined : blankToUndefined(v.jiraProjectKey),
         workflowType: v.workflowType.trim() || 'bug-fix',
-        factoryNamespaceId: runs ? undefined : blankToUndefined(v.factoryNamespaceId),
+        // Factory executions: a legacy watch keeps its namespace and no scope; a new one is ALL, or WORKSTREAM when the optional filter is set.
+        // Never a URL, never a namespace typed by the user: the server decides which namespaces the owner may read.
+        ...(factory
+          ? factoryScopeInput({
+              legacy: this.legacyFactory(),
+              workstream: v.factoryWorkstream,
+              legacyNamespaceId: v.factoryNamespaceId,
+            })
+          : { factoryNamespaceId: runs ? undefined : blankToUndefined(v.factoryNamespaceId) }),
         maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
         maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
         stormThreshold: Number(v.stormThreshold),

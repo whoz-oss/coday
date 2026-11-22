@@ -116,6 +116,17 @@ data class DurableProperties(
         val maxWorkflows: Int = 200,
         val maxDetailReads: Int = 60,
         val maxFollowUps: Int = 30,
+        /**
+         * A watch of every authorized workstream (scope ALL): Factory namespaces read per sweep (the others come in turn, by cursor, so that none
+         * starves), and workstreams examined for authorization when no workstream filter is given.
+         */
+        val maxNamespaces: Int = 20,
+        val maxWorkstreams: Int = 100,
+        /**
+         * Failed executions an earlier version recorded as BASELINE (history it hid) that are released, and so alerted or analysed, per source and sweep
+         * (shared between the namespaces of a sweep, like the other bounds). The others wait for the next sweeps, none is lost. 0 releases nothing.
+         */
+        val maxBaselineReleases: Int = 10,
     )
 
     data class Security(

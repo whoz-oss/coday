@@ -9,6 +9,7 @@ import io.whozoss.durable.agentos.ScheduleState
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.factory.FactoryRunsAdapter
+import io.whozoss.durable.factory.FactoryScopes
 import io.whozoss.durable.github.GithubActionsAdapter
 import io.whozoss.durable.github.GithubClient
 import io.whozoss.durable.github.GithubIssuesAdapter
@@ -44,7 +45,7 @@ class RecordingScheduler : AgentOsScheduler {
 }
 
 /** Namespace access by owner: an id is never enough, the owner must be listed for it. */
-class FakeNamespaceAccess(val allowed: Map<String, Set<String>>) : NamespaceAccess {
+class FakeNamespaceAccess(var allowed: Map<String, Set<String>>) : NamespaceAccess {
     val checks = mutableListOf<Pair<String, String>>()
     override fun require(namespaceId: String, owner: String) {
         checks += namespaceId to owner
@@ -81,7 +82,7 @@ class SteeringFixture(
             JiraAdapter(properties, jira, appTools),
             GithubIssuesAdapter(properties, GithubClient(properties, github), incidents),
             GithubActionsAdapter(properties, GithubClient(properties, github), incidents),
-            FactoryRunsAdapter(properties, factorySupervision, incidents),
+            FactoryRunsAdapter(properties, factorySupervision, incidents, FactoryScopes(properties, factorySupervision, access)),
         ),
     )
     val watchService = WatchService(watches, adapters, scheduler, clock)

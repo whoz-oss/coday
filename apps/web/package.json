@@ -13,6 +13,7 @@
   ],
   "dependencies": {
     "@whoz-oss/coday-client": "workspace:*",
+    "@whoz-oss/coday-durable-cockpit": "workspace:*",
     "@whoz-oss/coday-factory-cockpit": "workspace:*",
     "@whoz-oss/coday-server": "workspace:*",
     "nx": "catalog:dev"

@@ -8,6 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -55,6 +56,29 @@ class FactoryClientRouteTest {
         assertEquals("/api/factory/workstream-service/workflows?namespaceId=ns&limit=1", requests.single())
         assertEquals(1, read.items.size)
         assertTrue(read.truncated)
+    }
+
+    @Test
+    fun `the registry of workstreams is read on the configured server, from a list or an items envelope, and an unexpected answer fails instead of being empty`() {
+        body = """[{"workstreamId":"payments","slug":"payments","name":"Payments","status":"active","namespaceId":" 0f8fad5b-d9cb-469f-a165-70867728950e "},{"slug":"billing","title":"Billing","status":"paused"}]"""
+
+        val read = client.listWorkstreams()
+
+        assertEquals(listOf("/api/factory/workstreams"), requests.toList())
+        assertFalse(read.truncated)
+        assertEquals(listOf("payments", "billing"), read.items.map { it.workstreamId })
+        assertEquals("Payments", read.items[0].name)
+        assertEquals("0f8fad5b-d9cb-469f-a165-70867728950e", read.items[0].namespaceId)
+        assertEquals(null, read.items[1].namespaceId)
+        assertEquals("Billing", read.items[1].name)
+
+        body = """{"items":[{"workstreamId":"w","status":"active"}]}"""
+        assertEquals(listOf("w"), client.listWorkstreams().items.map { it.workstreamId })
+
+        body = """{"data":{"unexpected":true}}"""
+        assertFailsWith<FactoryReadException> { client.listWorkstreams() }
+        body = """[{"status":"active"}]"""
+        assertFailsWith<FactoryReadException> { client.listWorkstreams() }
     }
 
     @Test

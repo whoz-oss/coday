@@ -8,6 +8,7 @@ import * as path from 'path'
 export const NPM_PACKAGES = [
   { name: '@whoz-oss/coday-client', dir: 'apps/client/dist' },
   { name: '@whoz-oss/coday-factory-cockpit', dir: 'apps/factory-cockpit/dist' },
+  { name: '@whoz-oss/coday-durable-cockpit', dir: 'apps/durable-cockpit/dist' },
   { name: '@whoz-oss/coday-server', dir: 'apps/server/dist' },
   { name: '@whoz-oss/coday-web', dir: 'apps/web' },
 ] as const

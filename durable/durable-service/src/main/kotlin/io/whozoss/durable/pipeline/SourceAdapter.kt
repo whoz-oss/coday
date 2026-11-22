@@ -93,6 +93,13 @@ interface SourceAdapter {
      * says what to fix. No I/O. The default accepts everything (Datadog, Jira keep their behaviour).
      */
     fun validate(source: WatchSource) {}
+
+    /**
+     * Checks, WITH I/O, that [watch] as it is about to be stored or started may read its sources: an authorization or an existence the adapter owns
+     * (Factory executions: which workstreams the owner may read). Throws [ForbiddenException] or [IllegalArgumentException] with what to fix. The default
+     * checks nothing.
+     */
+    fun verify(watch: Watch) {}
 }
 
 /** A watch source whose kind has no adapter (yet): the sweep fails with this message, the service keeps running. */

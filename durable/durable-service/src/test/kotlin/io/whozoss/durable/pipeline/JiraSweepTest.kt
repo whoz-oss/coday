@@ -19,6 +19,9 @@ import io.whozoss.durable.domain.WatchRules
 import io.whozoss.durable.domain.WatchSchedule
 import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WatchStatus
+import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.factory.FactoryWorkflows
+import io.whozoss.durable.factory.WorkflowStart
 import io.whozoss.durable.factory.WorkflowState
 import io.whozoss.durable.jira.JiraAdapter
 import io.whozoss.durable.support.FakeFactory
@@ -37,6 +40,7 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -145,6 +149,190 @@ class JiraSweepTest {
         assertTrue(third.sweep.actions.isEmpty())
         assertEquals(moves, jira.called("transition").size)
         assertTrue(notifier.messages.isEmpty())
+        assertEquals(1, factory.starts.size)
+    }
+
+    /** Sweep 0 starts wf-1, sweep 15 finds it failed: the item is FAILED and still carries its dead workflow id. */
+    private fun failedItem(): WorkItem {
+        watches.save(watch)
+        sweep(0)
+        factory.states["wf-1"] = WorkflowState(true, "failed", null, null)
+        sweep(15)
+        assertEquals(IncidentStatus.FAILED, item().status)
+        assertEquals("wf-1", item().workflowId)
+        return item()
+    }
+
+    @Test
+    fun `a failed workflow reopened by hand starts a NEW run with a new idempotency key, once`() {
+        val failed = failedItem()
+        assertEquals(listOf("durable-jira:CS-1-0"), factory.starts.map { it.third })
+        // The ticket went back to a status the start transition can leave (a human moved it).
+        jira.statuses["CS-1"] = "To Do"
+
+        val reopened = service.reopen(failed.id)
+
+        assertEquals(IncidentStatus.DETECTED, reopened.status)
+        assertNull(reopened.workflowId)
+        assertEquals(1, reopened.reopenCount)
+        assertTrue(reopened.appliedTransitions.isEmpty())
+        assertEquals("CS-1", reopened.jiraKey)
+        // The dead run stays traceable: in its FIXING history entry and in the reopen note.
+        assertTrue(reopened.history.any { it.status == IncidentStatus.FIXING && it.note == "workflow wf-1" })
+        assertTrue("wf-1" in reopened.history.last().note!!, reopened.history.last().note)
+
+        // The same reopen again (double click) changes nothing more: the item is no longer FAILED.
+        val again = service.reopen(failed.id)
+        assertEquals(1, again.reopenCount)
+        assertNull(again.workflowId)
+        assertEquals(1, factory.starts.size)
+
+        val next = sweep(30)
+
+        assertEquals(SweepStatus.COMPLETED, next.sweep.status)
+        assertEquals(listOf(ActionKind.TRANSITION_TICKET, ActionKind.START_WORKFLOW), next.sweep.actions.map { it.kind })
+        assertEquals(listOf("durable-jira:CS-1-0", "durable-jira:CS-1-1"), factory.starts.map { it.third })
+        val restarted = item()
+        assertEquals(IncidentStatus.FIXING, restarted.status)
+        assertEquals("wf-2", restarted.workflowId)
+        assertEquals(listOf("in progress"), restarted.appliedTransitions)
+
+        // Nothing starts again at the next sweeps.
+        sweep(45)
+        assertEquals(2, factory.starts.size)
+    }
+
+    @Test
+    fun `a reopen never starts a second run while the first one is active, nor touches an item that has no failed workflow`() {
+        watches.save(watch)
+        sweep(0)
+        val running = item()
+        assertEquals(IncidentStatus.FIXING, running.status)
+
+        // Reopening an item whose run is active keeps its workflow id and its counter: no second run, whatever happens next.
+        val kept = service.reopen(running.id)
+        assertEquals("wf-1", kept.workflowId)
+        assertEquals(0, kept.reopenCount)
+        assertEquals(listOf("in progress"), kept.appliedTransitions)
+        sweep(15)
+        assertEquals(1, factory.starts.size)
+
+        // A resolved, muted or in-review item with a workflow keeps it too: only FAILED, or DETECTED with a run Factory says is over, is re-armed.
+        listOf(IncidentStatus.RESOLVED, IncidentStatus.MUTED, IncidentStatus.IN_REVIEW).forEach { status ->
+            incidents.save(item().copy(status = status, workflowId = "wf-1", reopenCount = 0))
+            val result = service.reopen(item().id)
+            assertEquals(IncidentStatus.DETECTED, result.status, status.name)
+            assertEquals("wf-1", result.workflowId, status.name)
+            assertEquals(0, result.reopenCount, status.name)
+        }
+
+        // A failed item that never had a workflow (nothing to forget) only changes its status.
+        incidents.save(item().copy(status = IncidentStatus.FAILED, workflowId = null))
+        assertEquals(0, service.reopen(item().id).reopenCount)
+
+        assertFailsWith<NotFoundException> { service.reopen("nope") }
+    }
+
+    /** What the cockpit did before `reopen` lived in the service: the status only, the dead workflow id stays on the item. */
+    private fun reopenedTheOldWay(): WorkItem {
+        incidents.save(item().withStatus(IncidentStatus.DETECTED, clock.now, "reopened from the cockpit"))
+        assertEquals(IncidentStatus.DETECTED, item().status)
+        assertEquals("wf-1", item().workflowId)
+        return item()
+    }
+
+    private fun serviceWith(client: FactoryWorkflows) = SweepService(
+        watches, InMemorySweepRepository(), incidents, InMemoryCheckpointRepository(), InMemoryJudgeLedger(),
+        SourceAdapters(listOf(JiraAdapter(properties, jira, FakeAppTools()))),
+        TriagePolicies(listOf(LogTriagePolicy(incidents, judge), TicketTriagePolicy(incidents, judge))),
+        notifier, client, JiraTickets(properties, jira),
+        jacksonObjectMapper().registerModule(JavaTimeModule()), clock, properties,
+    )
+
+    @Test
+    fun `an item reopened the old way is stuck, and the next reopen repairs it because Factory says its run failed`() {
+        failedItem()
+        val stuck = reopenedTheOldWay()
+
+        // DETECTED with a workflow id: the sweep plans nothing, whatever the ticket looks like.
+        val blocked = sweep(30)
+        assertTrue(blocked.sweep.actions.isEmpty())
+        assertEquals(1, factory.starts.size)
+        assertEquals("wf-1", item().workflowId)
+
+        val repaired = service.reopen(stuck.id)
+
+        assertEquals(IncidentStatus.DETECTED, repaired.status)
+        assertNull(repaired.workflowId)
+        assertEquals(1, repaired.reopenCount)
+        assertTrue(repaired.appliedTransitions.isEmpty())
+        assertEquals("CS-1", repaired.jiraKey)
+        assertTrue(repaired.history.any { it.status == IncidentStatus.FIXING && it.note == "workflow wf-1" })
+        assertTrue("wf-1" in repaired.history.last().note!!, repaired.history.last().note)
+
+        // A second call finds no workflow id left: nothing more changes.
+        assertEquals(1, service.reopen(stuck.id).reopenCount)
+
+        jira.statuses["CS-1"] = "To Do"
+        val next = sweep(45)
+        assertEquals(listOf(ActionKind.TRANSITION_TICKET, ActionKind.START_WORKFLOW), next.sweep.actions.map { it.kind })
+        assertEquals(listOf("durable-jira:CS-1-0", "durable-jira:CS-1-1"), factory.starts.map { it.third })
+        assertEquals("wf-2", item().workflowId)
+        assertEquals(IncidentStatus.FIXING, item().status)
+
+        sweep(60)
+        assertEquals(2, factory.starts.size)
+    }
+
+    @Test
+    fun `a cancelled run is re-armed too`() {
+        watches.save(watch)
+        sweep(0)
+        reopenedTheOldWay()
+        factory.states["wf-1"] = WorkflowState(true, "cancelled", null, null)
+
+        val repaired = service.reopen(item().id)
+
+        assertNull(repaired.workflowId)
+        assertEquals(1, repaired.reopenCount)
+    }
+
+    @Test
+    fun `a DETECTED item whose run is active, ended well, unknown, has a pull request or cannot be read is never reset`() {
+        watches.save(watch)
+        sweep(0)
+        reopenedTheOldWay()
+        val id = item().id
+
+        fun assertKept(why: String, result: WorkItem) {
+            assertEquals(IncidentStatus.DETECTED, result.status, why)
+            assertEquals("wf-1", result.workflowId, why)
+            assertEquals(0, result.reopenCount, why)
+            assertEquals(listOf("in progress"), result.appliedTransitions, why)
+        }
+
+        // Factory's own answer for a run that is not over (FakeFactory answers `running` when nothing is set), then others that are not a failure.
+        assertKept("running by default", service.reopen(id))
+        listOf("running", "pending", "waiting_human", "blocked", "completed").forEach { status ->
+            factory.states["wf-1"] = WorkflowState(true, status, null, null)
+            assertKept(status, service.reopen(id))
+        }
+        // Factory does not know the run (exists = false): whatever status the answer carries, nothing is reset.
+        factory.states["wf-1"] = WorkflowState(false, "failed", null, null)
+        assertKept("unknown to Factory", service.reopen(id))
+        // A failed run that opened a pull request is not re-armed: another run would duplicate it.
+        factory.states["wf-1"] = WorkflowState(true, "failed", "https://github.com/acme/api/pull/7", 7)
+        assertKept("failed with a pull request", service.reopen(id))
+        // Factory cannot be asked.
+        val down = serviceWith(object : FactoryWorkflows {
+            override fun get(namespaceId: String, workflowId: String): WorkflowState = error("Factory down")
+            override fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart =
+                error("a reopen never starts a run")
+        })
+        assertKept("Factory unreachable", down.reopen(id))
+
+        // And a sweep after all this still starts nothing: the id is still on the item.
+        sweep(30)
         assertEquals(1, factory.starts.size)
     }
 

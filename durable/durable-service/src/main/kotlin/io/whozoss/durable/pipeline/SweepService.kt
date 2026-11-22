@@ -268,7 +268,7 @@ class SweepService(
                         notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, incident, state))
                         prs++
                     }
-                    state.status in setOf("failed", "cancelled") -> {
+                    state.status in DEAD_WORKFLOW_STATUSES -> {
                         incidents.save(incident.withStatus(IncidentStatus.FAILED, now, "workflow ${state.status}"))
                         notifier.send(watch.actions.slackChannel, SlackMessages.workflowFailed(watch, incident, state.status))
                         failed++
@@ -756,6 +756,60 @@ class SweepService(
         return updated
     }
 
+    /**
+     * Reopen from the cockpit: the item goes back to DETECTED and the next sweep plans it again.
+     *
+     * A FAILED item that still carries its dead [WorkItem.workflowId] gets a NEW ATTEMPT, as a regression does in
+     * [upsertIncident]: the dead workflow id is dropped (the planner and START_WORKFLOW both refuse an item that has one),
+     * [WorkItem.reopenCount] is incremented (it is part of [idempotencyKey]: with the same key Factory would replay the
+     * failed run instead of creating another) and [WorkItem.appliedTransitions] is emptied (the new cycle moves the ticket
+     * again). [WorkItem.jiraKey] is kept: for a source ticket it IS the ticket, not something created for the occurrence.
+     * The dead workflow id stays in the history (the `workflow <id>` note of its FIXING entry, and the note written here).
+     *
+     * The same repair applies to an item reopened by an earlier version, which only moved the status: it is DETECTED and still
+     * carries the id of a dead workflow, so the planner can never start it again. Its workflow is read in Factory (the client
+     * the sweep already uses, synchronous) and the item is only re-armed when Factory itself says that run is over
+     * (`failed` / `cancelled`, see [DEAD_WORKFLOW_STATUSES]) and no pull request was opened for it. A run that is active, completed,
+     * unknown to Factory, or that Factory cannot be asked about, resets nothing: the id is kept, the status only changes.
+     *
+     * Every other reopen keeps its former meaning (status only): an item that has no workflow, or whose run is still active
+     * (FIXING / IN_REVIEW), keeps its workflow id and so never gets a second run. A second reopen of an item already re-armed
+     * has no workflow id left: the counter is not incremented twice.
+     */
+    fun reopen(incidentId: String): WorkItem {
+        val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
+        val deadWorkflow = deadWorkflowOf(incident)
+        val prepared = if (deadWorkflow == null) {
+            incident
+        } else {
+            incident.copy(workflowId = null, reopenCount = incident.reopenCount + 1, appliedTransitions = emptyList())
+        }
+        val note = if (deadWorkflow == null) REOPENED_BY_USER_NOTE else "$REOPENED_BY_USER_NOTE: new attempt, workflow $deadWorkflow had failed"
+        return incidents.save(prepared.withStatus(IncidentStatus.DETECTED, clock.instant(), note))
+    }
+
+    /**
+     * The workflow id a reopen may forget, or null. A FAILED item (the sweep itself saw the run fail) is trusted; a DETECTED one
+     * (reopened by an earlier version) is only believed after Factory confirms its run is over. Any other status is left alone.
+     */
+    private fun deadWorkflowOf(incident: WorkItem): String? {
+        val workflowId = incident.workflowId ?: return null
+        return when (incident.status) {
+            IncidentStatus.FAILED -> workflowId
+            IncidentStatus.DETECTED -> workflowId.takeIf { endedInFactory(incident, it) }
+            else -> null
+        }
+    }
+
+    /** True only when Factory answers that the run exists, ended failed / cancelled and opened no pull request. Any doubt is false. */
+    private fun endedInFactory(incident: WorkItem, workflowId: String): Boolean {
+        val watch = watches.findById(incident.watchId) ?: return false
+        val state = runCatching { factory.get(watch.factoryNamespaceId, workflowId) }
+            .onFailure { logger.warn { "[Reopen] Factory unreachable for $workflowId: ${it.message}" } }
+            .getOrNull() ?: return false
+        return state.exists && state.pullRequestUrl == null && state.status in DEAD_WORKFLOW_STATUSES
+    }
+
     fun recordPullRequest(incidentId: String, url: String, number: Int?): WorkItem {
         val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         return incidents.save(
@@ -916,5 +970,9 @@ class SweepService(
     companion object : KLogging() {
         private val RESOLVE_AFTER_QUIET: Duration = Duration.ofHours(24)
         const val REOPENED_NOTE = "reopened: seen again after resolution"
+        const val REOPENED_BY_USER_NOTE = "reopened from the cockpit"
+
+        /** Factory workflow statuses of a run that is over without a result: reconcile marks the item FAILED, reopen may re-arm it. */
+        private val DEAD_WORKFLOW_STATUSES = setOf("failed", "cancelled")
     }
 }

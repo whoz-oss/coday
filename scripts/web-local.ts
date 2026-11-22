@@ -15,7 +15,7 @@
  *   <root>/files/Coday   the folder the wizard proposes instead of ~/Coday
  *
  * Every run:
- *   1. `pnpm pack` the four npm packages (client, factory-cockpit, server, web) from their build output
+ *   1. `pnpm pack` the five npm packages (client, factory-cockpit, durable-cockpit, server, web) from their build output
  *      (the Nx target builds them first, along with the AgentOS and Factory boot JARs),
  *   2. `npm install` the tarballs in a clean `install/` (the code may have changed),
  *   3. copy the locally built JARs into `config/{agentos,factory}` using the `dev` version sentinel layout

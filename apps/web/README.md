@@ -112,7 +112,7 @@ manifest calling `coday-server provision|agentos|factory|server|status`.
 | The desktop app | nothing: the app opens its own window |
 
 That is the only address you ever need. The Factory cockpit is on the same address, under `/factory/` (for example
-http://localhost:3000/factory/). Every other port is internal: Coday uses it, you never type it.
+http://localhost:3000/factory/), and the coday-durable cockpit under `/durable/`. Every other port is internal: Coday uses it, you never type it.
 
 If the terminal says a port is already in use, another program holds it: Coday refuses to start and names it. See *When a
 port is taken* below.
@@ -247,11 +247,11 @@ existing installs without a wizard identity keep their previous behaviour: no wi
 | `AGENTOS_URL`, `FACTORY_URL` | Use an external AgentOS / Factory instead of managed ones. A service that is external has no pane in the Nx run (nothing to run); the `status` pane still reports it |
 | `CODAY_NO_FACTORY=1` | Leave the managed Factory out: no `factory` pane in the Nx run, it is neither downloaded nor started, `/api/factory` is not proxied, and the wizard and the loading page do not mention it. An external `FACTORY_URL` is still used |
 | `--profile unmanaged\|managed` / `CODAY_PROFILE` | Force the profile instead of deriving it (the flag wins over the env var). E.g. a dev server (`AGENTOS_URL`) started on the configDir of a running `coday-web` with `--profile unmanaged` keeps forwarding the wizard identity to that AgentOS. An external AgentOS on an already provisioned configDir never rewrites `runtime/state.json` (ports, progress) in the single-process mode, except for this profile |
-| `DURABLE_URL` | Proxy `/api/durable` and `/durable/**` (the cockpit, embedded in the service) to a coday-durable you run yourself. External only: Coday never starts it. Unset, `/durable` answers a 404 saying so. The agent routes (`/api/durable/steering`, `/agent`, `/openapi`) are never proxied |
+| `DURABLE_URL` | Where `/api/durable` is proxied: a coday-durable you run yourself (default `http://127.0.0.1:8142`, the port of `durable-service`). External only: Coday never starts nor packages the service; it only serves its cockpit, statically, at `/durable/`. The service down, `/api/durable` answers a 5xx. The agent routes (`/api/durable/steering`, `/agent`, `/openapi`) are never proxied |
 | `AGENTOS_EXTERNAL_USERID` | Impose the identity forwarded to AgentOS (disables the wizard) |
 | `CODAY_AGENTOS_VERSION`, `CODAY_FACTORY_VERSION` | JAR version to run (`dev` = JARs placed by hand in `<configDir>/{agentos,factory}`) |
 | `CODAY_DEFAULT_FILES_DIR` | Folder proposed by the wizard instead of `~/Coday` |
-| `CODAY_CLIENT_PATH`, `CODAY_FACTORY_COCKPIT_PATH` | Set by the launcher: where the static apps are |
+| `CODAY_CLIENT_PATH`, `CODAY_FACTORY_COCKPIT_PATH`, `CODAY_DURABLE_COCKPIT_PATH` | Set by the launcher: where the static apps are |
 | `BUILD_ENV=development` | Dev mode (proxy to the Angular dev servers) |
 
 ## Running the local code like an npx user: `web:local`
@@ -330,6 +330,7 @@ pnpm nx run-many -t lint test -p server,web,client,agentos-ui,scripts
 ```json
 {
   "@whoz-oss/coday-client": "workspace:*",
+  "@whoz-oss/coday-durable-cockpit": "workspace:*",
   "@whoz-oss/coday-factory-cockpit": "workspace:*",
   "@whoz-oss/coday-server": "workspace:*",
   "nx": "catalog:dev"

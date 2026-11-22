@@ -274,7 +274,8 @@ class AgentOsClient(
     companion object : KLogging() {
         /** The opening message of every scheduled run: the agent's instructions do the rest. */
         fun sweepPrompt(watch: Watch): String =
-            "Run the coday-durable log sweep for watch ${watch.id} (\"${watch.name}\"): call run_log_sweep with " +
-                "this watchId, handle every required action it returns, then call complete_sweep."
+            "Run the coday-durable sweep for watch ${watch.id} (\"${watch.name}\"): call run_log_sweep with this watchId, " +
+                "then follow its message and perform the actions it returns, if any. Call complete_sweep only when the result " +
+                "asks for it; when it says not to, or when nothing was returned to do, stop there."
     }
 }

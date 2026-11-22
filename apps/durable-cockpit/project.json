@@ -1,12 +1,26 @@
 {
   "name": "durable-cockpit",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "// serve port": "4310 is the dev server of the durable cockpit, reached through the Express of Coday at /durable (DURABLE_COCKPIT_PORT, see apps/server/src/lib/web-server.ts). It is not part of the port scheme block.",
   "projectType": "application",
   "prefix": "dc",
   "sourceRoot": "apps/durable-cockpit/src",
   "tags": ["platform:npm", "scope:durable-cockpit"],
   "targets": {
     "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "target": "build-angular"
+        }
+      ],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "commands": ["cp apps/durable-cockpit/package.json apps/durable-cockpit/dist/package.json"],
+        "parallel": false
+      }
+    },
+    "build-angular": {
       "executor": "@angular/build:application",
       "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "production",
@@ -48,8 +62,8 @@
         "proxyConfig": "apps/durable-cockpit/proxy.conf.json"
       },
       "configurations": {
-        "production": { "buildTarget": "durable-cockpit:build:production" },
-        "development": { "buildTarget": "durable-cockpit:build:development" }
+        "production": { "buildTarget": "durable-cockpit:build-angular:production" },
+        "development": { "buildTarget": "durable-cockpit:build-angular:development" }
       }
     },
     "test": {
@@ -60,6 +74,12 @@
       "options": {
         "cwd": "apps/durable-cockpit",
         "command": "eslint ."
+      }
+    },
+    "nx-release-publish": {
+      "dependsOn": ["build"],
+      "options": {
+        "packageRoot": "apps/durable-cockpit/dist"
       }
     }
   }
