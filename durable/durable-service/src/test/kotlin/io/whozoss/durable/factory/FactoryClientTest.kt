@@ -199,4 +199,39 @@ class FactoryClientTest {
         assertEquals("https://github.com/acme/api/pull/5" to 5, FactoryClient.pullRequestOf(data))
         assertNull(FactoryClient.pullRequestOf(json.readTree("""{"status":"running"}""")))
     }
+
+    @Test
+    fun `start and get go through AgentOS FACTORY_WORKSTREAM with Idempotency-Key when appTools is wired`() {
+        val tools = io.whozoss.durable.support.FakeAppTools { tool, _ ->
+            when (tool) {
+                "FACTORY_WORKSTREAM__start_workflow" ->
+                    io.whozoss.durable.agentos.AppToolResult(true, "Created\n{\"data\":{\"workflowId\":\"wf-ao-1\"}}")
+                "FACTORY_WORKSTREAM__get_workflow" ->
+                    io.whozoss.durable.agentos.AppToolResult(
+                        true,
+                        """{"data":{"state":"existing","status":"completed","pullRequest":{"url":"https://github.com/acme/api/pull/12","number":12}}}""",
+                    )
+                else -> io.whozoss.durable.agentos.AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE")
+            }
+        }
+        val viaAgentOs = FactoryClient(DurableProperties(), tools)
+
+        val started = viaAgentOs.start("ns-1", "bug-fix", "Fix NPE", "BUG-7", "durable-fp-0", "alice")
+        assertEquals("wf-ao-1", started.workflowId)
+        val (startOwner, startTool, startPayload) = tools.calls.first()
+        assertEquals("alice", startOwner)
+        assertEquals("FACTORY_WORKSTREAM__start_workflow", startTool)
+        assertEquals("ns-1", startPayload["namespaceId"])
+        assertEquals("durable-fp-0", startPayload["Idempotency-Key"])
+        @Suppress("UNCHECKED_CAST")
+        val body = startPayload["body"] as Map<String, Any>
+        assertEquals("bug-fix", body["workflowType"])
+        assertEquals("BUG-7", body["ticket"])
+
+        val state = viaAgentOs.get("ns-1", "wf-ao-1", "alice")
+        assertTrue(state.exists)
+        assertEquals("completed", state.status)
+        assertEquals(12, state.pullRequestNumber)
+        assertTrue(requests.isEmpty())
+    }
 }

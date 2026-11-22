@@ -35,9 +35,10 @@ import java.util.UUID
 /**
  * Unit tests for [AgentLoop].
  *
- * AgentLoop reads its payload exclusively from [AgentLoop.loopConfig] (set at construction
- * from [AgentConfig.loopConfig]). Message content is ignored for payload resolution.
- * These tests cover loopConfig parsing and the mapping of [LoopRunOutcome] to case events.
+ * AgentLoop reads its payload from the triggering user message when it carries JSON (with a leading
+ * `@agentName` mention stripped), falling back on [AgentLoop.loopConfig] (set at construction
+ * from [AgentConfig.loopConfig]).
+ * These tests cover payload resolution and the mapping of [LoopRunOutcome] to case events.
  * The workflow itself is covered by [LoopWorkflowRunnerUnitSpec].
  */
 class AgentLoopUnitSpec :
@@ -176,11 +177,92 @@ class AgentLoopUnitSpec :
                 exactly = 1,
             ) {
                 runner.run(
-                    match { it.search.tool == "SearchTalents" && it.act.agentName == "ProfileCaretaker" },
+                    match { it.search.tool == "SearchTalents" && it.act?.agentName == "ProfileCaretaker" },
                     any(),
                     any(),
                 )
             }
+        }
+
+        // -------------------------------------------------------------------------
+        // ToolExecuted outcome (act == null)
+        // -------------------------------------------------------------------------
+
+        "tool executed run emits the tool output as the summary MessageEvent" {
+            val emitted =
+                agent(runner = runnerReturning(LoopRunOutcome.ToolExecuted("run_log_sweep", "Sweep done: 3 tickets")))
+                    .run(listOf(userMessage()))
+                    .toList()
+
+            emitted shouldHaveSize 3
+            emitted[0].shouldBeInstanceOf<AgentRunningEvent>()
+            val summary = emitted[1].shouldBeInstanceOf<MessageEvent>()
+            (summary.content.single() as MessageContent.Text).content shouldBe "Sweep done: 3 tickets"
+            emitted[2].shouldBeInstanceOf<AgentFinishedEvent>()
+        }
+
+        // -------------------------------------------------------------------------
+        // Payload resolution from the triggering message
+        // -------------------------------------------------------------------------
+
+        "a full payload in the message, with a leading @agentName mention, wins over loopConfig and has no act" {
+            val runner = runnerReturning(LoopRunOutcome.ToolExecuted("T", "ok"))
+            val payloadSlot = slot<AgentLoopPayload>()
+            val message = """@loop-agent {"search": {"tool": "T", "params": {"watchId": "w1"}}}"""
+
+            agent(runner = runner).run(listOf(userMessage(message))).toList()
+
+            coVerify { runner.run(capture(payloadSlot), any(), any()) }
+            payloadSlot.captured.search.tool shouldBe "T"
+            payloadSlot.captured.search.params!!["watchId"].asText() shouldBe "w1"
+            payloadSlot.captured.act shouldBe null
+        }
+
+        "a message without search overrides search.params of the loopConfig" {
+            val runner = runnerReturning(LoopRunOutcome.ToolExecuted("T", "ok"))
+            val payloadSlot = slot<AgentLoopPayload>()
+            val loopConfig = objectMapper.readTree("""{"search": {"tool": "T", "params": {"a": 1, "watchId": "default"}}}""")
+
+            agent(runner = runner, loopConfig = loopConfig)
+                .run(listOf(userMessage("""@loop-agent {"watchId": "w2"}""")))
+                .toList()
+
+            coVerify { runner.run(capture(payloadSlot), any(), any()) }
+            payloadSlot.captured.search.tool shouldBe "T"
+            payloadSlot.captured.search.params!!["watchId"].asText() shouldBe "w2"
+            payloadSlot.captured.search.params!!["a"].asInt() shouldBe 1
+        }
+
+        "a non-JSON message falls back on the loopConfig" {
+            val runner = runnerReturning(completed)
+            val payloadSlot = slot<AgentLoopPayload>()
+
+            agent(runner = runner).run(listOf(userMessage("@loop-agent start"))).toList()
+
+            coVerify { runner.run(capture(payloadSlot), any(), any()) }
+            payloadSlot.captured.search.tool shouldBe "SearchTalents"
+        }
+
+        "a JSON payload in the message is enough when no loopConfig is set" {
+            val runner = runnerReturning(LoopRunOutcome.ToolExecuted("T", "ok"))
+
+            val emitted =
+                agent(runner = runner, loopConfig = null)
+                    .run(listOf(userMessage("""{"search": {"tool": "T"}}""")))
+                    .toList()
+
+            emitted.filterIsInstance<WarnEvent>() shouldHaveSize 0
+            coVerify(exactly = 1) { runner.run(match { it.search.tool == "T" && it.act == null }, any(), any()) }
+        }
+
+        "a blank act.agentName is rejected without calling the runner" {
+            val runner = runnerReturning(completed)
+            val message = """{"search": {"tool": "T"}, "act": {"agentName": " ", "prompt": "p"}}"""
+
+            val emitted = agent(runner = runner).run(listOf(userMessage(message))).toList()
+
+            emitted.warnMessage() shouldContain "act.agentName"
+            coVerify(exactly = 0) { runner.run(any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------

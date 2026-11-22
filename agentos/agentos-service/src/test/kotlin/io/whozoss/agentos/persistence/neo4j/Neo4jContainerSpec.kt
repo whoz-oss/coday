@@ -11,6 +11,10 @@ import org.testcontainers.utility.DockerImageName
  * Starts a single [Neo4jContainer] once per JVM run (lazy singleton) and
  * exposes [registerProperties] for use in [@DynamicPropertySource] methods.
  *
+ * Docker is required: a spec that uses this object must carry `@EnabledIf(DockerAvailable::class)`, so it is
+ * skipped, rather than failed, where no Docker environment is reachable. Its contract is also covered without
+ * Docker by the matching `EmbeddedNeo4j*` spec against [EmbeddedNeo4jHarness].
+ *
  * Concrete specs delegate to this object from their companion:
  * ```kotlin
  * companion object {

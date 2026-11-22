@@ -111,13 +111,20 @@ Never use `"""...$param..."""` — Kotlin interpolates `$param` as a variable an
 |---|---|---|
 | Unit / service-level | Direct instantiation of `TestXxxRepository` fixtures, no Spring context | Service logic tests |
 | Embedded harness | `@ActiveProfiles("test", "embedded-neo4j")` + `EmbeddedNeo4jTestConfiguration` | Local dev, CI without Docker |
-| Testcontainers | `Neo4jContainerSpec.registerProperties()` via `@DynamicPropertySource` | Full-fidelity, requires Docker |
+| Testcontainers | `Neo4jContainerSpec.registerProperties()` via `@DynamicPropertySource`, with `@EnabledIf(DockerAvailable::class)` | Full-fidelity, requires Docker; skipped (not failed) when no Docker is reachable |
 
 Database state is cleared in `beforeEach` via `Neo4jContainerSupport.clearDatabase(driver)`.
 Docker image: `neo4j:2026.02-community` (keep in sync with `neo4jEmbedded` in `libs.versions.toml`).
 
 Each entity type has an `AbstractXxxPersistenceSpec` defining the full persistence contract. Both
 harness and Testcontainers subclasses inherit all test cases.
+
+A Testcontainers spec carries `@EnabledIf(DockerAvailable::class)` (a Kotest `EnabledCondition`, evaluated
+before the Spring context exists): without a Docker daemon it is reported as skipped, and the matching
+`EmbeddedNeo4j*` spec still runs the same contract. The condition only probes for a daemon; a container
+or image that fails to start with Docker reachable still fails the spec. Every spec that calls
+`Neo4jContainerSpec.registerProperties` must carry it; a spec that only needs a real Neo4j should use the
+embedded harness instead.
 
 ## Dependency Notes
 

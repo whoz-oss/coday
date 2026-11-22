@@ -3,7 +3,6 @@ package io.whozoss.durable.pipeline
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
-import io.whozoss.durable.domain.ActionExecutor
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.IncidentCategory
@@ -45,32 +44,11 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** One action as handed to the agent, with everything it needs to perform it. */
-data class ActionBrief(
-    val incidentId: String,
-    val kind: ActionKind,
-    val title: String,
-    val service: String?,
-    val category: IncidentCategory,
-    val criticality: Double?,
-    val occurrences: Long,
-    val jiraProjectKey: String?,
-    /** Set once the ticket exists (always set for START_WORKFLOW when the ticket came first). */
-    val jiraKey: String?,
-    /** Markdown body of the Jira ticket (CREATE_TICKET). */
-    val ticketBody: String?,
-    val workflowType: String?,
-    /** Idempotency-Key for FACTORY_WORKSTREAM start_workflow (stable per incident occurrence). */
-    val idempotencyKey: String?,
-    val datadogUrl: String?,
-)
-
-/** Result of run_log_sweep. */
+/** Result of run_log_sweep: the sweep, and a one-line message about it. */
 data class SweepRun(
     val sweep: Sweep,
     val alreadySwept: Boolean,
     val message: String,
-    val actions: List<ActionBrief>,
 )
 
 class NotFoundException(message: String) : RuntimeException(message)
@@ -81,7 +59,7 @@ class NotFoundException(message: String) : RuntimeException(message)
  * RECONCILE (Factory workflows → PR, stalled sweeps, resolved items) → GATHER (each source's
  * [SourceAdapter] reads since its cursor) → GATE (the [TriagePolicy] of the watch's profile)
  * → DEDUPE (policy) → RANK (impact, in code) → TRIAGE (policy, item upsert) → PLAN (required
- * agent actions, in code) → NOTIFY (Slack).
+ * actions, in code) → ACT (the actions, in code, no LLM) → NOTIFY (Slack). The sweep closes itself (COMPLETED, or STALLED when an action failed).
  *
  * Each phase stores its output as a checkpoint; a sweep interrupted mid-way resumes after the last
  * completed phase. One sweep per (watch, slot). A source kind without adapter fails the sweep with a
@@ -106,7 +84,6 @@ class SweepService(
     private val diagnosis: FailureDiagnosisService? = null,
 ) {
     private val sweepProps = properties.sweep
-    private val executor = if (properties.actions.direct) ActionExecutor.DIRECT else ActionExecutor.AGENT
 
     // ---------------------------------------------------------------------------------------
     // run_log_sweep
@@ -118,8 +95,7 @@ class SweepService(
             return SweepRun(
                 sweep = placeholder(watch),
                 alreadySwept = true,
-                message = "Watch ${watch.name} is paused: nothing to do, do not call complete_sweep.",
-                actions = emptyList(),
+                message = "Watch ${watch.name} is paused: nothing to do.",
             )
         }
         val now = clock.instant()
@@ -136,7 +112,6 @@ class SweepService(
                     watchId = watch.id,
                     slot = slot,
                     trigger = trigger,
-                    executor = executor,
                     windowTo = now,
                     createdAt = now,
                     updatedAt = now,
@@ -159,24 +134,15 @@ class SweepService(
             sweep.status == SweepStatus.COMPLETED -> SweepRun(
                 sweep, true,
                 "Already swept this ${watch.schedule.everyMinutes} minute slot (${sweep.slot}): nothing to do.",
-                emptyList(),
             )
-            // Direct sweeps close themselves; undone actions are planned again by the next slot.
-            phasesDone && !sweep.closedByAgent -> SweepRun(
+            // A sweep closes itself; the actions it could not do are planned again by the next slot.
+            phasesDone -> SweepRun(
                 sweep, true,
-                "Sweep ${sweep.slot} already ran (${sweep.status.name.lowercase()}): nothing to do, do not call complete_sweep.",
-                emptyList(),
+                "Sweep ${sweep.slot} already ran (${sweep.status.name.lowercase()}): nothing to do.",
             )
-            phasesDone && sweep.actions.any { !it.settled && !it.kind.performedInCode } -> SweepRun(
-                sweep, false,
-                "Sweep ${sweep.slot} is waiting for its actions: perform them, then call complete_sweep.",
-                briefs(watch, sweep),
-            )
-            phasesDone -> SweepRun(sweep, false, "Sweep ${sweep.slot} is analysed: call complete_sweep.", emptyList())
             sweep.status == SweepStatus.RUNNING && !dead -> SweepRun(
                 sweep, true,
-                "Sweep ${sweep.slot} is already running: nothing to do, do not call complete_sweep.",
-                emptyList(),
+                "Sweep ${sweep.slot} is already running: nothing to do.",
             )
             else -> execute(watch, sweep.copy(status = SweepStatus.RUNNING, error = null))
         }
@@ -185,7 +151,7 @@ class SweepService(
     private fun execute(initialWatch: Watch, initial: Sweep): SweepRun {
         var watch = initialWatch
         var sweep = initial
-        val scope = JudgeScope(sweep.id)
+        val scope = JudgeScope(sweep.id, watch.namespaceId, watch.owner)
         try {
             for (phase in SweepPhase.entries) {
                 if (sweep.phase(phase).status == PhaseStatus.DONE) continue
@@ -210,34 +176,19 @@ class SweepService(
                 (failedPhase?.let { sweep.withPhase(it, PhaseStatus.FAILED, e.message?.take(300)) } ?: sweep)
                     .copy(status = SweepStatus.FAILED, error = e.message?.take(500), updatedAt = clock.instant()),
             )
-            return SweepRun(sweep, false, "Sweep failed: ${sweep.error}. Do not call complete_sweep.", emptyList())
+            return SweepRun(sweep, false, "Sweep failed: ${sweep.error}.")
         } finally {
             policies.release(sweep.id)
         }
 
         updateOwnedFields(watch.id) { it.copy(lastSweepAt = clock.instant()) }
-        if (!sweep.closedByAgent) {
-            val undone = sweep.actions.filterNot { it.settled }
-            // Agent executor + manual trigger: nobody performs actions, they wait for the next agent sweep.
-            // (Ticket moves, comments and Slack messages are never the agent's: they are done in ACT, whoever runs the sweep.)
-            val waiting = sweep.executor == ActionExecutor.AGENT && undone.any { !it.kind.performedInCode }
-            if (!waiting) {
-                sweep = finish(
-                    watch, sweep,
-                    if (undone.isEmpty()) SweepStatus.COMPLETED else SweepStatus.STALLED,
-                    undone.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.kind.name.lowercase()}:${it.incidentId}: ${it.error}" },
-                )
-            }
-            if (sweep.executor == ActionExecutor.DIRECT) {
-                return SweepRun(sweep, false, "Sweep done by coday-durable (${sweep.summary}): nothing else to do, do not call complete_sweep.", emptyList())
-            }
-        }
-        val briefs = briefs(watch, sweep)
-        val message = when {
-            briefs.isNotEmpty() -> "${briefs.size} action(s) required: perform each one, report it, then call complete_sweep."
-            else -> "Nothing to act on (${sweep.summary}). Call complete_sweep."
-        }
-        return SweepRun(sweep, false, message, briefs)
+        val undone = sweep.actions.filterNot { it.settled }
+        sweep = finish(
+            watch, sweep,
+            if (undone.isEmpty()) SweepStatus.COMPLETED else SweepStatus.STALLED,
+            undone.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.kind.name.lowercase()}:${it.incidentId}: ${it.error}" },
+        )
+        return SweepRun(sweep, false, "Sweep ${sweep.slot} ${sweep.status.name.lowercase()}: ${sweep.summary}.")
     }
 
     // ---------------------------------------------------------------------------------------
@@ -256,7 +207,7 @@ class SweepService(
         var resolved = 0
         incidents.findByWatch(watch.id, setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW)).forEach { incident ->
             if (incident.status == IncidentStatus.FIXING && incident.workflowId != null) {
-                val state = runCatching { factory.get(watch.factoryNamespaceId, incident.workflowId) }
+                val state = runCatching { factory.get(watch.factoryNamespaceId, incident.workflowId, watch.owner) }
                     .onFailure { logger.warn { "[Sweep] Factory unreachable for ${incident.workflowId}: ${it.message}" } }
                     .getOrNull() ?: return@forEach
                 when {
@@ -265,12 +216,12 @@ class SweepService(
                             incident.copy(pullRequestUrl = state.pullRequestUrl, pullRequestNumber = state.pullRequestNumber)
                                 .withStatus(IncidentStatus.IN_REVIEW, now, "PR ${state.pullRequestUrl}"),
                         )
-                        notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, incident, state))
+                        notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, incident, state), watch.namespaceId, watch.owner)
                         prs++
                     }
                     state.status in DEAD_WORKFLOW_STATUSES -> {
                         incidents.save(incident.withStatus(IncidentStatus.FAILED, now, "workflow ${state.status}"))
-                        notifier.send(watch.actions.slackChannel, SlackMessages.workflowFailed(watch, incident, state.status))
+                        notifier.send(watch.actions.slackChannel, SlackMessages.workflowFailed(watch, incident, state.status), watch.namespaceId, watch.owner)
                         failed++
                     }
                 }
@@ -534,21 +485,12 @@ class SweepService(
     }
 
     /**
-     * Direct executor: performs the planned actions in code, in plan order (a ticket before its
-     * workflow). A failed action keeps its error and stays unsettled: the sweep ends STALLED and the
-     * next one plans it again from the incident's state. Agent executor: nothing to do here, except the
-     * ticket moves (the agent has no tool for them).
+     * Performs the planned actions in code, in plan order (a ticket before its workflow). A failed action keeps its
+     * error and stays unsettled: the sweep ends STALLED and the next one plans it again from the incident's state.
      */
     private fun act(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
         // What the architect analyses may still START in this sweep: one budget for the whole ACT, built only if an analysis is planned.
         val diagnosisBudget by lazy { diagnosis?.budget(watch) }
-        if (sweep.executor == ActionExecutor.AGENT) {
-            val actions = sweep.actions.map { if (it.kind.performedInCode && !it.settled) perform(watch, it) { diagnosisBudget } else it }
-            val inCode = actions.filter { it.kind.performedInCode }
-            val note = if (actions.isEmpty()) "no action" else "${actions.size - inCode.size} action(s) handed to the agent"
-            return sweep.copy(actions = actions) to
-                (note + if (inCode.isEmpty()) "" else ", ${inCode.count { it.settled }}/${inCode.size} ticket move(s), comment(s) or message(s) done")
-        }
         val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) { diagnosisBudget } }
         val failed = done.filter { !it.settled }
         val note = "${done.count { it.doneRef != null }} done, ${failed.size} failed" +
@@ -603,7 +545,7 @@ class SweepService(
                     ?: incident.externalKey?.takeIf { incident.sourceKind == SourceKind.GITHUB_ISSUES }?.let(EvidenceBrief::factoryTicketKey)
                     ?: return action.copy(error = "no ticket key yet")
                 val started = factory.start(
-                    watch.factoryNamespaceId, watch.actions.workflowType, EvidenceBrief.title(incident), ticket, idempotencyKey(incident),
+                    watch.factoryNamespaceId, watch.actions.workflowType, EvidenceBrief.title(incident), ticket, idempotencyKey(incident), watch.owner,
                 )
                 started.workflowId?.let { id ->
                     incidents.save(withWorkflow(incident, id, now))
@@ -664,7 +606,7 @@ class SweepService(
                         SlackMessages.issueReady(watch, incident)
                     else -> return action.copy(skippedReason = "nothing to tell about this item anymore")
                 }
-                if (notifier.send(watch.actions.slackChannel, text)) {
+                if (notifier.send(watch.actions.slackChannel, text, watch.namespaceId, watch.owner)) {
                     incidents.save(incident.copy(attributes = incident.attributes + (Readiness.NOTIFIED_HASH to hash), updatedAt = now))
                     action.copy(doneRef = "slack", error = null)
                 } else {
@@ -689,7 +631,7 @@ class SweepService(
         val event = RunState.eventOf(run.attributes)
         if (event.isEmpty()) return action.copy(skippedReason = "nothing to tell about this run anymore")
         if (RunState.notifiedOf(run.attributes) == event) return action.copy(doneRef = "already notified", error = null)
-        return if (notifier.send(watch.actions.slackChannel, if (run.sourceKind == SourceKind.FACTORY_RUNS) SlackMessages.factoryEvent(watch, run) else SlackMessages.runEvent(watch, run))) {
+        return if (notifier.send(watch.actions.slackChannel, if (run.sourceKind == SourceKind.FACTORY_RUNS) SlackMessages.factoryEvent(watch, run) else SlackMessages.runEvent(watch, run), watch.namespaceId, watch.owner)) {
             incidents.save(run.copy(attributes = run.attributes + (RunState.NOTIFIED to event), updatedAt = now))
             action.copy(doneRef = "slack", error = null)
         } else {
@@ -734,27 +676,13 @@ class SweepService(
                 (incident.createdAt >= sweep.createdAt || incident.history.lastOrNull()?.note == REOPENED_NOTE || completedIn(incident, sweep))
         }
         if (fresh.isEmpty()) return "nothing new to report"
-        val sent = notifier.send(watch.actions.slackChannel, SlackMessages.detected(watch, sweep, fresh))
+        val sent = notifier.send(watch.actions.slackChannel, SlackMessages.detected(watch, sweep, fresh), watch.namespaceId, watch.owner)
         return "${fresh.size} critical incident(s) reported${if (sent) "" else " (Slack failed)"}"
     }
 
     // ---------------------------------------------------------------------------------------
-    // Agent reports and complete_sweep
+    // Reports from the outside (cockpit, Factory) and closing
     // ---------------------------------------------------------------------------------------
-
-    fun recordTicket(incidentId: String, jiraKey: String): WorkItem {
-        val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
-        val updated = incidents.save(withTicket(incident, jiraKey, clock.instant()))
-        settle(incident.watchId, incidentId, ActionKind.CREATE_TICKET, doneRef = jiraKey)
-        return updated
-    }
-
-    fun recordWorkflow(incidentId: String, workflowId: String): WorkItem {
-        val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
-        val updated = incidents.save(withWorkflow(incident, workflowId, clock.instant()))
-        settle(incident.watchId, incidentId, ActionKind.START_WORKFLOW, doneRef = workflowId)
-        return updated
-    }
 
     /**
      * Reopen from the cockpit: the item goes back to DETECTED and the next sweep plans it again.
@@ -804,7 +732,7 @@ class SweepService(
     /** True only when Factory answers that the run exists, ended failed / cancelled and opened no pull request. Any doubt is false. */
     private fun endedInFactory(incident: WorkItem, workflowId: String): Boolean {
         val watch = watches.findById(incident.watchId) ?: return false
-        val state = runCatching { factory.get(watch.factoryNamespaceId, workflowId) }
+        val state = runCatching { factory.get(watch.factoryNamespaceId, workflowId, watch.owner) }
             .onFailure { logger.warn { "[Reopen] Factory unreachable for $workflowId: ${it.message}" } }
             .getOrNull() ?: return false
         return state.exists && state.pullRequestUrl == null && state.status in DEAD_WORKFLOW_STATUSES
@@ -827,29 +755,9 @@ class SweepService(
         if (incident.pullRequestUrl == url) return incident
         val updated = recordPullRequest(incident.id, url, number)
         watches.findById(incident.watchId)?.let { watch ->
-            notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, updated, url, number, summary))
+            notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, updated, url, number, summary), watch.namespaceId, watch.owner)
         }
         return updated
-    }
-
-    fun skipAction(incidentId: String, kind: ActionKind, reason: String) {
-        val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
-        settle(incident.watchId, incidentId, kind, skippedReason = reason)
-    }
-
-    fun complete(sweepId: String, note: String?): Sweep {
-        val sweep = sweeps.findById(sweepId) ?: throw NotFoundException("Sweep $sweepId not found")
-        if (sweep.status != SweepStatus.RUNNING) return sweep
-        val watch = watches.findById(sweep.watchId) ?: throw NotFoundException("Watch ${sweep.watchId} not found")
-        val pending = sweep.actions.filterNot { it.settled }
-        val status = if (pending.isEmpty() && sweep.phases.all { it.status == PhaseStatus.DONE }) SweepStatus.COMPLETED else SweepStatus.STALLED
-        val error = if (status == SweepStatus.STALLED) {
-            "complete_sweep called with ${pending.size} unsettled action(s): " +
-                pending.joinToString { "${it.kind.name.lowercase()}:${it.incidentId}" }
-        } else {
-            null
-        }
-        return finish(watch, sweep.copy(summary = listOfNotNull(sweep.summary, note).joinToString(" — ")), status, error)
     }
 
     private fun finish(watch: Watch, sweep: Sweep, status: SweepStatus, error: String?): Sweep {
@@ -862,14 +770,16 @@ class SweepService(
             notifier.send(
                 watch.actions.slackChannel,
                 SlackMessages.completed(watch, done, settled.map { it.incidentId }.distinct().mapNotNull { incidents.findById(it) }),
+                watch.namespaceId,
+                watch.owner,
             )
         }
         return done
     }
 
     /**
-     * pi-durable's "the agent's run ended before complete_sweep": an analysed sweep of an earlier
-     * slot still RUNNING is marked STALLED; its unsettled actions are planned again from state.
+     * A sweep of an earlier slot still RUNNING (the service died while it ran) is marked STALLED;
+     * its unsettled actions are planned again from state.
      */
     private fun markStalledSweeps(watch: Watch, now: Instant) {
         val currentSlot = SlotCalculator.slot(now, watch.schedule.everyMinutes)
@@ -880,7 +790,7 @@ class SweepService(
                 sweeps.save(
                     stale.copy(
                         status = SweepStatus.STALLED,
-                        error = "The agent's run ended before complete_sweep (missing: ${missing.joinToString()})",
+                        error = "The sweep was interrupted before it ended (missing: ${missing.joinToString()})",
                         endedAt = now,
                         updatedAt = now,
                     ),
@@ -888,46 +798,9 @@ class SweepService(
             }
     }
 
-    private fun settle(watchId: String, incidentId: String, kind: ActionKind, doneRef: String? = null, skippedReason: String? = null) {
-        val sweep = sweeps.findByWatch(watchId, 10).firstOrNull { s ->
-            s.status == SweepStatus.RUNNING && s.actions.any { it.incidentId == incidentId && it.kind == kind && !it.settled }
-        } ?: return
-        sweeps.save(
-            sweep.copy(
-                actions = sweep.actions.map {
-                    if (it.incidentId == incidentId && it.kind == kind) it.copy(doneRef = doneRef, skippedReason = skippedReason) else it
-                },
-                updatedAt = clock.instant(),
-            ),
-        )
-    }
-
     // ---------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------
-
-    fun briefs(watch: Watch, sweep: Sweep): List<ActionBrief> =
-        // Ticket moves, comments and Slack messages are done in code, never handed to the agent.
-        sweep.actions.filterNot { it.settled || it.kind.performedInCode }.mapNotNull { action ->
-        val incident = incidents.findById(action.incidentId) ?: return@mapNotNull null
-        ActionBrief(
-            incidentId = incident.id,
-            kind = action.kind,
-            title = EvidenceBrief.title(incident),
-            service = incident.service,
-            category = incident.category,
-            criticality = incident.criticality,
-            occurrences = incident.occurrences,
-            jiraProjectKey = watch.actions.jiraProjectKey,
-            // The key the Factory run is started for: the Jira key, or `GH-<number>` for a GitHub issue.
-            jiraKey = incident.jiraKey
-                ?: incident.externalKey?.takeIf { incident.sourceKind == SourceKind.GITHUB_ISSUES }?.let(EvidenceBrief::factoryTicketKey),
-            ticketBody = if (action.kind == ActionKind.CREATE_TICKET) EvidenceBrief.body(incident, watch) else null,
-            workflowType = if (action.kind == ActionKind.START_WORKFLOW) watch.actions.workflowType else null,
-            idempotencyKey = if (action.kind == ActionKind.START_WORKFLOW) idempotencyKey(incident) else null,
-            datadogUrl = incident.datadogUrl,
-        )
-    }
 
     private fun costOf(sweepId: String): SweepCost = ledger.findBySweep(sweepId).fold(SweepCost()) { acc, call ->
         acc + SweepCost(judgeCalls = 1, tokensIn = call.tokensIn, tokensOut = call.tokensOut, judgeUsd = call.usd)

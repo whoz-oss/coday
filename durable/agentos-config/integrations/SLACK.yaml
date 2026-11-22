@@ -1,0 +1,16 @@
+# AgentOS HTTP_API integration over Slack's `chat.postMessage` (spec in ../specs/slack-chat.yaml).
+# Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/).
+#
+# Credential: an Auth Setting named `SLACK_BOT_TOKEN` (type BEARER_TOKEN), holding the Slack bot token (`xoxb-...`)
+# with `chat:write`. Used by coday-durable through AgentOS app tool calls (`SLACK__postMessage`).
+name: "SLACK"
+integrationType: "HTTP_API"
+description: "Slack chat.postMessage for coday-durable notifications."
+authSettingName: "SLACK_BOT_TOKEN"
+parameters:
+  spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/slack-chat.yaml" }
+  baseUrl: "https://slack.com/api"
+  allowMutations: true
+  includeOperations: ["postMessage"]
+  responseFormat: "json"
+  timeoutSeconds: 30

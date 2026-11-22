@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
@@ -30,12 +31,20 @@ import java.util.UUID
  * Unlike [AgentSimple] or [AgentAdvanced], [AgentLoop] never calls an AI provider. It is a thin
  * adapter between the case and [LoopWorkflowRunnerService]:
  *
- * 1. Resolve the [AgentLoopPayload] from [loopConfig] stored on the [AgentConfig].
+ * 1. Resolve the [AgentLoopPayload] from the triggering user message (JSON), falling back on [loopConfig]
+ *    stored on the [AgentConfig].
  * 2. Delegate the workflow to [LoopWorkflowRunnerService].
  * 3. Report the outcome in the case: a summary [MessageEvent] on completion, a [WarnEvent]
  *    when the run could not proceed. Always ends with [AgentFinishedEvent].
  *
- * The triggering message content is not read — configuration lives entirely in [loopConfig].
+ * ## Payload resolution
+ *
+ * The first user message is read first (a leading `@agentName` mention, as injected by the scheduler, is stripped):
+ * - a JSON object with a `search.tool` is used as a full [AgentLoopPayload];
+ * - any other JSON object is merged into the `search.params` of [loopConfig] (which must then be set);
+ * - anything else (e.g. `start`) leaves [loopConfig] as the payload.
+ *
+ * `act` is optional: without it the loop only runs the search tool once and reports its output.
  *
  * ## Expected loopConfig format
  *
@@ -107,9 +116,9 @@ class AgentLoop(
 
             val outcome =
                 try {
-                    val payload = resolvePayload()
+                    val payload = resolvePayload(events)
                     logger.info {
-                        "[AgentLoop] '$name' starting — tool=${payload.search.tool}, actAgent=${payload.act.agentName} (caseId=$caseId)"
+                        "[AgentLoop] '$name' starting — tool=${payload.search.tool}, actAgent=${payload.act?.agentName ?: "none"} (caseId=$caseId)"
                     }
                     runner.run(
                         payload = payload,
@@ -139,6 +148,12 @@ class AgentLoop(
                             message = "AgentLoop '$name': ${outcome.reason}",
                         ),
                     )
+                }
+
+                is LoopRunOutcome.ToolExecuted -> {
+                    val summary = outcome.summary()
+                    logger.info { "[AgentLoop] '$name' tool '${outcome.tool}' executed (caseId=$caseId)" }
+                    emit(summaryMessage(namespaceId, caseId, summary))
                 }
 
                 is LoopRunOutcome.Completed -> {
@@ -180,27 +195,81 @@ class AgentLoop(
     )
 
     /**
-     * Resolves the [AgentLoopPayload] from [loopConfig].
+     * Resolves the [AgentLoopPayload]: the triggering user message first, then [loopConfig].
      *
-     * @throws InvalidLoopPayloadException when [loopConfig] is null or cannot be parsed.
+     * @throws InvalidLoopPayloadException when no valid payload can be built.
      */
-    private fun resolvePayload(): AgentLoopPayload {
-        if (loopConfig == null) {
-            throw InvalidLoopPayloadException("No loopConfig is configured on this agent.")
+    private fun resolvePayload(events: List<CaseEvent>): AgentLoopPayload {
+        val messageJson = triggeringMessageJson(events)
+        val fromMessage =
+            messageJson?.let { json ->
+                val search = json.get("search")
+                when {
+                    search != null && search.isObject && !search.path("tool").asText("").isBlank() -> {
+                        parse(json, "user message")
+                    }
+
+                    loopConfig != null && search == null -> {
+                        parse(withParamsOverride(loopConfig, json), "loopConfig + user message")
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            }
+        val payload =
+            fromMessage
+                ?: loopConfig?.let { parse(it, "loopConfig") }
+                ?: throw InvalidLoopPayloadException(
+                    "No loopConfig is configured on this agent and the triggering message carries no payload.",
+                )
+        if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The payload has a blank 'search.tool' field.")
+        if (payload.act != null && payload.act.agentName.isBlank()) {
+            throw InvalidLoopPayloadException("The payload has a blank 'act.agentName' field.")
         }
-        return try {
-            val payload = objectMapper.treeToValue(loopConfig, AgentLoopPayload::class.java)
-            if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("loopConfig has a blank 'search.tool' field.")
-            logger.info { "[AgentLoop] '$name': payload resolved from loopConfig (tool=${payload.search.tool})" }
-            payload
-        } catch (e: InvalidLoopPayloadException) {
-            throw e
+        logger.info {
+            "[AgentLoop] '$name': payload resolved (tool=${payload.search.tool}, fromMessage=${fromMessage != null})"
+        }
+        return payload
+    }
+
+    private fun parse(
+        node: JsonNode,
+        source: String,
+    ): AgentLoopPayload =
+        try {
+            objectMapper.treeToValue(node, AgentLoopPayload::class.java)
         } catch (e: Exception) {
-            throw InvalidLoopPayloadException(
-                "loopConfig could not be parsed as a valid AgentLoopPayload: ${e.message}",
-                e,
-            )
+            throw InvalidLoopPayloadException("$source could not be parsed as a valid AgentLoopPayload: ${e.message}", e)
         }
+
+    /** [base] with [override]'s fields merged (shallow) into its `search.params`. */
+    private fun withParamsOverride(
+        base: JsonNode,
+        override: JsonNode,
+    ): JsonNode {
+        val merged = base.deepCopy<JsonNode>()
+        val search = merged.get("search") as? ObjectNode ?: return merged
+        val params = search.get("params") as? ObjectNode ?: objectMapper.createObjectNode().also { search.set<JsonNode>("params", it) }
+        params.setAll<ObjectNode>(override as ObjectNode)
+        return merged
+    }
+
+    /** The first user message as a JSON object, without its leading `@agentName` mention; null if not a JSON object. */
+    private fun triggeringMessageJson(events: List<CaseEvent>): JsonNode? {
+        val text =
+            events
+                .filterIsInstance<MessageEvent>()
+                .firstOrNull { it.actor.role == ActorRole.USER }
+                ?.content
+                ?.filterIsInstance<MessageContent.Text>()
+                ?.joinToString("\n") { it.content }
+                ?.trim()
+                ?.replaceFirst(Regex("^@[\\w-]+\\s+"), "")
+                ?.trim()
+        if (text.isNullOrBlank() || !text.startsWith("{")) return null
+        return runCatching { objectMapper.readTree(text) }.getOrNull()?.takeIf { it.isObject }
     }
 
     private class InvalidLoopPayloadException(

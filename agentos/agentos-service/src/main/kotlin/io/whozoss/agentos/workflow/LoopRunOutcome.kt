@@ -10,6 +10,16 @@ sealed interface LoopRunOutcome {
     ) : LoopRunOutcome
 
     /**
+     * The SEARCH tool ran without an ACT phase (`payload.act == null`): the loop only triggered the tool.
+     */
+    data class ToolExecuted(
+        val tool: String,
+        val output: String,
+    ) : LoopRunOutcome {
+        fun summary(): String = output.ifBlank { "Tool '$tool' completed." }
+    }
+
+    /**
      * The SEARCH phase succeeded and the ACT phase went through the entities.
      *
      * @param returned        Number of entities on the processed search page.

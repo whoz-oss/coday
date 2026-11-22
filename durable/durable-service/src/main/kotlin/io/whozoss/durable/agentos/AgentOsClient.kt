@@ -272,10 +272,18 @@ class AgentOsClient(
     private fun legacyScheduledName(watch: Watch) = "coday-durable · ${watch.name}"
 
     companion object : KLogging() {
-        /** The opening message of every scheduled run: the agent's instructions do the rest. */
+        /** The tool the AgentLoop of Durablay calls for every scheduled run (integration CODAY_DURABLE, operation run_log_sweep). */
+        const val SWEEP_TOOL = "CODAY_DURABLE__run_log_sweep"
+
+        private val promptMapper = ObjectMapper()
+
+        /**
+         * The message of every scheduled run: the JSON payload of AgentOS' AgentLoop (a LOOP agent, no LLM turn). It names the tool
+         * to call and its parameters, so one Durablay agent serves every watch. `act` is absent: the loop only triggers the sweep.
+         */
         fun sweepPrompt(watch: Watch): String =
-            "Run the coday-durable sweep for watch ${watch.id} (\"${watch.name}\"): call run_log_sweep with this watchId, " +
-                "then follow its message and perform the actions it returns, if any. Call complete_sweep only when the result " +
-                "asks for it; when it says not to, or when nothing was returned to do, stop there."
+            promptMapper.writeValueAsString(
+                mapOf("search" to mapOf("tool" to SWEEP_TOOL, "params" to mapOf("watchId" to watch.id))),
+            )
     }
 }

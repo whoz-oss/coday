@@ -497,7 +497,7 @@ class SteeringService(
             SweepStatus.COMPLETED -> "Sweep done: ${run.sweep.summary ?: "no summary"}."
             SweepStatus.STALLED -> "Sweep ended with action(s) that failed (see error): they are planned again by the next sweep."
             SweepStatus.FAILED -> "Sweep failed (see error): it resumes at the next sweep."
-            SweepStatus.RUNNING -> "Sweep analysed: the remaining actions are handled by the scheduled agent, nothing more to do here."
+            SweepStatus.RUNNING -> "Sweep is still running: its result will show in the next call."
         }
     }
 

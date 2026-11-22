@@ -13,7 +13,7 @@ import com.fasterxml.jackson.databind.JsonNode
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AgentLoopSearch(
     val tool: String,
-    val params: JsonNode?,
+    val params: JsonNode? = null,
 )
 
 /**
@@ -34,12 +34,13 @@ data class AgentLoopSearch(
  * ```
  *
  * @param search Configuration for the SEARCH phase (tool name and parameters).
- * @param act    Configuration for the action to execute per entity.
+ * @param act    Configuration for the action to execute per entity. When null, the loop only runs the
+ *               SEARCH tool once (no fan-out, no `FreeCaseStarterForUser` required) and reports its output.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AgentLoopPayload(
     val search: AgentLoopSearch,
-    val act: AgentLoopAct,
+    val act: AgentLoopAct? = null,
 )
 
 /**

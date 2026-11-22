@@ -1,0 +1,19 @@
+# AgentOS HTTP_API integration over TypeSafe System One (`jev`), for coday-durable's judge calls.
+# Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/).
+#
+# Credential: an Auth Setting named `JEV_API_KEY` (type BEARER_TOKEN), holding the TypeSafe API key (or Requesty key
+# when `baseUrl` points to `https://router.requesty.ai` and `durable.judge.operation` is `askChat`).
+# `responseFormat: "json"` is required so AgentOS returns the raw JSON envelope (`{model, answers, usage}`) that
+# coday-durable validates and records in its JudgeLedger.
+name: "JEV"
+integrationType: "HTTP_API"
+description: "TypeSafe System One (jev) judge for coday-durable sweeps."
+authSettingName: "JEV_API_KEY"
+parameters:
+  spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/jev-systemone.yaml" }
+  baseUrl: "https://api.typesafe.ai"
+  allowMutations: true
+  includeOperations: ["ask", "askChat"]
+  responseFormat: "json"
+  maxResponseChars: 100000
+  timeoutSeconds: 30

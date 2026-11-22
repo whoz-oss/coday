@@ -1,0 +1,36 @@
+# Minimal OpenAPI 3.0.3 document of Slack's `chat.postMessage`, for the AgentOS HTTP_API integration `SLACK`.
+# Tool name (integration `SLACK`): `SLACK__postMessage` (write, needs `allowMutations: true`).
+openapi: 3.0.3
+info:
+  title: Slack Web API (chat.postMessage subset)
+  version: "1.0.0"
+servers:
+  - url: https://slack.com/api
+components:
+  securitySchemes:
+    botToken: { type: http, scheme: bearer }
+security:
+  - botToken: []
+paths:
+  /chat.postMessage:
+    post:
+      operationId: postMessage
+      summary: Post a message to a Slack channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, text]
+              properties:
+                channel: { type: string, description: "Channel name (e.g. #alerts) or channel ID." }
+                text: { type: string, description: "Message text (mrkdwn)." }
+                unfurl_links: { type: boolean, default: false }
+      responses:
+        "200":
+          description: "{ ok: true|false, ts?, error? }"
+          content:
+            application/json:
+              schema:
+                type: object

@@ -1,0 +1,61 @@
+# Minimal OpenAPI 3.0.3 document of TypeSafe System One (`jev`), for the AgentOS HTTP_API integration `JEV`.
+# Exposes both the native System One endpoint (`POST /v1/systemone`, operation `ask`) and the OpenAI-compatible
+# gateway chat completions endpoint (`POST /v1/chat/completions`, operation `askChat`, e.g. Requesty).
+openapi: 3.0.3
+info:
+  title: TypeSafe System One (jev judge)
+  version: "1.0.0"
+servers:
+  - url: https://api.typesafe.ai
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+security:
+  - bearerAuth: []
+paths:
+  /v1/systemone:
+    post:
+      operationId: ask
+      summary: Evaluate typed questions (score, noul, choice) against a structured state
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, state, questions]
+              properties:
+                model: { type: string }
+                state: { type: object }
+                questions: { type: object }
+      responses:
+        "200":
+          description: "{ model, answers, usage: { input_tokens, output_tokens, cost? } }"
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/chat/completions:
+    post:
+      operationId: askChat
+      summary: Evaluate typed questions through an OpenAI-compatible gateway (response_format.type = questions)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, messages, response_format]
+              properties:
+                model: { type: string }
+                messages:
+                  type: array
+                  items: { type: object }
+                response_format: { type: object }
+      responses:
+        "200":
+          description: "{ model, choices: [ { message: { content } } ], usage: { prompt_tokens, completion_tokens, cost? } }"
+          content:
+            application/json:
+              schema:
+                type: object

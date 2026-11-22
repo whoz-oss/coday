@@ -454,6 +454,8 @@ class CapabilityExecutionService(
                 commitMessage = listOfNotNull(ticket, title).distinct().joinToString(": ").take(MAX_COMMIT_SUBJECT),
                 title = if (ticket != null && !title.contains(ticket)) "[$ticket] $title" else title,
                 body = pullRequestBody(scope, namespaceId, workflowId, ticket, (instance.projection["workflowType"] ?: instance.instance["workflowType"]) as? String),
+                ticket = ticket,
+                summary = pullRequestSummary(scope, namespaceId, workflowId),
             )
         }
         return CapabilityOutcome.CodeExecuted(
@@ -469,6 +471,15 @@ class CapabilityExecutionService(
             cwd = "agentos-case:$rootCaseId",
         )
     }
+
+    /** What coday-durable is told about the PR: the conclusions of the passing agent steps, in order (root cause first), cut to what its tool takes. */
+    private fun pullRequestSummary(scope: TenantScope, namespaceId: String, workflowId: String): String? =
+        evidenceRepository.list(scope, namespaceId, workflowId)
+            .filter { it.kind == AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" }
+            .mapNotNull { ((it.facts["outputs"] as? Map<*, *>)?.get("summary") as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .joinToString(" ")
+            .takeIf { it.isNotEmpty() }
+            ?.take(CaseGitOperations.MAX_PR_SUMMARY)
 
     /** The draft PR description: what each passing agent step concluded, then where it comes from. */
     private fun pullRequestBody(

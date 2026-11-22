@@ -2806,6 +2806,31 @@ class AgentServiceImplUnitSpec : StringSpec() {
             }
         }
 
+        "a LOOP agent resolves with a sentinel model when the namespace has no AiModel configured" {
+            val config = agentConfig(name = "loop-no-model", modelName = null).copy(executionMode = ExecutionMode.LOOP)
+            every { agentConfigService.findByName(namespaceId, "loop-no-model") } returns config
+            every { agentConfigService.findById(config.metadata.id) } returns config
+            every { aiModelService.findAiModel(namespaceId) } returns null
+
+            (agentService.findAgentByName("loop-no-model", context) is AgentLoop) shouldBe true
+
+            val definition = agentService.resolveDefinition(config.metadata.id, namespaceId, userId = null)
+            definition.executionMode shouldBe ExecutionMode.LOOP
+            definition.resolvedModelApiName shouldBe AgentLoop.MODEL_NAME
+            definition.resolvedProviderName shouldBe AgentLoop.PROVIDER_NAME
+            verify(exactly = 0) { chatClientProvider.getChatClient(any(), any(), any()) }
+        }
+
+        "a SIMPLE agent still fails when the namespace has no AiModel configured" {
+            val config = agentConfig(name = "simple-no-model", modelName = null)
+            every { agentConfigService.findByName(namespaceId, "simple-no-model") } returns config
+            every { aiModelService.findAiModel(namespaceId) } returns null
+
+            shouldThrow<IllegalArgumentException> {
+                agentService.findAgentByName("simple-no-model", context)
+            }.message shouldContain "could not resolve an AiModel"
+        }
+
         "resolveDefinition still returns the definition of an ADVANCED agent on a model without support" {
             // The /definition inspection endpoint must keep working so an admin can see the misconfiguration.
             val config = agentConfig(name = "inspectable-advanced").copy(executionMode = ExecutionMode.ADVANCED)

@@ -17,9 +17,7 @@ class SteeringContractTest {
         "inspect_source", "propose_watch", "create_watch", "start_watch", "update_watch_rules", "sweep_watch",
         "list_watches", "get_watch", "list_items", "get_item",
     )
-    private val sweepOperations = setOf(
-        "run_log_sweep", "record_ticket", "record_workflow", "skip_action", "complete_sweep", "record_pull_request",
-    )
+    private val sweepOperations = setOf("run_log_sweep", "record_pull_request")
 
     private val yaml = YAMLMapper()
 
@@ -90,7 +88,7 @@ class SteeringContractTest {
     }
 
     @Test
-    fun `the existing scheduled integration is unchanged, sweep tools only, with no personal token binding`() {
+    fun `the existing scheduled integration binds the two sweep tools only, with no personal token binding`() {
         val integration = yaml.readTree(repoFile("agentos-config/integrations/CODAY_DURABLE.yaml"))
         val included = integration.path("parameters").path("includeOperations").map { it.asText() }.toSet()
         assertEquals(sweepOperations, included)
@@ -133,13 +131,31 @@ class SteeringContractTest {
     }
 
     @Test
-    fun `the scheduled agent keeps the sweep tools only, and no steering tool`() {
+    fun `the scheduled agent is a LOOP agent with no LLM, calling run_log_sweep only, and no steering tool`() {
         val durablay = yaml.readTree(repoFile("agentos-config/agents/Durablay.yaml"))
+        assertEquals("LOOP", durablay.path("executionMode").asText())
+        assertEquals("CODAY_DURABLE__run_log_sweep", durablay.path("loopConfig").path("search").path("tool").asText())
+        assertTrue(durablay.path("loopConfig").path("act").isMissingNode, "no act: nothing is fanned out, so no CASE integration is needed")
         val tools = durablay.path("integrations").path("CODAY_DURABLE").map { it.asText() }.toSet()
-        assertTrue(tools.isNotEmpty())
-        assertTrue(tools.all { it in sweepOperations }, "Durablay binds non-sweep tools: ${tools - sweepOperations}")
+        assertEquals(setOf("run_log_sweep"), tools)
         assertTrue(tools.none { it in steeringOperations })
         assertTrue(durablay.path("integrations").path("CODAY_DURABLE_STEERING").isMissingNode)
+        // The built-in grants of an agent that stays silent are opted out of: a LOOP agent uses none.
+        listOf("CASE_FILE_EXCHANGE", "NAMESPACE_FILE_EXCHANGE", "QUERY_USER").forEach {
+            assertTrue(durablay.path("integrations").has(it) && durablay.path("integrations").path(it).isEmpty, "$it is not opted out")
+        }
+    }
+
+    @Test
+    fun `the agent-executor tools are gone from the contract and from both copies of Durablay`() {
+        val removed = setOf("record_ticket", "record_workflow", "skip_action", "complete_sweep")
+        assertTrue(operations().none { it.third in removed })
+        assertTrue(operations().none { it.second.contains("/incidents/") || it.second.endsWith("/complete") })
+        assertTrue(contract().path("components").path("schemas").path("Action").isMissingNode)
+        listOf("agentos-config/agents/Durablay.yaml", "../agents/Durablay.yaml").forEach { path ->
+            val file = runCatching { repoFile(path) }.getOrNull() ?: return@forEach
+            assertEquals("LOOP", yaml.readTree(file).path("executionMode").asText(), path)
+        }
     }
 
     @Test

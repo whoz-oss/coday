@@ -55,6 +55,9 @@ class CaseGitCapabilityIntegrationTest : Neo4jDomainIntegrationTest() {
         val calls = mutableListOf<Triple<String?, String, Map<String, Any?>>>()
         var branch: String? = null
 
+        /** What AgentOS answers for CODAY_DURABLE__record_pull_request (a namespace integration of the app, not a tool of the case). */
+        var durable: AppToolResult = AppToolResult(true, "recorded")
+
         override fun call(namespaceId: String, caseId: String?, toolName: String, payload: Map<String, Any?>): AppToolResult {
             calls += Triple(caseId, toolName, payload)
             return when (toolName) {
@@ -67,6 +70,7 @@ class CaseGitCapabilityIntegrationTest : Neo4jDomainIntegrationTest() {
                 "GIT__git_commit" -> AppToolResult(true, "Committed def456 on $branch")
                 "GIT__git_push" -> AppToolResult(true, "Pushed $branch at def456")
                 "GIT__git_create_pull_request" -> AppToolResult(true, "Opened pull request #42: https://github.com/acme/api/pull/42")
+                "CODAY_DURABLE__record_pull_request" -> durable
                 else -> AppToolResult(false, "", "TOOL_NOT_AVAILABLE", toolName)
             }
         }
@@ -149,7 +153,16 @@ class CaseGitCapabilityIntegrationTest : Neo4jDomainIntegrationTest() {
 
         val executed = pr.outcome as CapabilityOutcome.CodeExecuted
         assertThat(executed.verdict).isTrue()
-        assertThat(tools.calls.map { it.first }.toSet()).containsExactly("root-case-1")
+        // The GIT tools ran in the root case; coday-durable was told in the namespace (no case).
+        assertThat(tools.calls.filter { it.second.startsWith("GIT__") }.map { it.first }.toSet()).containsExactly("root-case-1")
+        val (durableCase, _, durableRequest) = tools.calls.single { it.second == "CODAY_DURABLE__record_pull_request" }
+        assertThat(durableCase).isNull()
+        @Suppress("UNCHECKED_CAST")
+        val reported = durableRequest["body"] as Map<String, Any?>
+        assertThat(reported["ticket"]).isEqualTo("BUG-7")
+        assertThat(reported["url"]).isEqualTo("https://github.com/acme/api/pull/42")
+        assertThat(reported["number"]).isEqualTo(42)
+        assertThat(reported["summary"] as String).contains("Null order id on retry")
         val (_, _, commit) = tools.calls.first { it.second == "GIT__git_commit" }
         assertThat(commit["message"]).isEqualTo("BUG-7: NPE in OrderService")
         val (_, _, request) = tools.calls.first { it.second == "GIT__git_create_pull_request" }
@@ -157,6 +170,25 @@ class CaseGitCapabilityIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(request["draft"]).isEqualTo(true)
         assertThat(request["body"] as String).contains("Ticket: BUG-7", "Null order id on retry", "A human reviews and merges it.")
 
+        assertThat(CaseGitOperations.pullRequestOf(evidenceRepository.list(scope, namespace, workflowId)))
+            .isEqualTo(mapOf("url" to "https://github.com/acme/api/pull/42", "number" to 42, "stepId" to "open-pr"))
+    }
+
+    @Test
+    fun `coday-durable refusing the pull request does not fail the open-pull-request step`() {
+        val workflowId = "wf-case-git-${UUID.randomUUID()}"
+        start(workflowId)
+        workflowRepository.reserveRootCase(scope, namespace, workflowId, "root-case-1")
+        val tools = FakeCaseGit().apply {
+            branch = "work/forge/BUG-7"
+            durable = AppToolResult(false, "", "TOOL_NOT_AVAILABLE", "integration CODAY_DURABLE is not configured")
+        }
+
+        val pr = service(tools).resolveAndRecord(scope, namespace, workflowId, codeStep("open-pr", "open-pull-request", "prepare-branch"), repoRoot)
+
+        assertThat((pr.outcome as CapabilityOutcome.CodeExecuted).verdict).isTrue()
+        assertThat(tools.calls.count { it.second == "CODAY_DURABLE__record_pull_request" }).isEqualTo(1)
+        // Durable's reconcile phase still reads the PR back from the evidence.
         assertThat(CaseGitOperations.pullRequestOf(evidenceRepository.list(scope, namespace, workflowId)))
             .isEqualTo(mapOf("url" to "https://github.com/acme/api/pull/42", "number" to 42, "stepId" to "open-pr"))
     }

@@ -9,8 +9,11 @@ import io.whozoss.durable.pipeline.Candidate
 /** The judge's answer plus what it cost. */
 data class Judged<T>(val value: T, val verdict: JudgeVerdict?)
 
-/** Context for ledger attribution. */
-data class JudgeScope(val sweepId: String?)
+/**
+ * Context for ledger attribution, and for the judge's call: [namespaceId] and [owner] are the watch's, so that a judge reached through an
+ * AgentOS integration (jev) runs as the watch owner in its namespace. Both stay null where no watch is involved.
+ */
+data class JudgeScope(val sweepId: String?, val namespaceId: String? = null, val owner: String? = null)
 
 /**
  * Short, priced verdicts on pre-filtered candidates. Only called after the deterministic rules; every

@@ -6,32 +6,27 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSpec
+import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSupport
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
 
 /**
  * Integration tests for User Identity Resolution and Auto-Creation.
  *
  * Verifies that the first user becomes super-admin, subsequent users do not,
- * and resolveOrCreateByExternalId is idempotent — all against a real Neo4j instance.
+ * and resolveOrCreateByExternalId is idempotent — all against a real Neo4j instance: the in-process
+ * embedded harness shared by the run ([io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jHarness]), so no
+ * Docker is needed.
  */
 @SpringBootTest
-@ActiveProfiles("test", "neo4j")
+@ActiveProfiles("test", "embedded-neo4j")
+@Import(EmbeddedNeo4jTestConfiguration::class)
 class Neo4jUserIdentityResolutionSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
-
-    companion object {
-        @JvmStatic
-        @DynamicPropertySource
-        fun registerNeo4jProperties(registry: DynamicPropertyRegistry) =
-            Neo4jContainerSpec.registerProperties(registry)
-    }
 
     @Autowired
     lateinit var userService: UserService
@@ -41,6 +36,10 @@ class Neo4jUserIdentityResolutionSpec : StringSpec() {
 
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
+
+        // The embedded database is shared with the other specs of the run: do not leave the users created
+        // here (the first of them a super-admin) behind for the next spec.
+        afterSpec { Neo4jContainerSupport.clearDatabase(driver) }
 
         "first user gets isAdmin=true in real Neo4j" {
             val firstUser = userService.resolveOrCreateByExternalId("first@example.com")

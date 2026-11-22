@@ -6,8 +6,8 @@ checkpointed pipeline does the work, a small judge answers short versioned quest
 rules let through, and the agent only performs the actions the pipeline planned.
 
 ```
-AgentOS ScheduledPrompt (MINUTE interval, one per watch)
-  └─► agent Durablay ──► CODAY_DURABLE.run_log_sweep(watchId)          (HTTP_API)
+AgentOS ScheduledPrompt (MINUTE interval, one per watch, message = JSON payload {"search":{"tool":"CODAY_DURABLE__run_log_sweep","params":{"watchId":"..."}}})
+  └─► agent Durablay (executionMode LOOP, AgentLoop, no LLM turn) ──► CODAY_DURABLE.run_log_sweep(watchId)          (HTTP_API)
                             │  RECONCILE → GATHER → GATE → DEDUPE → RANK → TRIAGE → PLAN → ACT → NOTIFY
                             │  (dashboard log queries, fingerprints, rules, judge, Neo4j, Slack)
                             ▼
@@ -57,7 +57,6 @@ standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USE
 | `DURABLE_SLACK_BOT_TOKEN` | Slack bot with `chat:write` (blank = messages only logged) |
 | `AGENTOS_URL`, `DURABLE_AGENTOS_AGENT_CONFIG_ID` | AgentOS and the Durablay AgentConfig id |
 | `DURABLE_AGENTOS_APP_KEY` | coday-durable's key in AgentOS `agentos.apps.registrations` (= `AGENTOS_APP_CODAY_DURABLE_KEY` there); not needed while AgentOS runs with `AGENTOS_APPS_REQUIRE_KEY=false` |
-| `DURABLE_ACTIONS_EXECUTOR` | `direct` (default: ticket + workflow done in code) or `agent` (Durablay does them and reports back) |
 | `DURABLE_JIRA_ISSUE_TYPE` | issue type of the tickets coday-durable creates (`Bug`) |
 | `DURABLE_JIRA_CLOUD_ID` | `mcp` mode only (required there): Atlassian cloud id or site host (`acme.atlassian.net`) for the Atlassian MCP tools |
 | `FACTORY_URL`, `DURABLE_FACTORY_BEARER_TOKEN` | Factory (reconcile of workflows; JWT in `auth` mode); also the only address the Factory executions watches read (never a URL taken from data) |

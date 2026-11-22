@@ -182,6 +182,84 @@ class LoopWorkflowRunnerUnitSpec :
         fun LoopRunOutcome.reason(): String = shouldBeInstanceOf<LoopRunOutcome.Aborted>().reason
 
         // -------------------------------------------------------------------------
+        // Direct tool execution (act == null)
+        // -------------------------------------------------------------------------
+
+        val toolOnlyPayload =
+            objectMapper.readValue(
+                """{"search": {"tool": "run_log_sweep", "params": {"watchId": "w1"}}}""",
+                AgentLoopPayload::class.java,
+            )
+
+        fun plainTextTool(
+            output: String = "Sweep done: 2 tickets",
+            success: Boolean = true,
+        ): StandardTool<*> =
+            mockk<StandardTool<*>>().also { tool ->
+                every { tool.name } returns "run_log_sweep"
+                coEvery { tool.executeWithJson(any(), any()) } returns
+                    ToolExecutionResult(output = output, success = success, structuredOutput = null)
+            }
+
+        "without act, runs the tool and reports its plain text output, with no FreeCaseStarter and no structured output" {
+            val f = Fixture(objectMapper)
+            val tool = plainTextTool()
+            val json = slot<String>()
+            val toolContext = slot<ToolContext>()
+
+            val outcome =
+                f.runner
+                    .run(toolOnlyPayload, context(listOf(tool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.ToolExecuted>()
+
+            outcome.tool shouldBe "run_log_sweep"
+            outcome.summary() shouldBe "Sweep done: 2 tickets"
+            coVerify { tool.executeWithJson(capture(json), capture(toolContext)) }
+            objectMapper.readTree(json.captured) shouldBe objectMapper.readTree("""{"watchId": "w1"}""")
+            toolContext.captured.userId shouldBe triggerUser.metadata.id
+            toolContext.captured.namespaceId shouldBe namespaceId
+            f.calls shouldBe emptyList()
+        }
+
+        "without act, a blank output gets a default summary" {
+            val outcome =
+                Fixture(objectMapper)
+                    .runner
+                    .run(toolOnlyPayload, context(listOf(plainTextTool(output = ""))), { true })
+                    .shouldBeInstanceOf<LoopRunOutcome.ToolExecuted>()
+
+            outcome.summary() shouldBe "Tool 'run_log_sweep' completed."
+        }
+
+        "without act, still aborts without a triggering user" {
+            Fixture(objectMapper)
+                .runner
+                .run(toolOnlyPayload, context(listOf(plainTextTool()), user = null)) { true }
+                .reason() shouldContain "identified user"
+        }
+
+        "without act, aborts when the tool is not among the agent tools" {
+            Fixture(objectMapper).runner.run(toolOnlyPayload, context(emptyList())) { true }.reason() shouldContain
+                "Search tool 'run_log_sweep' is not available"
+        }
+
+        "without act, aborts when the tool throws" {
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "run_log_sweep"
+            coEvery { tool.executeWithJson(any(), any()) } throws IllegalStateException("backend down")
+
+            Fixture(objectMapper).runner.run(toolOnlyPayload, context(listOf(tool))) { true }.reason() shouldContain
+                "backend down"
+        }
+
+        "without act, aborts when the tool reports a failure" {
+            Fixture(objectMapper)
+                .runner
+                .run(toolOnlyPayload, context(listOf(plainTextTool(output = "nope", success = false)))) { true }
+                .reason() shouldContain "returned a failure: nope"
+        }
+
+        // -------------------------------------------------------------------------
         // Guards
         // -------------------------------------------------------------------------
 

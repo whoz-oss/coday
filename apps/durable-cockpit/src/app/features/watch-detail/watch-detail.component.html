@@ -324,7 +324,7 @@
                 <tr role="row" class="link" (click)="showSweep(v)">
                   <td role="cell" data-label="Slot" data-title>
                     {{ slot(v.sweep.slot) }}
-                    <span class="muted">· {{ v.sweep.trigger === 'MANUAL' ? 'manual' : 'agent' }}</span>
+                    <span class="muted">· {{ v.sweep.trigger === 'MANUAL' ? 'manual' : 'scheduled' }}</span>
                   </td>
                   <td role="cell" data-label="Status"><dc-sweep-status [status]="v.sweep.status" /></td>
                   <td role="cell" data-label="Phases">
@@ -406,13 +406,7 @@
                                     </li>
                                   }
                                 </ul>
-                                <span class="muted">
-                                  {{
-                                    o.sweep.executor === 'AGENT'
-                                      ? 'performed by the agent'
-                                      : 'performed by coday-durable'
-                                  }}
-                                </span>
+                                <span class="muted">performed by coday-durable</span>
                               </dd>
                             }
                             <dt>Audit</dt>

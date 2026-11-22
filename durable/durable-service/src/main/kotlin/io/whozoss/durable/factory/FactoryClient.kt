@@ -1,6 +1,9 @@
 package io.whozoss.durable.factory
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.whozoss.durable.agentos.AppToolAnswers
+import io.whozoss.durable.agentos.AppToolResult
+import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.Cursors
 import java.time.Instant
@@ -34,11 +37,18 @@ data class FactoryWorkflowOption(
 interface FactoryWorkflows {
     fun get(namespaceId: String, workflowId: String): WorkflowState
 
+    /** [get] as [owner], the watch owner (the identity AgentOS runs the call for). Implementations that do not need it keep the default. */
+    fun get(namespaceId: String, workflowId: String, owner: String?): WorkflowState = get(namespaceId, workflowId)
+
     /**
      * `start_workflow`; the same [idempotencyKey] replays the same run instead of starting a second one.
      * [workflowType] is a Factory type (`bug-fix`) or a type pinned to a version (`accessibility-ticket@1.3.0`).
      */
     fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart
+
+    /** [start] as [owner], the watch owner. Implementations that do not need it keep the default. */
+    fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String, owner: String?): WorkflowStart =
+        start(namespaceId, workflowType, title, ticket, idempotencyKey)
 
     /** The workflow definitions registered in Factory; empty when Factory cannot be read. */
     fun definitions(): List<FactoryWorkflowOption> = emptyList()
@@ -47,10 +57,23 @@ interface FactoryWorkflows {
 /**
  * Factory workstream HTTP API: `start_workflow` (direct executor) and `get_workflow` (reconcile on
  * each sweep), plus the registry of workflow definitions (what a watch can start).
+ *
+ * Those three go through AgentOS when [DurableProperties.Factory.mode] allows it (default `auto`): app tool calls as the watch owner on the
+ * `FACTORY_WORKSTREAM` integration (`start_workflow` with its `Idempotency-Key`, `get_workflow`) and `FACTORY_AUTHORING__list_definitions`, so
+ * the Factory credential is the owner's Auth Setting in AgentOS, not [DurableProperties.Factory.bearerToken]. In `auto`, an integration that is not
+ * installed (or not granted to the app) falls back to the direct route on the configured URL, so an install without it keeps working; `agentos`
+ * never falls back. The read-only surveillance of Factory executions ([FactorySupervision]) is not part of that and always uses the configured URL.
  */
 @Component
-class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySupervision {
+class FactoryClient(properties: DurableProperties, private val appTools: AppTools? = null) : FactoryWorkflows, FactorySupervision {
     private val props = properties.factory
+    private val mode = props.mode.trim().lowercase()
+
+    /** AgentOS is tried first (unless `api` is forced) when there is a way to call it. */
+    private val viaAgentOs: Boolean get() = appTools != null && mode != "api"
+
+    /** In `auto`, an AgentOS that did not run the tool (integration missing, not granted, caller refused) hands over to the direct route. */
+    private fun fallsBack(result: AppToolResult): Boolean = mode != "agentos" && result.errorType in DID_NOT_RUN
 
     private val rest: RestClient by lazy {
         val builder = RestClient.builder().baseUrl(props.url.trimEnd('/'))
@@ -58,11 +81,30 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
         builder.build()
     }
 
-    override fun get(namespaceId: String, workflowId: String): WorkflowState {
+    override fun get(namespaceId: String, workflowId: String): WorkflowState = get(namespaceId, workflowId, null)
+
+    override fun get(namespaceId: String, workflowId: String, owner: String?): WorkflowState {
+        if (viaAgentOs) {
+            val result = appTools!!.call(
+                namespaceId, owner, "${props.integration}__get_workflow",
+                mapOf("namespaceId" to namespaceId, "workflowId" to workflowId),
+            )
+            if (result.success) {
+                val envelope = AppToolAnswers.tree(result)
+                    ?: throw IllegalStateException("Factory get_workflow through AgentOS: unreadable answer (empty, cut by maxResponseChars, or not JSON)")
+                return stateOf(envelope)
+            }
+            if (!fallsBack(result)) throw IllegalStateException("Factory get_workflow through AgentOS: ${AppToolAnswers.describe(result)}")
+            logger.warn { "[Factory] get_workflow through AgentOS not possible (${AppToolAnswers.describe(result)}): direct route" }
+        }
         val envelope = rest.get()
             .uri("/api/factory/workstream-service/workflows/{id}?namespaceId={ns}", workflowId, namespaceId)
             .retrieve()
             .body(JsonNode::class.java)
+        return stateOf(envelope)
+    }
+
+    private fun stateOf(envelope: JsonNode?): WorkflowState {
         val data = envelope?.path("data") ?: return WorkflowState(false, null, null, null)
         if (data.path("state").asText() != "existing") return WorkflowState(false, null, null, null)
         val pr = pullRequestOf(data)
@@ -74,17 +116,41 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
         )
     }
 
+    /** The registry as the direct route reads it (the pickers of the cockpit, and the fallback of [definitions] with a namespace). */
     override fun definitions(): List<FactoryWorkflowOption> = try {
         val envelope = rest.get().uri("/api/factory/workflow-definitions").retrieve().body(JsonNode::class.java)
-        val items = envelope?.let {
-            listOf(it.path("data").path("items"), it.path("items"), it.path("data"), it).firstOrNull(JsonNode::isArray)
-        }
-        items?.toList().orEmpty().mapNotNull(::optionOf)
-            .sortedWith(compareBy<FactoryWorkflowOption> { it.workflowType }.thenComparator { a, b -> compareVersions(b.version, a.version) })
+        optionsOf(envelope)
     } catch (e: Exception) {
         logger.warn { "[Factory] workflow definitions unreadable: ${e.message}" }
         emptyList()
     }
+
+    /** The registry for a start: through AgentOS as [owner] in [namespaceId] when possible (`list_definitions`), else the direct route. */
+    fun definitions(namespaceId: String, owner: String?): List<FactoryWorkflowOption> {
+        if (viaAgentOs && namespaceId.isNotBlank()) {
+            val result = appTools!!.call(namespaceId, owner, "${props.authoringIntegration}__list_definitions", emptyMap())
+            if (result.success) {
+                AppToolAnswers.tree(result)?.let { return optionsOf(it) }
+                logger.warn { "[Factory] list_definitions through AgentOS: unreadable answer (cut by maxResponseChars?)" }
+                if (mode == "agentos") return emptyList()
+            } else {
+                logger.warn { "[Factory] list_definitions through AgentOS failed (${AppToolAnswers.describe(result)})" }
+                if (!fallsBack(result)) return emptyList()
+            }
+        }
+        return definitions()
+    }
+
+    private fun optionsOf(envelope: JsonNode?): List<FactoryWorkflowOption> {
+        val items = envelope?.let {
+            listOf(it.path("data").path("items"), it.path("items"), it.path("data"), it).firstOrNull(JsonNode::isArray)
+        }
+        return items?.toList().orEmpty().mapNotNull(::optionOf)
+            .sortedWith(compareBy<FactoryWorkflowOption> { it.workflowType }.thenComparator { a, b -> compareVersions(b.version, a.version) })
+    }
+
+    /** A start Factory (or AgentOS in its place) refused: [ambiguous] is the 409 that asks for a pinned definition version and hash. */
+    private class StartRefused(message: String, val ambiguous: Boolean) : RuntimeException(message)
 
     /**
      * Factory accepts a bare type (`^[A-Za-z0-9][A-Za-z0-9._-]*$`), never `type@version`, and refuses a type that has several
@@ -98,33 +164,43 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
         title: String,
         ticket: String,
         idempotencyKey: String,
+    ): WorkflowStart = start(namespaceId, workflowType, title, ticket, idempotencyKey, null)
+
+    override fun start(
+        namespaceId: String,
+        workflowType: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+        owner: String?,
     ): WorkflowStart = try {
         val cleaned = workflowType.trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
         val type = cleaned.substringBefore('@').trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
         val version = cleaned.substringAfter('@', "").trim().takeIf { it.isNotEmpty() }
         val pinned = version?.let { wanted ->
-            pinnable(type).firstOrNull { it.version == wanted }
+            pinnable(namespaceId, owner, type).firstOrNull { it.version == wanted }
                 ?: return WorkflowStart(null, "Factory has no workflow definition $type@$wanted (or its definitions could not be read)")
         }
         try {
-            post(namespaceId, type, title, ticket, idempotencyKey, pinned)
-        } catch (e: RestClientResponseException) {
-            if (pinned != null || !isAmbiguous(e)) throw e
-            val latest = pinnable(type).maxWithOrNull(Comparator { a, b -> compareVersions(a.version, b.version) }) ?: throw e
-            post(namespaceId, type, title, ticket, idempotencyKey, latest)
+            post(namespaceId, owner, type, title, ticket, idempotencyKey, pinned)
+        } catch (e: StartRefused) {
+            if (pinned != null || !e.ambiguous) throw e
+            val latest = pinnable(namespaceId, owner, type).maxWithOrNull(Comparator { a, b -> compareVersions(a.version, b.version) }) ?: throw e
+            post(namespaceId, owner, type, title, ticket, idempotencyKey, latest)
         }
-    } catch (e: RestClientResponseException) {
-        WorkflowStart(null, "Factory start_workflow ${e.statusCode.value()}: ${e.responseBodyAsString.take(300)}")
+    } catch (e: StartRefused) {
+        WorkflowStart(null, e.message)
     } catch (e: Exception) {
         WorkflowStart(null, "Factory unreachable: ${e.message}")
     }
 
     /** The registered versions of [type] that carry the hash Factory needs to pin them. */
-    private fun pinnable(type: String): List<FactoryWorkflowOption> =
-        definitions().filter { it.workflowType == type && !it.definitionHash.isNullOrBlank() }
+    private fun pinnable(namespaceId: String, owner: String?, type: String): List<FactoryWorkflowOption> =
+        definitions(namespaceId, owner).filter { it.workflowType == type && !it.definitionHash.isNullOrBlank() }
 
     private fun post(
         namespaceId: String,
+        owner: String?,
         type: String,
         title: String,
         ticket: String,
@@ -137,20 +213,45 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
             body["definitionVersion"] = pin.version
             body["definitionHash"] = hash
         }
-        val envelope = rest.post()
-            .uri("/api/factory/workstream-service/workflows?namespaceId={ns}", namespaceId)
-            .contentType(MediaType.APPLICATION_JSON)
-            .header("Idempotency-Key", idempotencyKey)
-            .body(body)
-            .retrieve()
-            .body(JsonNode::class.java)
-        return envelope?.path("data")?.path("workflowId")?.textValue()?.takeIf { it.isNotBlank() }
-            ?.let { WorkflowStart(it) }
-            ?: WorkflowStart(null, "Factory returned no workflowId")
+        val envelope = (if (viaAgentOs) postViaAgentOs(namespaceId, owner, idempotencyKey, body) else null)
+            ?: postDirect(namespaceId, idempotencyKey, body)
+        return envelope.workflowId()?.let { WorkflowStart(it) } ?: WorkflowStart(null, "Factory returned no workflowId")
     }
 
-    private fun isAmbiguous(e: RestClientResponseException): Boolean =
-        e.responseBodyAsString.contains("WORKFLOW_DEFINITION_AMBIGUOUS")
+    private fun JsonNode?.workflowId(): String? = this?.path("data")?.path("workflowId")?.textValue()?.takeIf { it.isNotBlank() }
+
+    /** `start_workflow` through AgentOS: the answer's tree, or null when AgentOS did not run it and the direct route takes over (`auto`). */
+    private fun postViaAgentOs(namespaceId: String, owner: String?, idempotencyKey: String, body: Map<String, Any>): JsonNode? {
+        val result = appTools!!.call(
+            namespaceId, owner, "${props.integration}__start_workflow",
+            mapOf("namespaceId" to namespaceId, "Idempotency-Key" to idempotencyKey, "body" to body),
+        )
+        if (!result.success) {
+            if (fallsBack(result)) {
+                logger.warn { "[Factory] start_workflow through AgentOS not possible (${AppToolAnswers.describe(result)}): direct route" }
+                return null
+            }
+            val text = result.errorMessage ?: result.output
+            throw StartRefused("Factory start_workflow through AgentOS: ${AppToolAnswers.describe(result)}", AMBIGUOUS_DEFINITION in text)
+        }
+        return AppToolAnswers.tree(result) ?: throw StartRefused("Factory start_workflow through AgentOS: unreadable answer: ${result.output.take(200)}", false)
+    }
+
+    private fun postDirect(namespaceId: String, idempotencyKey: String, body: Map<String, Any>): JsonNode? =
+        try {
+            rest.post()
+                .uri("/api/factory/workstream-service/workflows?namespaceId={ns}", namespaceId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", idempotencyKey)
+                .body(body)
+                .retrieve()
+                .body(JsonNode::class.java)
+        } catch (e: RestClientResponseException) {
+            throw StartRefused(
+                "Factory start_workflow ${e.statusCode.value()}: ${e.responseBodyAsString.take(300)}",
+                AMBIGUOUS_DEFINITION in e.responseBodyAsString,
+            )
+        }
 
     // ---------------------------------------------------------------------------------------------
     // Read-only surveillance (FactorySupervision): the configured URL and credential, validated ids, never a URL from data.
@@ -358,6 +459,11 @@ class FactoryClient(properties: DurableProperties) : FactoryWorkflows, FactorySu
 
     companion object : KLogging() {
         const val DEFAULT_WORKFLOW_TYPE = "bug-fix"
+
+        private const val AMBIGUOUS_DEFINITION = "WORKFLOW_DEFINITION_AMBIGUOUS"
+
+        /** What AgentOS answers when it did not run the tool at all (and so nothing was started): the integration is missing, not granted, or the caller refused. */
+        private val DID_NOT_RUN = setOf(AppToolAnswers.TOOL_NOT_AVAILABLE, "REFUSED", "NOT_CONFIGURED")
 
         /** What Factory itself caps the list of workflows at (no pagination: it says `truncated` when it cut). */
         private const val WORKFLOW_LIST_CAP = 200

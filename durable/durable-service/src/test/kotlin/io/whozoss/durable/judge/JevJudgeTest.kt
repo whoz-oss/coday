@@ -248,4 +248,38 @@ class JevJudgeTest {
         capped.sameIncident(group, "x", JudgeScope("s1"))
         assertEquals(3, requests.size)
     }
+
+    @Test
+    fun `when no baseUrl or apiKey is set in durable, jev goes through the AgentOS JEV integration and keeps the ledger`() {
+        val tools = io.whozoss.durable.support.FakeAppTools { tool, _ ->
+            if (tool == "JEV__ask") {
+                io.whozoss.durable.agentos.AppToolResult(
+                    true,
+                    """{"model":"jev-1.14.0","answers":{"criticality":{"type":"score","score":4,"confidence":0.9,"legend":{},"probabilities":{"0":0.0,"1":0.0,"2":0.0,"3":0.1,"4":0.9}}},"usage":{"input_tokens":800,"output_tokens":2,"cost":0.00004}}""",
+                )
+            } else {
+                io.whozoss.durable.agentos.AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE")
+            }
+        }
+        val viaAgentOs = JevJudge(
+            DurableProperties(judge = DurableProperties.Judge(model = "jev-latest")),
+            mapper, ledger, MutableClock(now), appTools = tools,
+        )
+        assertTrue(viaAgentOs.enabled)
+
+        val judged = viaAgentOs.criticality(group, JudgeScope("s-ao", namespaceId = "ns-1", owner = "alice"))
+
+        assertEquals(1.0, judged.value)
+        val (owner, toolName, payload) = tools.calls.single()
+        assertEquals("alice", owner)
+        assertEquals("JEV__ask", toolName)
+        val sentBody = payload["body"] as JsonNode
+        assertEquals("jev-latest", sentBody.path("model").asText())
+        assertEquals("NullPointerException", sentBody.path("state").path("group").path("errorType").asText())
+        val call = ledger.calls.single()
+        assertTrue(call.ok)
+        assertEquals("jev-1.14.0", call.model)
+        assertEquals(800L, call.tokensIn)
+        assertEquals(0.00004, call.usd)
+    }
 }

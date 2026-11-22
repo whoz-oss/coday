@@ -131,13 +131,15 @@ class AgentOsClientTest {
     }
 
     @Test
-    fun `the prompt of a scheduled run does not order complete_sweep - it follows the message of the sweep`() {
+    fun `the prompt of a scheduled run is the JSON payload of the AgentLoop, with the watch id and no act`() {
         val prompt = AgentOsClient.sweepPrompt(watch)
 
-        assertTrue(watch.id in prompt && "run_log_sweep" in prompt, prompt)
-        // The service tells the agent whether to call complete_sweep (the direct executor closes the sweep itself): the prompt must not contradict it.
-        assertTrue("then call complete_sweep" !in prompt && "handle every required action" !in prompt, prompt)
-        assertTrue("Call complete_sweep only when the result asks for it" in prompt, prompt)
+        // Exactly what AgentOS' AgentLoop reads from the triggering message (after it strips the leading @agentName mention).
+        val payload = mapper.readTree(prompt)
+        assertEquals("CODAY_DURABLE__run_log_sweep", payload.path("search").path("tool").asText())
+        assertEquals(watch.id, payload.path("search").path("params").path("watchId").asText())
+        assertTrue(payload.path("act").isMissingNode, "no act: the loop only triggers the sweep")
+        assertEquals(setOf("search"), payload.fieldNames().asSequence().toSet())
         // And what is sent to AgentOS is that text.
         reply = { call ->
             when (call) {

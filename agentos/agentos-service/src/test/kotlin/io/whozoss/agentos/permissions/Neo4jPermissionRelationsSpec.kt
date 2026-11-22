@@ -9,7 +9,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
-import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSpec
+import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSupport
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
@@ -17,27 +17,21 @@ import io.whozoss.agentos.user.UserRepository
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
 
 /**
  * Integration tests for Neo4j Permission Relations (ADMIN/MEMBER).
  *
  * Verifies that permission relationships are correctly created, queried, and deleted
- * in a real Neo4j instance using Testcontainers.
+ * in a real Neo4j instance: the in-process embedded harness shared by the run
+ * ([io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jHarness]), so no Docker is needed.
  */
 @SpringBootTest
-@ActiveProfiles("test", "neo4j")
+@ActiveProfiles("test", "embedded-neo4j")
+@Import(EmbeddedNeo4jTestConfiguration::class)
 class Neo4jPermissionRelationsSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
-
-    companion object {
-        @JvmStatic
-        @DynamicPropertySource
-        fun registerNeo4jProperties(registry: DynamicPropertyRegistry) =
-            Neo4jContainerSpec.registerProperties(registry)
-    }
 
     @Autowired
     lateinit var permissionNodeRepository: PermissionNodeNeo4jRepository

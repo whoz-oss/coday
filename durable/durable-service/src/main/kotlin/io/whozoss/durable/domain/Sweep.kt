@@ -6,17 +6,11 @@ import java.time.Instant
 
 enum class SweepStatus { RUNNING, COMPLETED, STALLED, FAILED }
 
-/** Who started the sweep: the agent (scheduled prompt) must close it with complete_sweep, a manual run closes itself. */
+/** Who started the sweep: the scheduled AgentOS run (AGENT, an AgentLoop calling run_log_sweep, no LLM) or a manual run (MANUAL, cockpit / steering). Both close themselves. */
 enum class SweepTrigger { AGENT, MANUAL }
 
 /** The checkpointed phases of a sweep, in order. */
 enum class SweepPhase { RECONCILE, GATHER, GATE, DEDUPE, RANK, TRIAGE, PLAN, ACT, NOTIFY }
-
-/**
- * Who performs the planned actions: coday-durable itself (Jira through an AgentOS app tool call, Factory
- * API) and the sweep closes on its own, or the agent, which reports each one and calls complete_sweep.
- */
-enum class ActionExecutor { DIRECT, AGENT }
 
 enum class PhaseStatus { PENDING, RUNNING, DONE, FAILED }
 
@@ -29,7 +23,7 @@ data class PhaseState(
     val note: String? = null,
 )
 
-/** What the agent must do for one incident during this sweep. */
+/** What coday-durable must do for one incident during this sweep (always done in code, no LLM). */
 enum class ActionKind {
     CREATE_TICKET,
     START_WORKFLOW,
@@ -57,7 +51,10 @@ enum class ActionKind {
     DIAGNOSE_FAILURE,
     ;
 
-    /** Done by coday-durable itself whoever runs the sweep, never handed to the agent (it has no tool for them). */
+    /**
+     * Done in code and not worth a Slack message of its own once settled (a ticket move, a comment, a Slack message, an analysis step).
+     * CREATE_TICKET and START_WORKFLOW are also done in code now, but their settling is announced by the sweep's "completed" message.
+     */
     val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY || this == DIAGNOSE_FAILURE
 }
 
@@ -114,8 +111,6 @@ data class Sweep(
     /** `yyyyMMdd'T'HHmm` of the slot start (UTC). */
     val slot: String,
     val trigger: SweepTrigger = SweepTrigger.AGENT,
-    /** Sweeps stored before the direct executor existed were all agent-executed. */
-    val executor: ActionExecutor = ActionExecutor.AGENT,
     val status: SweepStatus = SweepStatus.RUNNING,
     val phases: List<PhaseState> = SweepPhase.entries.map { PhaseState(it) },
     val counts: SweepCounts = SweepCounts(),
@@ -131,26 +126,20 @@ data class Sweep(
     val updatedAt: Instant,
     val endedAt: Instant? = null,
 ) {
-    /** pi-durable style audit: what had to happen vs what did. */
+    /** What had to happen vs what did (a sweep stored by an earlier version may carry a `complete_sweep` step: it is no longer expected). */
     @get:JsonIgnore
     val audit: SweepAudit
         get() {
             val expected = buildList {
                 add("run_log_sweep")
                 actions.forEach { add("${it.kind.name.lowercase()}:${it.incidentId}") }
-                if (closedByAgent) add("complete_sweep")
             }
             val done = buildList {
                 if (phases.all { it.status == PhaseStatus.DONE }) add("run_log_sweep")
                 actions.filter { it.settled }.forEach { add("${it.kind.name.lowercase()}:${it.incidentId}") }
-                if (closedByAgent && status == SweepStatus.COMPLETED) add("complete_sweep")
             }
             return SweepAudit(expected = expected, done = done, missing = expected - done.toSet())
         }
-
-    /** Only an agent-executed sweep started by the agent waits for complete_sweep. */
-    @get:JsonIgnore
-    val closedByAgent: Boolean get() = trigger == SweepTrigger.AGENT && executor == ActionExecutor.AGENT
 
     /** A sweep stored before a phase existed reads it as pending. */
     fun phase(phase: SweepPhase): PhaseState = phases.firstOrNull { it.phase == phase } ?: PhaseState(phase)

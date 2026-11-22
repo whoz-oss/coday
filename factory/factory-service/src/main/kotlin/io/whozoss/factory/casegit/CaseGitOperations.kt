@@ -64,6 +64,9 @@ class CaseGitOperations(private val tools: AppTools) {
      * `open-pull-request`: commits what the agents left uncommitted, pushes the branch and opens a **draft**
      * pull request. Never on another branch than [branch], never merges. Safe to replay: a branch already
      * committed and pushed goes straight to the PR tool, which returns the branch's open pull request.
+     *
+     * When [ticket] is given, coday-durable is told about the PR once it is open (`CODAY_DURABLE__record_pull_request`, with the
+     * optional [summary]): best-effort, see [notifyPullRequest].
      */
     fun openPullRequest(
         namespaceId: String,
@@ -72,6 +75,8 @@ class CaseGitOperations(private val tools: AppTools) {
         commitMessage: String,
         title: String,
         body: String,
+        ticket: String? = null,
+        summary: String? = null,
     ): CaseGitRun {
         val log = StringBuilder()
         val status = status(namespaceId, caseId, log) ?: return fail(OPEN_PULL_REQUEST, log, "could not read the worktree status")
@@ -91,10 +96,37 @@ class CaseGitOperations(private val tools: AppTools) {
         ) ?: return fail(OPEN_PULL_REQUEST, log, "pull request refused")
         val match = OPENED.find(opened)
             ?: return fail(OPEN_PULL_REQUEST, log, "AgentOS answered without a pull request URL")
-        return CaseGitRun(
-            OPEN_PULL_REQUEST, true, log.toString(),
-            pullRequestNumber = match.groupValues[1].toInt(), pullRequestUrl = match.groupValues[2],
-        )
+        val number = match.groupValues[1].toInt()
+        val url = match.groupValues[2]
+        if (!ticket.isNullOrBlank()) notifyPullRequest(namespaceId, ticket.trim(), url, number, summary, log)
+        return CaseGitRun(OPEN_PULL_REQUEST, true, log.toString(), pullRequestNumber = number, pullRequestUrl = url)
+    }
+
+    /**
+     * Tells coday-durable (AgentOS app tool call, namespace integration `CODAY_DURABLE`, so no case) which pull request fixes [ticket].
+     * BEST-EFFORT: the PR is already open and the step has passed, so a missing integration, a ticket durable does not track (404)
+     * or any other refusal is only logged. Durable's own RECONCILE phase finds the PR from the workflow if this call never lands.
+     * The tool is an HTTP_API one: its request body is the single `body` argument.
+     */
+    private fun notifyPullRequest(namespaceId: String, ticket: String, url: String, number: Int?, summary: String?, log: StringBuilder) {
+        val report = buildMap<String, Any?> {
+            put("ticket", ticket)
+            put("url", url)
+            number?.let { put("number", it) }
+            summary?.trim()?.takeIf { it.isNotEmpty() }?.let { put("summary", it.take(MAX_PR_SUMMARY)) }
+        }
+        log.appendLine("$ $RECORD_PULL_REQUEST ${report.keys.joinToString(",")}")
+        val reported = try {
+            tools.call(namespaceId, null, RECORD_PULL_REQUEST, mapOf("body" to report))
+        } catch (e: Exception) {
+            log.appendLine("ignored (best-effort): ${e.message}")
+            return
+        }
+        if (reported.success) {
+            log.appendLine(reported.output.trim().take(MAX_LOGGED))
+        } else {
+            log.appendLine("ignored (best-effort): ${reported.reason}")
+        }
     }
 
     private fun status(namespaceId: String, caseId: String, log: StringBuilder): GitStatus? =
@@ -117,6 +149,9 @@ class CaseGitOperations(private val tools: AppTools) {
         CaseGitRun(operation, false, log.appendLine("FAILED: $failure").toString(), failure)
 
     companion object {
+        /** The summary of a PR sent to coday-durable is cut here (its tool accepts 1000 characters). */
+        const val MAX_PR_SUMMARY = 1000
+        const val RECORD_PULL_REQUEST = "CODAY_DURABLE__record_pull_request"
         const val CREATE_CASE_BRANCH = "create-case-branch"
         const val OPEN_PULL_REQUEST = "open-pull-request"
         val OPERATIONS = setOf(CREATE_CASE_BRANCH, OPEN_PULL_REQUEST)

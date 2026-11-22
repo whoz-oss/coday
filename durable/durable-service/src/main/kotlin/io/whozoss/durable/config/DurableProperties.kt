@@ -13,7 +13,6 @@ data class DurableProperties(
     val factory: Factory = Factory(),
     val security: Security = Security(),
     val sweep: Sweep = Sweep(),
-    val actions: Actions = Actions(),
     val jira: Jira = Jira(),
     val github: Github = Github(),
     val diagnosis: Diagnosis = Diagnosis(),
@@ -77,16 +76,51 @@ data class DurableProperties(
         val outputUsdPerMillion: Double = 0.0,
         /** Hard cap on judge calls per sweep; past it the remaining groups are judged by rules only. */
         val maxCallsPerSweep: Int = 60,
+        /**
+         * jev only. `auto` (default): coday-durable's own endpoint and key when [baseUrl] and [apiKey] are set, else the AgentOS `JEV`
+         * integration (app tool calls, the endpoint and the key are those of the integration, only [model] is needed here). `api` /
+         * `agentos` force one.
+         */
+        val mode: String = "auto",
+        /** AgentOS integration name for the `agentos` route; its tools are `<integration>__ask` (System One) and `<integration>__askChat`. */
+        val integration: String = "JEV",
+        /** `ask` (POST /v1/systemone) or `askChat` (POST /v1/chat/completions, a gateway such as Requesty). */
+        val operation: String = "ask",
     ) {
         val configured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
+
+        /** True when jev is reached through the AgentOS integration rather than coday-durable's own endpoint and key. */
+        val useAgentOs: Boolean
+            get() = when (mode.trim().lowercase()) {
+                "agentos" -> true
+                "api" -> false
+                else -> baseUrl.isBlank() || apiKey.isBlank()
+            }
     }
 
     data class Slack(
-        /** Bot token (`xoxb-…`) with chat:write. Blank disables Slack (messages are only logged). */
+        /** Bot token (`xoxb-…`) with chat:write, for the direct route. Blank: Slack goes through AgentOS (see [mode]). */
         val botToken: String = "",
         val apiUrl: String = "https://slack.com/api",
+        /**
+         * `auto` (default): coday-durable's own bot token when [botToken] is set, else the AgentOS `SLACK` integration (app tool calls, the
+         * token is the `SLACK_BOT_TOKEN` Auth Setting). `api` / `agentos` force one.
+         */
+        val mode: String = "auto",
+        /** AgentOS integration name for the `agentos` route. */
+        val integration: String = "SLACK",
+        /** Operation of that integration that posts a message (`chat.postMessage`). */
+        val tool: String = "postMessage",
     ) {
         val configured: Boolean get() = botToken.isNotBlank()
+
+        /** True when messages go to Slack directly with [botToken], false when they go through the AgentOS integration. */
+        val useApi: Boolean
+            get() = when (mode.trim().lowercase()) {
+                "api" -> true
+                "agentos" -> false
+                else -> configured
+            }
     }
 
     data class AgentOs(
@@ -127,6 +161,16 @@ data class DurableProperties(
          * (shared between the namespaces of a sweep, like the other bounds). The others wait for the next sweeps, none is lost. 0 releases nothing.
          */
         val maxBaselineReleases: Int = 10,
+        /**
+         * How `start_workflow`, `get_workflow` and the registry of definitions are reached. `auto` (default): through the AgentOS integrations
+         * ([integration], [authoringIntegration]) as the watch owner, and straight on [url] with [bearerToken] only when the integration is not
+         * installed in the namespace. `agentos`: AgentOS only. `api`: [url] only. The read-only surveillance of Factory executions always uses [url].
+         */
+        val mode: String = "auto",
+        /** AgentOS integration of the workstream API (`FACTORY_WORKSTREAM__start_workflow`, `__get_workflow`). */
+        val integration: String = "FACTORY_WORKSTREAM",
+        /** AgentOS integration of the definitions registry (`FACTORY_AUTHORING__list_definitions`). */
+        val authoringIntegration: String = "FACTORY_AUTHORING",
     )
 
     data class Security(
@@ -202,18 +246,6 @@ data class DurableProperties(
         /** Lookback of the very first sweep of a watch (no cursor yet). */
         val firstLookbackMinutes: Long = 60,
     )
-
-    /** Who performs the planned actions (Jira ticket, Factory workflow). */
-    data class Actions(
-        /**
-         * `direct` (default): coday-durable itself, through AgentOS app tool calls (Jira) and the Factory
-         * API; the sweep closes on its own. `agent`: handed to the Durablay agent, which reports each one
-         * back and closes the sweep with complete_sweep.
-         */
-        val executor: String = "direct",
-    ) {
-        val direct: Boolean get() = !executor.equals("agent", ignoreCase = true)
-    }
 
     /**
      * Jira through an AgentOS integration (app tool calls, with the watch owner's credentials).

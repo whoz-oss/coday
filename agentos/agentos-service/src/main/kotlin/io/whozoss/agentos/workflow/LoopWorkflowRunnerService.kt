@@ -67,6 +67,9 @@ class LoopWorkflowRunnerService(
             context.triggerUser
                 ?: return LoopRunOutcome.Aborted("An AgentLoop must be triggered by an identified user.")
 
+        val act = payload.act
+        if (act == null) return executeToolOnly(payload.search, context, triggerUser)
+
         val starterTool =
             context.tools.find { FreeCaseStarterForUserTool.isFreeCaseStarterForUserTool(it.name) }
                 ?: return LoopRunOutcome.Aborted(
@@ -92,7 +95,7 @@ class LoopWorkflowRunnerService(
                     add(
                         act(
                             item = item,
-                            act = payload.act,
+                            act = act,
                             context = context,
                             triggerUser = triggerUser,
                             starterTool = starterTool,
@@ -115,9 +118,42 @@ class LoopWorkflowRunnerService(
             failed = countByFailureType[ItemOutcome.Failed] ?: 0,
             overLimit = (search.data.size - maxItems).coerceAtLeast(0),
             maxItems = maxItems,
-            targetAgent = payload.act.agentName,
+            targetAgent = act.agentName,
             interrupted = !shouldContinue(),
         )
+    }
+
+    /**
+     * Direct tool execution (no ACT phase): calls the SEARCH tool once with its params and reports its output.
+     * Neither `structuredOutput` nor the [SearchResult] format is required, and `FreeCaseStarterForUser` is not needed.
+     */
+    private suspend fun executeToolOnly(
+        search: AgentLoopSearch,
+        context: LoopRunContext,
+        triggerUser: User,
+    ): LoopRunOutcome {
+        val toolName = search.tool
+        val tool =
+            context.tools.find { it.name == toolName }
+                ?: return LoopRunOutcome.Aborted(
+                    "Search tool '$toolName' is not available to agent '${context.agentName}' " +
+                        "(available: ${context.tools.map { it.name }}). Check the agent integrations.",
+                )
+        val toolContext = toolContext(context = context, triggerUser = triggerUser)
+        val paramsJson = objectMapper.writeValueAsString(search.params ?: objectMapper.createObjectNode())
+        val result =
+            try {
+                tool.executeWithJson(paramsJson, toolContext)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.error(e) { "[LoopWorkflowRunner] Tool '$toolName' threw (caseId=${context.caseId})" }
+                return LoopRunOutcome.Aborted("Search tool '$toolName' failed: ${e.message}")
+            }
+        if (!result.success) {
+            return LoopRunOutcome.Aborted("Search tool '$toolName' returned a failure: ${result.output}")
+        }
+        return LoopRunOutcome.ToolExecuted(tool = toolName, output = result.output)
     }
 
     /**

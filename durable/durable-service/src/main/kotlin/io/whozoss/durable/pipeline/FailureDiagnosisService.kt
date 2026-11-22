@@ -127,7 +127,7 @@ class FailureDiagnosisService(
             ?: return unavailable(run, "no architect agent is configured (actions.failureAnalysis.architectAgent, or DURABLE_DIAGNOSIS_ARCHITECT_AGENT)")
         if (!budget.tryStart()) {
             // Held back by a limit: say it once, the analysis starts when capacity allows. Never silent, never a lost failure.
-            if (!run.st.pendingNoticeSent && notifier.send(run.watch.actions.slackChannel, SlackMessages.failureAnalysisPending(run.watch, run.item, budget.reason))) {
+            if (!run.st.pendingNoticeSent && notifier.send(run.watch.actions.slackChannel, SlackMessages.failureAnalysisPending(run.watch, run.item, budget.reason), run.watch.namespaceId, run.watch.owner)) {
                 run.save(run.st.copy(pendingNoticeSent = true))
             }
             return DiagnosisStep.Waiting("queued: ${budget.reason} is reached, the analysis starts when capacity allows")
@@ -434,7 +434,7 @@ class FailureDiagnosisService(
         val ticketUrl = st.ticketKey?.let { key ->
             siteUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { base -> (if (base.startsWith("http", ignoreCase = true)) base else "https://$base") + "/browse/$key" }
         }
-        val sent = notifier.send(run.watch.actions.slackChannel, SlackMessages.failureAnalysis(run.watch, run.item, st, ticketUrl))
+        val sent = notifier.send(run.watch.actions.slackChannel, SlackMessages.failureAnalysis(run.watch, run.item, st, ticketUrl), run.watch.namespaceId, run.watch.owner)
         // Not accepted: nothing is lost, the state stays and the next sweep sends it again (no new analysis, no new ticket).
         if (!sent) return DiagnosisStep.Failed("Slack refused the failure summary")
         return markTold(run, "slack summary" + (st.ticketKey?.let { " (ticket $it)" }.orEmpty()))

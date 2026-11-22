@@ -35,6 +35,7 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.redirect.RedirectToolPlugin
 import io.whozoss.agentos.redirect.globToRegex
 import io.whozoss.agentos.sdk.agent.Agent
+import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
@@ -236,17 +237,48 @@ class AgentServiceImpl(
         val baseModel =
             agentConfig.modelName?.let { aiModelService.findAiModel(context.namespaceId, it) }
                 ?: findDefaultModelConfig(context.namespaceId)
+        if (baseModel == null && agentConfig.resolvedExecutionMode == ExecutionMode.LOOP) {
+            // An AgentLoop never calls an LLM: no model is needed, a sentinel keeps the definition's types intact.
+            return resolveAgentDefinitionWith(
+                agentConfig = agentConfig,
+                context = context,
+                resolvedUser = resolvedUser,
+                subCaseManager = subCaseManager,
+                modelConfig = LOOP_SENTINEL_MODEL,
+                providerConfig = LOOP_SENTINEL_PROVIDER,
+            )
+        }
+        val resolvedBaseModel =
+            baseModel
                 ?: throw IllegalArgumentException(
                     "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
                         "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
                 )
         val (modelConfig, providerConfig) =
             applyOverlaysToModel(
-                baseModel = baseModel,
+                baseModel = resolvedBaseModel,
                 namespaceId = context.namespaceId,
                 userId = context.userId,
                 caseReasoningEffort = context.reasoningEffort,
             )
+        return resolveAgentDefinitionWith(
+            agentConfig = agentConfig,
+            context = context,
+            resolvedUser = resolvedUser,
+            subCaseManager = subCaseManager,
+            modelConfig = modelConfig,
+            providerConfig = providerConfig,
+        )
+    }
+
+    private suspend fun resolveAgentDefinitionWith(
+        agentConfig: AgentConfig,
+        context: AgentExecutionContext,
+        resolvedUser: User?,
+        subCaseManager: SubCaseManager?,
+        modelConfig: AiModel,
+        providerConfig: AiProvider,
+    ): ResolvedAgentDefinition {
         val effectiveIntegrationConfigs =
             runIntegrationCustomizers.fold(
                 integrationConfigService.findEffective(context.namespaceId, context.userId),
@@ -1255,5 +1287,19 @@ class AgentServiceImpl(
 
         /** Enough reachable names to correct a selector by hand; a large namespace must not flood the log. */
         private const val DELEGATION_CANDIDATES_LOGGED = 20
+
+        /** Stand-ins for a LOOP agent in a namespace without any AiModel: the loop never reads them. */
+        private val LOOP_SENTINEL_PROVIDER =
+            AiProvider(
+                metadata = EntityMetadata(id = UUID(0, 0)),
+                name = AgentLoop.PROVIDER_NAME,
+                apiType = AiApiType.OpenAI,
+            )
+        private val LOOP_SENTINEL_MODEL =
+            AiModel(
+                aiProviderId = UUID(0, 0),
+                apiModelName = AgentLoop.MODEL_NAME,
+                alias = AgentLoop.MODEL_NAME,
+            )
     }
 }

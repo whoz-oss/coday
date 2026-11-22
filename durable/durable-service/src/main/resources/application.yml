@@ -63,8 +63,16 @@ durable:
     input-usd-per-million: ${DURABLE_JUDGE_INPUT_USD_PER_MILLION:0}
     output-usd-per-million: ${DURABLE_JUDGE_OUTPUT_USD_PER_MILLION:0}
     max-calls-per-sweep: ${DURABLE_JUDGE_MAX_CALLS_PER_SWEEP:60}
+    # auto (default): direct when base-url and api-key are set, else the AgentOS JEV integration (app tool calls). api | agentos force one.
+    mode: ${DURABLE_JUDGE_MODE:auto}
+    integration: ${DURABLE_JUDGE_INTEGRATION:JEV}
+    operation: ${DURABLE_JUDGE_OPERATION:ask}
   slack:
     bot-token: ${DURABLE_SLACK_BOT_TOKEN:}
+    # auto (default): direct when bot-token is set, else the AgentOS SLACK integration (app tool calls). api | agentos force one.
+    mode: ${DURABLE_SLACK_MODE:auto}
+    integration: ${DURABLE_SLACK_INTEGRATION:SLACK}
+    tool: ${DURABLE_SLACK_TOOL:postMessage}
   agentos:
     url: ${AGENTOS_URL:http://localhost:8124}
     agent-config-id: ${DURABLE_AGENTOS_AGENT_CONFIG_ID:}
@@ -74,6 +82,11 @@ durable:
   factory:
     url: ${FACTORY_URL:http://localhost:8141}
     bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
+    # auto (default): start_workflow, get_workflow and list_definitions go through the AgentOS FACTORY_WORKSTREAM / FACTORY_AUTHORING
+    # integrations as the watch owner, falling back to url when the integration is not installed. api | agentos force one.
+    mode: ${DURABLE_FACTORY_MODE:auto}
+    integration: ${DURABLE_FACTORY_INTEGRATION:FACTORY_WORKSTREAM}
+    authoring-integration: ${DURABLE_FACTORY_AUTHORING_INTEGRATION:FACTORY_AUTHORING}
     # Factory executions watches (kind FACTORY_RUNS): bounds of one sweep, see README "Factory executions watches".
     max-runs: ${DURABLE_FACTORY_MAX_RUNS:100}
     max-runs-read: ${DURABLE_FACTORY_MAX_RUNS_READ:500}
@@ -97,10 +110,6 @@ durable:
     local-steering-enabled: ${DURABLE_LOCAL_STEERING:false}
     # Owner of the watches created in that mode. Blank = the OS user running the service.
     local-owner: ${DURABLE_LOCAL_OWNER:}
-  actions:
-    # direct (default): coday-durable creates the Jira ticket (AgentOS app tool call) and starts the
-    # Factory workflow itself. agent: the Durablay agent does both and reports back.
-    executor: ${DURABLE_ACTIONS_EXECUTOR:direct}
   jira:
     # rest (default): the Jira Cloud REST API v3 through an AgentOS HTTP_API integration named JIRA (tools JIRA__<operationId>,
     # see durable/agentos-config/integrations/JIRA.yaml). mcp: the Atlassian MCP server through the ATLASSIAN integration.

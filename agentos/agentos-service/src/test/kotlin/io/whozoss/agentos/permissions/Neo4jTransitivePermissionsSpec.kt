@@ -13,7 +13,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
-import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSpec
+import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.persistence.neo4j.Neo4jContainerSupport
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
@@ -21,27 +21,23 @@ import io.whozoss.agentos.user.UserRepository
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
 import java.util.UUID
 
 /**
  * Integration tests for Transitive Permission Evaluation.
  *
  * Verifies that ADMIN/MEMBER permissions on a namespace correctly propagate
- * to child entities (Cases) through the real Neo4j graph traversal.
+ * to child entities (Cases) through the real Neo4j graph traversal, run against the in-process
+ * embedded harness shared by the run ([io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jHarness]),
+ * so no Docker is needed.
  */
 @SpringBootTest
-@ActiveProfiles("test", "neo4j")
+@ActiveProfiles("test", "embedded-neo4j")
+@Import(EmbeddedNeo4jTestConfiguration::class)
 class Neo4jTransitivePermissionsSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
-
-    companion object {
-        @JvmStatic
-        @DynamicPropertySource
-        fun registerNeo4jProperties(registry: DynamicPropertyRegistry) = Neo4jContainerSpec.registerProperties(registry)
-    }
 
     @Autowired
     lateinit var permissionService: PermissionService
@@ -89,6 +85,11 @@ class Neo4jTransitivePermissionsSpec : StringSpec() {
 
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
+
+        // The embedded database is shared with the other specs of the run. Several tests below seed bare
+        // AgentConfig nodes (no name, some without a namespace) that cannot be mapped back, so they must not
+        // outlive this spec: a later spec listing platform agents would fail to load them.
+        afterSpec { Neo4jContainerSupport.clearDatabase(driver) }
 
         "ADMIN on namespace grants ADMIN (all actions) on child Case via transitive traversal" {
             val user = createUser()

@@ -232,8 +232,6 @@ export interface Sweep {
   watchId: string
   slot: string
   trigger: 'AGENT' | 'MANUAL'
-  /** DIRECT: coday-durable performs the actions itself; AGENT: the Durablay agent does and reports them. */
-  executor: 'DIRECT' | 'AGENT'
   status: SweepStatus
   phases: PhaseState[]
   counts: {

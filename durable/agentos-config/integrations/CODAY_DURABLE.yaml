@@ -4,7 +4,7 @@
 # Copy into <namespace configPath>/integrations/ (or create it from the admin UI with the same values).
 name: "CODAY_DURABLE"
 integrationType: "HTTP_API"
-description: "coday-durable log sweeps: run_log_sweep, record_ticket, record_workflow, skip_action, complete_sweep, record_pull_request."
+description: "coday-durable: run_log_sweep (triggered by the LOOP agent Durablay, no LLM) and record_pull_request (called by Factory once the PR is open)."
 # Only when coday-durable runs with DURABLE_API_TOKEN: a BEARER_TOKEN Auth Setting holding that token (the trusted
 # service credential). It is NOT a personal steering token and must never be one.
 # authSettingName: "CODAY_DURABLE_TOKEN"
@@ -12,9 +12,9 @@ parameters:
   spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
   baseUrl: "http://localhost:8142"
   # The scheduled run is unattended: the agent writes without confirmation, so the agent binding must
-  # carry an allowlist of exactly its tools (Durablay: the five sweep tools; record_pull_request is for a manual or agent-declared PR).
+  # carry an allowlist of exactly its tools (Durablay: run_log_sweep only; record_pull_request is for Factory or a manual PR declaration).
   allowMutations: true
-  includeOperations: ["run_log_sweep", "record_ticket", "record_workflow", "skip_action", "complete_sweep", "record_pull_request"]
+  includeOperations: ["run_log_sweep", "record_pull_request"]
   # A sweep reads Datadog and calls the judge: give it more than the default 30 s.
   timeoutSeconds: 300
   responseFormat: "yaml"

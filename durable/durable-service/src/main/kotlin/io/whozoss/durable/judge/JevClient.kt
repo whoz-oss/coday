@@ -60,19 +60,7 @@ class JevClient(
     private val chat = endpoint.trimEnd('/').endsWith("/chat/completions")
 
     fun ask(model: String, state: JsonNode, questions: ObjectNode): JevResult {
-        val body = if (chat) {
-            mapper.createObjectNode().apply {
-                put("model", model)
-                putArray("messages").addObject().put("role", "user").put("content", mapper.writeValueAsString(state))
-                putObject("response_format").put("type", "questions").set<JsonNode>("questions", questions)
-            }
-        } else {
-            mapper.createObjectNode().apply {
-                put("model", model)
-                set<JsonNode>("state", state)
-                set<JsonNode>("questions", questions)
-            }
-        }
+        val body = requestBody(mapper, chat, model, state, questions)
         val request = HttpRequest.newBuilder(URI.create(endpoint))
             .timeout(requestTimeout)
             .header("Content-Type", "application/json")
@@ -97,47 +85,72 @@ class JevClient(
                 error("jev HTTP $status.$hint")
             }
             val json = runCatching { mapper.readTree(response.body()) }.getOrElse { throw JevContractException("Invalid response JSON.") }
-            val result = if (chat) fromChat(json) else fromSystemOne(json)
-            validate(result.answers, questions)
-            return result
+            return parse(mapper, chat, json, questions)
         }
         error("jev retries exhausted")
     }
 
-    private fun fromSystemOne(json: JsonNode): JevResult {
-        val usage = json.path("usage")
-        return JevResult(
-            model = json.path("model").asText(""),
-            answers = json.path("answers"),
-            tokensIn = usage.path("input_tokens").asLong(-1),
-            tokensOut = usage.path("output_tokens").asLong(-1),
-            reportedUsd = cost(usage.path("cost")),
-        ).also { requireEnvelope(it) }
-    }
-
-    private fun fromChat(json: JsonNode): JevResult {
-        val content = json.path("choices").path(0).path("message").path("content").asText("")
-        val answers = runCatching { mapper.readTree(content) }.getOrElse { throw JevContractException("Invalid answers JSON in the message.") }
-        val usage = json.path("usage")
-        return JevResult(
-            model = json.path("model").asText(""),
-            answers = answers,
-            tokensIn = usage.path("prompt_tokens").asLong(0),
-            tokensOut = usage.path("completion_tokens").asLong(0),
-            reportedUsd = cost(usage.path("cost")),
-        ).also { requireEnvelope(it) }
-    }
-
-    private fun requireEnvelope(result: JevResult) {
-        if (result.model.isBlank() || !result.answers.isObject) throw JevContractException("Invalid response envelope: expected model and answers.")
-        if (result.tokensIn < 0 || result.tokensOut < 0) throw JevContractException("Invalid response usage.")
-    }
-
-    private fun cost(node: JsonNode): Double? = node.takeIf { it.isNumber }?.asDouble()?.takeIf { it.isFinite() && it >= 0 }
-
     companion object {
         private val RETRY_STATUSES = setOf(429, 502, 503, 529)
         private const val MAX_ATTEMPTS = 3
+
+        /**
+         * The request jev takes: `{model, state, questions}`, or for a gateway (`chat` = the endpoint ends with `/chat/completions`) the
+         * state as the user message and the questions in `response_format: {type: questions}`. Shared by the direct client and by the
+         * AgentOS route (the same body goes through the `JEV` integration).
+         */
+        fun requestBody(mapper: ObjectMapper, chat: Boolean, model: String, state: JsonNode, questions: ObjectNode): ObjectNode =
+            if (chat) {
+                mapper.createObjectNode().apply {
+                    put("model", model)
+                    putArray("messages").addObject().put("role", "user").put("content", mapper.writeValueAsString(state))
+                    putObject("response_format").put("type", "questions").set<JsonNode>("questions", questions)
+                }
+            } else {
+                mapper.createObjectNode().apply {
+                    put("model", model)
+                    set<JsonNode>("state", state)
+                    set<JsonNode>("questions", questions)
+                }
+            }
+
+        /** Reads jev's answer (envelope, usage) and validates its answers against [questions]: nothing is trusted before that. */
+        fun parse(mapper: ObjectMapper, chat: Boolean, json: JsonNode, questions: ObjectNode): JevResult {
+            val result = if (chat) fromChat(mapper, json) else fromSystemOne(json)
+            validate(result.answers, questions)
+            return result
+        }
+
+        private fun fromSystemOne(json: JsonNode): JevResult {
+            val usage = json.path("usage")
+            return JevResult(
+                model = json.path("model").asText(""),
+                answers = json.path("answers"),
+                tokensIn = usage.path("input_tokens").asLong(-1),
+                tokensOut = usage.path("output_tokens").asLong(-1),
+                reportedUsd = cost(usage.path("cost")),
+            ).also { requireEnvelope(it) }
+        }
+
+        private fun fromChat(mapper: ObjectMapper, json: JsonNode): JevResult {
+            val content = json.path("choices").path(0).path("message").path("content").asText("")
+            val answers = runCatching { mapper.readTree(content) }.getOrElse { throw JevContractException("Invalid answers JSON in the message.") }
+            val usage = json.path("usage")
+            return JevResult(
+                model = json.path("model").asText(""),
+                answers = answers,
+                tokensIn = usage.path("prompt_tokens").asLong(0),
+                tokensOut = usage.path("completion_tokens").asLong(0),
+                reportedUsd = cost(usage.path("cost")),
+            ).also { requireEnvelope(it) }
+        }
+
+        private fun requireEnvelope(result: JevResult) {
+            if (result.model.isBlank() || !result.answers.isObject) throw JevContractException("Invalid response envelope: expected model and answers.")
+            if (result.tokensIn < 0 || result.tokensOut < 0) throw JevContractException("Invalid response usage.")
+        }
+
+        private fun cost(node: JsonNode): Double? = node.takeIf { it.isNumber }?.asDouble()?.takeIf { it.isFinite() && it >= 0 }
 
         private fun unit(node: JsonNode): Boolean = node.isNumber && node.asDouble() in 0.0..1.0
 

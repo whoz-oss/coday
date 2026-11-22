@@ -390,6 +390,14 @@ agentos:
           - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listWorkflowRunsForWorkflow
           - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__getWorkflowRun
           - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listWorkflowRunJobs
+        # Factory (AGENTOS_APP_CODAY_DURABLE_FACTORY, FACTORY_WORKSTREAM: start_workflow and get_workflow of the sweeps) and its registry of definitions
+        # (AGENTOS_APP_CODAY_DURABLE_FACTORY_AUTHORING, FACTORY_AUTHORING: only list_definitions, to pin `type@version` or disambiguate a 409), Slack
+        # (AGENTOS_APP_CODAY_DURABLE_SLACK, SLACK: chat.postMessage, see agentos-config/integrations/SLACK.yaml) and the jev judge
+        # (AGENTOS_APP_CODAY_DURABLE_JEV, JEV: see agentos-config/integrations/JEV.yaml). Each call runs as the owner of the watch.
+          - ${AGENTOS_APP_CODAY_DURABLE_FACTORY:FACTORY_WORKSTREAM}__*
+          - ${AGENTOS_APP_CODAY_DURABLE_FACTORY_AUTHORING:FACTORY_AUTHORING}__list_definitions
+          - ${AGENTOS_APP_CODAY_DURABLE_SLACK:SLACK}__*
+          - ${AGENTOS_APP_CODAY_DURABLE_JEV:JEV}__*
       - name: factory
         # Factory's branch and pull-request code steps, run in the workflow's root case (its worktree).
         # Override with env var: AGENTOS_APP_FACTORY_KEY
@@ -400,6 +408,8 @@ agentos:
           - GIT__git_commit
           - GIT__git_push
           - GIT__git_create_pull_request
+        # Once its draft PR is open, the open-pull-request step tells coday-durable (best-effort, the RECONCILE phase of durable is the safety net).
+          - ${AGENTOS_APP_FACTORY_DURABLE:CODAY_DURABLE}__record_pull_request
         # Factory's build and test code steps run in that worktree, on the same host: it reads its path.
         case-workspaces: true
   oauth:

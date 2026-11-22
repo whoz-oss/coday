@@ -66,14 +66,8 @@ class SweepServiceTest {
     private val adapters = SourceAdapters(listOf(DatadogLogsAdapter(datadog, DurableProperties())))
     private val policies = TriagePolicies(listOf(LogTriagePolicy(incidents, judge)))
 
-    /** Agent executor: Durablay performs the actions and reports them. */
+    /** coday-durable creates the ticket, starts the workflow and closes the sweep itself: the only executor. */
     private val service = SweepService(
-        watches, sweeps, incidents, checkpoints, ledger, adapters, policies, notifier, factory, tickets, mapper, clock,
-        DurableProperties(actions = DurableProperties.Actions(executor = "agent")),
-    )
-
-    /** Direct executor (default): coday-durable creates the ticket and starts the workflow itself. */
-    private val direct = SweepService(
         watches, sweeps, incidents, checkpoints, ledger, adapters, policies, notifier, factory, tickets, mapper, clock, DurableProperties(),
     )
 
@@ -104,11 +98,11 @@ class SweepServiceTest {
     }
 
     @Test
-    fun `a sweep groups, gates, judges, records incidents and plans the agent actions`() {
+    fun `a sweep groups, gates, judges, records incidents, performs its actions in code and closes itself`() {
         val run = service.run("w1", SweepTrigger.AGENT)
 
         assertFalse(run.alreadySwept)
-        assertEquals(SweepStatus.RUNNING, run.sweep.status)
+        assertEquals(SweepStatus.COMPLETED, run.sweep.status)
         assertTrue(run.sweep.phases.all { it.status == PhaseStatus.DONE })
         assertEquals(10, run.sweep.counts.events)
         assertEquals(3, run.sweep.counts.groups)
@@ -123,15 +117,14 @@ class SweepServiceTest {
         val batch = incidents.items.values.single { it.service == "batch" }
         assertFalse(batch.critical)
 
-        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), run.actions.map { it.kind })
-        val ticket = run.actions.first()
-        assertEquals("BUG", ticket.jiraProjectKey)
-        assertNotNull(ticket.ticketBody)
-        assertTrue("untrusted log content" in ticket.ticketBody!!)
-        assertEquals("durable-${api.fingerprint}-0", run.actions[1].idempotencyKey)
+        // The ticket and the workflow were done by the sweep itself, in plan order.
+        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), run.sweep.actions.map { it.kind })
+        assertTrue(run.sweep.actions.all { it.settled })
+        assertEquals(1, tickets.created.size)
+        assertEquals(listOf(Triple("bug-fix", "BUG-1", "durable-${api.fingerprint}-0")), factory.starts)
 
         // Slack got the detection, cursors moved to the window end.
-        assertTrue(notifier.messages.single().second.contains("1 critical incident"))
+        assertTrue(notifier.messages.any { it.second.contains("1 critical incident") })
         assertEquals(start, watches.findById("w1")!!.sources.single().cursorInstant)
     }
 
@@ -179,49 +172,54 @@ class SweepServiceTest {
     }
 
     @Test
-    fun `a slot is swept once, and complete_sweep audits the reported actions`() {
+    fun `a slot is swept once, a retried delivery of the same slot replays it and runs nothing twice`() {
         val first = service.run("w1", SweepTrigger.AGENT)
-        val incidentId = first.actions.first().incidentId
-
-        // Retried delivery of the same slot before the actions are done: the same actions come back.
-        val replay = service.run("w1", SweepTrigger.AGENT)
-        assertEquals(first.sweep.id, replay.sweep.id)
-        assertEquals(2, replay.actions.size)
-
-        service.recordTicket(incidentId, "BUG-42")
-        assertEquals(IncidentStatus.TICKETED, incidents.findById(incidentId)!!.status)
-        service.recordWorkflow(incidentId, "wf-1")
-        val done = service.complete(first.sweep.id, "ok")
-        assertEquals(SweepStatus.COMPLETED, done.status)
-        assertTrue(done.audit.missing.isEmpty())
-        assertEquals(IncidentStatus.FIXING, incidents.findById(incidentId)!!.status)
+        assertEquals(SweepStatus.COMPLETED, first.sweep.status)
+        assertTrue(first.sweep.audit.missing.isEmpty())
+        assertFalse("complete_sweep" in first.sweep.audit.expected)
 
         val again = service.run("w1", SweepTrigger.AGENT)
+
         assertTrue(again.alreadySwept)
+        assertEquals(first.sweep.id, again.sweep.id)
         assertTrue("Already swept" in again.message)
+        assertEquals(1, tickets.created.size)
+        assertEquals(1, factory.starts.size)
     }
 
     @Test
-    fun `complete_sweep with unreported actions stalls, the next sweep plans them again`() {
+    fun `a sweep whose action failed stalls with its reason, a retried delivery of the slot does not redo it, the next slot does`() {
+        tickets.error = "Jira create failed (AUTHORIZATION_REQUIRED): authorize integration 'ATLASSIAN'"
         val first = service.run("w1", SweepTrigger.AGENT)
-        val stalled = service.complete(first.sweep.id, null)
-        assertEquals(SweepStatus.STALLED, stalled.status)
-        assertTrue(stalled.audit.missing.any { it.startsWith("create_ticket:") })
+        assertEquals(SweepStatus.STALLED, first.sweep.status)
+        assertTrue(first.sweep.audit.missing.any { it.startsWith("create_ticket:") })
 
+        val replay = service.run("w1", SweepTrigger.AGENT)
+        assertTrue(replay.alreadySwept)
+        assertEquals(first.sweep.id, replay.sweep.id)
+
+        tickets.error = null
         clock.now = start.plus(Duration.ofMinutes(15))
         datadog.events = emptyList()
         val next = service.run("w1", SweepTrigger.AGENT)
-        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), next.actions.map { it.kind })
+        assertEquals(SweepStatus.COMPLETED, next.sweep.status)
+        assertEquals(listOf(ActionKind.CREATE_TICKET, ActionKind.START_WORKFLOW), next.sweep.actions.map { it.kind })
     }
 
     @Test
-    fun `an analysed sweep left RUNNING by a dead agent is marked stalled by the next slot`() {
-        val first = service.run("w1", SweepTrigger.AGENT)
-        clock.now = start.plus(Duration.ofMinutes(15))
+    fun `a sweep left RUNNING by a dead service is marked stalled by the next slot`() {
+        val dead = sweeps.save(
+            io.whozoss.durable.domain.Sweep(
+                id = "dead", watchId = "w1", slot = "20260101T0945", status = SweepStatus.RUNNING,
+                createdAt = start.minusSeconds(900), updatedAt = start.minusSeconds(900),
+            ),
+        )
+
         service.run("w1", SweepTrigger.AGENT)
-        val old = sweeps.findById(first.sweep.id)!!
+
+        val old = sweeps.findById(dead.id)!!
         assertEquals(SweepStatus.STALLED, old.status)
-        assertTrue(old.error!!.contains("before complete_sweep"))
+        assertTrue(old.error!!.contains("interrupted"))
     }
 
     @Test
@@ -241,17 +239,16 @@ class SweepServiceTest {
     @Test
     fun `known incidents reuse their verdicts, a fixed incident that comes back is reopened`() {
         val first = service.run("w1", SweepTrigger.AGENT)
-        val incidentId = first.actions.first().incidentId
-        service.recordTicket(incidentId, "BUG-42")
-        service.recordWorkflow(incidentId, "wf-1")
-        service.complete(first.sweep.id, null)
+        val incidentId = incidents.items.values.single { it.service == "api" }.id
+        assertEquals("wf-1", incidents.findById(incidentId)!!.workflowId)
+        assertEquals(SweepStatus.COMPLETED, first.sweep.status)
         val callsAfterFirst = judge.calls
 
         // Factory opened the PR: the next sweep reconciles it.
         factory.states["wf-1"] = WorkflowState(true, "completed", "https://github.com/acme/api/pull/7", 7)
         clock.now = start.plus(Duration.ofMinutes(15))
         datadog.events = emptyList()
-        service.complete(service.run("w1", SweepTrigger.AGENT).sweep.id, null)
+        service.run("w1", SweepTrigger.AGENT)
         val inReview = incidents.findById(incidentId)!!
         assertEquals(IncidentStatus.IN_REVIEW, inReview.status)
         assertEquals(7, inReview.pullRequestNumber)
@@ -259,69 +256,66 @@ class SweepServiceTest {
 
         // Quiet for a day → resolved; then the same error again → reopened with a regression flag.
         clock.now = start.plus(Duration.ofHours(25))
-        service.complete(service.run("w1", SweepTrigger.AGENT).sweep.id, null)
+        service.run("w1", SweepTrigger.AGENT)
         assertEquals(IncidentStatus.RESOLVED, incidents.findById(incidentId)!!.status)
 
         clock.now = start.plus(Duration.ofHours(26))
         datadog.events = events("api", "Order failed", 5, clock.now.minusSeconds(300))
-        val regression = service.run("w1", SweepTrigger.AGENT)
+        service.run("w1", SweepTrigger.AGENT)
         val reopened = incidents.findById(incidentId)!!
-        assertEquals(IncidentStatus.DETECTED, reopened.status)
         assertEquals(1, reopened.reopenCount)
-        assertEquals("durable-${reopened.fingerprint}-1", regression.actions.single { it.kind == ActionKind.START_WORKFLOW }.idempotencyKey)
+        // The regression got a new ticket and a new workflow, under a new idempotency key.
+        assertEquals("durable-${reopened.fingerprint}-1", factory.starts.last().third)
+        assertEquals(2, factory.starts.size)
         // Criticality and category were reused, not judged again.
         assertEquals(callsAfterFirst, judge.calls)
     }
 
     @Test
-    fun `a paused watch does nothing for the agent, a manual sweep without actions closes itself`() {
+    fun `a paused watch does nothing for the schedule, a manual sweep of a paused watch still runs`() {
         watches.save(watch.copy(status = WatchStatus.PAUSED))
         val paused = service.run("w1", SweepTrigger.AGENT)
         assertTrue(paused.alreadySwept)
         assertTrue(sweeps.items.isEmpty())
 
-        watches.save(watch.copy(actions = watch.actions.copy(mode = WatchMode.ALERT)))
+        watches.save(watch.copy(status = WatchStatus.PAUSED, actions = watch.actions.copy(mode = WatchMode.ALERT)))
         val manual = service.run("w1", SweepTrigger.MANUAL)
         assertEquals(SweepStatus.COMPLETED, manual.sweep.status)
         assertTrue(manual.sweep.audit.missing.isEmpty())
-        // No agent behind a manual sweep: complete_sweep is neither expected nor counted as done.
         assertEquals(manual.sweep.audit.expected, manual.sweep.audit.done)
     }
 
     @Test
     fun `the PR step declares its PR by ticket once, Slack gets the number and the summary`() {
-        val run = service.run("w1", SweepTrigger.AGENT)
-        val incidentId = run.actions.first().incidentId
-        service.recordTicket(incidentId, "BUG-42")
-        service.recordWorkflow(incidentId, "wf-1")
+        service.run("w1", SweepTrigger.AGENT)
+        val ticket = incidents.items.values.single { it.service == "api" }.jiraKey!!
         notifier.messages.clear()
 
         val url = "https://github.com/acme/api/pull/17"
-        val declared = service.recordPullRequestForTicket("BUG-42", url, 17, "Null order id on retry; guard added + regression test.")
+        val declared = service.recordPullRequestForTicket(ticket, url, 17, "Null order id on retry; guard added + regression test.")
         assertEquals(IncidentStatus.IN_REVIEW, declared.status)
         assertEquals(17, declared.pullRequestNumber)
         val (channel, text) = notifier.messages.single()
         assertEquals("#alerts", channel)
-        assertTrue("#17" in text && url in text && "ticket BUG-42" in text && "regression test" in text)
+        assertTrue("#17" in text && url in text && "ticket $ticket" in text && "regression test" in text)
 
         // Retried tool call: nothing changes, no second message.
-        service.recordPullRequestForTicket("BUG-42", url, 17, "again")
+        service.recordPullRequestForTicket(ticket, url, 17, "again")
         assertEquals(1, notifier.messages.size)
 
         assertFailsWith<NotFoundException> { service.recordPullRequestForTicket("NOPE-1", url, 17, null) }
     }
 
     @Test
-    fun `the direct executor creates the ticket, starts the workflow and closes the sweep itself`() {
-        val run = direct.run("w1", SweepTrigger.AGENT)
+    fun `the sweep creates the ticket, starts the workflow and closes itself`() {
+        val run = service.run("w1", SweepTrigger.AGENT)
 
         assertEquals(SweepStatus.COMPLETED, run.sweep.status)
-        assertTrue(run.actions.isEmpty())
-        assertTrue("do not call complete_sweep" in run.message)
         assertTrue(run.sweep.audit.missing.isEmpty())
-        assertFalse("complete_sweep" in run.sweep.audit.expected)
         assertEquals(PhaseStatus.DONE, run.sweep.phase(SweepPhase.ACT).status)
         assertEquals("2 done, 0 failed", run.sweep.phase(SweepPhase.ACT).note)
+        // The message is what AgentOS shows as the summary of the scheduled Case.
+        assertTrue("completed" in run.message && run.sweep.summary!! in run.message, run.message)
 
         val api = incidents.items.values.single { it.service == "api" }
         assertEquals("BUG-1", api.jiraKey)
@@ -329,18 +323,23 @@ class SweepServiceTest {
         assertEquals(IncidentStatus.FIXING, api.status)
         assertEquals(listOf(Triple("bug-fix", "BUG-1", "durable-${api.fingerprint}-0")), factory.starts)
         assertTrue(notifier.messages.any { "BUG-1" in it.second })
+    }
 
-        // Retried delivery of the slot: nothing runs twice.
-        val replay = direct.run("w1", SweepTrigger.AGENT)
-        assertTrue(replay.alreadySwept)
-        assertEquals(1, tickets.created.size)
-        assertEquals(1, factory.starts.size)
+    @Test
+    fun `a sweep stored by the agent executor, with its executor and complete_sweep step, still reads`() {
+        val run = service.run("w1", SweepTrigger.AGENT)
+        val stored = mapper.writeValueAsString(run.sweep).dropLast(1) + ""","executor":"AGENT"}"""
+
+        val read = mapper.readValue(stored, io.whozoss.durable.domain.Sweep::class.java)
+
+        assertEquals(run.sweep.id, read.id)
+        assertTrue(read.audit.missing.isEmpty())
     }
 
     @Test
     fun `a direct action that fails stalls the sweep with its reason, the next slot does it`() {
         tickets.error = "Jira create failed (AUTHORIZATION_REQUIRED): authorize integration 'ATLASSIAN'"
-        val first = direct.run("w1", SweepTrigger.AGENT)
+        val first = service.run("w1", SweepTrigger.AGENT)
 
         assertEquals(SweepStatus.STALLED, first.sweep.status)
         assertTrue("AUTHORIZATION_REQUIRED" in first.sweep.error!!)
@@ -355,7 +354,7 @@ class SweepServiceTest {
         tickets.error = null
         clock.now = start.plus(Duration.ofMinutes(15))
         datadog.events = emptyList()
-        val next = direct.run("w1", SweepTrigger.AGENT)
+        val next = service.run("w1", SweepTrigger.AGENT)
         assertEquals(SweepStatus.COMPLETED, next.sweep.status)
         assertEquals(IncidentStatus.FIXING, incidents.findById(api.id)!!.status)
     }
@@ -386,14 +385,14 @@ class SweepServiceTest {
     fun `the workflow starts and is read in the Factory destination namespace when the watch has one`() {
         watches.save(watch.copy(actions = watch.actions.copy(factoryNamespaceId = " $factoryNamespace ")))
 
-        direct.run("w1", SweepTrigger.AGENT)
+        service.run("w1", SweepTrigger.AGENT)
         assertEquals(listOf(factoryNamespace), factory.startNamespaces)
 
         // Reconcile follows the run in the same namespace (the PR tracking depends on it).
         factory.states["wf-1"] = WorkflowState(true, "completed", "https://github.com/acme/api/pull/7", 7)
         clock.now = start.plus(Duration.ofMinutes(15))
         datadog.events = emptyList()
-        direct.run("w1", SweepTrigger.AGENT)
+        service.run("w1", SweepTrigger.AGENT)
 
         assertEquals(listOf(factoryNamespace), factory.getNamespaces.distinct())
         assertEquals(IncidentStatus.IN_REVIEW, incidents.items.values.single { it.service == "api" }.status)
@@ -401,7 +400,7 @@ class SweepServiceTest {
 
     @Test
     fun `without a Factory destination, or with a blank one, the watch namespace is used`() {
-        direct.run("w1", SweepTrigger.AGENT)
+        service.run("w1", SweepTrigger.AGENT)
         assertEquals(listOf("ns"), factory.startNamespaces)
 
         assertEquals("ns", watch.factoryNamespaceId)

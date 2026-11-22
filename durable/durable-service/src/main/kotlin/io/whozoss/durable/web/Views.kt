@@ -8,7 +8,6 @@ import io.whozoss.durable.domain.SweepAudit
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.domain.WorkItem
-import io.whozoss.durable.pipeline.ActionBrief
 import io.whozoss.durable.pipeline.SweepRun
 import java.time.Instant
 
@@ -44,7 +43,7 @@ data class CategoryBreakdown(
     val total: Int,
 )
 
-/** run_log_sweep answer, kept small: it lands in the agent's context. */
+/** run_log_sweep answer, kept small: it is the text AgentOS shows as the summary of the scheduled Case. */
 data class AgentSweepRun(
     val sweepId: String,
     val slot: String,
@@ -52,7 +51,6 @@ data class AgentSweepRun(
     val alreadySwept: Boolean,
     val message: String,
     val summary: String?,
-    val actions: List<ActionBrief>,
 ) {
     companion object {
         fun of(run: SweepRun) = AgentSweepRun(
@@ -62,19 +60,13 @@ data class AgentSweepRun(
             alreadySwept = run.alreadySwept,
             message = run.message,
             summary = run.sweep.summary,
-            actions = run.actions,
         )
     }
 }
 
+/** record_pull_request answer. */
 data class AgentIncidentAck(val incidentId: String, val status: String, val jiraKey: String?, val workflowId: String?) {
     companion object {
         fun of(incident: WorkItem) = AgentIncidentAck(incident.id, incident.status.name, incident.jiraKey, incident.workflowId)
-    }
-}
-
-data class AgentSweepAck(val sweepId: String, val status: String, val missing: List<String>, val error: String?) {
-    companion object {
-        fun of(sweep: Sweep) = AgentSweepAck(sweep.id, sweep.status.name, sweep.audit.missing, sweep.error)
     }
 }

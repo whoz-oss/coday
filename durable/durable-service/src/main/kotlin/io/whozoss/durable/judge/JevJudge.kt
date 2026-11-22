@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.JudgeVerdict
@@ -31,6 +32,10 @@ import kotlin.math.roundToInt
  *
  * Selected with `durable.judge.provider=jev` (the default). Without endpoint/model it is disabled and
  * the pipeline runs on rules only.
+ *
+ * Two routes to jev, one request and one validation: coday-durable's own endpoint and key (`durable.judge.base-url` + `api-key`), or the
+ * AgentOS `JEV` integration (app tool calls as the watch owner, see [AgentOsJevClient]) when those are not set: AgentOS then holds the key and
+ * only `durable.judge.model` is needed here. The ledger and the sweep cost are the same on both.
  */
 @Component
 @ConditionalOnProperty(prefix = "durable.judge", name = ["provider"], havingValue = "jev", matchIfMissing = true)
@@ -40,6 +45,7 @@ class JevJudge(
     private val ledger: JudgeLedger,
     private val clock: Clock,
     clientOverride: JevClient? = null,
+    appTools: AppTools? = null,
 ) : Judge {
     private val props = properties.judge
     private val callsBySweep = ConcurrentHashMap<String, AtomicInteger>()
@@ -52,7 +58,15 @@ class JevJudge(
         clientOverride ?: JevClient(props.baseUrl.trim(), props.apiKey, mapper, Duration.ofSeconds(props.timeoutSeconds))
     }
 
-    override val enabled: Boolean get() = props.configured
+    /** The AgentOS route; null when the direct route is used or when there is no way to call AgentOS. */
+    private val agentOsClient: AgentOsJevClient? =
+        if (clientOverride == null && props.useAgentOs && appTools != null) {
+            AgentOsJevClient(appTools, mapper, props.integration, props.operation.trim())
+        } else {
+            null
+        }
+
+    override val enabled: Boolean get() = if (agentOsClient != null) props.model.isNotBlank() else props.configured
 
     override fun criticality(group: Candidate, scope: JudgeScope): Judged<Double?> {
         val state = mapper.createObjectNode().set<JsonNode>("group", groupState(group))
@@ -168,6 +182,11 @@ class JevJudge(
         questions: ObjectNode = command.questions,
     ): JevResult? {
         if (!enabled) return null
+        // Through AgentOS the call runs for the watch owner in the watch namespace: without them there is nobody to call as.
+        if (agentOsClient != null && scope.namespaceId.isNullOrBlank()) {
+            logger.info { "[Jev] ${command.name}: no namespace in the scope, jev goes through AgentOS: rules only" }
+            return null
+        }
         val budget = scope.sweepId?.let { callsBySweep.computeIfAbsent(it) { AtomicInteger() } }
         if (budget != null && budget.incrementAndGet() > props.maxCallsPerSweep) {
             logger.info { "[Jev] call budget of ${props.maxCallsPerSweep} reached for sweep ${scope.sweepId}: rules only" }
@@ -175,7 +194,8 @@ class JevJudge(
         }
         val callId = UUID.randomUUID().toString()
         return try {
-            val result = client.ask(props.model, state, questions)
+            val result = agentOsClient?.ask(scope.namespaceId.orEmpty(), scope.owner, props.model, state, questions)
+                ?: client.ask(props.model, state, questions)
             ledger.record(
                 JudgeCall(
                     id = callId, sweepId = scope.sweepId, incidentFingerprint = fingerprint,
