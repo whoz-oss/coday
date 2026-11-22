@@ -14,13 +14,25 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
 import { ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent } from '@whoz-oss/design-system'
-import { canViewFile, ensureImageBlob, isFormatViewable, isImageFile } from '../../services/exchange-content.utils'
+import {
+  canViewFile,
+  ensureTypedBlob,
+  isBlobPreviewFile,
+  isFormatViewable,
+} from '../../services/exchange-content.utils'
 import { ExchangeFileRef, ExchangeScope, ExchangeStateService } from '../../services/exchange-state.service'
 import {
   ExchangeDrawerComponent,
   ExchangeManifestStatus,
   ExchangeReferenceToggle,
 } from '../exchange-drawer/exchange-drawer.component'
+
+/**
+ * Poll only while a visible filter is in use; slow scans may extend this interval. Each poll walks the
+ * whole scope on the server, and the agent's own changes already refresh the manifest through events, so
+ * polling only has to catch changes made elsewhere.
+ */
+export const FILTER_REFRESH_INTERVAL_MS = 30000
 
 /**
  * ExchangeShellComponent — smart container for the file-exchange drawer panel.
@@ -56,18 +68,24 @@ export class ExchangeShellComponent {
   // ── Current selection / viewer content ────────────────────────────────────────
   protected readonly selectedFile = signal<ExchangeFileRef | null>(null)
   protected readonly selectedContent = signal<string | null>(null)
-  /** Object URL of the previewed image; owned here so it can be revoked when the selection changes. */
-  protected readonly selectedImageUrl = signal<string | null>(null)
+  /**
+   * Object URL of the previewed image or PDF, and the typed blob behind it. Owned here so the URL can be revoked
+   * when the selection changes.
+   */
+  protected readonly selectedBlobUrl = signal<string | null>(null)
+  protected readonly selectedBlob = signal<Blob | null>(null)
   protected readonly contentStatus = signal<'loading' | 'ready' | 'error'>('loading')
   protected readonly canViewSelected = signal<boolean>(true)
   protected readonly actionError = signal<string | null>(null)
-
-  // ── Namespace file filter ────────────────────────────────────────────────────────────────────────────────
-  /** Query reported by the drawer; the recursive manifest is only fetched while it is non-empty. */
-  private readonly namespaceFilterQuery = signal('')
-  private readonly manifestRetry = signal(0)
+  protected readonly caseManifest = signal<ExchangeFileEntry[] | null>(null)
   protected readonly namespaceManifest = signal<ExchangeFileEntry[] | null>(null)
+  protected readonly caseManifestStatus = signal<ExchangeManifestStatus>('idle')
   protected readonly namespaceManifestStatus = signal<ExchangeManifestStatus>('idle')
+  private readonly caseQuery = signal('')
+  private readonly namespaceQuery = signal('')
+  private readonly caseRetry = signal(0)
+  private readonly namespaceRetry = signal(0)
+  private readonly contextGeneration = signal(0)
 
   // ── Delete confirmation ─────────────────────────────────────────────────────
   protected readonly pendingDelete = signal<ExchangeFileRef | null>(null)
@@ -81,12 +99,14 @@ export class ExchangeShellComponent {
 
   /** The case currently initialised, so an unrelated query-param change does not re-init. */
   private activeCaseId: string | null = null
+  private activeNamespaceId: string | null = null
+  private selectionGeneration = 0
 
   protected readonly environmentCaseId = signal<string | null>(null)
 
   constructor() {
     // An object URL keeps its blob in memory until revoked.
-    this.destroyRef.onDestroy(() => this.revokeImageUrl())
+    this.destroyRef.onDestroy(() => this.revokeBlobUrl())
     // The case view is rendered directly by the case-shell (not through a router-outlet with
     // `:namespaceId/cases/:caseId` path params), so the active case/namespace come through query
     // params (`?ns=..&case=..`), mirroring case-chat. Subscribing (not reading the snapshot once)
@@ -99,49 +119,132 @@ export class ExchangeShellComponent {
       if (namespaceId && caseId) {
         // Guard on the case actually changing (like case-chat): a re-emission for some other query
         // param must not wipe the open file and double-refetch both manifests.
-        if (caseId === this.activeCaseId) return
+        if (caseId === this.activeCaseId && namespaceId === this.activeNamespaceId) return
+        this.contextGeneration.update((value) => value + 1)
+        if (namespaceId !== this.activeNamespaceId) {
+          this.namespaceManifest.set(null)
+          this.namespaceManifestStatus.set(this.namespaceQuery() ? 'loading' : 'idle')
+        }
         this.activeCaseId = caseId
+        this.activeNamespaceId = namespaceId
         this.resetSelection()
+        this.caseManifest.set(null)
+        this.caseManifestStatus.set(this.caseQuery() ? 'loading' : 'idle')
         this.state.initializeForCase(namespaceId, caseId)
-      } else if (this.activeCaseId !== null) {
+      } else if (this.activeCaseId !== null || this.activeNamespaceId !== (namespaceId ?? null)) {
+        this.contextGeneration.update((value) => value + 1)
+        if (this.activeCaseId !== null) this.state.clear()
         this.activeCaseId = null
-        this.state.clear()
+        this.activeNamespaceId = namespaceId ?? null
+        this.resetSelection()
+        this.caseManifest.set(null)
+        this.namespaceManifest.set(null)
       }
     })
-    // Release the shared exchange state when this shell is torn down, but only if it initialised a case itself:
-    // without a case (namespace-only mode on the home composer) the state belongs to the host.
+    // A namespace-only drawer borrows the state from its home composer.
     effect((onCleanup) =>
       onCleanup(() => {
         if (this.activeCaseId !== null) this.state.clear()
       })
     )
-
-    // Load the recursive namespace manifest lazily, when a filter is typed, and again whenever the
-    // namespace scope changed (upload, delete, refresh): the state service hands out a fresh request
-    // then, and replays the cached one otherwise, so typing more characters costs nothing.
-    effect((onCleanup) => {
-      const query = this.namespaceFilterQuery()
-      this.state.namespaceManifestVersion()
-      this.manifestRetry()
-      if (!query) {
-        this.namespaceManifest.set(null)
-        this.namespaceManifestStatus.set('idle')
-        return
-      }
-      // Keep showing the previous result while a refresh is in flight, rather than flashing a spinner.
-      if (untracked(() => this.namespaceManifest()) === null) this.namespaceManifestStatus.set('loading')
-      const subscription = untracked(() => this.state.namespaceManifest()).subscribe({
-        next: (files) => {
-          this.namespaceManifest.set(files)
-          this.namespaceManifestStatus.set('ready')
-        },
-        error: () => {
-          this.namespaceManifest.set(null)
-          this.namespaceManifestStatus.set('error')
-        },
-      })
-      onCleanup(() => subscription.unsubscribe())
+    // Revoke only the selected scope; the other scope and its filter remain untouched.
+    effect(() => {
+      const ref = this.selectedFile()
+      if (ref && this.scopeForbidden(ref.scope)) this.clearSelection()
     })
+    for (const scope of [ExchangeFileEntryScopeEnum.CASE, ExchangeFileEntryScopeEnum.NAMESPACE]) {
+      const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+      const query = isCase ? this.caseQuery : this.namespaceQuery
+      const retry = isCase ? this.caseRetry : this.namespaceRetry
+      const version = isCase ? this.state.caseManifestVersion : this.state.namespaceManifestVersion
+      const files = isCase ? this.caseManifest : this.namespaceManifest
+      const status = isCase ? this.caseManifestStatus : this.namespaceManifestStatus
+      const accessUnavailable = isCase ? this.state.caseBrowseUnavailable : this.state.namespaceBrowseUnavailable
+      const visible = isCase ? this.state.caseSectionVisible : this.state.namespaceSectionVisible
+      const pollingEnabled = computed(() => {
+        this.contextGeneration()
+        return (
+          this.active() &&
+          !!query() &&
+          (visible() || accessUnavailable()) &&
+          !!(isCase ? this.activeCaseId : this.activeNamespaceId)
+        )
+      })
+      let inFlight = false
+      let backgroundRefresh = false
+      effect((onCleanup) => {
+        const active = query()
+        const generation = version()
+        this.contextGeneration()
+        retry()
+        if (!active || !(isCase ? this.activeCaseId : this.activeNamespaceId)) {
+          inFlight = false
+          backgroundRefresh = false
+          files.set(null)
+          status.set('idle')
+          return
+        }
+        // A closed drawer keeps its last result and fetches again when it reopens, not on every change.
+        if (!this.active()) {
+          inFlight = false
+          backgroundRefresh = false
+          return
+        }
+        const background = backgroundRefresh
+        backgroundRefresh = false
+        // Keep showing the previous result while a refresh is in flight, rather than flashing a spinner.
+        // A poll after a failure likewise keeps the error and its Retry button in place.
+        if (untracked(files) === null && !(background && untracked(status) === 'error')) status.set('loading')
+        inFlight = true
+        const subscription = untracked(() => this.state.fileManifest(scope)).subscribe({
+          next: (result) => {
+            if (version() !== generation || query() !== active) return
+            if (untracked(accessUnavailable)) this.state.revalidateBrowse(scope)
+            files.set(result)
+            status.set('ready')
+          },
+          error: (error: { status?: number }) => {
+            if (version() !== generation || query() !== active) return
+            inFlight = false
+            files.set(null)
+            status.set('error')
+            // GET 404 deliberately hides denied access and can also mean a missing entity.
+            // Both 403 and 404 make the selected content unsafe to retain; network errors do not.
+            if (error?.status === 403 || error?.status === 404) {
+              this.state.denyManifestAccess(scope)
+              if (untracked(this.selectedFile)?.scope === scope) this.clearSelection()
+              if (untracked(this.pendingDelete)?.scope === scope) this.pendingDelete.set(null)
+            }
+          },
+          complete: () => {
+            inFlight = false
+          },
+        })
+        onCleanup(() => subscription.unsubscribe())
+      })
+      effect((onCleanup) => {
+        const context = this.contextGeneration()
+        if (!pollingEnabled()) return
+        const timer = setInterval(() => {
+          // Recheck synchronously: context/filter changes can precede effect cleanup.
+          if (this.contextGeneration() !== context || !pollingEnabled() || inFlight) return
+          inFlight = true
+          backgroundRefresh = true
+          this.state.invalidateSearchManifest(scope)
+        }, FILTER_REFRESH_INTERVAL_MS)
+        onCleanup(() => clearInterval(timer))
+      })
+    }
+  }
+
+  protected onFilterChanged(event: { scope: ExchangeScope; query: string }): void {
+    const query = event.scope === ExchangeFileEntryScopeEnum.CASE ? this.caseQuery : this.namespaceQuery
+    query.set(event.query)
+  }
+
+  protected onFilterRetry(scope: ExchangeScope): void {
+    const retry = scope === ExchangeFileEntryScopeEnum.CASE ? this.caseRetry : this.namespaceRetry
+    retry.update((n) => n + 1)
   }
 
   // ── View ──────────────────────────────────────────────────────────────────────
@@ -155,9 +258,11 @@ export class ExchangeShellComponent {
   }
 
   protected onFileSelected(ref: ExchangeFileRef): void {
+    if (this.scopeForbidden(ref.scope)) return
+    const generation = ++this.selectionGeneration
     this.selectedFile.set(ref)
     this.selectedContent.set(null)
-    this.revokeImageUrl()
+    this.revokeBlobUrl()
     const file = this.findFile(ref)
     // A file reached through the filter lives deeper than the directory being browsed: judge it by its
     // manifest entry, or by its name alone when even that is unknown.
@@ -168,8 +273,8 @@ export class ExchangeShellComponent {
       return
     }
     this.contentStatus.set('loading')
-    if (isImageFile(ref.path)) {
-      this.loadImage(ref)
+    if (isBlobPreviewFile(ref.path)) {
+      this.loadBlob(ref, generation)
       return
     }
     this.state
@@ -177,12 +282,14 @@ export class ExchangeShellComponent {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (content) => {
-          if (!this.isStillSelected(ref)) return
+          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+            return
           this.selectedContent.set(content.content)
           this.contentStatus.set('ready')
         },
         error: () => {
-          if (!this.isStillSelected(ref)) return
+          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+            return
           this.contentStatus.set('error')
         },
       })
@@ -190,6 +297,7 @@ export class ExchangeShellComponent {
 
   // ── Upload (case or namespace, per the drawer section's scope) ────────────────
   protected async onUpload(payload: { scope: ExchangeScope; files: File[] }): Promise<void> {
+    if (this.scopeForbidden(payload.scope)) return
     this.actionError.set(null)
     // Upload every selected file even if one fails, then report all failures together — a leading
     // failure (e.g. a duplicate) must not silently skip the rest of the batch.
@@ -209,12 +317,14 @@ export class ExchangeShellComponent {
 
   // ── Download ──────────────────────────────────────────────────────────────────
   protected async onDownload(ref: ExchangeFileRef): Promise<void> {
+    if (this.scopeForbidden(ref.scope)) return
     this.actionError.set(null)
     const result = await this.state.downloadFile(ref.scope, ref.path)
     if (!result.success) this.actionError.set(result.error ?? 'Download failed')
   }
 
   protected async onDownloadAll(scope: ExchangeScope): Promise<void> {
+    if (this.scopeForbidden(scope)) return
     this.actionError.set(null)
     const result = await this.state.downloadAll(scope)
     if (result.failedCount > 0) {
@@ -227,13 +337,14 @@ export class ExchangeShellComponent {
 
   // ── Delete (confirmed, case or namespace) ──────────────────────────────────────
   protected onDeleteRequest(ref: ExchangeFileRef): void {
+    if (this.scopeForbidden(ref.scope)) return
     this.pendingDelete.set(ref)
   }
 
   protected async onConfirmDelete(): Promise<void> {
     const ref = this.pendingDelete()
     this.pendingDelete.set(null)
-    if (ref) {
+    if (ref && !this.scopeForbidden(ref.scope)) {
       const result = await this.state.deleteFile(ref.scope, ref.path)
       if (result.success) {
         // Close the viewer if the file being previewed is the one just deleted.
@@ -251,14 +362,8 @@ export class ExchangeShellComponent {
   // ── Misc ──────────────────────────────────────────────────────────────────────
   protected onRetry(): void {
     this.state.refreshManifest()
-  }
-
-  protected onNamespaceFilterChanged(query: string): void {
-    this.namespaceFilterQuery.set(query)
-  }
-
-  protected onNamespaceFilterRetry(): void {
-    this.manifestRetry.update((n) => n + 1)
+    if (this.state.caseBrowseUnavailable()) this.state.revalidateBrowse(ExchangeFileEntryScopeEnum.CASE)
+    if (this.state.namespaceBrowseUnavailable()) this.state.revalidateBrowse(ExchangeFileEntryScopeEnum.NAMESPACE)
   }
 
   protected onClose(): void {
@@ -274,61 +379,76 @@ export class ExchangeShellComponent {
   }
 
   /**
-   * Images cannot go through the text endpoint: fetch the raw bytes via the download endpoint and
+   * Images and PDFs cannot go through the text endpoint: fetch the raw bytes via the download endpoint and
    * preview them from an object URL.
    */
-  private loadImage(ref: ExchangeFileRef): void {
+  private loadBlob(ref: ExchangeFileRef, generation: number): void {
     this.state
       .getBlob(ref.scope, ref.path)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (blob) => {
-          if (!this.isStillSelected(ref)) return
-          const typed = ensureImageBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
-          this.revokeImageUrl()
-          this.selectedImageUrl.set(URL.createObjectURL(typed))
+          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+            return
+          const typed = ensureTypedBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
+          this.revokeBlobUrl()
+          this.selectedBlob.set(typed)
+          this.selectedBlobUrl.set(URL.createObjectURL(typed))
           this.contentStatus.set('ready')
         },
         error: () => {
-          if (!this.isStillSelected(ref)) return
+          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+            return
           this.contentStatus.set('error')
         },
       })
   }
 
-  private revokeImageUrl(): void {
-    const url = this.selectedImageUrl()
+  private revokeBlobUrl(): void {
+    const url = this.selectedBlobUrl()
     if (url) URL.revokeObjectURL(url)
-    this.selectedImageUrl.set(null)
+    this.selectedBlobUrl.set(null)
+    this.selectedBlob.set(null)
   }
 
   private clearSelection(): void {
+    this.selectionGeneration++
     this.selectedFile.set(null)
     this.selectedContent.set(null)
-    this.revokeImageUrl()
+    this.revokeBlobUrl()
     this.contentStatus.set('loading')
     this.canViewSelected.set(true)
   }
 
   private resetSelection(): void {
     this.clearSelection()
+    // A confirmation opened in the previous context would otherwise delete the same path in the new one.
+    this.pendingDelete.set(null)
     this.actionError.set(null)
   }
 
   private findFile(ref: ExchangeFileRef): { name?: string; filename?: string; size?: number } | undefined {
-    const files = ref.scope === ExchangeFileEntryScopeEnum.CASE ? this.state.caseFiles() : this.state.namespaceFiles()
-    const listed = files.find((f) => f.path === ref.path)
-    if (listed || ref.scope === ExchangeFileEntryScopeEnum.CASE) return listed
-    return this.namespaceManifest()?.find((f) => f.path === ref.path)
+    const isCase = ref.scope === ExchangeFileEntryScopeEnum.CASE
+    const files = isCase ? this.state.caseFiles() : this.state.namespaceFiles()
+    const manifest = isCase ? this.caseManifest() : this.namespaceManifest()
+    return files.find((f) => f.path === ref.path) ?? manifest?.find((f) => f.path === ref.path)
   }
 
-  /**
-   * Preview decision for a namespace file absent from both the current directory and the manifest.
-   * Without a size only the format can be checked; the server still enforces its own limits.
-   */
+  protected readonly caseBrowseUnavailable = this.state.caseBrowseUnavailable.asReadonly()
+  protected readonly namespaceBrowseUnavailable = this.state.namespaceBrowseUnavailable.asReadonly()
+
+  private scopeForbidden(scope: ExchangeScope): boolean {
+    const status = scope === ExchangeFileEntryScopeEnum.CASE ? this.state.caseStatus() : this.state.namespaceStatus()
+    const unavailable =
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.state.caseBrowseUnavailable()
+        : this.state.namespaceBrowseUnavailable()
+    return status === 'forbidden' || unavailable
+  }
+
   private canViewUnlisted(ref: ExchangeFileRef): boolean {
     if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE) return false
-    return isImageFile(ref.path) || isFormatViewable(ref.path)
+    return isBlobPreviewFile(ref.path) || isFormatViewable(ref.path)
   }
 
   private isStillSelected(ref: ExchangeFileRef): boolean {
