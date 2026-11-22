@@ -114,7 +114,7 @@ class SteeringFixture(
     ) = SteeringWatchRequest(name = name, namespaceId = namespaceId, url = url, slackChannel = "#csm")
 
     companion object {
-        const val NS = "ns-alice"
+        const val NS = "6f1c2a3e-4b5d-4e6f-8a7b-9c0d1e2f3a4b"
         const val DEST = "0f8fad5b-d9cb-469f-a165-70867728950e"
     }
 }

@@ -131,7 +131,7 @@ class AgentOsClientTest {
     }
 
     @Test
-    fun `the prompt of a scheduled run does not order complete_sweep: it follows the message of the sweep`() {
+    fun `the prompt of a scheduled run does not order complete_sweep - it follows the message of the sweep`() {
         val prompt = AgentOsClient.sweepPrompt(watch)
 
         assertTrue(watch.id in prompt && "run_log_sweep" in prompt, prompt)

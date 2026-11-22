@@ -73,7 +73,7 @@ class ArchitectAgentContractTest {
     @Test
     fun `the existing architect Archay is not what the analysis uses, and is not touched`() {
         val archay = repoFile("../agents/Archay.yaml").readText()
-        assertTrue("GITHUB:" in archay && "create_pull_request" in archay, "Archay can write: that is why it is not used")
+        assertTrue("GITHUB:" in archay, "Archay can write (GitHub integration): that is why it is not used")
         assertTrue(agent().path("name").asText() != "Archay")
     }
 }

@@ -341,7 +341,8 @@ class GithubIssuesSweepTest {
         f.sweep(15)
         f.sweep(30)
         assertEquals(2, f.factory.starts.size)
-        assertEquals(2, f.notifier.sent.size)
+        // One message per issue plus the summary of the first sweep; the next sweeps say nothing.
+        assertEquals(3, f.notifier.sent.size)
     }
 
     @Test

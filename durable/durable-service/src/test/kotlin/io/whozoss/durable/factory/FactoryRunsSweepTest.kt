@@ -634,7 +634,7 @@ class FactoryRunsSweepTest {
     }
 
     @Test
-    fun `a Factory execution is never baselined: a failure the watch finds is treated whatever baseline a stored watch carries, a wait on a running one too`() {
+    fun `a Factory execution is never baselined - a failure the watch finds is treated whatever baseline a stored watch carries, a wait on a running one too`() {
         f.factory.workflows += f.factory.workflow("wf-old", "failed")
         f.factory.workflows += f.factory.workflow("wf-1", "waiting_human")
         f.factory.attempts["wf-1"] = listOf(f.factory.attempt("a1", "review", since = at(-30)))
