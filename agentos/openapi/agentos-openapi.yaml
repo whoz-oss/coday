@@ -2149,7 +2149,7 @@ paths:
         | null             | <currentUser.id>   | user-global   | authenticated only                   |
         | present          | <currentUser.id>   | user×namespace| READ on the namespace                |
 
-        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`, `MCP_STDIO`, `MCP_HTTP`, `GIT`) cannot be created in either user scope (403).
+        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`, `MCP_STDIO`, `MCP_HTTP`, `GIT`, `BASH`) cannot be created in either user scope (403).
       operationId: createIntegrationConfig
       requestBody:
         content:
@@ -4307,6 +4307,12 @@ components:
           additionalProperties: {}
       required:
       - content
+    AdminCaseListing:
+      type: string
+      enum:
+      - OWN
+      - SWITCH
+      - ALL
     AgentConfig:
       type: object
       properties:
@@ -4942,9 +4948,11 @@ components:
           type: number
           format: double
           description: "Per-case override of the run cost threshold, in the platform\
-            \ currency unit. Null means inherit from the namespace or platform default\
-            \ (never \"no limit\" or \"zero\"). Set upfront for costly runs, or written\
-            \ by the enforcement mechanism on continuation."
+            \ currency unit. On a root case, null means inherit from the namespace\
+            \ or platform default (never \"no limit\" or \"zero\"). A sub-case does\
+            \ not inherit: its root case's threshold covers the whole tree, and null\
+            \ means it has no threshold of its own. Set upfront for costly runs, or\
+            \ written by the enforcement mechanism on continuation."
           minimum: 0
         scheduledPromptId:
           type: string
@@ -6101,6 +6109,9 @@ components:
     Namespace:
       type: object
       properties:
+        adminCaseListing:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Cases admins see. Null inherits the platform default.
         configPath:
           type: string
           description: "Optional filesystem path to a directory containing base configuration\
@@ -6134,8 +6145,8 @@ components:
           format: double
           description: "Namespace-level default for the run cost threshold, in the\
             \ platform currency unit. Null means inherit from the platform default.\
-            \ Applies to all cases in this namespace that do not declare their own\
-            \ threshold."
+            \ Applies to all root cases in this namespace that do not declare their\
+            \ own threshold; a root case's threshold covers its sub-cases."
           minimum: 0
         sharedExchangePath:
           type: string
@@ -6208,6 +6219,9 @@ components:
     NamespaceListItem:
       type: object
       properties:
+        adminCaseListingEffective:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Resolved cases admins see. Read-only.
         configPath:
           type: string
         defaultAgentName:

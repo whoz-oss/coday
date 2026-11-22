@@ -70,7 +70,7 @@ class WatchServiceBaselineTest {
     }
 
     @Test
-    fun `a Factory executions watch never has a baseline: not by default, not when asked, not from a stored true, an edit cleans it`() {
+    fun `a Factory executions watch never has a baseline - not by default, not when asked, not from a stored true, an edit cleans it`() {
         val factoryService = WatchService(
             watches,
             SourceAdapters(listOf(io.whozoss.durable.support.FactoryRunsFixture().let { fixture ->

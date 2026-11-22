@@ -60,7 +60,7 @@ class NamespaceAccessTest {
         val connections = FakeConnections { ok }
         access("alice=NS-A", connections).require("ns-a", "alice")
 
-        assertEquals(listOf("ns-a" to "alice"), connections.listed)
+        assertEquals(listOf<Pair<String, String?>>("ns-a" to "alice"), connections.listed)
     }
 
     @Test
@@ -89,7 +89,7 @@ class NamespaceAccessTest {
         val connections = FakeConnections { ok }
         localAccess("", connections).require(" ns-1 ", "local-dev")
 
-        assertEquals(listOf("ns-1" to "local-dev"), connections.listed)
+        assertEquals(listOf<Pair<String, String?>>("ns-1" to "local-dev"), connections.listed)
 
         val missing = FakeConnections { throw AgentOsRefusal(404, "no such namespace") }
         assertFailsWith<ForbiddenException> { localAccess("", missing).require("ns-x", "local-dev") }
@@ -105,7 +105,7 @@ class NamespaceAccessTest {
 
         access.require("ns-a", "local-dev")
         assertFailsWith<ForbiddenException> { access.require("ns-b", "local-dev") }
-        assertEquals(listOf("ns-a" to "local-dev"), connections.listed)
+        assertEquals(listOf<Pair<String, String?>>("ns-a" to "local-dev"), connections.listed)
     }
 
     @Test

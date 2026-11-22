@@ -49,7 +49,7 @@ class FactorySteeringTest {
     }
 
     @Test
-    fun `no URL and no destination: the default reads every workstream the owner may read, the host namespace is not what is read`() {
+    fun `no URL and no destination - the default reads every workstream the owner may read, the host namespace is not what is read`() {
         registry(allowedWs, deniedWs)
 
         val proposal = f.service.proposeWatch("alice", request())
@@ -133,7 +133,7 @@ class FactorySteeringTest {
     }
 
     @Test
-    fun `a destination namespace is not a Factory executions notion: it is refused, the filter is what narrows the watch`() {
+    fun `a destination namespace is not a Factory executions notion - it is refused, the filter is what narrows the watch`() {
         val refused = assertFailsWith<IllegalArgumentException> { f.service.proposeWatch("alice", request().copy(destinationNamespaceId = DEST)) }
         assertTrue("destinationNamespaceId is not used for Factory executions" in refused.message!! && "factoryWorkstream" in refused.message!!, refused.message)
         assertFailsWith<IllegalArgumentException> { f.service.createWatch("alice", request().copy(destinationNamespaceId = DEST)) }

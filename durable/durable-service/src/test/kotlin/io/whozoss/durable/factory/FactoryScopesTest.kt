@@ -42,7 +42,7 @@ class FactoryScopesTest {
     )
 
     @Test
-    fun `a watch with no scope is the legacy one: its one namespace, no registry read, no authorization`() {
+    fun `a watch with no scope is the legacy one - its one namespace, no registry read, no authorization`() {
         access.allowed = emptyMap()
         val plan = scopes().targetsOf(watch(scope = null, owner = null, namespace = a), cursor = null)
 
@@ -71,7 +71,7 @@ class FactoryScopesTest {
     }
 
     @Test
-    fun `no identified owner, or no readable workstream, is refused: fail closed, while an empty Factory is only said`() {
+    fun `no identified owner, or no readable workstream, is refused - fail closed, while an empty Factory is only said`() {
         factory.workstreams += ws("w-a", a)
         assertFailsWith<ForbiddenException> { scopes().targetsOf(watch(owner = null), null) }
         assertFailsWith<ForbiddenException> { scopes().targetsOf(watch(owner = "   "), null) }
@@ -84,7 +84,7 @@ class FactoryScopesTest {
     }
 
     @Test
-    fun `an authorization that cannot be answered is never a grant: the read fails, and permits says no`() {
+    fun `an authorization that cannot be answered is never a grant - the read fails, and permits says no`() {
         factory.workstreams += ws("w-a", a)
         val broken = object : io.whozoss.durable.agentos.NamespaceAccess {
             override fun require(namespaceId: String, owner: String) {

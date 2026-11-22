@@ -104,6 +104,7 @@ data class WorkflowStepDefinition(
     val decision: WorkflowDecision? = null,
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
+    val outcomeTransitions: OutcomeTransitions? = null,
 )
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
@@ -282,6 +283,15 @@ data class WorkflowInstanceRecord(
      */
     val ownerExternalUserId: String? = null,
 )
+
+/**
+ * The identity the run acts as on AgentOS: its recorded owner, else the authenticated actor of its
+ * controller request (persisted at start by every run, including the ones created before
+ * [WorkflowInstanceRecord.ownerExternalUserId] existed). `null` when neither was recorded.
+ */
+fun WorkflowInstanceRecord.runOwner(): String? =
+    ownerExternalUserId?.takeIf { it.isNotBlank() }
+        ?: ((instance["controllerRequest"] as? Map<*, *>)?.get("actorId") as? String)?.takeIf { it.isNotBlank() }
 
 /** The declarative WorkflowProjection v1/v2 store row. */
 data class WorkflowProjectionRecord(

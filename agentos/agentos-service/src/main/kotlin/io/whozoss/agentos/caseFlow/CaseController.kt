@@ -95,6 +95,12 @@ class CaseController(
      * 2. Otherwise → permission-filtered listing via [CaseService.findAccessibleByUserInNamespace]
      *    which respects FR15 (MEMBERs see only their own cases or those they were directly
      *    granted READ on).
+     *
+     * The case list of the UI uses this endpoint when a namespace administrator sees all the cases, either by
+     * choosing "All" or because the namespace shows them all
+     * ([io.whozoss.agentos.namespace.NamespaceService.resolveAdminCaseListing], `agentos.case.admin-case-listing-default`).
+     * That setting only drives the drawer: the authorization and the paths above do not depend on it. In that
+     * listing a case the caller has no direct relation on has no `role`.
      */
     @GetMapping("/by-parentId/{parentId}")
     @PreAuthorize("hasPermission(#parentId, 'Namespace', 'READ')")
@@ -185,14 +191,14 @@ class CaseController(
         val userId = userService.getCurrentUser().id.toString()
         resource.parentCaseId?.let { checkParentCasePermission(userId, it) }
         val metadata = EntityMetadata(id = resource.id ?: UUID.randomUUID())
-        val runCostThreshold = namespaceService.resolveRunCostThreshold(resource.namespaceId)
         val domain =
             Case(
                 metadata = metadata,
                 namespaceId = resource.namespaceId,
                 status = CaseStatus.CREATED,
                 title = resource.title ?: "Case ${metadata.id}",
-                runCostThreshold = resource.runCostThreshold ?: runCostThreshold,
+                // Left unset when the caller gives none: the service materialises the inherited value.
+                runCostThreshold = resource.runCostThreshold,
                 reasoningEffort = resource.reasoningEffort,
                 parentCaseId = resource.parentCaseId,
             )

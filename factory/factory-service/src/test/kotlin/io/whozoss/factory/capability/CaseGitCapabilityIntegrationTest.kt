@@ -143,7 +143,7 @@ class CaseGitCapabilityIntegrationTest : Neo4jDomainIntegrationTest() {
 
         val branch = service.resolveAndRecord(scope, namespace, workflowId, codeStep("prepare-branch", "create-case-branch", "analyse"), repoRoot)
         assertThat((branch.outcome as CapabilityOutcome.CodeExecuted).verdict).isTrue()
-        assertThat(tools.branch).isEqualTo("factory/BUG-7")
+        assertThat(tools.branch).isEqualTo("work/forge/BUG-7")
 
         val pr = service.resolveAndRecord(scope, namespace, workflowId, codeStep("open-pr", "open-pull-request", "prepare-branch"), repoRoot)
 

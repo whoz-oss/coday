@@ -73,6 +73,7 @@ class WorkflowRunOwnerTest {
 
     private fun stubStart(stored: MutableList<WorkflowInstanceRecord>) {
         every { repository.listDefinitions(scope) } returns listOf(definition)
+        every { repository.findDefinition(scope, any(), any()) } returns definition
         every { repository.findInstance(scope, namespace, workflowId) } answers { stored.lastOrNull() }
         every { repository.insertInstance(scope, any()) } answers { secondArg<WorkflowInstanceRecord>().also { stored += it } }
         every { repository.publishProjection(scope, any(), any()) } returns ProjectionPublishResult.Conflict("unused")

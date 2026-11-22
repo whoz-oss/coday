@@ -346,7 +346,7 @@ class SweepServiceTest {
         assertTrue("AUTHORIZATION_REQUIRED" in first.sweep.error!!)
         val (ticket, workflow) = first.sweep.actions
         assertEquals(false, ticket.settled)
-        assertEquals("no Jira ticket yet", workflow.error)
+        assertEquals("no ticket key yet", workflow.error)
         assertTrue(factory.starts.isEmpty())
         val api = incidents.items.values.single { it.service == "api" }
         assertEquals(IncidentStatus.DETECTED, api.status)

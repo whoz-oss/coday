@@ -56,7 +56,7 @@ class ConditionalRoutingIntegrationTest : Neo4jDomainIntegrationTest() {
             val hash = hashWorkflowDefinition(normalized.definition)
             repository.saveDefinition(scope, WorkflowDefinitionRecord(id, "1.0.0", hash, normalized.definition))
             val created = createWorkflowInstance(WorkflowStartCommand(id, id, id), WorkflowDefinitionInput(id, "1.0.0", hash, steps), ControllerExecutionInput("test", "agentos", "runner"))
-            repository.insertInstance(scope, WorkflowInstanceRecord(ns, id, 1, "active", created.creationCommandHash, created.instance, created.projection))
+            repository.insertInstance(scope, WorkflowInstanceRecord(ns, id, 1, "active", created.creationCommandHash, created.instance, created.projection, ownerExternalUserId = "owner@example.com"))
             val capability = mockk<CapabilityExecutionService>()
             every { capability.hasFinalizedAttempt(any(), any(), any(), any()) } returns false
             val called = mutableListOf<String>()

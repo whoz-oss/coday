@@ -186,7 +186,7 @@ class GithubSteeringTest {
     }
 
     @Test
-    fun `options are validated: an unknown or malformed one is refused, GitHub issues take none`() {
+    fun `options are validated - an unknown or malformed one is refused, GitHub issues take none`() {
         f.github.runs += f.github.run(1)
         f.github.issues += f.github.issue(1)
 
