@@ -83,6 +83,72 @@ class ProjectPathsUnitSpec :
             error.message shouldContain "resolves outside the project"
         }
 
+        "checked refuses a link named like a source file that leads to a sensitive file" {
+            // given
+            val root = Files.createTempDirectory("kotlin-plugin-root").toRealPath()
+            Files.writeString(root.resolve(".env"), "KEY=1")
+            Files.createSymbolicLink(root.resolve("notes.kt"), root.resolve(".env"))
+
+            // when
+            val error = shouldThrow<IllegalArgumentException> { ProjectPaths(root = root).checked(filePath = "notes.kt") }
+
+            // then
+            error.message shouldContain "sensitive"
+        }
+
+        "checked refuses a link that leads to a file under the git directory" {
+            // given
+            val root = Files.createTempDirectory("kotlin-plugin-root").toRealPath()
+            Files.createDirectories(root.resolve(".git"))
+            Files.writeString(root.resolve(".git/config"), "[core]")
+            Files.createSymbolicLink(root.resolve("settings.kt"), root.resolve(".git/config"))
+
+            // when
+            val error = shouldThrow<IllegalArgumentException> { ProjectPaths(root = root).checked(filePath = "settings.kt") }
+
+            // then
+            error.message shouldContain "sensitive"
+        }
+
+        "checked refuses a not yet existing file below a link that leads into the git directory" {
+            // given
+            val root = Files.createTempDirectory("kotlin-plugin-root").toRealPath()
+            Files.createDirectories(root.resolve(".git/hooks"))
+            Files.createSymbolicLink(root.resolve("hooks"), root.resolve(".git/hooks"))
+
+            // when / then
+            shouldThrow<IllegalArgumentException> { ProjectPaths(root = root).checked(filePath = "hooks/pre-commit.kt") }
+        }
+
+        "checked refuses a link to a sensitive file even when the project root is itself reached through a link" {
+            // given
+            val real = Files.createTempDirectory("kotlin-plugin-real").toRealPath()
+            val parent = Files.createTempDirectory("kotlin-plugin-parent")
+            val viaLink = Files.createSymbolicLink(parent.resolve("project"), real)
+            Files.writeString(real.resolve(".env"), "KEY=1")
+            Files.createSymbolicLink(real.resolve("notes.kt"), real.resolve(".env"))
+
+            // when / then
+            shouldThrow<IllegalArgumentException> { ProjectPaths(root = viaLink).checked(filePath = "notes.kt") }
+        }
+
+        "checked accepts a link to an ordinary file of the project" {
+            // given
+            val root = Files.createTempDirectory("kotlin-plugin-root").toRealPath()
+            Files.createDirectories(root.resolve("src"))
+            Files.writeString(root.resolve("src/Real.kt"), "class Real")
+            Files.createSymbolicLink(root.resolve("Alias.kt"), root.resolve("src/Real.kt"))
+
+            // when / then
+            ProjectPaths(root = root).checked(filePath = "Alias.kt") shouldBe root.resolve("Alias.kt").toString()
+        }
+
+        "displayUri names the project root as a dot, a project file by its relative path and anything else as given" {
+            paths.displayUri(uri = "file:///project") shouldBe "."
+            paths.displayUri(uri = "file:///project/engine/A.kt") shouldBe "engine/A.kt"
+            paths.displayUri(uri = "file:///other/B.kt") shouldBe "file:///other/B.kt"
+        }
+
         "checked accepts a symbolic link that stays in the project" {
             val root = Files.createTempDirectory("kotlin-plugin-root")
             val target = Files.createDirectory(root.resolve("real"))
