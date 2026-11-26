@@ -65,11 +65,15 @@ internal class LspConnectionPool(
      * Only the call that has to start the server of this project waits for it; the other projects are not held.
      *
      * @param root the project directory, as a real path
+     * @param serverBinary the `serverBinary` of the integration, null to fall back on the environment and the user install
      * @throws IllegalStateException when the binary is not found or the server does not start
      * @throws InterruptedException when the caller is interrupted while it waits for the start of this project's server
      */
-    fun obtain(root: Path): LanguageServerConnection {
-        val binary = resolver.resolve()
+    fun obtain(
+        root: Path,
+        serverBinary: String? = null,
+    ): LanguageServerConnection {
+        val binary = resolver.resolve(configured = serverBinary)
         val projectUri = root.toUri().toString()
         val key = "$binary:$projectUri"
         val now = clock()

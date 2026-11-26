@@ -60,6 +60,44 @@ private class RecordingPool {
 
 class LspConnectionPoolUnitSpec :
     StringSpec({
+        "the binary named by the integration is the one started, before the environment variable" {
+            // given
+            val recording = RecordingPool()
+            recording.binaryFromEnvironment.set("$otherBinary")
+
+            // when
+            recording.pool.obtain(root = project, serverBinary = "$customBinary")
+
+            // then
+            recording.started shouldContainExactly listOf(customBinary)
+        }
+
+        "two integrations on the same project with different binaries have a server each" {
+            // given
+            val recording = RecordingPool()
+
+            // when
+            recording.pool.obtain(root = project, serverBinary = "$customBinary")
+            recording.pool.obtain(root = project, serverBinary = "$otherBinary")
+
+            // then
+            recording.started shouldContainExactly listOf(customBinary, otherBinary)
+            recording.systemPaths.distinct().size shouldBe 2
+        }
+
+        "a project asked twice with the same integration binary shares one server" {
+            // given
+            val recording = RecordingPool()
+
+            // when
+            val first = recording.pool.obtain(root = project, serverBinary = "$customBinary")
+            val second = recording.pool.obtain(root = project, serverBinary = "$customBinary")
+
+            // then
+            recording.started.size shouldBe 1
+            (first === second) shouldBe true
+        }
+
         "the binary named by the environment variable is the one started" {
             // given
             val recording = RecordingPool()
