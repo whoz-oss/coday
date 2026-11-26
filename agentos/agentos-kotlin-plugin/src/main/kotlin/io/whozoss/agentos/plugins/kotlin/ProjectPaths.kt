@@ -30,7 +30,9 @@ internal class ProjectPaths(
      *
      * The check is lexical, then repeated on the real path of the deepest existing ancestor, so that a
      * symbolic link cannot lead out of the project, not even for a file that does not exist yet.
-     * A segment named like a sensitive file, or `.git`, is refused.
+     * A segment named like a sensitive file, or `.git`, is refused, on the path as given and also on the real path
+     * below the project root, so that a link named `notes.kt` that leads to `.env` or into `.git` is refused too,
+     * while a link to an ordinary file or directory of the project is not.
      *
      * @throws IllegalArgumentException when [filePath] is outside the project, resolves outside it, or is sensitive
      */
@@ -41,9 +43,27 @@ internal class ProjectPaths(
             "Access denied: '$filePath' is a sensitive path"
         }
         val anchor = generateSequence(resolved) { it.parent }.takeWhile { it.startsWith(root) }.firstOrNull { Files.exists(it) }
-        require(anchor == null || anchor.toRealPath().startsWith(realRoot)) { "'$filePath' resolves outside the project" }
+        val realAnchor = anchor?.toRealPath()
+        require(realAnchor == null || realAnchor.startsWith(realRoot)) { "'$filePath' resolves outside the project" }
+        require(
+            anchor == null || realAnchor == null || realSegmentsAllowed(anchor = anchor, realAnchor = realAnchor, resolved = resolved),
+        ) {
+            "Access denied: '$filePath' resolves to a sensitive path"
+        }
         return resolved.toString()
     }
+
+    /**
+     * Whether no segment of the real location of [resolved] is forbidden: the real path of [anchor] below the real root,
+     * followed by what is left of [resolved] below [anchor], which does not exist yet.
+     */
+    private fun realSegmentsAllowed(
+        anchor: Path,
+        realAnchor: Path,
+        resolved: Path,
+    ): Boolean =
+        (realRoot.relativize(realAnchor).toList() + anchor.relativize(resolved).toList())
+            .none { isForbidden(segment = it.toString()) }
 
     /** URI of [filePath] as announced to the server by [LspConnection.syncFile]. */
     fun uriOf(filePath: String): String = Path.of(absolute(filePath = filePath)).toUri().toString()
@@ -61,6 +81,9 @@ internal class ProjectPaths(
             ?.let { Path.of(it).normalize() }
             ?.takeIf { it.startsWith(root) }
             ?.let { root.relativize(it).toString() }
+
+    /** [uri] as shown in messages: relative to the project (`.` for the root itself) when inside it, else as given. */
+    fun displayUri(uri: String): String = relativeOf(uri = uri)?.ifEmpty { "." } ?: uri
 
     /** Whether [uri] is a file inside the project. */
     fun isProjectUri(uri: String): Boolean = relativeOf(uri = uri) != null
