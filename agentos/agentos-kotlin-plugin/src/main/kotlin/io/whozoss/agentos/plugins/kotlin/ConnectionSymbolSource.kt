@@ -15,6 +15,11 @@ import kotlin.io.path.readLines
  * Meant to live for one tool call: it caches document symbols and source lines per file,
  * so a result spread over many files does not query the same file twice.
  * Every file it reads or announces goes through [ProjectPaths.checked]: a sensitive file is never read.
+ *
+ * A workspace symbol is never given a position it does not have: when the server locates one by file only, its real
+ * position is looked up in the document symbols of that file (one candidate per matching declaration, so an overloaded
+ * name is reported as ambiguous by the locator, with each real position), and a symbol that cannot be placed that way
+ * (outside the project, sensitive or unreadable file, no matching declaration) is left out of the results.
  */
 internal class ConnectionSymbolSource(
     private val connection: LanguageServerConnection,
@@ -44,7 +49,7 @@ internal class ConnectionSymbolSource(
         return when {
             result == null -> emptyList()
             result.isLeft -> result.left.map { candidateOf(information = it) }
-            else -> result.right.map { candidateOf(symbol = it) }
+            else -> result.right.flatMap { candidatesOf(symbol = it) }
         }
     }
 
@@ -80,14 +85,44 @@ internal class ConnectionSymbolSource(
             containerName = information.containerName,
         )
 
-    private fun candidateOf(symbol: WorkspaceSymbol): SymbolCandidate {
+    /** The candidates of [symbol]: the one the server located, or the declarations found in its file when it gave none. */
+    private fun candidatesOf(symbol: WorkspaceSymbol): List<SymbolCandidate> {
         val location = symbol.location
-        return SymbolCandidate(
-            name = symbol.name,
-            kind = symbol.kind,
-            uri = if (location.isLeft) location.left.uri else location.right.uri,
-            position = if (location.isLeft) location.left.range.start else Position(0, 0),
-            containerName = symbol.containerName,
-        )
+        val uri = if (location.isLeft) location.left.uri else location.right.uri
+        val positions =
+            if (location.isLeft) listOf(location.left.range.start) else declarationStarts(uri = uri, symbol = symbol)
+        return positions.map { position ->
+            SymbolCandidate(
+                name = symbol.name,
+                kind = symbol.kind,
+                uri = uri,
+                position = position,
+                containerName = symbol.containerName,
+            )
+        }
     }
+
+    /**
+     * Where [symbol], which the server located by [uri] only, is declared: the name starts of the matching declarations
+     * in the document symbols of that file. Empty when the file is not a readable file of the project or declares
+     * nothing of that name. An interruption, such as the timeout the agent set for the whole call, is never swallowed.
+     */
+    private fun declarationStarts(
+        uri: String,
+        symbol: WorkspaceSymbol,
+    ): List<Position> =
+        paths
+            .filePathOf(uri = uri)
+            ?.takeIf { paths.isProjectUri(uri = uri) }
+            ?.let { filePath ->
+                try {
+                    documentSymbols(filePath = filePath)
+                        .declarationsOf(name = symbol.name, kind = symbol.kind, containerName = symbol.containerName)
+                        .map { it.nameStart }
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
 }
