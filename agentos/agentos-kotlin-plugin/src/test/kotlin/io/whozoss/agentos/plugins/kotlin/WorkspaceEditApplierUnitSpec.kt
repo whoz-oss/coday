@@ -4,12 +4,15 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.eclipse.lsp4j.CreateFile
 import org.eclipse.lsp4j.DeleteFile
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameFile
 import org.eclipse.lsp4j.ResourceOperation
+import org.eclipse.lsp4j.SnippetTextEdit
+import org.eclipse.lsp4j.StringValue
 import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
@@ -150,15 +153,134 @@ class WorkspaceEditApplierUnitSpec :
             }
         }
 
-        "create and delete operations act on disk" {
+        "a create operation acts on disk" {
             withProject { root, applier ->
                 val created = root.resolve("sub/Created.kt")
-                val deleted = root.resolve("Deleted.kt").also { it.writeText("x") }
 
-                applier.apply(documentChanges(resource(CreateFile(created.uri())), resource(DeleteFile(deleted.uri()))))
+                applier.apply(documentChanges(resource(CreateFile(created.uri()))))
 
                 created.exists() shouldBe true
-                deleted.exists() shouldBe false
+            }
+        }
+
+        "deleting the project root is refused and nothing is removed" {
+            withProject { root, applier ->
+                // given
+                val file = root.resolve("A.kt").also { it.writeText("a") }
+                val git = root.resolve(".git/config").also { it.parent.toFile().mkdirs() }.also { it.writeText("[core]") }
+
+                // when
+                val error = shouldThrow<IllegalArgumentException> { applier.apply(documentChanges(resource(DeleteFile(root.uri())))) }
+
+                // then
+                error.message.orEmpty() shouldContain "Deleting is refused"
+                file.readText() shouldBe "a"
+                git.readText() shouldBe "[core]"
+            }
+        }
+
+        "deleting a directory or a file is refused and nothing is removed" {
+            withProject { root, applier ->
+                // given
+                val directory = root.resolve("sub").also { it.toFile().mkdirs() }
+                val inside = directory.resolve("B.kt").also { it.writeText("b") }
+                val file = root.resolve("Deleted.kt").also { it.writeText("x") }
+
+                // when / then
+                shouldThrow<IllegalArgumentException> { applier.apply(documentChanges(resource(DeleteFile(directory.uri())))) }
+                shouldThrow<IllegalArgumentException> { applier.apply(documentChanges(resource(DeleteFile(file.uri())))) }
+                inside.readText() shouldBe "b"
+                file.readText() shouldBe "x"
+            }
+        }
+
+        "a delete placed after other operations refuses the whole edit before the first one is run" {
+            withProject { root, applier ->
+                // given
+                val edited = root.resolve("A.kt").also { it.writeText("class Old") }
+                val created = root.resolve("Created.kt")
+                val deleted = root.resolve("Deleted.kt").also { it.writeText("x") }
+
+                // when
+                shouldThrow<IllegalArgumentException> {
+                    applier.apply(
+                        documentChanges(
+                            textEdits(edited, edit(0, 6, 0, 9, "New")),
+                            resource(CreateFile(created.uri())),
+                            resource(DeleteFile(deleted.uri())),
+                        ),
+                    )
+                }
+
+                // then
+                edited.readText() shouldBe "class Old"
+                created.exists() shouldBe false
+                deleted.readText() shouldBe "x"
+            }
+        }
+
+        "an edit that is not a plain text edit is refused before anything is written" {
+            withProject { root, applier ->
+                // given
+                val first = root.resolve("A.kt").also { it.writeText("class Old") }
+                val second = root.resolve("B.kt").also { it.writeText("class Old") }
+                val snippet =
+                    Either.forRight<TextEdit, SnippetTextEdit>(
+                        SnippetTextEdit(Range(Position(0, 6), Position(0, 9)), StringValue("snippet", "New")),
+                    )
+                val withSnippet = TextDocumentEdit(VersionedTextDocumentIdentifier(second.uri(), null), listOf(snippet))
+
+                // when
+                val error =
+                    shouldThrow<IllegalArgumentException> {
+                        applier.apply(
+                            documentChanges(textEdits(first, edit(0, 6, 0, 9, "New")), Either.forLeft(withSnippet)),
+                        )
+                    }
+
+                // then
+                error.message.orEmpty() shouldContain "only plain text edits"
+                error.message.orEmpty() shouldContain "B.kt"
+                first.readText() shouldBe "class Old"
+                second.readText() shouldBe "class Old"
+            }
+        }
+
+        "an edit through a link named like a source file but leading to a sensitive file is refused" {
+            withProject { root, applier ->
+                // given
+                val secret = root.resolve(".env").also { it.writeText("KEY=1") }
+                Files.createSymbolicLink(root.resolve("notes.kt"), secret)
+
+                // when
+                val error =
+                    shouldThrow<IllegalArgumentException> {
+                        applier.apply(
+                            changes(root.resolve("notes.kt") to listOf(edit(0, 0, 0, 3, "XXX"))),
+                        )
+                    }
+
+                // then
+                error.message.orEmpty() shouldContain "sensitive"
+                secret.readText() shouldBe "KEY=1"
+            }
+        }
+
+        "an edit through a link that leads into the git directory is refused" {
+            withProject { root, applier ->
+                // given
+                val config = root.resolve(".git/config").also { it.parent.toFile().mkdirs() }.also { it.writeText("[core]") }
+                Files.createSymbolicLink(root.resolve("settings.kt"), config)
+
+                // when
+                shouldThrow<IllegalArgumentException> {
+                    applier.apply(
+                        changes(root.resolve("settings.kt") to listOf(edit(0, 0, 0, 1, "x"))),
+                    )
+                }
+
+                // then
+                config.readText() shouldBe "[core]"
             }
         }
 

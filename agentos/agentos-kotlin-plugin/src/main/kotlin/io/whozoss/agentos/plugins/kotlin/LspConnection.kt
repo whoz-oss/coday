@@ -176,8 +176,9 @@ internal class LspConnection(
 
     /**
      * Asks for nested document symbols: they carry the exact range of each declaration name.
-     * Announces what [WorkspaceEditApplier] can apply (document changes, create/rename/delete)
-     * and the file rename notifications, without which a server may send no rename edits at all.
+     * Announces what [WorkspaceEditApplier] can apply (document changes, create and rename: delete is deliberately not
+     * announced, the applier refuses it) and the file rename notifications, without which a server may send no rename
+     * edits at all.
      */
     private fun clientCapabilities(): ClientCapabilities =
         ClientCapabilities().apply {
@@ -191,8 +192,7 @@ internal class LspConnection(
                     workspaceEdit =
                         WorkspaceEditCapabilities().apply {
                             documentChanges = true
-                            resourceOperations =
-                                listOf(ResourceOperationKind.Create, ResourceOperationKind.Rename, ResourceOperationKind.Delete)
+                            resourceOperations = listOf(ResourceOperationKind.Create, ResourceOperationKind.Rename)
                         }
                     fileOperations =
                         FileOperationsWorkspaceCapabilities().apply {
