@@ -34,6 +34,29 @@ internal class DocumentSymbolIndex(
         return all.filter { it.path.takeLast(n = wanted.size) == wanted }
     }
 
+    /**
+     * The declarations of this file that a workspace symbol (its [name], [kind] and the [containerName] the server
+     * gives, possibly package qualified) designates. Several when the name is overloaded or declared twice, which the
+     * caller reports as ambiguous with each real position; none when the file declares nothing of that name.
+     *
+     * A symbol the server located by URI only has no position: this is how its real ones are found, never guessed.
+     */
+    fun declarationsOf(
+        name: String,
+        kind: SymbolKind,
+        containerName: String?,
+    ): List<FlatSymbol> {
+        val container = containerName.orEmpty().split('.').filter { it.isNotEmpty() }
+        val named = all.filter { it.name == name.withoutSignature() && containerMatches(symbol = it, container = container) }
+        return named.filter { it.kind == kind }.ifEmpty { named }
+    }
+
+    /** Without a container from the server every homonym of the file stays, and is reported as ambiguous rather than guessed. */
+    private fun containerMatches(
+        symbol: FlatSymbol,
+        container: List<String>,
+    ): Boolean = container.isEmpty() || container.takeLast(n = symbol.path.size - 1) == symbol.path.dropLast(n = 1)
+
     /** Innermost symbol whose range contains the 0-based [line]. */
     fun enclosing(line: Int): FlatSymbol? =
         all
