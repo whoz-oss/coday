@@ -6,7 +6,6 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
 
 class KotlinToolProviderUnitSpec :
@@ -30,34 +29,20 @@ class KotlinToolProviderUnitSpec :
             provider.integrationType shouldBe "KOTLIN"
         }
 
-        "configSchema should be a closed JSON object schema that requires projectDirectory and offers no serverBinary" {
+        "configSchema should be a closed JSON object schema that requires nothing, so a platform layer can set serverBinary alone" {
             // given
             val schema = provider.configSchema
 
             // when / then
             schema.get("type").asText() shouldBe "object"
-            schema.get("required").map { it.asText() } shouldBe listOf("projectDirectory")
-            schema
-                .get("properties")
-                .fieldNames()
-                .asSequence()
-                .toList() shouldBe listOf("projectDirectory")
+            schema.has("required") shouldBe false
+            schema.get("properties").has("projectDirectory") shouldBe true
+            schema.get("properties").has("serverBinary") shouldBe true
             schema.get("additionalProperties").asBoolean() shouldBe false
-            schema.toString() shouldNotContain "serverBinary"
         }
 
-        "a serverBinary in the config does not change the tools built from the projectDirectory" {
-            withTempProject { dir ->
-                // when
-                val tools =
-                    provider.provideTools(
-                        config = json("""{"projectDirectory": "$dir", "serverBinary": "/opt/lsp/intellij-server"}"""),
-                        configName = "TEST",
-                    )
-
-                // then
-                tools shouldHaveSize 18
-            }
+        "a configuration with a serverBinary but no projectDirectory should return empty tool list" {
+            provider.provideTools(config = json("""{"serverBinary": "/opt/lsp/intellij-server"}"""), configName = "TEST").shouldBeEmpty()
         }
 
         "configSchema should document the path tokens and where the binary comes from" {

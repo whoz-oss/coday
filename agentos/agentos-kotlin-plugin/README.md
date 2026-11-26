@@ -7,29 +7,30 @@ over LSP) as tools working on the Kotlin code of a configured project.
 
 | Key                | Required | Description                                                                                   |
 |--------------------|----------|-----------------------------------------------------------------------------------------------|
-| `projectDirectory` | yes      | Absolute path of the project. No file outside it can be reached. Accepts `{{CASE_EXCHANGE}}`. |
-
-The language server binary is deliberately **not** an integration parameter: whoever can write a namespace integration
-would otherwise make the service execute any file it can read. It is chosen by whoever operates the service, see
-[Server binary](#server-binary).
+| `projectDirectory` | yes, once merged | Absolute path of the project. No file outside it can be reached. Accepts `{{CASE_EXCHANGE}}`. Set it on the namespace integration. |
+| `serverBinary`     | no       | Absolute path of the language server executable. Not inside `projectDirectory`. Falls back on `AGENTOS_KOTLIN_LSP_BINARY`, then `~/kotlin-lsp`. |
 
 The platform and the namespace can each carry a `KOTLIN` integration of the same name: they are merged key by key at run
-time.
+time. The usual split is `serverBinary` on the platform integration (the binary is a property of the machine) and
+`projectDirectory` on the namespace one (the project is a property of the namespace). The schema therefore requires
+nothing; the merged configuration does.
 
-An invalid config (missing, relative or nonexistent `projectDirectory`) registers no tool and logs an error.
+An invalid merged config (missing, relative or nonexistent `projectDirectory`) registers no tool and logs an error.
 `KOTLIN` is in `agentos.integrations.user-scope-denied-types`: it cannot be created in a user scope.
 
 ## Server binary
 
 The binary weighs over 1 GB and is not shipped. It is looked for, first match wins, at:
 
-1. the environment variable `AGENTOS_KOTLIN_LSP_BINARY` of the service;
-2. `~/kotlin-lsp/server/bin/intellij-server`.
+1. the `serverBinary` parameter of the integration;
+2. the environment variable `AGENTOS_KOTLIN_LSP_BINARY` of the service;
+3. `~/kotlin-lsp/server/bin/intellij-server`.
 
-The environment variable is explicit: when set but not executable, the call fails and names where it comes from, with no
-fallback. The service executes this file with its own rights, like the commands of a `BASH` integration: it is chosen by
-the operator of the service, never by an integration config, and no default location lies inside a project. Keep the
-binary out of anything an agent can write, the case directory included.
+The first two are explicit: when set but not executable, the call fails and names where it comes from, with no
+fallback. The service executes this file with its own rights, like the commands of a `BASH` integration: only an
+administrator can set the parameter (`KOTLIN` is refused in user scopes), and a path inside `projectDirectory` is refused
+when the tools are built, since an agent can write there. Keep the binary out of anything an agent can write, the case
+directory included.
 One server per (binary, project), shared and found again rather than started twice. The first tool call looks in
 `~/.coday/agentos/kotlin-lsp/<hash of binary and project>/port` (the file the server publishes with `--port-file`: port,
 process id, build) for a server whose process is alive and whose loopback port answers, and connects to it over TCP; when
