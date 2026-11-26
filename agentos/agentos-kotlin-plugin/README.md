@@ -7,30 +7,29 @@ over LSP) as tools working on the Kotlin code of a configured project.
 
 | Key                | Required | Description                                                                                   |
 |--------------------|----------|-----------------------------------------------------------------------------------------------|
-| `projectDirectory` | yes, once merged | Absolute path of the project. No file outside it can be reached. Accepts `{{CASE_EXCHANGE}}`. Set it on the namespace integration. |
-| `serverBinary`     | no       | Absolute path of the language server executable. Not inside `projectDirectory`. Falls back on `AGENTOS_KOTLIN_LSP_BINARY`, then `~/kotlin-lsp`. |
+| `projectDirectory` | yes      | Absolute path of the project. No file outside it can be reached. Accepts `{{CASE_EXCHANGE}}`. |
+
+The language server binary is deliberately **not** an integration parameter: whoever can write a namespace integration
+would otherwise make the service execute any file it can read. It is chosen by whoever operates the service, see
+[Server binary](#server-binary).
 
 The platform and the namespace can each carry a `KOTLIN` integration of the same name: they are merged key by key at run
-time. The usual split is `serverBinary` on the platform integration (the binary is a property of the machine) and
-`projectDirectory` on the namespace one (the project is a property of the namespace). The schema therefore requires
-nothing; the merged configuration does.
+time.
 
-An invalid merged config (missing, relative or nonexistent `projectDirectory`) registers no tool and logs an error.
+An invalid config (missing, relative or nonexistent `projectDirectory`) registers no tool and logs an error.
 `KOTLIN` is in `agentos.integrations.user-scope-denied-types`: it cannot be created in a user scope.
 
 ## Server binary
 
 The binary weighs over 1 GB and is not shipped. It is looked for, first match wins, at:
 
-1. the `serverBinary` parameter of the integration;
-2. the environment variable `AGENTOS_KOTLIN_LSP_BINARY` of the service;
-3. `~/kotlin-lsp/server/bin/intellij-server`.
+1. the environment variable `AGENTOS_KOTLIN_LSP_BINARY` of the service;
+2. `~/kotlin-lsp/server/bin/intellij-server`.
 
-The first two are explicit: when set but not executable, the call fails and names where it comes from, with no
-fallback. The service executes this file with its own rights, like the commands of a `BASH` integration: only an
-administrator can set the parameter (`KOTLIN` is refused in user scopes), and a path inside `projectDirectory` is refused
-when the tools are built, since an agent can write there. Keep the binary out of anything an agent can write, the case
-directory included.
+The environment variable is explicit: when set but not executable, the call fails and names where it comes from, with no
+fallback. The service executes this file with its own rights, like the commands of a `BASH` integration: it is chosen by
+the operator of the service, never by an integration config, and no default location lies inside a project. Keep the
+binary out of anything an agent can write, the case directory included.
 One server per (binary, project), shared and found again rather than started twice. The first tool call looks in
 `~/.coday/agentos/kotlin-lsp/<hash of binary and project>/port` (the file the server publishes with `--port-file`: port,
 process id, build) for a server whose process is alive and whose loopback port answers, and connects to it over TCP; when
@@ -93,7 +92,10 @@ it is applied.
 | `kotlin_lsp_inlay_hints` | Inferred types, parameter names and return types of a range. Returned no hint in the checks made so far: see [Known limits](#known-limits). | `file`, `startLine`, `startCharacter`, `endLine`, `endCharacter` (required) |
 
 Every path stays under `projectDirectory` (symbolic links resolved) and a sensitive file or `.git` is refused, in the
-edits the server sends back as well. `timeoutSeconds` (1 to 270) is mandatory and bounds the whole call, server start
+edits the server sends back as well, also when it is reached through a symbolic link. The edits of the server are applied
+only when they can all be: a file deletion and an edit that is not a plain text edit are refused before anything is
+written (`kotlin_lsp_rename` with `dryRun` lists them as `(refused)`), and the client does not announce the delete
+capability to the server. `timeoutSeconds` (1 to 270) is mandatory and bounds the whole call, server start
 included: give the first call a large value, the server indexes the project. Cancelling the case cancels the request.
 
 ## Results
@@ -123,6 +125,7 @@ Checked against `intellij-server` ILS-271.2085.0 (Alpha), through the shared ser
   each one stays up for an hour after its last use. Prefer a fixed `projectDirectory` per namespace.
 - The release of a connection unused for an hour is checked when a call reaches the pool. A service that receives no Kotlin
   call at all keeps its connections, hence its servers, until it stops; after that they stop on their own idle timeout.
+  Connections are locked per project: the cold start of one project does not delay the tools of another.
 - A server can use up to 2 GB of heap (`ram.xmx` of the build checked), and a launcher output file (`launcher.out`) grows
   with every start, with no rotation.
 
