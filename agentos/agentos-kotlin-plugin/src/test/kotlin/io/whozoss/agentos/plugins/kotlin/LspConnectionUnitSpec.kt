@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.kotlin
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.eclipse.lsp4j.ConfigurationItem
@@ -14,6 +15,7 @@ import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
+import org.eclipse.lsp4j.ResourceOperationKind
 import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.LanguageClient
@@ -157,6 +159,26 @@ class LspConnectionUnitSpec :
                 // then
                 connection.isAlive() shouldBe false
                 fake.shutdowns.size shouldBe 0
+            }
+        }
+
+        "the handshake announces the create and rename resource operations but not the delete one" {
+            // given
+            val fake = FakeLanguageServer()
+
+            FakeServerPort(fake = fake).use { fakePort ->
+                // when
+                val connection = LspConnection(endpoint = endpointOn(port = fakePort.port), projectUri = "file:///project/")
+
+                // then
+                try {
+                    fake.initializations
+                        .single()
+                        .capabilities.workspace.workspaceEdit.resourceOperations shouldContainExactlyInAnyOrder
+                        listOf(ResourceOperationKind.Create, ResourceOperationKind.Rename)
+                } finally {
+                    connection.close()
+                }
             }
         }
 

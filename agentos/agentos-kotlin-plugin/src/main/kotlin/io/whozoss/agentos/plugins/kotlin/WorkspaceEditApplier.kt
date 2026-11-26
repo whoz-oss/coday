@@ -5,6 +5,7 @@ import org.eclipse.lsp4j.DeleteFile
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.RenameFile
 import org.eclipse.lsp4j.ResourceOperation
+import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.WorkspaceEdit
 import java.nio.file.Files
@@ -28,8 +29,11 @@ internal data class AppliedEdit(
 /**
  * Applies a server [WorkspaceEdit] (rename, file move) on disk.
  *
- * Every URI goes through [ProjectPaths.checked] before anything is written: inside the project, not through a
- * link that leads out of it, and never a sensitive file. The server is a third-party binary, its edits are not trusted.
+ * Every operation is validated before the first one is run, so a refused edit leaves the disk untouched: every URI goes
+ * through [ProjectPaths.checked] (inside the project, not through a link that leads out of it, never a sensitive file),
+ * a file deletion is refused (a server must not remove files, the project root included), and so is any edit that is not
+ * a plain text edit (a snippet edit would otherwise be dropped while the rename is reported as done).
+ * The server is a third-party binary, its edits are not trusted.
  * shortcut: no rollback, an I/O failure half way leaves the edits already applied, upgrade when a real failure is seen.
  */
 internal class WorkspaceEditApplier(
@@ -38,7 +42,8 @@ internal class WorkspaceEditApplier(
     /**
      * Applies [edit] and reports the files it touched.
      *
-     * @throws IllegalArgumentException when an edit leaves the project, or targets a sensitive file or an existing target
+     * @throws IllegalArgumentException when an edit leaves the project, or targets a sensitive file or an existing target,
+     *   when the server asks to delete a file, or sends an edit that is not a plain text edit
      */
     fun apply(edit: WorkspaceEdit): AppliedEdit {
         val operations = operationsOf(edit)
@@ -58,16 +63,28 @@ internal class WorkspaceEditApplier(
     private fun operationsOf(edit: WorkspaceEdit): List<Operation> {
         val fromDocumentChanges =
             edit.documentChanges.orEmpty().map { change ->
-                if (change.isLeft) {
-                    val docEdit = change.left
-                    editOperation(uri = docEdit.textDocument.uri, edits = docEdit.edits.mapNotNull { it.left })
-                } else {
-                    resourceOperation(change.right)
+                when {
+                    change.isLeft -> {
+                        editOperation(uri = change.left.textDocument.uri, edits = plainTextEdits(docEdit = change.left))
+                    }
+
+                    else -> {
+                        resourceOperation(op = change.right)
+                    }
                 }
             }
         val fromChanges = edit.changes.orEmpty().map { (uri, edits) -> editOperation(uri = uri, edits = edits) }
         return fromDocumentChanges + fromChanges
     }
+
+    /** The text edits of [docEdit], refusing the first one that is not a plain text edit rather than dropping it. */
+    private fun plainTextEdits(docEdit: TextDocumentEdit): List<TextEdit> =
+        docEdit.edits.map { entry ->
+            requireNotNull(entry.left) {
+                "Edit refused on ${paths.displayUri(uri = docEdit.textDocument.uri)}: only plain text edits can be applied, " +
+                    "the server sent a ${entry.right?.javaClass?.simpleName ?: "unknown"}"
+            }
+        }
 
     private fun editOperation(
         uri: String,
@@ -113,12 +130,10 @@ internal class WorkspaceEditApplier(
             }
 
             is DeleteFile -> {
-                Operation(listOf(op.uri)) { modified, vacated, _ ->
-                    val file = fileOf(op.uri)
-                    file.toFile().deleteRecursively()
-                    modified.remove(file.toString())
-                    vacated += file.toString()
-                }
+                throw IllegalArgumentException(
+                    "Deleting is refused: ${paths.displayUri(uri = op.uri)}. A language server must not remove files, " +
+                        "nothing was written.",
+                )
             }
 
             else -> {

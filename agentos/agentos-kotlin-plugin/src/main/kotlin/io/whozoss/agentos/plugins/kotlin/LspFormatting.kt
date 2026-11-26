@@ -1,12 +1,17 @@
 package io.whozoss.agentos.plugins.kotlin
 
+import org.eclipse.lsp4j.CreateFile
+import org.eclipse.lsp4j.DeleteFile
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.MarkedString
+import org.eclipse.lsp4j.RenameFile
+import org.eclipse.lsp4j.ResourceOperation
 import org.eclipse.lsp4j.SymbolInformation
+import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.TypeHierarchyItem
 import org.eclipse.lsp4j.WorkspaceEdit
@@ -43,21 +48,46 @@ internal fun skippedNote(
     lsp: LspContext,
 ): String = if (applied.skipped.isEmpty()) "" else "\nSkipped (file missing, stale index):\n" + lsp.display(filePaths = applied.skipped)
 
-/** The edits of [edit] as `path:line:col-line:col → text`, 1-based, for a rename that writes nothing. */
+/**
+ * What [WorkspaceEditApplier] would do with [edit], one line each, for a rename that writes nothing: the text edits as
+ * `path:line:col-line:col → text` (1-based), then the resource operations as `create path`, `rename a -> b` and
+ * `delete path (refused)`. What the applier would refuse (a deletion, an edit that is not plain text) is flagged
+ * `(refused)`, so that the dry run does not announce a rename that the real one would not do.
+ */
 internal fun describeEdits(
     edit: WorkspaceEdit,
     paths: ProjectPaths,
 ): String {
     val simple = edit.changes.orEmpty().flatMap { (uri, edits) -> edits.map { formatRenameEdit(uri = uri, edit = it, paths = paths) } }
     val documents =
-        edit.documentChanges.orEmpty().mapNotNull { it.left }.flatMap { docEdit ->
-            docEdit.edits.map { editEither ->
-                editEither.left?.let { formatRenameEdit(uri = docEdit.textDocument.uri, edit = it, paths = paths) }
-                    ?: "[SnippetTextEdit not rendered]"
+        edit.documentChanges.orEmpty().flatMap { change ->
+            when {
+                change.isLeft -> describeDocumentEdit(docEdit = change.left, paths = paths)
+                else -> listOf(describeResourceOperation(operation = change.right, paths = paths))
             }
         }
     return (simple + documents).joinToString(separator = "\n")
 }
+
+private fun describeDocumentEdit(
+    docEdit: TextDocumentEdit,
+    paths: ProjectPaths,
+): List<String> =
+    docEdit.edits.map { entry ->
+        entry.left?.let { formatRenameEdit(uri = docEdit.textDocument.uri, edit = it, paths = paths) }
+            ?: "${entry.right?.javaClass?.simpleName ?: "unknown edit"} on ${paths.displayUri(uri = docEdit.textDocument.uri)} (refused)"
+    }
+
+private fun describeResourceOperation(
+    operation: ResourceOperation,
+    paths: ProjectPaths,
+): String =
+    when (operation) {
+        is CreateFile -> "create ${paths.displayUri(uri = operation.uri)}"
+        is RenameFile -> "rename ${paths.displayUri(uri = operation.oldUri)} -> ${paths.displayUri(uri = operation.newUri)}"
+        is DeleteFile -> "delete ${paths.displayUri(uri = operation.uri)} (refused)"
+        else -> "${operation.kind} (refused)"
+    }
 
 private fun formatRenameEdit(
     uri: String,
