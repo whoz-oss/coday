@@ -500,21 +500,50 @@ class ScheduledPromptExecutor(
         userRun: ScheduledPromptUserRun,
         context: UserRunContext,
     ): UUID {
-        val case =
-            caseService.create(
-                Case(
-                    namespaceId = context.namespaceId,
-                    title = context.caseTitle,
-                    scheduledPromptId = context.scheduledPromptId,
-                ),
+        val deterministicId =
+            UUID.nameUUIDFromBytes(
+                "scheduled-prompt-case|${context.scheduledPromptId}".toByteArray(),
             )
-        permissionService.grantPermission(
-            userRun.userId.toString(),
-            EntityType.CASE,
-            case.id.toString(),
-            PermissionRelation.ADMIN,
-        )
-        caseListUpdateBroadcaster.publishCaseCreated(case.namespaceId)
+        val existingByDeterministicId =
+            caseService
+                .findById(deterministicId)
+                ?.takeIf { it.id == deterministicId && it.namespaceId == context.namespaceId }
+        val existingByScheduledPrompt =
+            if (existingByDeterministicId == null) {
+                caseService
+                    .findByParent(context.namespaceId)
+                    .filter { it.scheduledPromptId == context.scheduledPromptId && it.parentCaseId == null }
+                    .maxByOrNull { it.metadata.created }
+            } else {
+                null
+            }
+        val existing = existingByDeterministicId ?: existingByScheduledPrompt
+        val case =
+            if (existing != null) {
+                if (existing.status.isTerminal()) {
+                    runCatching { caseService.reopenCase(existing.id) }.getOrDefault(existing)
+                } else {
+                    existing
+                }
+            } else {
+                val created =
+                    caseService.create(
+                        Case(
+                            metadata = io.whozoss.agentos.sdk.entity.EntityMetadata(id = deterministicId),
+                            namespaceId = context.namespaceId,
+                            title = context.caseTitle,
+                            scheduledPromptId = context.scheduledPromptId,
+                        ),
+                    )
+                permissionService.grantPermission(
+                    userRun.userId.toString(),
+                    EntityType.CASE,
+                    created.id.toString(),
+                    PermissionRelation.ADMIN,
+                )
+                caseListUpdateBroadcaster.publishCaseCreated(created.namespaceId)
+                created
+            }
         caseService.addMessage(
             caseId = case.id,
             actor = context.actor,
@@ -522,7 +551,7 @@ class ScheduledPromptExecutor(
             sessionContext = context.sessionContext,
         )
         logger.info {
-            "[Executor] UserRun=${userRun.id} — Case ${case.id} created and message injected for user=${userRun.userId}"
+            "[Executor] UserRun=${userRun.id} — Case ${case.id} reused/created and message injected for user=${userRun.userId}"
         }
         return case.id
     }

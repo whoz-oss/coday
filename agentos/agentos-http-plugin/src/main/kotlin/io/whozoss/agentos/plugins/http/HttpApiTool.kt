@@ -124,8 +124,21 @@ class HttpApiTool(
     private suspend fun perform(request: Request, path: String): ToolExecutionResult {
         val started = System.nanoTime()
         return try {
-            val result = runtime.client.newCall(request).executeCancellable { response ->
-                HttpResponseMapper.map(response, descriptor, configName = runtime.configName, path = path)
+            val result = try {
+                runtime.client.newCall(request).executeCancellable { response ->
+                    HttpResponseMapper.map(response, descriptor, configName = runtime.configName, path = path)
+                }
+            } catch (stale: IOException) {
+                // When an upstream server (e.g. durable-service) restarts, a pooled keep-alive socket throws Broken pipe / Connection reset on first use.
+                val msg = stale.message.orEmpty()
+                if (descriptor.method == HttpMethod.GET && ("Broken pipe" in msg || "Connection reset" in msg || "EOF" in msg)) {
+                    runtime.client.connectionPool.evictAll()
+                    runtime.client.newCall(request).executeCancellable { response ->
+                        HttpResponseMapper.map(response, descriptor, configName = runtime.configName, path = path)
+                    }
+                } else {
+                    throw stale
+                }
             }
             val status = "${result.metadata["status"]}"
             val detail = "${result.metadata["bytes"]} bytes"

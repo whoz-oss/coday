@@ -447,6 +447,51 @@ class SteeringService(
         return seq.sequence(item.id, waitFor, reason)
     }
 
+    /**
+     * Re-arms an item for a fresh Factory attempt (`workflowId = null`, `reopenCount + 1`, status back to `TICKETED` / `DETECTED`), or attaches it
+     * to a specific [workflowId] in Factory (and reconciles its status immediately).
+     */
+    fun resetItemWorkflow(owner: String, itemId: String, workflowId: String? = null): SteeringItemView {
+        val item = incidents.findById(itemId)?.takeIf { isOwnedBy(watchService.get(it.watchId), owner) }
+            ?: throw NotFoundException("Item $itemId not found")
+        val watch = watchService.get(item.watchId)
+        val all = incidents.findByWatch(watch.id)
+        val now = Instant.now()
+        val targetWorkflowId = workflowId?.trim()?.takeIf { it.isNotEmpty() }
+        val updated = if (targetWorkflowId != null) {
+            val state = runCatching { factory?.get(watch.factoryNamespaceId, targetWorkflowId, watch.owner) }.getOrNull()
+            val nextStatus = when {
+                state?.pullRequestUrl != null -> IncidentStatus.IN_REVIEW
+                state?.status?.lowercase() in setOf("failed", "cancelled") -> IncidentStatus.FAILED
+                else -> IncidentStatus.FIXING
+            }
+            val note = "attached to workflow $targetWorkflowId" + (state?.status?.let { " ($it)" } ?: "")
+            incidents.save(
+                item.copy(
+                    workflowId = targetWorkflowId,
+                    pullRequestUrl = state?.pullRequestUrl ?: item.pullRequestUrl,
+                    pullRequestNumber = state?.pullRequestNumber ?: item.pullRequestNumber,
+                ).withStatus(nextStatus, now, note),
+            )
+        } else {
+            val runner = sweepService
+            if (runner != null) {
+                // Clear even an active/stuck workflowId when explicitly reset by the supervisor, and increment reopenCount so a new Idempotency-Key is used.
+                val cleared = incidents.save(
+                    item.copy(workflowId = null, reopenCount = item.reopenCount + 1, appliedTransitions = emptyList())
+                        .withStatus(if (item.jiraKey != null) IncidentStatus.TICKETED else IncidentStatus.DETECTED, now, "reset by supervisor for a new Factory run"),
+                )
+                cleared
+            } else {
+                incidents.save(
+                    item.copy(workflowId = null, reopenCount = item.reopenCount + 1, appliedTransitions = emptyList())
+                        .withStatus(if (item.jiraKey != null) IncidentStatus.TICKETED else IncidentStatus.DETECTED, now, "reset by supervisor for a new Factory run"),
+                )
+            }
+        }
+        return itemView(updated, all)
+    }
+
     // ---------------------------------------------------------------------------------------
     // Reads
     // ---------------------------------------------------------------------------------------

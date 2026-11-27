@@ -29,6 +29,9 @@ data class SteeringInspectRequest(val namespaceId: String = "", val url: String 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class SteeringSequenceRequest(val waitFor: List<String> = emptyList(), val reason: String? = null)
 
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringResetWorkflowRequest(val workflowId: String? = null)
+
 /**
  * The business operations of the general Coday agent (`operationId`s in `openapi/durable-agent-http-api.yaml`, tagged
  * `steering`). Thin on purpose: it only turns the request into an owner ([SteeringIdentity]) and delegates to [SteeringService].
@@ -96,4 +99,12 @@ class SteeringController(
     @PostMapping("/items/{id}/sequence")
     fun sequenceItem(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: SteeringSequenceRequest): SequencingAck =
         steering.sequenceItem(identity.owner(request), id, body.waitFor, body.reason)
+
+    /** Resets an item's Factory workflow (`workflowId = null`, new attempt on next sweep) or attaches it to a specific `workflowId`. */
+    @PostMapping("/items/{id}/workflow")
+    fun resetItemWorkflow(
+        request: HttpServletRequest,
+        @PathVariable id: String,
+        @RequestBody(required = false) body: SteeringResetWorkflowRequest?,
+    ): SteeringItemView = steering.resetItemWorkflow(identity.owner(request), id, body?.workflowId)
 }

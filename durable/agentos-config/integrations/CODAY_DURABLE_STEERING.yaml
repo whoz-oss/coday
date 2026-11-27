@@ -37,5 +37,6 @@ parameters:
     - "list_items"
     - "get_item"
     - "sequence_item"
+    - "reset_item_workflow"
   timeoutSeconds: 60
   responseFormat: "yaml"

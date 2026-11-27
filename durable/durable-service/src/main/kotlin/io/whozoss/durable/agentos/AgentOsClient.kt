@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.UUID
 
 /**
  * The slice of the AgentOS API coday-durable uses: the scheduled prompt that triggers a watch.
@@ -33,6 +34,9 @@ interface AgentOsScheduler {
      * Null when the watch has no ScheduledPrompt, or AgentOS cannot be read: a view must never fail because of it.
      */
     fun schedule(watch: Watch): ScheduleState?
+
+    /** The deterministic AgentOS root Case ID created/reused by the watch's ScheduledPrompt, or null when it cannot be resolved. */
+    fun watchCaseId(watch: Watch): String? = null
 }
 
 /** The scheduling fields of an AgentOS ScheduledPrompt. */
@@ -281,6 +285,20 @@ class AgentOsClient(
         } catch (e: Exception) {
             logger.debug { "[AgentOS] schedule of watch ${watch.id} (ScheduledPrompt $id) not read: ${e.message}" }
             null
+        }
+    }
+
+    override fun watchCaseId(watch: Watch): String? {
+        val spId = watch.scheduledPromptId?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            val existing = rest.get().uri("/api/cases/by-parentId/{ns}", watch.namespaceId).asOwner(watch)
+                .retrieve().body(JsonNode::class.java).items()
+                .filter { it.text("scheduledPromptId") == spId && it.text("parentCaseId") == null && !it.path("removed").asBoolean(false) }
+                .firstOrNull()?.text("id")
+            existing ?: UUID.nameUUIDFromBytes("scheduled-prompt-case|$spId".toByteArray()).toString()
+        } catch (e: Exception) {
+            logger.debug { "[AgentOS] watchCaseId of watch ${watch.id} fallback: ${e.message}" }
+            UUID.nameUUIDFromBytes("scheduled-prompt-case|$spId".toByteArray()).toString()
         }
     }
 

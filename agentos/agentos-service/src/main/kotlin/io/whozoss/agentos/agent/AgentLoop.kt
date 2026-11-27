@@ -256,12 +256,12 @@ class AgentLoop(
         return merged
     }
 
-    /** The first user message as a JSON object, without its leading `@agentName` mention; null if not a JSON object. */
+    /** The latest user message as a JSON object, without its leading `@agentName` mention; null if not a JSON object. */
     private fun triggeringMessageJson(events: List<CaseEvent>): JsonNode? {
         val text =
             events
                 .filterIsInstance<MessageEvent>()
-                .firstOrNull { it.actor.role == ActorRole.USER }
+                .lastOrNull { it.actor.role == ActorRole.USER }
                 ?.content
                 ?.filterIsInstance<MessageContent.Text>()
                 ?.joinToString("\n") { it.content }

@@ -46,10 +46,11 @@ class AgentOsCaseException(message: String, cause: Throwable? = null, val ambigu
  */
 interface AgentOsCases {
     /**
-     * Creates the case [caseId] in [namespaceId], idempotently: the id is chosen by the caller, so a creation that succeeded but whose answer
-     * was lost is found again instead of duplicated. A case that exists in ANOTHER namespace is refused, never reused.
+     * Creates the case [caseId] in [namespaceId] (optionally as a sub-case of [parentCaseId]), idempotently: the id is chosen by the caller,
+     * so a creation that succeeded but whose answer was lost is found again instead of duplicated. A case that exists in ANOTHER namespace
+     * is refused, never reused.
      */
-    fun open(namespaceId: String, owner: String?, caseId: String, title: String)
+    fun open(namespaceId: String, owner: String?, caseId: String, title: String, parentCaseId: String? = null)
 
     /**
      * Whether [name] is an enabled agent of [namespaceId] (exact name, case-insensitive) that no other agent's name starts with, or null when AgentOS
@@ -97,12 +98,18 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
         builder.build()
     }
 
-    override fun open(namespaceId: String, owner: String?, caseId: String, title: String) {
+    override fun open(namespaceId: String, owner: String?, caseId: String, title: String, parentCaseId: String?) {
         try {
+            val payload = if (parentCaseId != null) {
+                // In AgentOS, a sub-case shares its root case's worktree and requires `worktree = null` (otherwise 400 Bad Request).
+                mapOf("id" to caseId, "namespaceId" to namespaceId, "title" to title.take(80), "parentCaseId" to parentCaseId)
+            } else {
+                // `worktree: false` explicitly for a top-level case: the supervisor/architect never needs a workspace.
+                mapOf("id" to caseId, "namespaceId" to namespaceId, "title" to title.take(80), "worktree" to false)
+            }
             rest.post().uri("/api/cases").contentType(MediaType.APPLICATION_JSON)
                 .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
-                // `worktree: false` explicitly: with null the platform default decides, and the architect never needs a workspace.
-                .body(mapOf("id" to caseId, "namespaceId" to namespaceId, "title" to title.take(80), "worktree" to false))
+                .body(payload)
                 .retrieve().toBodilessEntity()
         } catch (e: RestClientResponseException) {
             if (e.statusCode.value() != 409) throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on the creation of the case: ${e.responseBodyAsString.take(200)}", e)

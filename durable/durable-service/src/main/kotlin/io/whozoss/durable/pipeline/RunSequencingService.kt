@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import io.whozoss.durable.agentos.AgentOsCaseException
 import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.agentos.AgentOsDirectory
+import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.PhaseStatus
@@ -117,6 +118,7 @@ class RunSequencingService(
     private val cases: AgentOsCases,
     private val clock: Clock,
     private val directory: AgentOsDirectory? = null,
+    private val scheduler: AgentOsScheduler? = null,
 ) {
     private val configuredAgent: String? =
         properties.supervisor.agent.trim().ifEmpty { properties.diagnosis.defaultArchitectAgent.trim() }.ifEmpty { null }
@@ -285,7 +287,7 @@ class RunSequencingService(
         }
         val resolved = resolveTarget(watch, watch.owner) ?: return
         runCatching {
-            cases.open(resolved.namespaceId, resolved.owner, resolved.caseId, resolved.caseTitle)
+            ensureSupervisorHierarchy(resolved)
             cases.post(
                 resolved.caseId,
                 resolved.owner,
@@ -445,7 +447,7 @@ class RunSequencingService(
         }
         return try {
             val caseId = resolved.caseId
-            cases.open(resolved.namespaceId, resolved.owner, caseId, resolved.caseTitle)
+            ensureSupervisorHierarchy(resolved)
             if (whenBusy.equals("interrupt", ignoreCase = true) && busy(caseId, resolved.owner)) {
                 runCatching { cases.kill(caseId, resolved.owner) }
             }
@@ -461,6 +463,17 @@ class RunSequencingService(
         }
     }
 
+    /**
+     * Opens the watch's root Case (one Case per watch) and the Supervisor's sub-case under that watch Case (`parentCaseId = watchCaseId`).
+     * In AgentOS, sub-cases (`parentCaseId != null`) do not clutter the top-level conversation list and are neatly nested under the watch Case!
+     */
+    private fun ensureSupervisorHierarchy(target: SupervisorTarget) {
+        if (target.parentCaseId != null && target.parentCaseTitle != null) {
+            cases.open(target.namespaceId, target.owner, target.parentCaseId, target.parentCaseTitle, parentCaseId = null)
+        }
+        cases.open(target.namespaceId, target.owner, target.caseId, target.caseTitle, parentCaseId = target.parentCaseId)
+    }
+
     private data class SupervisorTarget(
         val namespaceId: String,
         val owner: String?,
@@ -469,14 +482,15 @@ class RunSequencingService(
         val availableModels: List<String>,
         val caseId: String,
         val caseTitle: String,
+        val parentCaseId: String? = null,
+        val parentCaseTitle: String? = null,
         val logKey: String,
     )
 
     /**
-     * Resolves the AgentOS namespace, case and agent for the supervisor:
-     * - When `durable.supervisor.namespaceId` (`DURABLE_SUPERVISOR_NAMESPACE`) is set, every supervisor case is opened in that dedicated namespace
-     *   so it never mixes with project namespaces, and works even when no watch is selected (or before any watch exists).
-     * - Otherwise it falls back to the selected [watch] (or the first watch).
+     * Resolves the AgentOS namespace, watch parent case, supervisor sub-case, and agent:
+     * - One root Case per Watch (`watchCaseIdOf(ns, targetWatch)`), reused across runs.
+     * - The Supervisor works inside a deterministic sub-case (`parentCaseId = parentId`) of that watch Case.
      */
     private fun resolveTarget(watch: Watch?, callerOwner: String? = null): SupervisorTarget? {
         val fallbackWatch = watch
@@ -503,14 +517,50 @@ class RunSequencingService(
             ?: return null
         val modelName = selectedModelOverride ?: chosenOption?.modelName ?: "BIGGEST"
         val models = (listOf(modelName) + (directory?.models(ns, owner) ?: listOf("BIGGEST", "BIG", "SMALL"))).distinct()
-        val caseId = if (watch != null && configuredNamespaceId == null) {
+
+        val effectiveWatch = watch ?: fallbackWatch
+        val parentCaseId = if (effectiveWatch != null) {
+            watchCaseIdOf(ns, effectiveWatch)
+        } else {
+            UUID.nameUUIDFromBytes("durable-watch-root|$ns|$ALL".toByteArray()).toString()
+        }
+        val parentCaseTitle = if (effectiveWatch != null) {
+            "coday-durable · ${effectiveWatch.name} · ${effectiveWatch.id.take(8)}"
+        } else {
+            "coday-durable · All watches"
+        }
+        val subCaseId = if (watch != null && configuredNamespaceId == null) {
             caseIdOf(watch)
         } else {
-            UUID.nameUUIDFromBytes("durable-supervisor|$ns|${watch?.id ?: ALL}".toByteArray()).toString()
+            UUID.nameUUIDFromBytes("durable-supervisor-subcase|$ns|${effectiveWatch?.id ?: ALL}".toByteArray()).toString()
         }
-        val title = if (watch != null) "Durable supervisor · ${watch.name}" else "Durable supervisor"
-        val logKey = watch?.id ?: ALL
-        return SupervisorTarget(ns, owner, agentName, modelName, models, caseId, title, logKey)
+        val subCaseTitle = if (effectiveWatch != null) {
+            "Supervisor · ${effectiveWatch.name}"
+        } else {
+            "Supervisor"
+        }
+        val logKey = watch?.id ?: effectiveWatch?.id ?: ALL
+        return SupervisorTarget(
+            namespaceId = ns,
+            owner = owner,
+            agent = agentName,
+            modelName = modelName,
+            availableModels = models,
+            caseId = subCaseId,
+            caseTitle = subCaseTitle,
+            parentCaseId = parentCaseId,
+            parentCaseTitle = parentCaseTitle,
+            logKey = logKey,
+        )
+    }
+
+    private fun watchCaseIdOf(namespaceId: String, watch: Watch): String {
+        scheduler?.watchCaseId(watch)?.let { return it }
+        val spId = watch.scheduledPromptId?.takeIf { it.isNotBlank() }
+        if (spId != null) {
+            return UUID.nameUUIDFromBytes("scheduled-prompt-case|$spId".toByteArray()).toString()
+        }
+        return UUID.nameUUIDFromBytes("durable-watch-case|$namespaceId|${watch.id}".toByteArray()).toString()
     }
 
     /** Changes the model (`modelName`) of the Supervisor agent in AgentOS and remembers the choice. */

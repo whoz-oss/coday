@@ -216,6 +216,35 @@ paths:
         '200': { description: The updated sequencing state of the item. }
         '400': { description: Invalid blocker (unknown key, self-dependency, cycle, or workflow already started). }
         '404': { description: No such item for this user. }
+  /api/durable/steering/items/{id}/workflow:
+    post:
+      operationId: reset_item_workflow
+      tags: [steering]
+      summary: Reset an item's Factory workflow (to start a fresh attempt on the next sweep) or attach it to a specific Factory workflowId.
+      description: >-
+        When called with an empty body `{}` (or `workflowId: null`), clears the item's `workflowId`, increments `reopenCount`
+        (so a new Factory `Idempotency-Key` is generated), and sets the item back to `TICKETED` / `DETECTED` so the next sweep
+        (`sweep_watch`) starts a fresh Factory run. When called with `workflowId: "<id>"`, attaches the item to that Factory
+        workflow and immediately reconciles its status (`FIXING`, `IN_REVIEW`, or `FAILED`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: Item id, from list_items.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workflowId:
+                  type: string
+                  description: 'Optional Factory workflowId to attach to this item. Omit or pass null to reset the item for a brand-new Factory run.'
+      responses:
+        '200': { description: The updated item. }
+        '404': { description: No such item for this user. }
   /api/durable/agent/sweeps:
     post:
       operationId: run_log_sweep

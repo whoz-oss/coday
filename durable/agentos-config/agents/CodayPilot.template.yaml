@@ -24,6 +24,7 @@ integrations:
     - list_items
     - get_item
     - sequence_item
+    - reset_item_workflow
   # One-off work ("do this ticket"): start a run and read it. No retry, no cancel.
   FACTORY_WORKSTREAM:
     - start_workflow

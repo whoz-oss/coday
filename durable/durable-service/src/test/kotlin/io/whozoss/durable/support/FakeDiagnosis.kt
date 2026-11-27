@@ -29,7 +29,13 @@ enum class PostMode {
  * a test reads what AgentOS would hold (events, landed messages, kills).
  */
 class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf()) : AgentOsCases {
-    class Case(val namespaceId: String, val owner: String?, val events: MutableList<CaseEventView> = mutableListOf(), var killed: Boolean = false)
+    class Case(
+        val namespaceId: String,
+        val owner: String?,
+        val parentCaseId: String? = null,
+        val events: MutableList<CaseEventView> = mutableListOf(),
+        var killed: Boolean = false,
+    )
 
     val cases = linkedMapOf<String, Case>()
 
@@ -56,12 +62,12 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
     /** The messages that were really stored in a case. */
     fun landed(caseId: String): List<String> = cases[caseId]?.events.orEmpty().filter { it.type == "MessageEvent" && it.role == "USER" }.map { it.text }
 
-    fun caseId(): String = cases.keys.single()
+    fun caseId(): String = cases.entries.lastOrNull { it.value.events.isNotEmpty() }?.key ?: cases.keys.last()
 
     private fun event(type: String, role: String? = null, status: String? = null, text: String = "", questionId: String? = null, agent: String? = null) =
         CaseEventView("e${++counter}", type, role, status, text, questionId, agent)
 
-    override fun open(namespaceId: String, owner: String?, caseId: String, title: String) {
+    override fun open(namespaceId: String, owner: String?, caseId: String, title: String, parentCaseId: String?) {
         openCalls += caseId
         if (openFailures > 0) {
             openFailures--
@@ -71,7 +77,7 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
         if (existing != null && !existing.namespaceId.equals(namespaceId, ignoreCase = true)) {
             throw AgentOsCaseException("AgentOS case $caseId exists in another namespace: refused")
         }
-        if (existing == null) cases[caseId] = Case(namespaceId, owner)
+        if (existing == null) cases[caseId] = Case(namespaceId, owner, parentCaseId)
     }
 
     override fun agentAvailable(namespaceId: String, owner: String?, name: String): Boolean? {
