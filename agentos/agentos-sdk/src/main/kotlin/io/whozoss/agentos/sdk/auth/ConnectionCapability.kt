@@ -10,4 +10,20 @@ interface ConnectionCapability {
     fun authorize(destination: String): Credential?
     fun requireActive()
     fun isGoverned(): Boolean = true
+
+    /**
+     * The services the platform policy lets this connection use, each with the OAuth scopes it needs.
+     *
+     * The values come from the server configuration of the policy that governs the bound Auth Setting,
+     * narrowed to the services whose scopes the Auth Setting requests. A plugin keeps no scope list of its own:
+     * it asks the host which services exist and what each one needs. Empty when the connection is not governed
+     * by a policy that declares services.
+     */
+    fun allowedServiceScopes(): Map<String, Set<String>> = emptyMap()
+
+    /**
+     * The HTTPS origins (`https://host:port`) the platform policy allows for resource requests of this
+     * connection. Empty when the connection is not governed by a policy that declares origins.
+     */
+    fun allowedResourceOrigins(): Set<String> = emptySet()
 }

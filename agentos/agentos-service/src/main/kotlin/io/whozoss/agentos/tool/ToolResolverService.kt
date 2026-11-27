@@ -181,6 +181,8 @@ class ToolResolverService(
                     val capability = if (authSettingService != null) object : io.whozoss.agentos.sdk.auth.ConnectionCapability {
                         override fun requireActive() { connectionPolicies.requireIntegration(setting(), config.integrationType) }
                         override fun isGoverned(): Boolean = connectionPolicies.isGoverned(setting())
+                        override fun allowedServiceScopes(): Map<String, Set<String>> = connectionPolicies.serviceScopes(setting())
+                        override fun allowedResourceOrigins(): Set<String> = connectionPolicies.resourceOrigins(setting())
                         override fun authorize(destination: String): io.whozoss.agentos.sdk.credential.Credential? {
                             val before = setting()
                             connectionPolicies.requireResource(before, config.integrationType, destination)

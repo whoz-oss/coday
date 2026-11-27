@@ -113,14 +113,16 @@ agentos:
         allowed-auth-types: [OAUTH_REGISTERED]
         authorization-urls: ["https://accounts.google.com/o/oauth2/v2/auth"]
         token-urls: ["https://oauth2.googleapis.com/token"]
-        allowed-scopes:
-          - "https://www.googleapis.com/auth/drive.readonly"
-          - "https://www.googleapis.com/auth/calendar.readonly"
-          - "https://www.googleapis.com/auth/gmail.readonly"
         allowed-integration-types: [GOOGLE_WORKSPACE]
+        # The only place the Google scopes and origin are written: the plugin reads them from the host, per service.
+        # A scope listed here is allowed; the Auth Setting bound to the integration can only narrow it, and a
+        # service is offered to the agent only when the setting requests all of its scopes.
+        service-scopes:
+          DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
+          CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
+          GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
         resource-origins:
           - "https://www.googleapis.com"
-          - "https://gmail.googleapis.com"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.

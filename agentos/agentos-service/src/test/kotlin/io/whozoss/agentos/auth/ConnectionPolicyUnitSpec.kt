@@ -59,4 +59,44 @@ class ConnectionPolicyUnitSpec : StringSpec({
     "compatibility preserves unbound legacy settings" {
         ConnectionPolicyRegistry().requireSetting(OAuthRegisteredAuthSetting(name = "legacy"))
     }
+    "service scopes are declared once: they are part of the allowed scopes and narrowed by the requested scopes" {
+        val policy = ConnectionPolicy(allowedAuthTypes = setOf(AuthType.OAUTH_REGISTERED),
+            authorizationUrls = setOf("https://auth.example.test/auth"), tokenUrls = setOf("https://auth.example.test/token"),
+            serviceScopes = mapOf("DRIVE" to setOf("drive.read"), "CALENDAR" to setOf("cal.read")),
+            resourceOrigins = setOf("https://api.example.test"))
+        val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("p" to policy)))
+        val both = OAuthRegisteredAuthSetting(name = "S", authorizationUrl = "https://auth.example.test/auth",
+            tokenUrl = "https://auth.example.test/token", scopes = "drive.read cal.read")
+        registry.serviceScopes(both) shouldBe mapOf("DRIVE" to setOf("drive.read"), "CALENDAR" to setOf("cal.read"))
+        registry.serviceScopes(both.copy(scopes = "drive.read")) shouldBe mapOf("DRIVE" to setOf("drive.read"))
+        registry.resourceOrigins(both) shouldBe setOf("https://api.example.test:443")
+        // A scope that no service declares is not allowed at all.
+        shouldThrow<IllegalStateException> { registry.requireSetting(both.copy(scopes = "drive.read other")) }
+    }
+    "an ungoverned setting exposes no service and no origin" {
+        val setting = OAuthRegisteredAuthSetting(name = "free", scopes = "anything")
+        ConnectionPolicyRegistry().serviceScopes(setting) shouldBe emptyMap()
+        ConnectionPolicyRegistry().resourceOrigins(setting) shouldBe emptySet()
+    }
+    "several governing policies intersect their services" {
+        fun policy(vararg services: Pair<String, Set<String>>) = ConnectionPolicy(allowedAuthTypes = setOf(AuthType.OAUTH_REGISTERED),
+            authorizationUrls = setOf("https://auth.example.test/auth"), tokenUrls = setOf("https://auth.example.test/token"),
+            serviceScopes = mapOf(*services))
+        val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(
+            policies = mapOf("a" to policy("DRIVE" to setOf("drive.read"), "GMAIL" to setOf("mail.read")), "b" to policy("DRIVE" to setOf("drive.read"))),
+            authSettingNames = mapOf("S" to setOf("a", "b"))))
+        // Every governing policy must allow every requested scope, so the setting asks only for what both allow.
+        val setting = OAuthRegisteredAuthSetting(name = "S", authorizationUrl = "https://auth.example.test/auth",
+            tokenUrl = "https://auth.example.test/token", scopes = "drive.read")
+        registry.serviceScopes(setting) shouldBe mapOf("DRIVE" to setOf("drive.read"))
+        // A scope only one of the two policies allows is refused for the setting as a whole.
+        shouldThrow<IllegalStateException> { registry.requireSetting(setting.copy(scopes = "drive.read mail.read")) }
+    }
+    "a malformed service declaration fails closed at startup" {
+        listOf(mapOf("bad name" to setOf("x")), mapOf("DRIVE" to emptySet<String>()), mapOf("DRIVE" to setOf("two words"))).forEach { services ->
+            shouldThrow<IllegalStateException> {
+                ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("p" to ConnectionPolicy(serviceScopes = services))))
+            }
+        }
+    }
 })
