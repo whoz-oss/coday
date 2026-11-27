@@ -5,6 +5,10 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 
 internal class GoogleReader(private val policy: GooglePolicy, private val transport: GoogleTransport, private val token: String) {
     private val mapper = jacksonObjectMapper()
+
+    /** Page and item budgets of one tool call, shared by every upstream query that call makes. */
+    private class Budget { var pages = 0; var items = 0 }
+
     private fun json(path: String, query: Map<String, String> = emptyMap()): JsonNode {
         val response = transport.get(GoogleRequest(path, query), token)
         requireGoverned(response.status == 200 && response.contentType.substringBefore(';') == "application/json" && response.body.length <= 262144, "UPSTREAM_ERROR")
@@ -21,20 +25,19 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         return node.get(key).textValue()
     }
     /** Full pagination is internal. No result escapes until all pages and checks succeed. */
-    private fun pages(path: String, key: String, query: Map<String, String>): List<JsonNode> {
+    private fun pages(path: String, key: String, query: Map<String, String>, budget: Budget = Budget()): List<JsonNode> {
         val items = mutableListOf<JsonNode>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
-        var count = 0
         do {
-            requireGoverned(count++ < policy.maxPages, "LIMIT_EXCEEDED")
+            requireGoverned(budget.pages++ < policy.maxPages, "LIMIT_EXCEEDED")
             val page = json(path, query + (cursor?.let { mapOf("pageToken" to it) } ?: emptyMap()))
             requireGoverned(!page.has("incompleteSearch") || (page.get("incompleteSearch").isBoolean && !page.get("incompleteSearch").booleanValue()), "UPSTREAM_ERROR")
             requireGoverned(!page.has(key) || page.get(key).isArray, "UPSTREAM_ERROR")
             page.get(key)?.forEach { item ->
                 requireGoverned(item.isObject, "UPSTREAM_ERROR")
                 items.add(item)
-                requireGoverned(items.size <= policy.maxItems, "LIMIT_EXCEEDED")
+                requireGoverned(++budget.items <= policy.maxItems, "LIMIT_EXCEEDED")
             }
             cursor = page.get("nextPageToken")?.let { value ->
                 requireGoverned(value.isTextual && value.textValue().length in 1..2048 && value.textValue().none { it.isISOControl() }, "UPSTREAM_ERROR")
@@ -78,7 +81,13 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     private fun driveList(args: JsonNode): JsonNode {
         requireGoverned(policy.myDrive || policy.allowedDrives.isNotEmpty())
         val q = args.get("query")?.textValue()?.let { name -> "trashed = false and name contains '${name.replace("\\", "\\\\").replace("'", "\\'")}'" } ?: "trashed = false"
-        val files = pages("/drive/v3/files", "files", mapOf("q" to q, "pageSize" to "100", "spaces" to "drive", "corpora" to "user", "includeItemsFromAllDrives" to "true", "supportsAllDrives" to "true", "fields" to "nextPageToken,incompleteSearch,files($driveFields)"))
+        val common = mapOf("q" to q, "pageSize" to "100", "spaces" to "drive", "supportsAllDrives" to "true", "fields" to "nextPageToken,incompleteSearch,files($driveFields)")
+        // Shared drives are not reliably returned by the user corpus: each allowed one is asked for explicitly,
+        // and My Drive is asked for (without the shared drives) only when it is allowed.
+        val perSharedDrive = policy.allowedDrives.map { id -> common + mapOf("corpora" to "drive", "driveId" to id, "includeItemsFromAllDrives" to "true") }
+        val myDrive = if (policy.myDrive) listOf(common + mapOf("corpora" to "user", "includeItemsFromAllDrives" to "false")) else emptyList()
+        val budget = Budget()
+        val files = (perSharedDrive + myDrive).flatMap { pages("/drive/v3/files", "files", it, budget) }
         val result = files.filter { file ->
             driveAllowed(file) && try { checkShortcut(file) } catch (e: Refusal) {
                 when (e.code) { "POLICY_DENIED", "UNSUPPORTED" -> false; else -> throw e }
@@ -129,13 +138,13 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
             }
         }
     }
-    private fun mailbox() {
-        requireGoverned(policy.mailbox != null && policy.messages.isNotEmpty())
-        val profile = json("/gmail/v1/users/me/profile", mapOf("fields" to "emailAddress"))
-        requireGoverned(text(profile, "emailAddress") == policy.mailbox)
-    }
+    /**
+     * The labels are the whole grant: a message is readable only if it carries every required label, checked on the
+     * live message at every access. Labels are user-mutable, so this is a stopgap and not a confidentiality boundary.
+     */
     private fun message(id: String, full: Boolean = false): JsonNode {
-        requireGoverned(id in policy.messages)
+        requireGoverned(policy.labels.isNotEmpty())
+        GooglePolicy.id(id)
         val message = json("/gmail/v1/users/me/messages/$id", mapOf("format" to if (full) "full" else "metadata", "fields" to if (full) "id,labelIds,payload" else "id,labelIds,payload(headers)"))
         requireGoverned(text(message, "id") == id, "UPSTREAM_ERROR")
         val labels = message.get("labelIds")
@@ -158,35 +167,34 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         // Label IDs are selection facts only; do not return unselected labels.
         return result
     }
-    private fun gmail(operation: GoogleOperation, args: JsonNode): JsonNode {
-        if (operation != GoogleOperation.GMAIL_SEARCH) requireGoverned(args.get("messageId").textValue() in policy.messages)
-        mailbox()
-        return when (operation) {
-            GoogleOperation.GMAIL_SEARCH -> {
-                val query = mapOf("maxResults" to "100", "fields" to "nextPageToken,messages(id)") + (args.get("query")?.let { mapOf("q" to it.textValue()) } ?: emptyMap())
-                val candidates = pages("/gmail/v1/users/me/messages", "messages", query)
-                val selected = candidates.map { text(it, "id") }.filter { it in policy.messages }.distinct().mapNotNull { id ->
-                    try { messageMetadata(message(id)) } catch (e: Refusal) {
-                        if (e.code == "POLICY_DENIED") null else throw e
-                    }
+    private fun gmail(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
+        GoogleOperation.GMAIL_SEARCH -> {
+            requireGoverned(policy.labels.isNotEmpty())
+            // The list is narrowed by the first label; the live labels of every candidate are checked for all of them.
+            val query = mapOf("maxResults" to "100", "fields" to "nextPageToken,messages(id)", "labelIds" to policy.labels.first()) +
+                (args.get("query")?.let { mapOf("q" to it.textValue()) } ?: emptyMap())
+            val candidates = pages("/gmail/v1/users/me/messages", "messages", query)
+            val selected = candidates.map { text(it, "id") }.distinct().mapNotNull { id ->
+                try { messageMetadata(message(id)) } catch (e: Refusal) {
+                    if (e.code == "POLICY_DENIED") null else throw e
                 }
-                mapper.createObjectNode().set<JsonNode>("messages", mapper.valueToTree(selected))
             }
-            GoogleOperation.GMAIL_METADATA -> messageMetadata(message(args.get("messageId").textValue()))
-            else -> {
-                val id = args.get("messageId").textValue()
-                val before = message(id, true)
-                val payload = before.get("payload") ?: throw Refusal("UPSTREAM_ERROR")
-                requireGoverned(text(payload, "mimeType") == "text/plain" && !payload.has("parts") && !payload.path("body").has("attachmentId"), "UNSUPPORTED")
-                val encoded = text(payload.path("body"), "data")
-                requireGoverned(encoded.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
-                val bytes = java.util.Base64.getUrlDecoder().decode(encoded)
-                val content = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-                requireGoverned(content.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
-                val after = message(id, true)
-                requireGoverned(before == after, "UPSTREAM_ERROR")
-                (messageMetadata(before) as com.fasterxml.jackson.databind.node.ObjectNode).put("text", content)
-            }
+            mapper.createObjectNode().set<JsonNode>("messages", mapper.valueToTree(selected))
+        }
+        GoogleOperation.GMAIL_METADATA -> messageMetadata(message(args.get("messageId").textValue()))
+        else -> {
+            val id = args.get("messageId").textValue()
+            val before = message(id, true)
+            val payload = before.get("payload") ?: throw Refusal("UPSTREAM_ERROR")
+            requireGoverned(text(payload, "mimeType") == "text/plain" && !payload.has("parts") && !payload.path("body").has("attachmentId"), "UNSUPPORTED")
+            val encoded = text(payload.path("body"), "data")
+            requireGoverned(encoded.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
+            val bytes = java.util.Base64.getUrlDecoder().decode(encoded)
+            val content = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            requireGoverned(content.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
+            val after = message(id, true)
+            requireGoverned(before == after, "UPSTREAM_ERROR")
+            (messageMetadata(before) as com.fasterxml.jackson.databind.node.ObjectNode).put("text", content)
         }
     }
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {

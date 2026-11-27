@@ -37,9 +37,20 @@ internal fun requireGoverned(condition: Boolean, code: String = "POLICY_DENIED",
     if (!condition) throw Refusal(code, field, reason)
 }
 
+/**
+ * The services of Google Workspace this plugin knows how to call. The OAuth scopes each one needs are not known
+ * here: they are server configuration, keyed by the name of the service, and handed over by the host.
+ */
+internal enum class GoogleService(val label: String) {
+    DRIVE("Drive"),
+    CALENDAR("Calendar"),
+    GMAIL("Gmail"),
+}
+
 @Extension
 class GoogleWorkspaceToolProvider @JvmOverloads constructor(
-    private val transport: () -> GoogleTransport = { GoogleNetwork.transport },
+    /** Builds the transport for the one resource origin the platform policy allows. */
+    private val transport: (String) -> GoogleTransport = { GoogleNetwork.transport(it) },
 ) : ToolPlugin {
     override val integrationType = "GOOGLE_WORKSPACE"
     override val configSchema: JsonNode get() = GooglePolicy.schema
@@ -47,6 +58,11 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
      * Fail-closed, but never silent: an invalid configuration exposes no tool AND throws, so the host
      * reports the integration as failed to load (instructions notice + case warning) instead of
      * presenting it as an integration that simply has no tools.
+     *
+     * A service whose Enabled box is not ticked has no tool at all. For a service that is enabled, the platform
+     * connection policy must offer it to the bound Auth Setting and name exactly one resource origin, or the
+     * integration fails to load. Without a [ToolContext] (save-time validation: no network, no credential) only
+     * the configuration itself is checked.
      *
      * The thrown exception carries only a stable refusal code and the schema path of the offending field,
      * with no cause: neither configuration values nor a parser message can reach the host logs, the model
@@ -61,23 +77,48 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
             val refusal = e as? Refusal
             throw GoogleConfigRefused(refusal?.code ?: "INVALID_CONFIG", refusal?.field, refusal?.reason)
         }
-        return GoogleOperation.entries.map { GoogleTool(configName!!, it, policy, context, transport) }
+        val operations = GoogleOperation.entries.filter { policy.enabled(it.service) }
+        if (context != null && operations.isNotEmpty()) requireOffered(policy, context)
+        return operations.map { GoogleTool(configName!!, it, policy, context, transport) }
     }
 
-    override suspend fun describeNamespace(config: JsonNode?, configName: String?, context: ToolContext?): String =
-        "Google Workspace: governed read-only metadata and bounded text. Default deny. No writes, attachments, threads or arbitrary HTTP calls. Other integrations are not governed by this plugin."
+    private fun requireOffered(policy: GooglePolicy, context: ToolContext) {
+        val capability = context.connectionCapability
+            ?: throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
+                "bind an Auth Setting governed by a platform connection policy: the scopes and the Google origin come from it")
+        val (services, origins) = try {
+            capability.allowedServiceScopes() to capability.allowedResourceOrigins()
+        } catch (_: Exception) {
+            throw GoogleConfigRefused("POLICY_MISSING", "authSettingName", "the platform connection policy refuses the bound Auth Setting")
+        }
+        GoogleService.entries.firstOrNull { policy.enabled(it) && it.name !in services }?.let {
+            throw GoogleConfigRefused("SERVICE_UNAVAILABLE", "${it.name.lowercase()}.enabled",
+                "the platform connection policy does not offer this service to the bound Auth Setting: check the scopes it requests")
+        }
+        if (origins.size != 1) throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
+            "the platform connection policy must list exactly one resource origin for Google")
+    }
+
+    override suspend fun describeNamespace(config: JsonNode?, configName: String?, context: ToolContext?): String? =
+        runCatching { GooglePolicy.parse(config) }.getOrNull()
+            ?.let { policy -> GoogleService.entries.filter { policy.enabled(it) } }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { services ->
+                "Google Workspace (${services.joinToString(", ") { it.label }}): governed read-only metadata and bounded text. " +
+                    "Default deny. No writes, attachments, threads or arbitrary HTTP calls. Other integrations are not governed by this plugin."
+            }
 }
 
-internal enum class GoogleOperation(val suffix: String, val keys: Set<String>, val required: Set<String>) {
-    DRIVE_LIST("drive_list", setOf("query"), emptySet()),
-    DRIVE_METADATA("drive_metadata", setOf("fileId"), setOf("fileId")),
-    DRIVE_READ("drive_read", setOf("fileId"), setOf("fileId")),
-    DRIVE_EXPORT("drive_export", setOf("fileId"), setOf("fileId")),
-    CALENDAR_LIST("calendar_events", setOf("calendarId", "timeMin", "timeMax"), setOf("calendarId", "timeMin", "timeMax")),
-    CALENDAR_GET("calendar_event", setOf("calendarId", "eventId"), setOf("calendarId", "eventId")),
-    GMAIL_SEARCH("gmail_search", setOf("query"), emptySet()),
-    GMAIL_METADATA("gmail_metadata", setOf("messageId"), setOf("messageId")),
-    GMAIL_READ("gmail_read", setOf("messageId"), setOf("messageId")),
+internal enum class GoogleOperation(val service: GoogleService, val suffix: String, val keys: Set<String>, val required: Set<String>) {
+    DRIVE_LIST(GoogleService.DRIVE, "drive_list", setOf("query"), emptySet()),
+    DRIVE_METADATA(GoogleService.DRIVE, "drive_metadata", setOf("fileId"), setOf("fileId")),
+    DRIVE_READ(GoogleService.DRIVE, "drive_read", setOf("fileId"), setOf("fileId")),
+    DRIVE_EXPORT(GoogleService.DRIVE, "drive_export", setOf("fileId"), setOf("fileId")),
+    CALENDAR_LIST(GoogleService.CALENDAR, "calendar_events", setOf("calendarId", "timeMin", "timeMax"), setOf("calendarId", "timeMin", "timeMax")),
+    CALENDAR_GET(GoogleService.CALENDAR, "calendar_event", setOf("calendarId", "eventId"), setOf("calendarId", "eventId")),
+    GMAIL_SEARCH(GoogleService.GMAIL, "gmail_search", setOf("query"), emptySet()),
+    GMAIL_METADATA(GoogleService.GMAIL, "gmail_metadata", setOf("messageId"), setOf("messageId")),
+    GMAIL_READ(GoogleService.GMAIL, "gmail_read", setOf("messageId"), setOf("messageId")),
 }
 
 internal class GoogleTool(
@@ -85,7 +126,7 @@ internal class GoogleTool(
     private val operation: GoogleOperation,
     private val policy: GooglePolicy,
     private val binding: ToolContext?,
-    private val transport: () -> GoogleTransport,
+    private val transport: (String) -> GoogleTransport,
 ) : StandardTool<JsonNode> {
     override val name = "${prefix}__${operation.suffix}"
     override val description = "Governed read-only ${operation.suffix}. Returns only authorized objects. No pagination tokens or raw responses. Text reads are bounded; unsupported formats and writes are refused."
@@ -103,8 +144,22 @@ internal class GoogleTool(
         try { execute(mapper.readTree(json ?: "{}"), context) }
         catch (_: Exception) { ToolExecutionResult.error("Google Workspace request refused: INVALID_INPUT", "INVALID_INPUT") }
 
+    /** What the host's connection policy offers right now, read on every call so a policy change applies at once. */
+    private class Offered(val services: Map<String, Set<String>>, val origin: String)
+
+    private fun offered(bound: ToolContext): Offered {
+        val live = try {
+            bound.connectionCapability?.let { it.allowedServiceScopes() to it.allowedResourceOrigins() }
+        } catch (_: Exception) {
+            null
+        }
+        requireGoverned(live != null && live.second.size == 1)
+        return Offered(live!!.first, live.second.single())
+    }
+
     override suspend fun execute(input: JsonNode?, context: ToolContext): ToolExecutionResult = try {
         policy.validate()
+        requireGoverned(policy.enabled(operation.service))
         requireGoverned(input != null && input.isObject, "INVALID_INPUT")
         val args = input!!
         requireGoverned(args.fieldNames().asSequence().all { it in operation.keys }, "UNSUPPORTED")
@@ -114,14 +169,18 @@ internal class GoogleTool(
         }
         args.properties().forEach { (k, v) -> if (k.endsWith("Id")) GooglePolicy.id(v.textValue()) }
         requireGoverned(binding?.userId != null && context.userId == binding.userId && context.namespaceId == binding.namespaceId, "AUTH_MISSING")
-        val credential = binding!!.credentialProvider?.invoke()
+        val offered = offered(binding!!)
+        requireGoverned(operation.service.name in offered.services)
+        val credential = binding.credentialProvider?.invoke()
         requireGoverned(credential != null && credential.userId == binding.userId && credential.credentialType == CredentialType.OAUTH_TOKENS, "AUTH_MISSING")
         val grant = credential!!.data["scope"]
         val scopes = grant?.split(Regex("\\s+")) ?: emptyList()
-        requireGoverned(!grant.isNullOrBlank() && scopes.all { it in READ_ONLY_SCOPES }, "AUTH_MISSING")
+        val ceiling = offered.services.values.flatten().toSet()
+        // Every granted scope is within what the platform allows, and the grant covers what this service needs.
+        requireGoverned(!grant.isNullOrBlank() && scopes.all { it in ceiling } && scopes.containsAll(offered.services.getValue(operation.service.name)), "AUTH_MISSING")
         val token = credential.data["accessToken"]
         requireGoverned(!token.isNullOrBlank() && token.length <= 8192 && token.all { it.code in 33..126 }, "AUTH_MISSING")
-        val reader = GoogleReader(policy, transport(), token!!)
+        val reader = GoogleReader(policy, transport(offered.origin), token!!)
         val output = reader.execute(operation, args).toString()
         requireGoverned(output.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
         // Never echo even accidentally returned credential material from a malicious upstream.
@@ -135,10 +194,5 @@ internal class GoogleTool(
 
     companion object {
         private val mapper = jacksonObjectMapper()
-        private val READ_ONLY_SCOPES = setOf(
-            "https://www.googleapis.com/auth/drive.readonly",
-            "https://www.googleapis.com/auth/calendar.readonly",
-            "https://www.googleapis.com/auth/gmail.readonly",
-        )
     }
 }

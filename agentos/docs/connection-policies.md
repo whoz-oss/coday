@@ -23,6 +23,10 @@ agentos:
         allowed-scopes: [read]
         allowed-integration-types: [HTTP_API]
         resource-origins: ["https://api.example.test"]
+        # Optional: the services of a provider and the scopes each one needs. They are part of the allowed
+        # scopes, so a scope is declared once; a plugin reads them through the connection capability.
+        service-scopes:
+          READ: [read]
 ```
 
 Bind the existing AuthSetting `ACME_READ` to an integration with `authSettingName: ACME_READ`. Its OAuth endpoints and scopes must fit this policy. For API_KEY, BEARER_TOKEN or BASIC_AUTH, bind by name/UUID and allow the exact auth type; endpoint fields and scopes are irrelevant. Resource origins are HTTPS scheme/host/port tuples, not path grants. HTTP_API's own path/SSRF/redirect policy still applies independently.
@@ -37,7 +41,7 @@ The platform-owned binding never participates in tenant overlay merging. A gover
 
 ToolResolverService checks the runtime-resolved integration type before calling the credential factory or plugin initialization. A Google-only policy rejects HTTP_API, MCP_HTTP, MCP_STDIO and BASH using that connection, including integration aliases, effective overlays and `/api/tools/invoke`. Direct execution has no credential supplier today: a governed HTTP call refuses a missing credential rather than sending anonymously. Bound anonymous runs fail closed. Existing Google grant checks remain an additional provider-specific ceiling.
 
-Tools capture a host-installed SDK ConnectionCapability, bound to namespace/user/setting/integration type. Caller execution contexts and tool arguments cannot replace that captured binding. HTTP_API uses the final request URL to obtain a validated credential and checks again after waiting for its transport permit. Governed HTTP credentials do not use RunAuth's cached auth header. Other plugins are trusted and must adopt the capability for per-request resource enforcement; integration usage denial still happens centrally. Google's existing plugin maintains its independent fixed-origin and object policy.
+Tools capture a host-installed SDK ConnectionCapability, bound to namespace/user/setting/integration type. Besides the credential, it tells a plugin what the policy allows right now: `allowedServiceScopes()` (the policy's `service-scopes`, intersected across governing policies and narrowed to the services whose scopes the bound setting requests) and `allowedResourceOrigins()`. A plugin therefore keeps no provider scope or origin of its own, and a configuration change reaches it without a release. Both are read at each call, so withdrawing a service applies to tools already resolved. Caller execution contexts and tool arguments cannot replace that captured binding. HTTP_API uses the final request URL to obtain a validated credential and checks again after waiting for its transport permit. Governed HTTP credentials do not use RunAuth's cached auth header. Other plugins are trusted and must adopt the capability for per-request resource enforcement; integration usage denial still happens centrally. The Google plugin reads its scopes and its single origin from the capability and keeps its own object policy.
 
 Native account connection retains the requested resolution namespace and initiating user through pending consent, token exchange and credential storage. A null-namespace base may therefore use a permitted user×namespace scope-narrowing overlay without losing its preserved base UUID binding. Requests genuinely lacking a resolution namespace intentionally use raw-row validation instead; the base row's namespace is never inferred as the effective resolution context. Changed effective data or base identity while consent is pending is refused before exchange; a change during exchange is refused before storage.
 
@@ -47,7 +51,7 @@ Server policy configuration is an immutable startup snapshot: changing config re
 
 ## Migration
 
-The shipped default is `COMPATIBILITY` (`AGENTOS_CONNECTIONS_MODE`). Unbound legacy connections retain old behavior, **not** a governance guarantee. Configured endpoint policies still apply in compatibility mode. The shipped `google-workspace-readonly` endpoint policy limits registered Google OAuth to the three read-only Workspace scopes and GOOGLE_WORKSPACE usage, even through aliases; installations using generic broad Google OAuth must migrate or explicitly review/replace that policy.
+The shipped default is `COMPATIBILITY` (`AGENTOS_CONNECTIONS_MODE`). Unbound legacy connections retain old behavior, **not** a governance guarantee. Configured endpoint policies still apply in compatibility mode. The shipped `google-workspace-readonly` endpoint policy limits registered Google OAuth to the read-only Workspace scopes it declares in `service-scopes` and to GOOGLE_WORKSPACE usage, even through aliases; installations using generic broad Google OAuth must migrate or explicitly review/replace that policy. A Google setting that matches no policy is not governed in compatibility mode, like any other unbound setting: set `STRICT` to refuse it.
 
 1. Inventory settings, overlays and integration types without exporting secrets.
 2. Add server-owned name and base-UUID bindings and exact endpoint/resource ceilings.

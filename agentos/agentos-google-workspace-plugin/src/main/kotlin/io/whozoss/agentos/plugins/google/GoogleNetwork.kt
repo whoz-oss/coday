@@ -4,28 +4,33 @@ import io.whozoss.agentos.plugins.http.net.HttpClientHolder
 import io.whozoss.agentos.plugins.http.net.OutboundUrlPolicy
 import io.whozoss.agentos.plugins.http.net.BoundedBodyReader
 import io.whozoss.agentos.plugins.http.net.UrlCheck
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /** Reuses the HTTP plugin's audited client, DNS policy and bounded reader, never its OpenAPI proxy. */
 internal object GoogleNetwork {
     private var holder: HttpClientHolder? = null
-    val transport: GoogleTransport get() = GoogleHttpTransport(checkNotNull(holder).client)
+
+    /** The only origin a transport talks to is the one the host's connection policy allows, given per call. */
+    fun transport(origin: String): GoogleTransport = GoogleHttpTransport(checkNotNull(holder).client, origin)
     @Synchronized fun start() { if (holder == null) holder = HttpClientHolder(OutboundUrlPolicy()) }
     @Synchronized fun stop() { holder?.shutdown(); holder = null }
 }
 
-internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient) : GoogleTransport {
+/** [origin] is `https://host[:port]`, read from the platform connection policy: no host is written in this class. */
+internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, private val origin: String) : GoogleTransport {
     override fun get(request: GoogleRequest, token: String): GoogleResponse {
         val id = "[A-Za-z0-9_@.+-]{1,254}"
         val allowedPath = Regex("/drive/v3/files(?:/$id(?:/export)?)?|/calendar/v3/calendars/$id/events(?:/$id)?|/gmail/v1/users/me/(?:profile|messages(?:/$id)?)")
         requireGoverned(allowedPath.matches(request.path) && request.path.split('/').none { it == "." || it == ".." }, "UNSUPPORTED")
-        val builder = "https://www.googleapis.com".toHttpUrl().newBuilder()
+        val base = origin.toHttpUrlOrNull()
+        requireGoverned(base != null && base.isHttps && base.encodedPath == "/" && base.username.isEmpty() && base.password.isEmpty(), "UPSTREAM_ERROR")
+        val builder = base!!.newBuilder()
         request.path.removePrefix("/").split('/').forEach { builder.addPathSegment(it) }
         request.query.forEach { (key, value) -> builder.addQueryParameter(key, value) }
         val url = builder.build()
-        requireGoverned(url.scheme == "https" && url.host == "www.googleapis.com" && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() && OutboundUrlPolicy().validate(url.toString()) is UrlCheck.Ok, "UPSTREAM_ERROR")
+        requireGoverned(url.scheme == "https" && url.host == base.host && url.port == base.port && url.username.isEmpty() && url.password.isEmpty() && OutboundUrlPolicy().validate(url.toString()) is UrlCheck.Ok, "UPSTREAM_ERROR")
         val call = client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build().newCall(
             Request.Builder().url(url).get().header("Authorization", "Bearer $token").header("Accept", "application/json, text/plain").build())
         return call.execute().use { response ->

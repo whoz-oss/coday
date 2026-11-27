@@ -1,41 +1,195 @@
 package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.whozoss.agentos.sdk.auth.ConnectionCapability
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import java.util.UUID
 
+// The scopes and the origin below are test fixtures standing for the host's server configuration: the plugin has no
+// copy of them, it reads whatever the capability says.
+private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+private const val CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+private const val GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+private const val ORIGIN = "https://www.googleapis.com:443"
+
+internal class FakeCapability(
+    var services: Map<String, Set<String>> = mapOf("DRIVE" to setOf(DRIVE_SCOPE), "CALENDAR" to setOf(CALENDAR_SCOPE), "GMAIL" to setOf(GMAIL_SCOPE)),
+    var origins: Set<String> = setOf(ORIGIN),
+) : ConnectionCapability {
+    override fun authorize(destination: String): Credential? = null
+    override fun requireActive() {}
+    override fun allowedServiceScopes(): Map<String, Set<String>> = services
+    override fun allowedResourceOrigins(): Set<String> = origins
+}
+
 class GoogleWorkspaceUnitSpec : StringSpec({
     val mapper = jacksonObjectMapper()
     val user = UUID.randomUUID()
+    val allScopes = "$DRIVE_SCOPE $CALENDAR_SCOPE $GMAIL_SCOPE"
+    fun credential(scope: String?, owner: UUID = user) = Credential(userId = owner, authSettingId = UUID.randomUUID(),
+        credentialType = CredentialType.OAUTH_TOKENS, data = buildMap { put("accessToken", "synthetic-token"); if (scope != null) put("scope", scope) })
     val context = ToolContext(UUID.randomUUID(), user, "user@example.test", emptyList(),
-        credentialProvider = { Credential(userId = user, authSettingId = UUID.randomUUID(),
-            credentialType = CredentialType.OAUTH_TOKENS, data = mapOf("accessToken" to "synthetic-token", "scope" to "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.readonly")) },
-        authSettingName = "GOOGLE")
+        credentialProvider = { credential(allScopes) }, authSettingName = "GOOGLE", connectionCapability = FakeCapability())
+    fun provider(responder: (GoogleRequest) -> GoogleResponse) =
+        GoogleWorkspaceToolProvider { _ -> GoogleTransport { request, _ -> responder(request) } }
     suspend fun call(operation: String, config: String, args: String, responder: (GoogleRequest) -> GoogleResponse) =
-        GoogleWorkspaceToolProvider { GoogleTransport { request, _ -> responder(request) } }.provideTools(mapper.readTree(config), "GW", context)
+        provider(responder).provideTools(mapper.readTree(config), "GW", context)
             .single { it.name == "GW__$operation" }.executeWithJson(args, context)
     fun response(body: String, type: String = "application/json") = GoogleResponse(200, type, body)
+    val myDrive = """{"drive":{"enabled":true,"allowMyDrive":true}}"""
+    fun sharedDrive(id: String = "allowed") = """{"drive":{"enabled":true,"allowedSharedDriveIds":["$id"]}}"""
+    fun calendarOf(id: String) = """{"calendar":{"enabled":true,"allowedCalendarIds":["$id"]}}"""
+    fun gmailOf(vararg labels: String, extra: String = "") =
+        """{"gmail":{"enabled":true,"requiredLabelIds":[${labels.joinToString(",") { "\"$it\"" }}]}$extra}"""
 
-    listOf("https://www.googleapis.com/auth/drive", "unknown", "", null).forEach { scope ->
+    // ---------------------------------------------------------------------------------------------------------
+    // Services are opt-in, and what exists comes from the host
+    // ---------------------------------------------------------------------------------------------------------
+
+    "a service that is not enabled exposes no tool, whatever its section says" {
+        listOf("{}", """{"gmail":{"enabled":false,"requiredLabelIds":[]}}""", """{"drive":{"allowMyDrive":true}}""").forEach { config ->
+            provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context).size shouldBe 0
+        }
+    }
+    "only the enabled services have tools" {
+        val names = provider { error("No network") }.provideTools(mapper.readTree(
+            """{"drive":{"enabled":true,"allowedSharedDriveIds":["d"]},"calendar":{"enabled":true,"allowedCalendarIds":["team@example.test"]}}"""), "GW", context).map { it.name }
+        names.size shouldBe 6
+        names.none { it.contains("gmail") } shouldBe true
+    }
+    "an enabled service without anything to read is refused at the field that is missing" {
+        listOf(
+            """{"drive":{"enabled":true}}""" to "drive.allowedSharedDriveIds",
+            """{"calendar":{"enabled":true}}""" to "calendar.allowedCalendarIds",
+            """{"gmail":{"enabled":true}}""" to "gmail.requiredLabelIds",
+        ).forEach { (config, field) ->
+            val refused = shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context) }
+            refused.code shouldBe "INVALID_CONFIG"
+            refused.field shouldBe field
+        }
+    }
+    "save-time validation needs no host policy: without a context only the configuration is checked" {
+        provider { error("No network") }.provideTools(mapper.readTree(myDrive), "GW", null).size shouldBe 4
+    }
+    "an enabled service the platform policy does not offer fails the load, naming the service" {
+        val bound = context.copy(connectionCapability = FakeCapability(services = mapOf("DRIVE" to setOf(DRIVE_SCOPE))))
+        val refused = shouldThrow<GoogleConfigRefused> {
+            provider { error("No network") }.provideTools(mapper.readTree(calendarOf("team@example.test")), "GW", bound)
+        }
+        refused.code shouldBe "SERVICE_UNAVAILABLE"
+        refused.field shouldBe "calendar.enabled"
+    }
+    "no platform policy, or no single origin, fails the load instead of falling back to built-in values" {
+        listOf(context.copy(connectionCapability = null), context.copy(connectionCapability = FakeCapability(origins = emptySet())),
+            context.copy(connectionCapability = FakeCapability(origins = setOf(ORIGIN, "https://other.example.test:443")))).forEach { bound ->
+            shouldThrow<GoogleConfigRefused> {
+                provider { error("No network") }.provideTools(mapper.readTree(myDrive), "GW", bound)
+            }.code shouldBe "POLICY_MISSING"
+        }
+    }
+    "the origin the transport talks to is the one the platform policy gives, per call" {
+        val origins = mutableListOf<String>()
+        val capability = FakeCapability()
+        val bound = context.copy(connectionCapability = capability)
+        val tool = GoogleWorkspaceToolProvider { origin -> origins.add(origin); GoogleTransport { _, _ -> response("""{"id":"f","ownedByMe":true,"mimeType":"text/plain"}""") } }
+            .provideTools(mapper.readTree(myDrive), "GW", bound).single { it.name == "GW__drive_metadata" }
+        tool.executeWithJson("""{"fileId":"f"}""", bound).success shouldBe true
+        capability.origins = setOf("https://moved.example.test:443")
+        tool.executeWithJson("""{"fileId":"f"}""", bound).success shouldBe true
+        origins shouldBe listOf(ORIGIN, "https://moved.example.test:443")
+    }
+    "a service withdrawn by the platform policy after the tools were built is refused at the call" {
+        val capability = FakeCapability()
+        val bound = context.copy(connectionCapability = capability)
+        var calls = 0
+        val tool = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("{}") } }
+            .provideTools(mapper.readTree(myDrive), "GW", bound).single { it.name == "GW__drive_metadata" }
+        capability.services = emptyMap()
+        tool.executeWithJson("""{"fileId":"f"}""", bound).errorType shouldBe "POLICY_DENIED"
+        calls shouldBe 0
+    }
+    "the namespace description lists the enabled services only" {
+        val p = provider { error("No network") }
+        p.describeNamespace(mapper.readTree(myDrive), "GW", context)!!.startsWith("Google Workspace (Drive):") shouldBe true
+        p.describeNamespace(mapper.readTree("{}"), "GW", context) shouldBe null
+        p.describeNamespace(mapper.readTree("""{"drive":{"enabled":true,"allowMyDrive":true},"gmail":{"enabled":true,"requiredLabelIds":["L"]}}"""), "GW", context)!!
+            .startsWith("Google Workspace (Drive, Gmail):") shouldBe true
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // The OAuth grant is checked against what the host allows, on every call
+    // ---------------------------------------------------------------------------------------------------------
+
+    listOf("https://www.googleapis.com/auth/drive", "unknown", "", null, CALENDAR_SCOPE, "$DRIVE_SCOPE https://www.googleapis.com/auth/drive").forEach { scope ->
         "actual OAuth grant scope=$scope is refused before any resource request" {
             var calls = 0
-            val bound = context.copy(credentialProvider = {
-                Credential(userId = user, authSettingId = UUID.randomUUID(), credentialType = CredentialType.OAUTH_TOKENS,
-                    data = buildMap { put("accessToken", "synthetic-token"); if (scope != null) put("scope", scope) })
-            })
-            val result = GoogleWorkspaceToolProvider { GoogleTransport { _, _ -> calls++; response("""{"files":[]}""") } }
-                .provideTools(mapper.readTree("""{"drive":{"allowMyDrive":true}}"""), "GW", bound)
+            val bound = context.copy(credentialProvider = { credential(scope) })
+            val result = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("""{"files":[]}""") } }
+                .provideTools(mapper.readTree(myDrive), "GW", bound)
                 .single { it.name == "GW__drive_list" }.executeWithJson("{}", bound)
             result.errorType shouldBe "AUTH_MISSING"
             calls shouldBe 0
         }
     }
+    "a grant with a scope the platform policy no longer allows is refused" {
+        var calls = 0
+        val bound = context.copy(connectionCapability = FakeCapability(services = mapOf("DRIVE" to setOf(DRIVE_SCOPE))))
+        val result = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("{}") } }
+            .provideTools(mapper.readTree(myDrive), "GW", bound).single { it.name == "GW__drive_metadata" }
+            .executeWithJson("""{"fileId":"f"}""", bound)
+        result.errorType shouldBe "AUTH_MISSING"
+        calls shouldBe 0
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Drive
+    // ---------------------------------------------------------------------------------------------------------
+
+    "drive list asks every allowed shared drive explicitly, and My Drive without the shared drives only when allowed" {
+        val queries = mutableListOf<Map<String, String>>()
+        val result = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"],"allowMyDrive":true}}""", "{}") {
+            it.path shouldBe "/drive/v3/files"
+            queries.add(it.query)
+            response("""{"files":[]}""")
+        }
+        result.success shouldBe true
+        queries.map { it["corpora"] to it["driveId"] } shouldBe listOf("drive" to "a", "drive" to "b", "user" to null)
+        queries.forEach { it["supportsAllDrives"] shouldBe "true" }
+        queries.take(2).forEach { it["includeItemsFromAllDrives"] shouldBe "true" }
+        queries.last()["includeItemsFromAllDrives"] shouldBe "false"
+    }
+    "drive list never asks for My Drive when it is not allowed, nor for a blocked shared drive" {
+        val queries = mutableListOf<Map<String, String>>()
+        call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a"],"blockedSharedDriveIds":["b"]}}""", "{}") {
+            queries.add(it.query)
+            response("""{"files":[]}""")
+        }.success shouldBe true
+        queries.map { it["corpora"] to it["driveId"] } shouldBe listOf("drive" to "a")
+    }
+    "drive list returns the files of every allowed shared drive, merged" {
+        val result = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"]}}""", "{}") {
+            val drive = it.query.getValue("driveId")
+            response("""{"files":[{"id":"${drive}1","driveId":"$drive","name":"File of $drive","mimeType":"text/plain"}]}""")
+        }
+        result.success shouldBe true
+        result.output.contains("File of a") shouldBe true
+        result.output.contains("File of b") shouldBe true
+    }
+    "the item and page budgets are shared by the queries of one list, and going over discards everything" {
+        fun files(drive: String) = response("""{"files":[{"id":"${drive}1","driveId":"$drive","name":"Visible","mimeType":"text/plain"},{"id":"${drive}2","driveId":"$drive","name":"Visible","mimeType":"text/plain"}]}""")
+        val items = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"]},"maxItems":3}""", "{}") { files(it.query.getValue("driveId")) }
+        items.errorType shouldBe "LIMIT_EXCEEDED"
+        items.output.contains("Visible") shouldBe false
+        val pages = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"]},"maxPages":1}""", "{}") { files(it.query.getValue("driveId")) }
+        pages.errorType shouldBe "LIMIT_EXCEEDED"
+    }
     "drive list filters denied metadata and hides raw totals and tokens" {
-        val result = call("drive_list", """{"drive":{"allowedSharedDriveIds":["allowed"]}}""", "{}") {
+        val result = call("drive_list", sharedDrive(), "{}") {
             response("""{"files":[{"id":"good","driveId":"allowed","name":"Visible","mimeType":"text/plain"},{"id":"bad","driveId":"blocked","name":"SECRET","mimeType":"text/plain"}],"rawSecret":"SECRET"}""")
         }
         result.success shouldBe true
@@ -43,7 +197,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("SECRET") shouldBe false
     }
     "drive list fails closed if next page exceeds budget without returning first page" {
-        val result = call("drive_list", """{"drive":{"allowMyDrive":true},"maxPages":1}""", "{}") {
+        val result = call("drive_list", """{"drive":{"enabled":true,"allowMyDrive":true},"maxPages":1}""", "{}") {
             response("""{"files":[{"id":"good","ownedByMe":true,"name":"Visible","mimeType":"text/plain"}],"nextPageToken":"SECRET_CURSOR"}""")
         }
         result.success shouldBe false
@@ -52,7 +206,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("SECRET_CURSOR") shouldBe false
     }
     "drive shortcut to denied target is refused including shortcut metadata" {
-        val result = call("drive_metadata", """{"drive":{"allowedSharedDriveIds":["allowed"]}}""", """{"fileId":"shortcut"}""") {
+        val result = call("drive_metadata", sharedDrive(), """{"fileId":"shortcut"}""") {
             when (it.path) {
                 "/drive/v3/files/shortcut" -> response("""{"id":"shortcut","driveId":"allowed","name":"Secret shortcut","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"target"}}""")
                 else -> response("""{"id":"target","driveId":"denied","mimeType":"text/plain"}""")
@@ -63,7 +217,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     }
     "drive reads allowed text only after metadata recheck" {
         val paths = mutableListOf<GoogleRequest>()
-        val result = call("drive_read", """{"drive":{"allowMyDrive":true}}""", """{"fileId":"good"}""") {
+        val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
             paths.add(it)
             if (it.query["alt"] == "media") response("Hello", "text/plain")
             else response("""{"id":"good","ownedByMe":true,"mimeType":"text/plain"}""")
@@ -73,7 +227,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         paths.size shouldBe 3
     }
     "drive exports a native document only as plain text" {
-        val result = call("drive_export", """{"drive":{"allowMyDrive":true}}""", """{"fileId":"good"}""") {
+        val result = call("drive_export", myDrive, """{"fileId":"good"}""") {
             if (it.path.endsWith("/export")) {
                 it.query["mimeType"] shouldBe "text/plain"
                 response("Exported", "text/plain")
@@ -83,13 +237,22 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("Exported") shouldBe true
     }
     "drive incomplete search discards even governed results" {
-        val result = call("drive_list", """{"drive":{"allowMyDrive":true}}""", "{}") {
+        val result = call("drive_list", myDrive, "{}") {
             response("""{"files":[],"incompleteSearch":true}""")
         }
         result.errorType shouldBe "UPSTREAM_ERROR"
     }
+    "default deny refuses My Drive not owned by credential user" {
+        call("drive_metadata", sharedDrive("x"), """{"fileId":"shared"}""") { response("""{"id":"shared","mimeType":"text/plain","ownedByMe":false}""") }.errorType shouldBe "POLICY_DENIED"
+        call("drive_metadata", myDrive, """{"fileId":"shared"}""") { response("""{"id":"shared","mimeType":"text/plain","ownedByMe":false}""") }.errorType shouldBe "POLICY_DENIED"
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Calendar
+    // ---------------------------------------------------------------------------------------------------------
+
     "calendar reads a bounded event list from explicitly allowed calendar only" {
-        val result = call("calendar_events", """{"calendar":{"allowedCalendarIds":["team@example.test"]}}""",
+        val result = call("calendar_events", calendarOf("team@example.test"),
             """{"calendarId":"team@example.test","timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-01-03T00:00:00Z"}""") {
             response("""{"items":[{"id":"evt","summary":"Meeting","start":{"dateTime":"2026-01-01T10:00:00Z"},"end":{"dateTime":"2026-01-01T11:00:00Z"},"attendees":[{"email":"SECRET"}]}],"summary":"SECRET"}""")
         }
@@ -105,7 +268,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     ).forEach { (end, accepted) ->
         "calendar exact 31-day boundary end=$end accepted=$accepted" {
             var calls = 0
-            val result = call("calendar_events", """{"calendar":{"allowedCalendarIds":["allowed"]}}""",
+            val result = call("calendar_events", calendarOf("allowed"),
                 """{"calendarId":"allowed","timeMin":"2026-01-01T00:00:00Z","timeMax":"$end"}""") {
                 calls++; response("""{"items":[]}""")
             }
@@ -116,93 +279,126 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     }
     "calendar denies an accessible unlisted calendar without network" {
         var calls = 0
-        val result = call("calendar_event", """{"calendar":{"allowedCalendarIds":["allowed"]}}""", """{"calendarId":"denied","eventId":"evt"}""") {
+        val result = call("calendar_event", calendarOf("allowed"), """{"calendarId":"denied","eventId":"evt"}""") {
             calls++; response("""{"id":"evt","summary":"SECRET"}""")
         }
         result.errorType shouldBe "POLICY_DENIED"
         calls shouldBe 0
     }
     "calendar refuses mismatched returned event ID" {
-        val result = call("calendar_event", """{"calendar":{"allowedCalendarIds":["allowed"]}}""", """{"calendarId":"allowed","eventId":"evt"}""") {
+        val result = call("calendar_event", calendarOf("allowed"), """{"calendarId":"allowed","eventId":"evt"}""") {
             response("""{"id":"other","summary":"SECRET"}""")
         }
         result.errorType shouldBe "UPSTREAM_ERROR"
     }
-    "gmail search filters message IDs before metadata retrieval and labels narrow fixed allowlist" {
-        val paths = mutableListOf<String>()
-        val result = call("gmail_search", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"],"requiredLabelIds":["Label_1"]}}""", """{"query":"hello"}""") {
-            paths.add(it.path)
-            when {
-                it.path.endsWith("/profile") -> response("""{"emailAddress":"user@example.test","messagesTotal":999}""")
-                it.path.endsWith("/messages") -> response("""{"messages":[{"id":"good","threadId":"hidden"},{"id":"bad","threadId":"SECRET"}],"resultSizeEstimate":999}""")
-                else -> response("""{"id":"good","labelIds":["Label_1"],"snippet":"SECRET","payload":{"headers":[{"name":"Subject","value":"Visible"}]}}""")
+    "calendar invalid date window is a bounded input refusal" {
+        call("calendar_events", calendarOf("allowed"), """{"calendarId":"allowed","timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-12-01T00:00:00Z"}""") { error("No network") }.errorType shouldBe "INVALID_INPUT"
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Gmail: the required labels are the only grant (stopgap)
+    // ---------------------------------------------------------------------------------------------------------
+
+    "gmail search narrows by label, then rechecks the live labels of every candidate" {
+        val listQueries = mutableListOf<Map<String, String>>()
+        val result = call("gmail_search", gmailOf("Label_1"), """{"query":"hello"}""") {
+            when (it.path) {
+                "/gmail/v1/users/me/messages" -> { listQueries.add(it.query); response("""{"messages":[{"id":"good","threadId":"hidden"},{"id":"bad","threadId":"SECRET"}],"resultSizeEstimate":999}""") }
+                "/gmail/v1/users/me/messages/good" -> response("""{"id":"good","labelIds":["Label_1"],"snippet":"SECRET","payload":{"headers":[{"name":"Subject","value":"Visible"}]}}""")
+                else -> response("""{"id":"bad","labelIds":["INBOX"],"snippet":"SECRET","payload":{"headers":[{"name":"Subject","value":"SECRET"}]}}""")
             }
         }
         result.success shouldBe true
         result.output.contains("Visible") shouldBe true
         result.output.contains("SECRET") shouldBe false
-        paths.contains("/gmail/v1/users/me/messages/bad") shouldBe false
+        listQueries.single()["labelIds"] shouldBe "Label_1"
+        listQueries.single()["q"] shouldBe "hello"
     }
-    "gmail labels alone never authorize message reads" {
-        var calls = 0
-        val result = call("gmail_read", """{"gmail":{"mailbox":"user@example.test","requiredLabelIds":["Label_1"]}}""", """{"messageId":"bad"}""") {
-            calls++; response("""{"id":"bad","labelIds":["Label_1"]}""")
+    "gmail reads a message only when it carries all the required labels" {
+        val result = call("gmail_metadata", gmailOf("Label_1", "Label_2"), """{"messageId":"good"}""") {
+            response("""{"id":"good","labelIds":["INBOX","Label_1"],"payload":{"headers":[]}}""")
         }
         result.errorType shouldBe "POLICY_DENIED"
-        calls shouldBe 0
+        call("gmail_metadata", gmailOf("Label_1", "Label_2"), """{"messageId":"good"}""") {
+            response("""{"id":"good","labelIds":["Label_2","Label_1"],"payload":{"headers":[{"name":"Subject","value":"Hi"}]}}""")
+        }.success shouldBe true
     }
-    "gmail denies mismatched actual mailbox before message fetch" {
-        var calls = 0
-        val result = call("gmail_metadata", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"]}}""", """{"messageId":"good"}""") {
-            calls++; response("""{"emailAddress":"other@example.test"}""")
-        }
-        result.errorType shouldBe "POLICY_DENIED"
-        calls shouldBe 1
+    "gmail never asks which account is connected: there is no mailbox check any more" {
+        val paths = mutableListOf<String>()
+        call("gmail_metadata", gmailOf("Label_1"), """{"messageId":"good"}""") {
+            paths.add(it.path)
+            response("""{"id":"good","labelIds":["Label_1"],"payload":{"headers":[]}}""")
+        }.success shouldBe true
+        paths shouldBe listOf("/gmail/v1/users/me/messages/good")
     }
-    "gmail reads only inline plain text of a selected message and rechecks labels" {
-        val result = call("gmail_read", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"]}}""", """{"messageId":"good"}""") {
-            if (it.path.endsWith("/profile")) response("""{"emailAddress":"user@example.test"}""")
-            else response("""{"id":"good","labelIds":["INBOX"],"payload":{"mimeType":"text/plain","body":{"data":"SGVsbG8"},"headers":[{"name":"Subject","value":"Greeting"}]}}""")
+    "gmail reads only inline plain text of a labelled message and rechecks it" {
+        val result = call("gmail_read", gmailOf("Label_1"), """{"messageId":"good"}""") {
+            response("""{"id":"good","labelIds":["Label_1"],"payload":{"mimeType":"text/plain","body":{"data":"SGVsbG8"},"headers":[{"name":"Subject","value":"Greeting"}]}}""")
         }
         result.success shouldBe true
         result.output.contains("Hello") shouldBe true
     }
-    "gmail rejects a selected message missing required labels" {
-        val result = call("gmail_metadata", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"],"requiredLabelIds":["Label_1"]}}""", """{"messageId":"good"}""") {
-            if (it.path.endsWith("/profile")) response("""{"emailAddress":"user@example.test"}""")
-            else response("""{"id":"good","labelIds":["INBOX"],"payload":{"headers":[]}}""")
+    "gmail selected HTML and attachment reads are refused" {
+        listOf("""{"mimeType":"text/html","body":{"data":"SGVsbG8"}}""", """{"mimeType":"text/plain","body":{"attachmentId":"SECRET"}}""").forEach { payload ->
+            val result = call("gmail_read", gmailOf("Label_1"), """{"messageId":"good"}""") {
+                response("""{"id":"good","labelIds":["Label_1"],"payload":$payload}""")
+            }
+            result.errorType shouldBe "UNSUPPORTED"
+            result.output.contains("SECRET") shouldBe false
         }
-        result.errorType shouldBe "POLICY_DENIED"
     }
+    "gmail pagination exhaustion never returns partial results" {
+        val result = call("gmail_search", """{"gmail":{"enabled":true,"requiredLabelIds":["Label_1"]},"maxPages":1}""", "{}") {
+            response("""{"messages":[{"id":"good"}],"nextPageToken":"SECRET"}""")
+        }
+        result.errorType shouldBe "LIMIT_EXCEEDED"
+        result.output.contains("SECRET") shouldBe false
+    }
+    "gmail selected metadata lookup failure discards earlier selected messages" {
+        val result = call("gmail_search", gmailOf("Label_1"), "{}") {
+            when (it.path) {
+                "/gmail/v1/users/me/messages" -> response("""{"messages":[{"id":"good"},{"id":"bad"}]}""")
+                "/gmail/v1/users/me/messages/good" -> response("""{"id":"good","labelIds":["Label_1"],"payload":{"headers":[{"name":"Subject","value":"SECRET"}]}}""")
+                else -> GoogleResponse(500, "application/json", "SECRET")
+            }
+        }
+        result.errorType shouldBe "UPSTREAM_ERROR"
+        result.output.contains("SECRET") shouldBe false
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Configuration refusals
+    // ---------------------------------------------------------------------------------------------------------
+
     "policy snapshot cannot be widened by mutating original configuration" {
-        val config = mapper.readTree("""{"drive":{"allowedSharedDriveIds":["allowed"]}}""")
-        val tools = GoogleWorkspaceToolProvider { GoogleTransport { _, _ -> response("""{"id":"bad","driveId":"denied","mimeType":"text/plain","name":"SECRET"}""") } }.provideTools(config, "GW", context)
+        val config = mapper.readTree(sharedDrive())
+        val tools = provider { response("""{"id":"bad","driveId":"denied","mimeType":"text/plain","name":"SECRET"}""") }.provideTools(config, "GW", context)
         (config.get("drive").get("allowedSharedDriveIds") as com.fasterxml.jackson.databind.node.ArrayNode).add("denied")
         tools.single { it.name == "GW__drive_metadata" }.executeWithJson("""{"fileId":"bad"}""", context).errorType shouldBe "POLICY_DENIED"
-    }
-    "default deny refuses My Drive not owned by credential user" {
-        call("drive_metadata", "{}", """{"fileId":"shared"}""") { response("""{"id":"shared","mimeType":"text/plain","ownedByMe":false}""") }.errorType shouldBe "POLICY_DENIED"
-        call("drive_metadata", """{"drive":{"allowMyDrive":true}}""", """{"fileId":"shared"}""") { response("""{"id":"shared","mimeType":"text/plain","ownedByMe":false}""") }.errorType shouldBe "POLICY_DENIED"
     }
     listOf(
         Triple("null", "INVALID_CONFIG", "parameters"),
         Triple("[]", "INVALID_CONFIG", "parameters"),
         Triple("""{"drive":{"allowMyDrive":"true"}}""", "INVALID_CONFIG", "drive.allowMyDrive"),
+        Triple("""{"drive":{"enabled":"yes"}}""", "INVALID_CONFIG", "drive.enabled"),
+        Triple("""{"gmail":{"enabled":1}}""", "INVALID_CONFIG", "gmail.enabled"),
         Triple("""{"maxPages":0}""", "INVALID_CONFIG", "maxPages"),
         Triple("""{"maxItems":1.0}""", "INVALID_CONFIG", "maxItems"),
-        Triple("""{"drive":{"allowedSharedDriveIds":["a"],"blockedSharedDriveIds":["a"]}}""", "INVALID_CONFIG", "drive.blockedSharedDriveIds"),
-        Triple("""{"gmail":{"allowedMessageIds":["msg"]}}""", "INVALID_CONFIG", "gmail.mailbox"),
+        Triple("""{"drive":{"enabled":true,"allowedSharedDriveIds":["a"],"blockedSharedDriveIds":["a"]}}""", "INVALID_CONFIG", "drive.blockedSharedDriveIds"),
+        Triple("""{"gmail":{"mailbox":"user@example.test"}}""", "INVALID_CONFIG", "gmail"),
+        Triple("""{"gmail":{"allowedMessageIds":["msg"]}}""", "INVALID_CONFIG", "gmail"),
         Triple("""{"baseUrl":"https://evil.test"}""", "INVALID_CONFIG", "parameters"),
         Triple("""{"tokenUrl":"https://evil.test/token"}""", "INVALID_CONFIG", "parameters"),
+        Triple("""{"scopes":["https://evil.test/scope"]}""", "INVALID_CONFIG", "parameters"),
         Triple("""{"allowMutations":true}""", "INVALID_CONFIG", "parameters"),
         Triple("""{"drive":{"evilKey":true}}""", "INVALID_CONFIG", "drive"),
         Triple("""{"calendar":{"allowedCalendarIds":["team@example.test","primary"]}}""", "INVALID_INPUT", "calendar.allowedCalendarIds[1]"),
         Triple("""{"drive":{"allowedSharedDriveIds":["a/b"]}}""", "INVALID_INPUT", "drive.allowedSharedDriveIds[0]"),
-        Triple("""{"gmail":{"mailbox":"user@example.test","requiredLabelIds":["Mon libellé"]}}""", "INVALID_INPUT", "gmail.requiredLabelIds[0]"),
+        Triple("""{"gmail":{"enabled":true,"requiredLabelIds":["Mon libellé"]}}""", "INVALID_INPUT", "gmail.requiredLabelIds[0]"),
     ).forEach { (config, code, field) ->
         "invalid configuration $config is refused as $code at $field, without leaking any value" {
-            val refused = io.kotest.assertions.throwables.shouldThrow<GoogleConfigRefused> {
-                GoogleWorkspaceToolProvider { error("No network") }.provideTools(mapper.readTree(config), "GW", context)
+            val refused = shouldThrow<GoogleConfigRefused> {
+                provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context)
             }
             refused.code shouldBe code
             refused.field shouldBe field
@@ -210,70 +406,67 @@ class GoogleWorkspaceUnitSpec : StringSpec({
             refused.message!!.startsWith("Google Workspace configuration refused: $code at $field: ") shouldBe true
             refused.reason.isNullOrBlank() shouldBe false
             // "primary" is not checked: the constant reason of a bare-ID refusal names the refused aliases.
-            listOf("evil", "a/b", "libellé", "team@").forEach { secret -> refused.message!!.contains(secret) shouldBe false }
+            listOf("evil", "a/b", "libellé", "team@", "user@example").forEach { secret -> refused.message!!.contains(secret) shouldBe false }
         }
     }
     "an ID both allowed and blocked is refused with a reason an administrator can act on" {
-        val refused = io.kotest.assertions.throwables.shouldThrow<GoogleConfigRefused> {
-            GoogleWorkspaceToolProvider { error("No network") }.provideTools(
-                mapper.readTree("""{"drive":{"allowedSharedDriveIds":["secretDrive"],"blockedSharedDriveIds":["secretDrive"]}}"""), "GW", context)
+        val refused = shouldThrow<GoogleConfigRefused> {
+            provider { error("No network") }.provideTools(
+                mapper.readTree("""{"drive":{"enabled":true,"allowedSharedDriveIds":["secretDrive"],"blockedSharedDriveIds":["secretDrive"]}}"""), "GW", context)
         }
         refused.message shouldBe "Google Workspace configuration refused: INVALID_CONFIG at drive.blockedSharedDriveIds: " +
             "a shared drive ID cannot be both allowed and blocked"
         refused.message!!.contains("secretDrive") shouldBe false
     }
-    "drive and calendar work without any gmail section: the mailbox is only required for Gmail" {
-        listOf("", ""","gmail":{"mailbox":""}""", ""","gmail":{"mailbox":null,"allowedMessageIds":[]}""").forEach { gmail ->
-            GoogleWorkspaceToolProvider { error("No network") }
-                .provideTools(mapper.readTree("""{"drive":{"allowedSharedDriveIds":["d"]},"calendar":{"allowedCalendarIds":["team@example.test"]}$gmail}"""), "GW", context)
-                .size shouldBe 9
-        }
-    }
     "missing configuration and invalid configuration names are refused loudly" {
-        io.kotest.assertions.throwables.shouldThrow<GoogleConfigRefused> {
-            GoogleWorkspaceToolProvider { error("No network") }.provideTools(null, "GW", context)
+        shouldThrow<GoogleConfigRefused> {
+            provider { error("No network") }.provideTools(null, "GW", context)
         }.field shouldBe "parameters"
         listOf(null, "", "A__B", "bad name", "x".repeat(37)).forEach { name ->
-            val refused = io.kotest.assertions.throwables.shouldThrow<GoogleConfigRefused> {
-                GoogleWorkspaceToolProvider { error("No network") }.provideTools(mapper.readTree("{}"), name, context)
+            val refused = shouldThrow<GoogleConfigRefused> {
+                provider { error("No network") }.provideTools(mapper.readTree("{}"), name, context)
             }
             refused.code shouldBe "INVALID_CONFIG"
             refused.field shouldBe "name"
         }
     }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Execution guards
+    // ---------------------------------------------------------------------------------------------------------
+
     "malformed input and attempted write method are refused without transport" {
         var calls = 0
-        val tools = GoogleWorkspaceToolProvider { GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree("{}"), "GW", context)
+        val tools = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree(myDrive), "GW", context)
         val tool = tools.single { it.name == "GW__drive_metadata" }
         listOf("[]", "broken", """{"fileId":"../secret"}""", """{"fileId":"good","method":"DELETE"}""").forEach {
             tool.executeWithJson(it, context).success shouldBe false
         }
         calls shouldBe 0
-        tools.size shouldBe 9
+        tools.size shouldBe 4
     }
     "binding rejects cross user and cross namespace execution and credentials" {
         var calls = 0
-        val tools = GoogleWorkspaceToolProvider { GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree("{}"), "GW", context)
+        val tools = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree(myDrive), "GW", context)
         val tool = tools.single { it.name == "GW__drive_metadata" }
         tool.executeWithJson("""{"fileId":"good"}""", context.copy(userId = UUID.randomUUID())).errorType shouldBe "AUTH_MISSING"
         tool.executeWithJson("""{"fileId":"good"}""", context.copy(namespaceId = UUID.randomUUID())).errorType shouldBe "AUTH_MISSING"
         calls shouldBe 0
     }
     "raw errors transport exceptions and credential echoes never escape" {
-        val config = """{"drive":{"allowMyDrive":true}}"""
         val args = """{"fileId":"good"}"""
         listOf(302, 401, 403, 429, 500).forEach { code ->
-            val result = call("drive_metadata", config, args) { GoogleResponse(code, "application/json", "SECRET synthetic-token") }
+            val result = call("drive_metadata", myDrive, args) { GoogleResponse(code, "application/json", "SECRET synthetic-token") }
             result.success shouldBe false
             result.output.contains("SECRET") shouldBe false
             result.output.contains("synthetic-token") shouldBe false
         }
-        call("drive_metadata", config, args) { throw IllegalStateException("SECRET synthetic-token") }.output.contains("SECRET") shouldBe false
-        call("drive_metadata", config, args) { response("""{"id":"good","ownedByMe":true,"mimeType":"text/plain","name":"synthetic-token"}""") }.success shouldBe false
+        call("drive_metadata", myDrive, args) { throw IllegalStateException("SECRET synthetic-token") }.output.contains("SECRET") shouldBe false
+        call("drive_metadata", myDrive, args) { response("""{"id":"good","ownedByMe":true,"mimeType":"text/plain","name":"synthetic-token"}""") }.success shouldBe false
     }
     "pagination loop or malformed later page discards prior results" {
         var calls = 0
-        val result = call("drive_list", """{"drive":{"allowMyDrive":true}}""", "{}") {
+        val result = call("drive_list", myDrive, "{}") {
             calls++
             response("""{"files":[{"id":"good","ownedByMe":true,"mimeType":"text/plain","name":"Visible"}],"nextPageToken":"loop"}""")
         }
@@ -283,7 +476,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     }
     "successful multi page drive list consumes cursor internally only" {
         var calls = 0
-        val result = call("drive_list", """{"drive":{"allowMyDrive":true}}""", "{}") {
+        val result = call("drive_list", myDrive, "{}") {
             calls++
             if (calls == 1) response("""{"files":[{"id":"good1","ownedByMe":true,"mimeType":"text/plain","name":"One"}],"nextPageToken":"PRIVATE_CURSOR"}""")
             else {
@@ -298,7 +491,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     }
     "content move after read causes entire content to be discarded" {
         var metadataCalls = 0
-        val result = call("drive_read", """{"drive":{"allowedSharedDriveIds":["allowed"]}}""", """{"fileId":"good"}""") {
+        val result = call("drive_read", sharedDrive(), """{"fileId":"good"}""") {
             if (it.query["alt"] == "media") response("SECRET", "text/plain")
             else { metadataCalls++; response("""{"id":"good","driveId":"${if (metadataCalls == 1) "allowed" else "denied"}","mimeType":"text/plain"}""") }
         }
@@ -308,44 +501,23 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     "missing or cross user OAuth credentials refuse transport" {
         var calls = 0
         listOf(context.copy(userId = null), context.copy(credentialProvider = null), context.copy(credentialProvider = { null }),
-            context.copy(credentialProvider = { Credential(userId = UUID.randomUUID(), authSettingId = UUID.randomUUID(), credentialType = CredentialType.OAUTH_TOKENS, data = mapOf("accessToken" to "synthetic-token", "scope" to "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.readonly")) })).forEach { binding ->
-            val tool = GoogleWorkspaceToolProvider { GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree("{}"), "GW", binding).single { it.name == "GW__drive_metadata" }
+            context.copy(credentialProvider = { credential(allScopes, owner = UUID.randomUUID()) })).forEach { binding ->
+            val tool = GoogleWorkspaceToolProvider { _ -> GoogleTransport { _, _ -> calls++; response("{}") } }.provideTools(mapper.readTree(myDrive), "GW", binding).single { it.name == "GW__drive_metadata" }
             tool.executeWithJson("""{"fileId":"good"}""", binding).errorType shouldBe "AUTH_MISSING"
         }
         calls shouldBe 0
     }
-    "gmail selected HTML and attachment reads are refused" {
-        listOf("""{"mimeType":"text/html","body":{"data":"SGVsbG8"}}""", """{"mimeType":"text/plain","body":{"attachmentId":"SECRET"}}""").forEach { payload ->
-            val result = call("gmail_read", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"]}}""", """{"messageId":"good"}""") {
-                if (it.path.endsWith("/profile")) response("""{"emailAddress":"user@example.test"}""")
-                else response("""{"id":"good","labelIds":[],"payload":$payload}""")
-            }
-            result.errorType shouldBe "UNSUPPORTED"
-            result.output.contains("SECRET") shouldBe false
-        }
-    }
-    "gmail pagination exhaustion and metadata lookup error never return partial results" {
-        val result = call("gmail_search", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good"]},"maxPages":1}""", "{}") {
-            if (it.path.endsWith("/profile")) response("""{"emailAddress":"user@example.test"}""")
-            else response("""{"messages":[{"id":"good"}],"nextPageToken":"SECRET"}""")
-        }
-        result.errorType shouldBe "LIMIT_EXCEEDED"
-        result.output.contains("SECRET") shouldBe false
-    }
     "allowed shortcut metadata does not expose target ID and target errors discard list" {
-        val result = call("drive_metadata", """{"drive":{"allowedSharedDriveIds":["allowed"]}}""", """{"fileId":"shortcut"}""") {
+        val result = call("drive_metadata", sharedDrive(), """{"fileId":"shortcut"}""") {
             if (it.path.endsWith("shortcut")) response("""{"id":"shortcut","driveId":"allowed","name":"Visible","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"target"}}""")
             else response("""{"id":"target","driveId":"allowed","mimeType":"text/plain"}""")
         }
         result.success shouldBe true
         result.output.contains("target") shouldBe false
     }
-    "calendar invalid date window is a bounded input refusal" {
-        call("calendar_events", """{"calendar":{"allowedCalendarIds":["allowed"]}}""", """{"calendarId":"allowed","timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-12-01T00:00:00Z"}""") { error("No network") }.errorType shouldBe "INVALID_INPUT"
-    }
     "malformed later Drive page discards already checked entries" {
         var count = 0
-        val result = call("drive_list", """{"drive":{"allowMyDrive":true}}""", "{}") {
+        val result = call("drive_list", myDrive, "{}") {
             count++
             if (count == 1) response("""{"files":[{"id":"good","ownedByMe":true,"mimeType":"text/plain","name":"SECRET"}],"nextPageToken":"next"}""")
             else response("""{"files":[{"id":"bad","name":"SECRET"}]}""")
@@ -354,30 +526,17 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("SECRET") shouldBe false
     }
     "shortcut target lookup failure discards whole list rather than treating partial check as denial" {
-        val result = call("drive_list", """{"drive":{"allowedSharedDriveIds":["allowed"]}}""", "{}") {
+        val result = call("drive_list", sharedDrive(), "{}") {
             if (it.path == "/drive/v3/files") response("""{"files":[{"id":"good","driveId":"allowed","mimeType":"text/plain","name":"SECRET"},{"id":"shortcut","driveId":"allowed","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"target"}}]}""")
             else GoogleResponse(500, "application/json", "SECRET")
         }
         result.errorType shouldBe "UPSTREAM_ERROR"
         result.output.contains("SECRET") shouldBe false
     }
-    "gmail selected metadata lookup failure discards earlier selected messages" {
-        val result = call("gmail_search", """{"gmail":{"mailbox":"user@example.test","allowedMessageIds":["good","bad"]}}""", "{}") {
-            when {
-                it.path.endsWith("/profile") -> response("""{"emailAddress":"user@example.test"}""")
-                it.path.endsWith("/messages") -> response("""{"messages":[{"id":"good"},{"id":"bad"}]}""")
-                it.path.endsWith("/good") -> response("""{"id":"good","labelIds":[],"payload":{"headers":[{"name":"Subject","value":"SECRET"}]}}""")
-                else -> GoogleResponse(500, "application/json", "SECRET")
-            }
-        }
-        result.errorType shouldBe "UPSTREAM_ERROR"
-        result.output.contains("SECRET") shouldBe false
-    }
     "direct get identity mismatch and missing drive facts refuse raw metadata" {
-        val config = """{"drive":{"allowMyDrive":true}}"""
         val args = """{"fileId":"good"}"""
-        call("drive_metadata", config, args) { response("""{"id":"other","ownedByMe":true,"mimeType":"text/plain","name":"SECRET"}""") }.errorType shouldBe "UPSTREAM_ERROR"
-        call("drive_metadata", config, args) { response("""{"id":"good","name":"SECRET"}""") }.errorType shouldBe "UPSTREAM_ERROR"
+        call("drive_metadata", myDrive, args) { response("""{"id":"other","ownedByMe":true,"mimeType":"text/plain","name":"SECRET"}""") }.errorType shouldBe "UPSTREAM_ERROR"
+        call("drive_metadata", myDrive, args) { response("""{"id":"good","name":"SECRET"}""") }.errorType shouldBe "UPSTREAM_ERROR"
     }
     "denies Google-accessible file in blocked shared drive before returning metadata" {
         val requests = mutableListOf<String>()
@@ -385,8 +544,8 @@ class GoogleWorkspaceUnitSpec : StringSpec({
             requests.add(request.path)
             GoogleResponse(200, "application/json", """{"id":"file1","driveId":"blocked","name":"DO_NOT_LEAK","mimeType":"text/plain"}""")
         }
-        val tools = GoogleWorkspaceToolProvider { transport }.provideTools(
-            mapper.readTree("""{"drive":{"allowedSharedDriveIds":["allowed"],"blockedSharedDriveIds":["blocked"]}}"""), "GW", context)
+        val tools = GoogleWorkspaceToolProvider { _ -> transport }.provideTools(
+            mapper.readTree("""{"drive":{"enabled":true,"allowedSharedDriveIds":["allowed"],"blockedSharedDriveIds":["blocked"]}}"""), "GW", context)
         val result = tools.single { it.name == "GW__drive_metadata" }.executeWithJson("""{"fileId":"file1"}""", context)
         result.success shouldBe false
         result.errorType shouldBe "POLICY_DENIED"
