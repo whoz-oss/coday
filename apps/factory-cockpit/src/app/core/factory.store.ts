@@ -1,5 +1,6 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core'
 import {
+  EMPTY,
   Observable,
   Subscription,
   catchError,
@@ -14,9 +15,17 @@ import {
   timer,
   map,
 } from 'rxjs'
-import { FactoryApiError, FactoryApiService, NamespaceItem, extractNamespaceOptions } from './factory-api.service'
+import {
+  FactoryApiError,
+  FactoryApiService,
+  MAX_CUMULATIVE_USAGE_CASE_IDS,
+  CumulativeUsage,
+  NamespaceItem,
+  extractNamespaceOptions,
+} from './factory-api.service'
 import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
+  extractAttempts,
   mapProjectionToFactoryRun,
   mapProjectionToSessionDetail,
   mapSessionDetailToRunSummary,
@@ -38,6 +47,7 @@ import {
 } from './models'
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
+import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -111,12 +121,11 @@ export class FactoryStore implements OnDestroy {
     null
   )
   readonly resumingResearchStepId = signal<string | null>(null)
-  readonly researchResumptionFeedback = signal<{
-    stepId: string
-    kind: 'conflict' | 'collision' | 'error'
-    message: string
-  } | null>(null)
+  readonly researchResumptionFeedback = signal<StepFeedback | null>(null)
   private readonly researchResumptionKeys = new Map<string, { payload: string; key: string }>()
+  readonly retryingStepId = signal<string | null>(null)
+  readonly retryFeedback = signal<StepFeedback | null>(null)
+  private readonly retryKeys = new Map<string, { payload: string; key: string }>()
 
   /** @deprecated Use {@link runs}. Kept as an alias for compatibility. */
   readonly sandboxes = computed(() => this.runs())
@@ -164,8 +173,7 @@ export class FactoryStore implements OnDestroy {
     const next = [...groups.entries()]
       .map(([namespaceId, runs]) => {
         const old = previous.get(namespaceId)
-        const title =
-          namespaceId === UNASSIGNED_NAMESPACE_ID ? 'Sans namespace' : (names.get(namespaceId) ?? namespaceId)
+        const title = namespaceId === UNASSIGNED_NAMESPACE_ID ? 'No namespace' : (names.get(namespaceId) ?? namespaceId)
         const stableRuns = retainArray(old?.runs ?? [], runs)
         return old && old.title === title && old.runs === stableRuns ? old : { namespaceId, title, runs: stableRuns }
       })
@@ -177,17 +185,18 @@ export class FactoryStore implements OnDestroy {
   readonly costs = computed<CostSummary>(
     () => {
       const active = this.activeRuns()
-      // Best-known real costs from the same bounded enrichment used by cards and detail.
-      const workflowsUsd = active.reduce((sum, run) => sum + (run.run?.costUsd ?? run.costUsd ?? 0), 0)
-      // Uncertainty is propagated verbatim: sum of the runs' unknownCostCount.
-      const unknownCostCount = active.reduce((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
-      // No other real cost source exists (no Archay/destroyed fleet API).
-      return {
-        active: active.length,
-        workflowsUsd,
-        totalUsd: workflowsUsd,
-        unknownCostCount,
-      }
+      // Do not turn unavailable analytics into a false zero or fall back to a
+      // legacy snapshot/budget cost. A wholly empty dashboard legitimately totals 0.
+      const realCostOf = (run: FactoryRun): number | null => (run.run ? run.run.costUsd : run.costUsd)
+      const hasUnavailableAnalytics = active.some((run) => realCostOf(run) === null)
+      const hasUnknownCompleteness = active.some((run) => run.run?.unknownCostCount == null)
+      const workflowsUsd = hasUnavailableAnalytics
+        ? null
+        : active.reduce<number>((sum, run) => sum + (realCostOf(run) ?? 0), 0)
+      const unknownCostCount = hasUnknownCompleteness
+        ? null
+        : active.reduce<number>((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
+      return { active: active.length, workflowsUsd, totalUsd: workflowsUsd, unknownCostCount }
     },
     { equal: sameCardData }
   )
@@ -195,19 +204,7 @@ export class FactoryStore implements OnDestroy {
   // REAL: latest workflow snapshots from REST, and their mapped session details.
   private readonly workflows = signal<unknown[]>([])
   private readonly sessions = signal<Map<string, SessionDetail>>(new Map())
-  private readonly enrichment = new Map<
-    string,
-    {
-      timing?: unknown
-      evidence?: unknown
-      metrics?: unknown
-      interactions?: unknown
-      attempts?: unknown
-      actions?: GetActionsResponse
-      agentQuestions?: AgentQuestion[]
-      agentQuestionsError?: SessionDetail['agentQuestionsError']
-    }
-  >()
+  private readonly enrichment = new Map<string, EnrichmentPartial>()
   private readonly subscriptions = new Subscription()
   private overviewRequest: Subscription | null = null
   private overviewRefreshPending = false
@@ -219,6 +216,14 @@ export class FactoryStore implements OnDestroy {
   /** One coalesced enrichment request per overview run; avoids duplicate N+1 bursts. */
   private readonly overviewEnrichmentRequests = new Map<string, Subscription>()
   private readonly overviewEnrichmentPending = new Set<string>()
+  /** Single in-flight metrics-only refresh of the visible active runs (never overlaps itself). */
+  private usageRefreshRequest: Subscription | null = null
+  /** Cumulative usage read once per removed run (retries and failed turns included), kept across reloads. */
+  private readonly removedUsage = new Map<string, CumulativeUsage>()
+  /** Removed runs already tried: a failed read is never retried in a loop. */
+  private readonly removedUsageAttempted = new Set<string>()
+  private removedUsageRequest: Subscription | null = null
+  private destroyed = false
 
   constructor() {
     this.loadNamespaceOptions()
@@ -236,9 +241,12 @@ export class FactoryStore implements OnDestroy {
         }
       })
     )
+    // - With a namespace selected, SSE only signals workflow projection changes, not usage
+    //   growth: refresh the cumulative usage of the active runs with a bounded metrics-only read.
     this.subscriptions.add(
       timer(15000, 15000).subscribe(() => {
         if (this.selectedNamespaceId() === null) this.refresh()
+        else this.refreshActiveUsage()
       })
     )
     // SSE carries invalidations only. Refresh the overview, and only refresh
@@ -266,6 +274,7 @@ export class FactoryStore implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true
     this.subscriptions.unsubscribe()
     this.cancelNamespaceRequests()
     this.sse.close()
@@ -408,6 +417,102 @@ export class FactoryStore implements OnDestroy {
     this.refreshSelectedSession()
   }
 
+  /**
+   * Refresh ONLY the metrics (cost + cumulative usage) of the running runs of the selected namespace.
+   *
+   * Bounded: one refresh at a time, at most {@link USAGE_REFRESH_CONCURRENCY} parallel reads, only runs
+   * that are already fully enriched, not destroyed, still running, not the selected run (its detail
+   * has its own refresh) and without an enrichment already in flight. A failed read keeps the previous
+   * value: it never fabricates a zero and never touches other enrichment parts.
+   */
+  refreshActiveUsage(): void {
+    const namespaceId = this.selectedNamespaceId()
+    if (!namespaceId || (this.usageRefreshRequest && !this.usageRefreshRequest.closed)) return
+    const generation = this.namespaceGeneration
+    const targets = this.activeRuns().filter(
+      (run) =>
+        run.namespaceId === namespaceId &&
+        run.run?.status === 'running' &&
+        run.id !== this.selectedWorkflowId &&
+        this.enrichment.has(run.id) &&
+        !this.overviewEnrichmentRequests.has(run.id)
+    )
+    if (targets.length === 0) return
+    this.usageRefreshRequest = from(targets)
+      .pipe(
+        mergeMap(
+          (run) =>
+            this.api.getMetrics(run.id, namespaceId).pipe(
+              tap((metrics) => {
+                if (metrics !== undefined && metrics !== null) {
+                  this.applyEnrichment(run.id, namespaceId, generation, undefined, { metrics })
+                }
+              }),
+              catchError(() => EMPTY)
+            ),
+          USAGE_REFRESH_CONCURRENCY
+        )
+      )
+      .subscribe()
+  }
+
+  /**
+   * One-shot, bounded cumulative-usage read for REMOVED runs.
+   *
+   * Factory's metrics endpoint refuses a removed workflow, so the only honest source is AgentOS'
+   * lifetime aggregate over the case trees of the run's durable attempts (readable after removal).
+   * The controller case is deliberately NEVER included: it can be a root shared by several Run
+   * fragments, so summing it would leak other workflows' usage into this run (same rule as the
+   * Factory backend, which excludes it whenever attempts exist). Without a durable attempt case the
+   * run stays unavailable. Each run is tried once per namespace scope, at most
+   * {@link REMOVED_USAGE_BATCH} runs at a time with {@link REMOVED_USAGE_CONCURRENCY} in parallel. A
+   * run with no attempt case, more than the AgentOS id limit, or a failed read stays unavailable:
+   * nothing is fabricated.
+   */
+  enrichRemovedRunsUsage(): void {
+    if (this.destroyed || (this.removedUsageRequest && !this.removedUsageRequest.closed)) return
+    const generation = this.namespaceGeneration
+    const targets = this.destroyedRuns()
+      .filter((run) => !!run.namespaceId && !this.removedUsageAttempted.has(run.id))
+      .slice(0, REMOVED_USAGE_BATCH)
+    if (targets.length === 0) return
+    for (const run of targets) this.removedUsageAttempted.add(run.id)
+    this.removedUsageRequest = from(targets)
+      .pipe(
+        mergeMap((run) => this.loadRemovedRunUsage(run, generation), REMOVED_USAGE_CONCURRENCY),
+        finalize(() => {
+          this.removedUsageRequest = null
+          // Continue with the next batch of the same scope only.
+          if (generation === this.namespaceGeneration) this.enrichRemovedRunsUsage()
+        })
+      )
+      .subscribe()
+  }
+
+  private loadRemovedRunUsage(run: FactoryRun, generation: number): Observable<void> {
+    const namespaceId = run.namespaceId as string
+    return this.api.getAttempts(run.id, namespaceId).pipe(
+      switchMap((attempts) => {
+        // Attempt cases only: the controller case may be shared between workflows (see above).
+        const caseIds = new Set<string>()
+        for (const attempt of extractAttempts(attempts)) if (attempt.caseId) caseIds.add(attempt.caseId)
+        if (caseIds.size === 0 || caseIds.size > MAX_CUMULATIVE_USAGE_CASE_IDS) return EMPTY
+        return this.api.getCumulativeUsage([...caseIds])
+      }),
+      tap((usage) => {
+        if (generation !== this.namespaceGeneration || !isUsableUsage(usage)) return
+        this.removedUsage.set(run.id, usage)
+        this.setRuns(
+          this.runs().map((candidate) =>
+            candidate.id === run.id && candidate.status === 'destroyed' ? withRemovedUsage(candidate, usage) : candidate
+          )
+        )
+      }),
+      map(() => undefined),
+      catchError(() => of(undefined))
+    )
+  }
+
   /** Coalesce overview invalidations, retaining one trailing refresh while active. */
   private load(): void {
     if (this.namespaceOptionsLoading() && this.namespaceOptions().length === 0) return
@@ -540,6 +645,9 @@ export class FactoryStore implements OnDestroy {
     for (const id of [...this.enrichment.keys()]) {
       if (!liveIds.has(id)) this.enrichment.delete(id)
     }
+    for (const id of [...this.removedUsage.keys()]) {
+      if (!liveIds.has(id)) this.removedUsage.delete(id)
+    }
     // Also abort in-flight enrichment of vanished workflows: a late response would
     // otherwise merge back into `enrichment`/`sessions` and resurrect a purged run.
     // Map entries are dropped BEFORE unsubscribing so the finalize hook is a no-op.
@@ -565,25 +673,33 @@ export class FactoryStore implements OnDestroy {
         existing?.interactions,
         existing?.attempts,
         existing?.actions,
-        existing?.agentQuestions
+        existing?.agentQuestions,
+        existing?.attemptsLoadError
       )
       if (existing?.agentQuestionsError) detail.agentQuestionsError = existing.agentQuestionsError
       sessionMap.set(detail.id, detail)
     }
     this.sessions.set(sessionMap)
 
-    // Compose the final card before reconciling references: the cached metrics
-    // are independent of projection revisions and must survive either HTTP order.
-    const card = (snapshot: unknown, destroyed = false): FactoryRun => {
-      const run = mapProjectionToFactoryRun(snapshot, destroyed ? 'destroyed' : undefined)
-      // Until enrichment exists, retain the original projection-only status mapping.
-      const detail = this.enrichment.has(run.id) ? sessionMap.get(run.id) : undefined
-      return detail ? withRunSummary(run, mapSessionDetailToRunSummary(snapshot, detail)) : run
+    // Derive one FactoryRun per real workflow snapshot. Removed snapshots are
+    // surfaced as destroyed runs; `showDestroyed`/`visibleRuns` remain the ONLY
+    // visibility filter. A run that already has enrichment keeps its enriched
+    // card (cost, usage, phases) across the reload instead of flashing back to
+    // "unavailable" until the next enrichment lands. A REMOVED run is never newly
+    // enriched (Factory's metrics endpoint refuses a removed workflow with
+    // WORKFLOW_REMOVED), so it only keeps the last value observed while it was
+    // active; one never enriched stays honestly unavailable.
+    const withKnownEnrichment = (snapshot: unknown, forcedStatus?: 'destroyed'): FactoryRun => {
+      const base = mapProjectionToFactoryRun(snapshot, forcedStatus)
+      const id = workflowIdOf(snapshot)
+      const detail = id && this.enrichment.has(id) ? sessionMap.get(id) : undefined
+      const enriched = detail ? withSummary(base, mapSessionDetailToRunSummary(snapshot, detail)) : base
+      const usage = forcedStatus && id ? this.removedUsage.get(id) : undefined
+      return usage ? withRemovedUsage(enriched, usage) : enriched
     }
-    this.setRuns([
-      ...effectiveActive.map((snapshot) => card(snapshot)),
-      ...effectiveRemoved.map((snapshot) => card(snapshot, true)),
-    ])
+    const activeRuns = effectiveActive.map((snapshot) => withKnownEnrichment(snapshot))
+    const destroyedRuns = effectiveRemoved.map((snapshot) => withKnownEnrichment(snapshot, 'destroyed'))
+    this.setRuns([...activeRuns, ...destroyedRuns])
 
     // Cards and details share the same enrichment path. A run is enriched on
     // first sight only: later refreshes are driven by the targeted triggers
@@ -704,47 +820,8 @@ export class FactoryStore implements OnDestroy {
     const selectedNamespaceId = this.selectedNamespaceId()
     if (!namespaceId || (selectedNamespaceId !== null && namespaceId !== selectedNamespaceId)) return of(undefined)
     const generation = this.namespaceGeneration
-    // The snapshot may be refreshed while the requests are in flight (an SSE
-    // reload lands before they complete): always merge onto the latest one so
-    // an obsolete snapshot can never overwrite a newer card/detail state.
-    const latestSnapshot = (): unknown => this.workflowSnapshot(id) ?? snapshot
-    const merge = (partial: {
-      timing?: unknown
-      evidence?: unknown
-      metrics?: unknown
-      interactions?: unknown
-      attempts?: unknown
-      actions?: GetActionsResponse
-      agentQuestions?: AgentQuestion[]
-      agentQuestionsError?: SessionDetail['agentQuestionsError']
-    }): void => {
-      if (
-        generation !== this.namespaceGeneration ||
-        (this.selectedNamespaceId() !== null && namespaceId !== this.selectedNamespaceId())
-      )
-        return
-      const next = { ...(this.enrichment.get(id) ?? {}), ...partial }
-      this.enrichment.set(id, next)
-      const current = latestSnapshot()
-      const detail = mapProjectionToSessionDetail(
-        current,
-        next.timing,
-        next.evidence,
-        next.metrics,
-        next.interactions,
-        next.attempts,
-        next.actions,
-        next.agentQuestions
-      )
-      if (next.agentQuestionsError) detail.agentQuestionsError = next.agentQuestionsError
-      this.sessions.update((map) => {
-        const updated = new Map(map)
-        updated.set(detail.id, detail)
-        return updated
-      })
-      // Cards consume exactly the same enriched detail as the detail page.
-      this.updateRun(mapSessionDetailToRunSummary(current, detail))
-    }
+    const merge = (partial: EnrichmentPartial): void =>
+      this.applyEnrichment(id, namespaceId, generation, snapshot, partial)
 
     const optional = <T>(request: Observable<T>): Observable<T | undefined> =>
       request.pipe(catchError(() => of(undefined)))
@@ -754,7 +831,10 @@ export class FactoryStore implements OnDestroy {
       evidence: optional(this.api.getEvidence(id, namespaceId)),
       metrics: optional(this.api.getMetrics(id, namespaceId)),
       interactions: optional(this.api.getInteractions(id, namespaceId)),
-      attempts: optional(this.api.getAttempts(id, namespaceId)),
+      attempts: this.api.getAttempts(id, namespaceId).pipe(
+        map((attempts) => ({ attempts })),
+        catchError((error: FactoryApiError) => of({ attempts: undefined, attemptsLoadError: error.message }))
+      ),
       actions: optional(this.api.getActions(id, namespaceId)),
       agentQuestions: this.api.getAgentQuestions(id, namespaceId).pipe(
         catchError((error: FactoryApiError) => {
@@ -768,13 +848,62 @@ export class FactoryStore implements OnDestroy {
       tap((result) => {
         // One atomic merge prevents partial/late response combinations and the
         // outer switchMap guarantees an obsolete A request cannot overwrite B.
+        const attemptResult = result.attempts as { attempts?: unknown; attemptsLoadError?: string } | undefined
         const partial = Object.fromEntries(
-          Object.entries(result).filter(([, value]) => value !== undefined)
+          Object.entries(result).filter(([key, value]) => key !== 'attempts' && value !== undefined)
         ) as Parameters<typeof merge>[0]
+        if (attemptResult?.attempts !== undefined) {
+          partial.attempts = attemptResult.attempts
+          // A successful retry clears a previous stale-attempt warning.
+          partial.attemptsLoadError = undefined
+        }
+        if (attemptResult?.attemptsLoadError) partial.attemptsLoadError = attemptResult.attemptsLoadError
         merge(partial)
       }),
       switchMap(() => of(undefined))
     )
+  }
+
+  /**
+   * Merge a partial enrichment into the run's stored enrichment and re-derive its session detail and
+   * card from the LATEST snapshot (an SSE reload may land while requests are in flight, so an obsolete
+   * snapshot can never overwrite a newer card/detail state). Ignored for a stale namespace generation.
+   */
+  private applyEnrichment(
+    id: string,
+    namespaceId: string,
+    generation: number,
+    fallbackSnapshot: unknown,
+    partial: EnrichmentPartial
+  ): void {
+    if (
+      generation !== this.namespaceGeneration ||
+      (this.selectedNamespaceId() !== null && namespaceId !== this.selectedNamespaceId())
+    )
+      return
+    const current = this.workflowSnapshot(id) ?? fallbackSnapshot
+    if (current === undefined) return
+    const next = { ...(this.enrichment.get(id) ?? {}), ...partial }
+    this.enrichment.set(id, next)
+    const detail = mapProjectionToSessionDetail(
+      current,
+      next.timing,
+      next.evidence,
+      next.metrics,
+      next.interactions,
+      next.attempts,
+      next.actions,
+      next.agentQuestions,
+      next.attemptsLoadError
+    )
+    if (next.agentQuestionsError) detail.agentQuestionsError = next.agentQuestionsError
+    this.sessions.update((map) => {
+      const updated = new Map(map)
+      updated.set(detail.id, detail)
+      return updated
+    })
+    // Cards consume exactly the same enriched detail as the detail page.
+    this.updateRun(mapSessionDetailToRunSummary(current, detail))
   }
 
   private queueAllOverviewEnrichment(): void {
@@ -821,6 +950,11 @@ export class FactoryStore implements OnDestroy {
     this.overviewRefreshPending = false
     this.overviewRequest?.unsubscribe()
     this.overviewRequest = null
+    this.usageRefreshRequest?.unsubscribe()
+    this.usageRefreshRequest = null
+    const removedUsageRequest = this.removedUsageRequest
+    this.removedUsageRequest = null
+    removedUsageRequest?.unsubscribe()
     this.cancelDetailRequest()
     for (const request of this.overviewEnrichmentRequests.values()) request.unsubscribe()
     this.overviewEnrichmentRequests.clear()
@@ -833,6 +967,8 @@ export class FactoryStore implements OnDestroy {
     this.runs.set([])
     this.sessions.set(new Map())
     this.enrichment.clear()
+    this.removedUsage.clear()
+    this.removedUsageAttempted.clear()
     if (this.detailNamespaceId !== this.selectedNamespaceId()) {
       this.selectedWorkflowId = null
       this.detailNamespaceId = null
@@ -901,17 +1037,53 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
-  /** Open a retry for a blocked step, then re-fetch the authoritative state. */
-  retry(
+  /**
+   * Retry a FAILED agent step as a new attempt of the same run and case, for an explicitly authorized
+   * `retry` action. The operator text is optional (0 to 4000 characters). A stable idempotency key is kept
+   * for the same workflow/step/revision/context payload so a transport-ambiguous resend replays the original
+   * command; a changed payload receives a fresh key.
+   */
+  retryFailedStep(
     workflowId: string,
-    payload: { stepId: string; expectedRevision?: number; reasonCode?: string },
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
     namespaceId?: string
   ): void {
+    if (this.retryingStepId()) return
     const ns = namespaceId ?? this.namespaceFor(workflowId)
-    if (!ns) return
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const fingerprint = JSON.stringify({
+      namespaceId: ns,
+      expectedRevision: payload.expectedRevision,
+      additionalContext,
+    })
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.retryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.retryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
     this.api
-      .openRetry(workflowId, payload, ns)
-      .subscribe({ next: () => this.refreshAfterAction(workflowId), error: () => undefined })
+      .retryFailedStep(
+        workflowId,
+        payload.stepId,
+        { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext },
+        idempotencyKey
+      )
+      .subscribe({
+        next: () => {
+          this.retryingStepId.set(null)
+          this.retryKeys.delete(target)
+          this.refreshAfterAction(workflowId)
+        },
+        error: (error: FactoryApiError) => {
+          this.retryingStepId.set(null)
+          this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'retry'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
+        },
+      })
   }
 
   /**
@@ -957,18 +1129,8 @@ export class FactoryStore implements OnDestroy {
         },
         error: (error: FactoryApiError) => {
           this.resumingResearchStepId.set(null)
-          const conflict = error.status === 409
-          const collision = conflict && /idempot/i.test(`${error.code} ${error.message}`)
-          this.researchResumptionFeedback.set({
-            stepId: payload.stepId,
-            kind: collision ? 'collision' : conflict ? 'conflict' : 'error',
-            message: collision
-              ? 'La clé de soumission existe déjà avec un contenu différent. La reprise n’a pas été renvoyée.'
-              : conflict
-                ? 'Le workflow a changé. Les actions autorisées ont été actualisées; vérifiez le nouvel état.'
-                : error.message,
-          })
-          if (conflict) this.refreshAfterAction(workflowId)
+          this.researchResumptionFeedback.set(stepCommandFeedback(payload.stepId, error, 'resumption'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
   }
@@ -1092,12 +1254,13 @@ export class FactoryStore implements OnDestroy {
 
   /** Replace the summary attached to a run once its real cost is known. */
   private updateRun(summary: RunSummary): void {
-    this.setRuns(this.runs().map((run) => (run.id === summary.id ? withRunSummary(run, summary) : run)))
+    this.setRuns(this.runs().map((run) => (run.id === summary.id ? withSummary(run, summary) : run)))
   }
 }
 
-/** Both overview and enrichment must compose exactly the same final card. */
-function withRunSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
+/** Attach an enriched card summary to a run; a destroyed run stays destroyed. */
+function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
+  const mainCaseId = summary.mainCaseId ?? run.mainCaseId
   return {
     ...run,
     status:
@@ -1117,6 +1280,32 @@ function withRunSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
     durationSec: summary.durationSec,
     tokens: summary.tokens,
     phases: summary.phases,
+    ...(mainCaseId ? { mainCaseId } : {}),
+  }
+}
+
+/** Max parallel metrics reads of one {@link FactoryStore.refreshActiveUsage} pass. */
+const USAGE_REFRESH_CONCURRENCY = 4
+/** Removed runs read per {@link FactoryStore.enrichRemovedRunsUsage} batch, with this many in parallel. */
+const REMOVED_USAGE_BATCH = 8
+const REMOVED_USAGE_CONCURRENCY = 2
+
+/** An AgentOS aggregate is only trusted when its cost and unknown count are finite numbers. */
+function isUsableUsage(usage: CumulativeUsage | null | undefined): usage is CumulativeUsage {
+  return (
+    !!usage && Number.isFinite(usage.cost) && Number.isFinite(usage.unknownCostCount) && usage.unknownCostCount >= 0
+  )
+}
+
+/** Attach the lifetime usage of a removed run; a missing token total stays unknown, never zero. */
+function withRemovedUsage(run: FactoryRun, usage: CumulativeUsage): FactoryRun {
+  const tokens = Number.isFinite(usage.totalTokens) ? usage.totalTokens : null
+  return {
+    ...run,
+    costUsd: usage.cost,
+    finalCostUsd: usage.cost,
+    tokens,
+    ...(run.run ? { run: { ...run.run, costUsd: usage.cost, unknownCostCount: usage.unknownCostCount, tokens } } : {}),
   }
 }
 
@@ -1142,6 +1331,25 @@ function sameCardData(left: unknown, right: unknown): boolean {
   return (
     keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameCardData(a[key], b[key]))
   )
+}
+
+/** Parts of a run's enrichment that a single read can update. */
+interface EnrichmentPartial {
+  timing?: unknown
+  evidence?: unknown
+  metrics?: unknown
+  interactions?: unknown
+  attempts?: unknown
+  attemptsLoadError?: string
+  actions?: GetActionsResponse
+  agentQuestions?: AgentQuestion[]
+  agentQuestionsError?: SessionDetail['agentQuestionsError']
+}
+
+function generateRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
+  return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function generateResearchResumptionKey(): string {

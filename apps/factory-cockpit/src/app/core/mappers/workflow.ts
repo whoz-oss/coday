@@ -3,7 +3,17 @@
  * Orchestrates all sub-modules to produce SessionDetail and FactoryRun.
  */
 
-import { AgentQuestion, CorrectionCycle, FactoryRun, RunStatus, SandboxStatus, SessionDetail, SessionStep, StepExecution } from '../models'
+import {
+  AgentAttempt,
+  AgentQuestion,
+  CorrectionCycle,
+  FactoryRun,
+  RunStatus,
+  SandboxStatus,
+  SessionDetail,
+  SessionStep,
+  StepExecution,
+} from '../models'
 import { asArray, asObject, getString, getNumber } from './utils'
 import { classifyActorKind, resolveStepState, stepDurationSec, toneForActor } from './step-classification'
 import {
@@ -28,7 +38,6 @@ import {
   mapProjectionToPhaseByAttemptId,
   mapEvidenceToEvents,
   mapInteractionsToEvents,
-  sumFacts,
 } from './phase-detail'
 
 // ---------------------------------------------------------------------------
@@ -70,6 +79,55 @@ export function controllerCaseIdOf(snapshot: unknown): string | undefined {
   const obj = asObject(snapshot)
   const controller = asObject(obj?.['controllerExecution'])
   return getString(controller, 'caseId')
+}
+
+function hasCaseId(attempt: AgentAttempt): boolean {
+  return attempt.caseId.trim().length > 0
+}
+
+/**
+ * Resolve the main AgentOS case of a run, i.e. the one the dashboard Conversation button opens.
+ *
+ * 1. the controller case exposed by the snapshot (parent-Run fragments, runs created with an explicit case);
+ * 2. the case of the attempt of the entry agent step (the only agent step without `dependsOn`): Factory runs that
+ *    step in the run root case, which the snapshot does not expose;
+ * 3. the case of the earliest known attempt (by `createdAt`, unknown last, then `attemptNumber`).
+ *
+ * Returns `undefined` while no agent step has been dispatched.
+ */
+export function resolveMainCaseId(snapshot: unknown, attempts: AgentAttempt[] = []): string | undefined {
+  const controllerCaseId = controllerCaseIdOf(snapshot)
+  if (controllerCaseId?.trim()) return controllerCaseId
+
+  const withCase = attempts.filter(hasCaseId)
+  if (withCase.length === 0) return undefined
+
+  const obj = asObject(snapshot)
+  const projection = asObject(obj?.['projection']) ?? obj
+  const entryAgentStepIds = asArray(projection?.['steps']).flatMap((step): string[] => {
+    const stepObj = asObject(step)
+    const isAgent = getString(asObject(stepObj?.['responsibility']), 'kind') === 'agent'
+    const stepId = getString(stepObj, 'id')
+    return isAgent && stepId && asArray(stepObj?.['dependsOn']).length === 0 ? [stepId] : []
+  })
+  if (entryAgentStepIds.length === 1) {
+    const entryAttempt = withCase
+      .filter((attempt) => attempt.stepId === entryAgentStepIds[0])
+      .sort((left, right) => left.attemptNumber - right.attemptNumber)[0]
+    if (entryAttempt) return entryAttempt.caseId
+  }
+
+  const createdAtMs = (attempt: AgentAttempt): number => {
+    const parsed = Date.parse(attempt.createdAt ?? '')
+    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+  }
+  const earliest = [...withCase].sort((left, right) => {
+    const leftMs = createdAtMs(left)
+    const rightMs = createdAtMs(right)
+    if (leftMs !== rightMs) return leftMs < rightMs ? -1 : 1
+    return left.attemptNumber - right.attemptNumber
+  })[0]
+  return earliest?.caseId
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +177,8 @@ export function mapProjectionToSessionDetail(
   interactions?: unknown,
   attempts?: unknown,
   actions?: unknown,
-  agentQuestions?: AgentQuestion[]
+  agentQuestions?: AgentQuestion[],
+  attemptsLoadError?: string
 ): SessionDetail {
   const snapshot = asObject(workflow) ?? {}
   const projection = asObject(snapshot['projection']) ?? snapshot
@@ -147,6 +206,7 @@ export function mapProjectionToSessionDetail(
 
   const id = getString(snapshot, 'workflowId') ?? getString(projection, 'workflowId') ?? 'unknown'
   const controllerCaseId = controllerCaseIdOf(snapshot)
+  const mainCaseId = resolveMainCaseId(snapshot, mappedAttempts)
   const projectedStatus = mapWorkflowStateToRunStatus(getString(projection, 'status'), steps)
   const derivedStatus = mapWorkflowStateToRunStatus(undefined, steps)
   const latestAttemptByStep = new Map<string, import('../models').AgentAttempt>()
@@ -168,6 +228,10 @@ export function mapProjectionToSessionDetail(
         attempt.failureCode?.toUpperCase() === 'AGENT_NEEDS_RESEARCH'
     )
   const stepStates = steps.map(resolveStepState)
+  // An outcome-managed run (execution ledger present) can hold a failed step while the backend is still replaying
+  // a correction: its projected status is then the authority and only a published `failed` ends the run.
+  const outcomeManaged = stepExecutions.length > 0
+  const stepsForceFailedStatus = derivedStatus === 'failed' && (!outcomeManaged || projectedStatus === 'failed')
   const isActivelyRunning = stepStates.includes('running') || hasRunningAttempt
   const waitingHuman =
     !isActivelyRunning &&
@@ -177,7 +241,7 @@ export function mapProjectionToSessionDetail(
       latestAttempts.some((attempt) => attempt.status === 'waiting_human') ||
       (agentQuestions ?? []).some((q) => !q.answered))
   const status: RunStatus =
-    isActivelyRunning || waitingHuman ? 'running' : derivedStatus === 'failed' ? 'failed' : projectedStatus
+    isActivelyRunning || waitingHuman ? 'running' : stepsForceFailedStatus ? 'failed' : projectedStatus
   const activelyRunning = isActivelyRunning
   const executionState: import('../models').TimelineStepStatus = waitingHuman
     ? 'waiting_human'
@@ -223,13 +287,21 @@ export function mapProjectionToSessionDetail(
   const activeDurationSec = Math.round(
     attemptsHaveAuthoritativeDuration ? authoritativeAttemptDurationSec : summedDuration + legacyRunningDuration
   )
-  const tokensRead = sumFacts(evidenceItems, 'tokensRead')
-  const tokensWritten = sumFacts(evidenceItems, 'tokensWritten')
-  const liveTokens = realCost?.liveTokens && realCost.liveTokens > 0 ? realCost.liveTokens : undefined
-  const tokens =
-    getNumber(projection, 'tokens') ?? liveTokens ?? getNumber(metricsObj, 'tokens') ?? tokensRead + tokensWritten
+  // Only the run-wide realCost counters are cumulative usage. `liveTokens`
+  // belongs to the live cost feed and is deliberately never shown as context
+  // or total tokens. Missing counters remain unknown, while zero is retained.
+  const tokens = realCost?.totalTokens ?? null
+  const tokensRead = realCost?.inputTokens ?? null
+  const tokensWritten = realCost?.outputTokens ?? null
 
-  const phaseByStepId = mapProjectionToPhaseByStepId(steps, status, mappedInteractions, mappedAttempts, evidenceItems)
+  const phaseByStepId = mapProjectionToPhaseByStepId(
+    steps,
+    status,
+    mappedInteractions,
+    mappedAttempts,
+    evidenceItems,
+    attemptsLoadError
+  )
   const controllerRequest = readControllerRequest(snapshot, projection)
   const instance = asObject(snapshot['instance'])
   const createdAt =
@@ -252,13 +324,18 @@ export function mapProjectionToSessionDetail(
     status,
     mappedInteractions,
     mappedAttempts,
-    evidenceItems
+    evidenceItems,
+    attemptsLoadError
   )
   const phaseByExecutionId = new Map<string, import('../models').PhaseDetail>()
   for (const execution of stepExecutions) {
     const executionEvidence = evidenceForExecution(evidenceItems, execution)
-    const executionInteractions = mappedInteractions.filter((interaction) => interaction.executionId === execution.executionId)
-    const executionAttempt = execution.attemptId ? mappedAttempts.filter((attempt) => attempt.attemptId === execution.attemptId) : []
+    const executionInteractions = mappedInteractions.filter(
+      (interaction) => interaction.executionId === execution.executionId
+    )
+    const executionAttempt = execution.attemptId
+      ? mappedAttempts.filter((attempt) => attempt.attemptId === execution.attemptId)
+      : []
     const executionScopedSteps = steps.map((raw) => {
       const step = asObject(raw)
       return getString(step, 'id') === execution.stepId
@@ -303,11 +380,13 @@ export function mapProjectionToSessionDetail(
     )
   }
   for (const execution of stepExecutions) {
-    const executionInteractions = mappedInteractions.filter((interaction) => interaction.executionId === execution.executionId)
-    eventsByExecutionId.set(
-      execution.executionId,
-      [...mapEvidenceToEvents(evidenceForExecution(evidenceItems, execution), []), ...mapInteractionsToEvents(executionInteractions)]
+    const executionInteractions = mappedInteractions.filter(
+      (interaction) => interaction.executionId === execution.executionId
     )
+    eventsByExecutionId.set(execution.executionId, [
+      ...mapEvidenceToEvents(evidenceForExecution(evidenceItems, execution), []),
+      ...mapInteractionsToEvents(executionInteractions),
+    ])
   }
 
   const relations =
@@ -331,13 +410,10 @@ export function mapProjectionToSessionDetail(
       new Date().toISOString(),
     timelineOriginAt,
     workflow: getString(projection, 'title') ?? id,
-    costUsd:
-      realCost?.cost ??
-      getNumber(projection, 'costUsd') ??
-      getNumber(metricsObj, 'costUsd') ??
-      getNumber(snapshot, 'costUsd') ??
-      0,
-    unknownCostCount: realCost?.unknownCostCount ?? 0,
+    // Costs are analytics-owned. Do not revive legacy projection/budget values
+    // when analytics explicitly reports an unavailable value.
+    costUsd: realCost?.cost ?? null,
+    unknownCostCount: realCost?.unknownCostCount ?? null,
     durationSec: activeDurationSec,
     tokens,
     tokensRead,
@@ -348,13 +424,25 @@ export function mapProjectionToSessionDetail(
       activelyRunning ? Math.max(laneEnd, Math.max((Date.now() - timelineOriginMs) / 1000, 0)) : laneEnd
     ),
     events: [...mapEvidenceToEvents(evidenceItems, steps), ...mapInteractionsToEvents(mappedInteractions)],
-    phase: buildPhaseDetail(steps, status, mappedInteractions, mappedAttempts, evidenceItems),
+    phase: buildPhaseDetail(
+      steps,
+      status,
+      mappedInteractions,
+      mappedAttempts,
+      evidenceItems,
+      undefined,
+      undefined,
+      attemptsLoadError
+    ),
     launchRequest,
     phaseByStepId,
     phaseByAttemptId,
     phaseByExecutionId,
     interactions: mappedInteractions,
     attempts: mappedAttempts,
+    ...(attemptsLoadError ? { attemptsLoadError } : {}),
+    cacheReadTokens: realCost?.cacheReadTokens,
+    cacheWriteTokens: realCost?.cacheWriteTokens,
     ...(stepExecutions.length ? { stepExecutions } : {}),
     ...(correction ? { correction } : {}),
     allowedActions: mappedAllowedActions,
@@ -363,6 +451,7 @@ export function mapProjectionToSessionDetail(
     ...(activeAttemptId !== undefined ? { activeAttemptId } : {}),
     ...(activeAttemptRevision !== undefined ? { activeAttemptRevision } : {}),
     ...(controllerCaseId !== undefined ? { controllerCaseId } : {}),
+    ...(mainCaseId !== undefined ? { mainCaseId } : {}),
     eventsByStepId,
     eventsByAttemptId,
     eventsByExecutionId,
@@ -375,10 +464,13 @@ function evidenceForExecution(evidenceItems: unknown[], execution: StepExecution
     const obj = asObject(raw)
     const facts = asObject(obj?.['facts'])
     const evidenceId = getString(obj, 'evidenceId') ?? getString(obj, 'id')
-    return getString(obj, 'executionId') === execution.executionId ||
+    return (
+      getString(obj, 'executionId') === execution.executionId ||
       getString(facts, 'executionId') === execution.executionId ||
       (execution.resultEvidenceId !== undefined && evidenceId === execution.resultEvidenceId) ||
-      (execution.attemptId !== undefined && (getString(obj, 'attemptId') === execution.attemptId || getString(facts, 'attemptId') === execution.attemptId))
+      (execution.attemptId !== undefined &&
+        (getString(obj, 'attemptId') === execution.attemptId || getString(facts, 'attemptId') === execution.attemptId))
+    )
   })
 }
 
@@ -396,15 +488,20 @@ function extractStepExecutions(value: unknown): StepExecution[] {
     const attemptId = getString(obj, 'attemptId')
     const resultEvidenceId = getString(obj, 'resultEvidenceId')
     const triggeringExecutionId = getString(obj, 'triggeringExecutionId')
-    return [{
-      executionId, stepId, executionNumber, status,
-      ...(cycleNumber !== undefined ? { cycleNumber } : {}),
-      ...(startedAt ? { startedAt } : {}),
-      ...(completedAt ? { completedAt } : {}),
-      ...(attemptId ? { attemptId } : {}),
-      ...(resultEvidenceId ? { resultEvidenceId } : {}),
-      ...(triggeringExecutionId ? { triggeringExecutionId } : {}),
-    }]
+    return [
+      {
+        executionId,
+        stepId,
+        executionNumber,
+        status,
+        ...(cycleNumber !== undefined ? { cycleNumber } : {}),
+        ...(startedAt ? { startedAt } : {}),
+        ...(completedAt ? { completedAt } : {}),
+        ...(attemptId ? { attemptId } : {}),
+        ...(resultEvidenceId ? { resultEvidenceId } : {}),
+        ...(triggeringExecutionId ? { triggeringExecutionId } : {}),
+      },
+    ]
   })
 }
 
@@ -416,17 +513,39 @@ function extractCorrection(value: unknown): CorrectionCycle | undefined {
   const status = getString(obj, 'status')
   const triggeringStepId = getString(obj, 'triggeringStepId')
   const returnTargetStepId = getString(obj, 'returnTargetStepId')
-  if (!obj || !cycleId || cycleNumber === undefined || maxCycles === undefined || !status || !triggeringStepId || !returnTargetStepId) return undefined
+  if (
+    !obj ||
+    !cycleId ||
+    cycleNumber === undefined ||
+    maxCycles === undefined ||
+    !status ||
+    !triggeringStepId ||
+    !returnTargetStepId
+  )
+    return undefined
   const triggeringAttemptId = getString(obj, 'triggeringAttemptId')
   const triggeringExecutionId = getString(obj, 'triggeringExecutionId')
   return {
-    cycleId, cycleNumber, maxCycles, status, triggeringStepId, returnTargetStepId,
+    cycleId,
+    cycleNumber,
+    maxCycles,
+    status,
+    triggeringStepId,
+    returnTargetStepId,
     ...(triggeringAttemptId ? { triggeringAttemptId } : {}),
     ...(triggeringExecutionId ? { triggeringExecutionId } : {}),
   }
 }
 
 function mergeCodeEvidenceIntoSteps(steps: unknown[], evidenceItems: unknown[]): unknown[] {
+  // Evidence recorded for a previous execution of a replayed step must not describe its current execution.
+  const currentExecutionByStep = new Map<string, string>()
+  for (const raw of steps) {
+    const step = asObject(raw)
+    const stepId = getString(step, 'id')
+    const executionId = getString(step, 'executionId')
+    if (stepId && executionId) currentExecutionByStep.set(stepId, executionId)
+  }
   const latestByStep = new Map<string, Record<string, unknown>>()
   for (const raw of evidenceItems) {
     const item = asObject(raw)
@@ -436,6 +555,9 @@ function mergeCodeEvidenceIntoSteps(steps: unknown[], evidenceItems: unknown[]):
     if (!stepId) continue
     const facts = asObject(item?.['facts'])
     if (!facts) continue
+    const evidenceExecutionId = getString(facts, 'executionId') ?? getString(item, 'executionId')
+    const currentExecutionId = currentExecutionByStep.get(stepId)
+    if (evidenceExecutionId && currentExecutionId && evidenceExecutionId !== currentExecutionId) continue
     const status = getString(facts, 'status') ?? getString(item, 'outcome')
     const temporal = getNumber(facts, 'durationMs') !== undefined || getString(facts, 'startedAt') !== undefined
     if (!temporal && status !== 'running') continue
@@ -513,6 +635,8 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
   if (branch) factoryRun.branch = branch
   const controllerCaseId = controllerCaseIdOf(snapshot)
   if (controllerCaseId) factoryRun.controllerCaseId = controllerCaseId
+  const mainCaseId = resolveMainCaseId(snapshot)
+  if (mainCaseId) factoryRun.mainCaseId = mainCaseId
   const rawCreatedAt = getString(obj, 'createdAt')
   if (rawCreatedAt && isValidIsoDate(rawCreatedAt)) factoryRun.createdAt = rawCreatedAt
   return factoryRun
@@ -531,8 +655,8 @@ export function mapSessionDetailToRunSummary(snapshot: unknown, detail: SessionD
     {
       realCost: {
         cost: detail.costUsd,
-        unknownCostCount: detail.unknownCostCount ?? 0,
-        liveTokens: detail.tokens,
+        unknownCostCount: detail.unknownCostCount,
+        totalTokens: detail.tokens ?? undefined,
       },
     },
     undefined,
@@ -542,8 +666,9 @@ export function mapSessionDetailToRunSummary(snapshot: unknown, detail: SessionD
   summary.durationSec = detail.durationSec
   summary.tokens = detail.tokens
   summary.costUsd = detail.costUsd
-  summary.unknownCostCount = detail.unknownCostCount ?? 0
+  summary.unknownCostCount = detail.unknownCostCount
   summary.waitingHuman = detail.executionState === 'waiting_human'
+  if (detail.mainCaseId) summary.mainCaseId = detail.mainCaseId
   summary.cardState =
     detail.executionState === 'waiting_human'
       ? 'waiting_human'
