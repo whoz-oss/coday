@@ -239,6 +239,10 @@ export class DurableApiService {
     return this.http.post<SupervisorMessageResult>(`${BASE}/supervisor/messages`, { watchId, content, whenBusy })
   }
 
+  updateSupervisorModel(modelName: string, watchId?: string): Observable<{ modelName: string }> {
+    return this.http.post<{ modelName: string }>(`${BASE}/supervisor/model`, { watchId, modelName })
+  }
+
   /** Answers a `THE AGENT ASKS` card: SEQUENCE / PARALLEL / MUTE (HOLD is accepted for SEQUENCE). */
   answerSupervisorQuestion(incidentId: string, choice: string): Observable<SequencingAck> {
     return this.http.post<SequencingAck>(`${BASE}/supervisor/questions/${incidentId}/answer`, { choice })

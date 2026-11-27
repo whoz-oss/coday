@@ -209,7 +209,19 @@ import { SupervisorEntry } from '../../core/models'
               <option value="interrupt">Interrupt</option>
             </select>
           </label>
-          <span class="muted mono model" title="Model of the supervisor agent">Model: BIGGEST</span>
+          <label class="row nowrap model">
+            <span class="muted">Model:</span>
+            <select
+              class="input mono"
+              aria-label="Model of the supervisor agent"
+              [value]="drawer.modelName()"
+              (change)="drawer.changeModel($any($event.target).value)"
+            >
+              @for (m of drawer.availableModels(); track m) {
+                <option [value]="m">{{ m }}</option>
+              }
+            </select>
+          </label>
           <button class="btn btn-primary btn-sm" (click)="send()" [disabled]="!draft().trim() || drawer.sending()">
             {{ drawer.sending() ? 'Sending…' : 'Send' }}
           </button>

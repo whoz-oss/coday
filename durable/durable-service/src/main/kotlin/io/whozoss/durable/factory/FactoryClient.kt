@@ -21,6 +21,8 @@ data class WorkflowState(
     val status: String?,
     val pullRequestUrl: String?,
     val pullRequestNumber: Int?,
+    /** Brief diagnostic of why the workflow failed (failing step, attempt failureCode, blocker message). */
+    val failureReason: String? = null,
 )
 
 /** Either the started workflow's id, or why it did not start (the action stays planned). */
@@ -32,6 +34,15 @@ data class FactoryWorkflowOption(
     val version: String,
     val definitionHash: String? = null,
     val title: String? = null,
+)
+
+data class FactoryWorkflowMatch(
+    val workflowId: String,
+    val namespaceId: String,
+    val status: String?,
+    val pullRequestUrl: String? = null,
+    val pullRequestNumber: Int? = null,
+    val failureReason: String? = null,
 )
 
 interface FactoryWorkflows {
@@ -49,6 +60,12 @@ interface FactoryWorkflows {
     /** [start] as [owner], the watch owner. Implementations that do not need it keep the default. */
     fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String, owner: String?): WorkflowStart =
         start(namespaceId, workflowType, title, ticket, idempotencyKey)
+
+    /**
+     * Finds the latest workflow in Factory for [ticket] across active workstreams (or in [preferredNamespaceId]), so `RECONCILE` can
+     * follow a run even when it was launched in another workstream/namespace or replaced by a newer run for the same ticket.
+     */
+    fun findLatestForTicket(preferredNamespaceId: String, ticket: String, currentWorkflowId: String?, owner: String? = null): FactoryWorkflowMatch? = null
 
     /** The workflow definitions registered in Factory; empty when Factory cannot be read. */
     fun definitions(): List<FactoryWorkflowOption> = emptyList()
@@ -92,28 +109,142 @@ class FactoryClient(properties: DurableProperties, private val appTools: AppTool
             if (result.success) {
                 val envelope = AppToolAnswers.tree(result)
                     ?: throw IllegalStateException("Factory get_workflow through AgentOS: unreadable answer (empty, cut by maxResponseChars, or not JSON)")
-                return stateOf(envelope)
+                val parsed = stateOf(envelope)
+                if (!parsed.exists) findAcrossWorkstreams(workflowId, excludeNamespaceId = namespaceId)?.let { return it }
+                return parsed
             }
-            if (!fallsBack(result)) throw IllegalStateException("Factory get_workflow through AgentOS: ${AppToolAnswers.describe(result)}")
+            if (!fallsBack(result)) {
+                findAcrossWorkstreams(workflowId, excludeNamespaceId = namespaceId)?.let { return it }
+                throw IllegalStateException("Factory get_workflow through AgentOS: ${AppToolAnswers.describe(result)}")
+            }
             logger.warn { "[Factory] get_workflow through AgentOS not possible (${AppToolAnswers.describe(result)}): direct route" }
         }
-        val envelope = rest.get()
-            .uri("/api/factory/workstream-service/workflows/{id}?namespaceId={ns}", workflowId, namespaceId)
-            .retrieve()
-            .body(JsonNode::class.java)
+        val direct = getDirect(namespaceId, workflowId)
+        if (!direct.exists) findAcrossWorkstreams(workflowId, excludeNamespaceId = namespaceId)?.let { return it }
+        return direct
+    }
+
+    private fun getDirect(namespaceId: String, workflowId: String): WorkflowState {
+        val envelope = try {
+            rest.get()
+                .uri("/api/factory/workstream-service/workflows/{id}?namespaceId={ns}", workflowId, namespaceId)
+                .retrieve()
+                .body(JsonNode::class.java)
+        } catch (e: RestClientResponseException) {
+            if (e.statusCode.value() == 404) return WorkflowState(false, null, null, null)
+            throw e
+        }
         return stateOf(envelope)
     }
 
     private fun stateOf(envelope: JsonNode?): WorkflowState {
         val data = envelope?.path("data") ?: return WorkflowState(false, null, null, null)
         if (data.path("state").asText() != "existing") return WorkflowState(false, null, null, null)
+        val rawStatus = data.path("status").textValue()
+        val status = effectiveStatus(rawStatus, data)
         val pr = pullRequestOf(data)
+        val failureReason = if (status == "failed" || status == "cancelled") extractFailureReason(data) else null
         return WorkflowState(
             exists = true,
-            status = data.path("status").textValue(),
+            status = status,
             pullRequestUrl = pr?.first,
             pullRequestNumber = pr?.second,
+            failureReason = failureReason,
         )
+    }
+
+    private fun extractFailureReason(data: JsonNode): String? {
+        val failedSteps = data.path("steps").takeIf { it.isArray }?.toList().orEmpty()
+            .filter { it.path("status").textValue()?.lowercase() == "failed" }
+            .mapNotNull { it.path("id").textValue() ?: it.path("name").textValue() }
+        val failedAttempt = data.path("attempts").takeIf { it.isArray }?.toList().orEmpty()
+            .lastOrNull { it.path("status").textValue()?.lowercase() in setOf("failed", "indeterminate", "interrupted") }
+        val attemptInfo = failedAttempt?.let {
+            val step = it.path("stepId").textValue()
+            val code = it.path("failureCode").textValue() ?: it.path("status").textValue()
+            listOfNotNull(step?.let { s -> "step `$s`" }, code?.let { c -> "($c)" }).joinToString(" ")
+        }
+        val blockerInfo = data.path("blockers").takeIf { it.isArray }?.toList().orEmpty().firstOrNull()?.let {
+            val code = it.path("code").textValue()
+            val msg = it.path("message").textValue()?.take(160)
+            listOfNotNull(code, msg).joinToString(": ")
+        }
+        return listOfNotNull(
+            attemptInfo ?: failedSteps.takeIf { it.isNotEmpty() }?.let { "failed step(s): ${it.joinToString(", ")}" },
+            blockerInfo,
+        ).joinToString(" — ").takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * When a step is `failed` and no step is `running` or `waiting_human`, Factory's workflow status may still report `running` or `blocked`
+     * while the workflow has actually failed on that step (e.g. `architect-design: failed`, downstream steps `blocked`/`pending`).
+     */
+    private fun effectiveStatus(rawStatus: String?, data: JsonNode): String? {
+        val normalized = rawStatus?.lowercase()
+        if (normalized in setOf("failed", "cancelled", "completed")) return normalized
+        val steps = data.path("steps").takeIf { it.isArray }?.toList().orEmpty()
+        if (steps.isEmpty()) return normalized
+        val stepStatuses = steps.mapNotNull { it.path("status").textValue()?.lowercase() }
+        val anyFailed = stepStatuses.any { it == "failed" }
+        val anyActive = stepStatuses.any { it == "running" || it == "waiting_human" || it == "waiting" }
+        return if (anyFailed && !anyActive) "failed" else normalized
+    }
+
+    private fun findAcrossWorkstreams(workflowId: String, excludeNamespaceId: String): WorkflowState? = try {
+        val wsList = listWorkstreams().items
+        wsList.asSequence()
+            .filter { it.status.equals("active", ignoreCase = true) }
+            .mapNotNull { it.namespaceId?.takeIf { ns -> ns.isNotBlank() && ns != excludeNamespaceId } }
+            .distinct()
+            .mapNotNull { ns -> runCatching { getDirect(ns, workflowId) }.getOrNull() }
+            .firstOrNull { it.exists }
+    } catch (e: Exception) {
+        logger.debug { "[Factory] Could not search workstreams for workflow $workflowId: ${e.message}" }
+        null
+    }
+
+    override fun findLatestForTicket(
+        preferredNamespaceId: String,
+        ticket: String,
+        currentWorkflowId: String?,
+        owner: String?,
+    ): FactoryWorkflowMatch? = try {
+        val activeNamespaces = runCatching {
+            listWorkstreams().items
+                .filter { it.status.equals("active", ignoreCase = true) }
+                .mapNotNull { it.namespaceId?.takeIf { ns -> ns.isNotBlank() } }
+        }.getOrDefault(emptyList())
+        val namespaces = (listOf(preferredNamespaceId) + activeNamespaces).filter { it.isNotBlank() }.distinct()
+        val matches = mutableListOf<FactoryWorkflowMatch>()
+        for (ns in namespaces) {
+            val listed = runCatching { listWorkflows(ns, 50).items }.getOrDefault(emptyList())
+            for (wf in listed) {
+                val title = wf.title.orEmpty()
+                val matchesTitle = title.contains("[$ticket]", ignoreCase = true) ||
+                    title.startsWith("$ticket:", ignoreCase = true) ||
+                    title.startsWith("$ticket ", ignoreCase = true) ||
+                    title.equals(ticket, ignoreCase = true)
+                if (matchesTitle || wf.workflowId.contains(ticket, ignoreCase = true)) {
+                    val detail = runCatching { getDirect(ns, wf.workflowId) }.getOrNull()
+                    if (detail != null && detail.exists) {
+                        matches += FactoryWorkflowMatch(
+                            workflowId = wf.workflowId,
+                            namespaceId = ns,
+                            status = detail.status ?: wf.status,
+                            pullRequestUrl = detail.pullRequestUrl,
+                            pullRequestNumber = detail.pullRequestNumber,
+                            failureReason = detail.failureReason,
+                        )
+                    }
+                }
+            }
+        }
+        matches.firstOrNull { it.pullRequestUrl != null }
+            ?: matches.firstOrNull { it.workflowId != currentWorkflowId && it.status?.lowercase() !in setOf("ready", "pending", null) }
+            ?: matches.firstOrNull()
+    } catch (e: Exception) {
+        logger.debug { "[Factory] Could not search workflows for ticket $ticket: ${e.message}" }
+        null
     }
 
     /** The registry as the direct route reads it (the pickers of the cockpit, and the fallback of [definitions] with a namespace). */

@@ -45,6 +45,8 @@ export class SupervisorDrawerService {
   readonly questions = computed(() => this.feed()?.questions ?? [])
   readonly openQuestions = computed(() => this.questions().length)
   readonly busy = computed(() => this.sending() || this.feed()?.busy === true)
+  readonly modelName = computed(() => this.feed()?.modelName ?? 'BIGGEST')
+  readonly availableModels = computed(() => this.feed()?.availableModels ?? ['BIGGEST', 'BIG', 'SMALL'])
 
   private fastPollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -114,6 +116,15 @@ export class SupervisorDrawerService {
         this.answering.set(null)
         this.error.set(errorMessage(e))
       },
+    })
+  }
+
+  changeModel(modelName: string): void {
+    const clean = modelName.trim()
+    if (!clean) return
+    this.api.updateSupervisorModel(clean, this.watchId() ?? undefined).subscribe({
+      next: () => this.refresh(),
+      error: (e) => this.error.set(errorMessage(e)),
     })
   }
 

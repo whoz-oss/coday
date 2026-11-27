@@ -70,6 +70,8 @@ data class SupervisorFeedView(
     /** The AgentOS case of the supervisor of the selected watch; null when no agent is configured or no watch is selected. */
     val caseId: String?,
     val agentName: String?,
+    val modelName: String? = null,
+    val availableModels: List<String> = listOf("BIGGEST", "BIG", "SMALL"),
     /** True while the AgentOS supervisor case is actively thinking or executing a tool (`RUNNING`). */
     val busy: Boolean = false,
     val entries: List<SupervisorEntry>,
@@ -125,6 +127,8 @@ class RunSequencingService(
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
     private val seenEvents = mutableMapOf<String, MutableSet<String>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
+    @Volatile
+    private var selectedModelOverride: String? = null
 
     // ---------------------------------------------------------------------------------------
     // Deciding (called by the sweep, before the actions are planned)
@@ -253,15 +257,53 @@ class RunSequencingService(
         return view()
     }
 
+    /**
+     * Called when a Factory workflow for [failedItem] transitions to `FAILED`:
+     * 1. Opens a `THE AGENT ASKS` card on [failedItem] itself (`Retry run` or `Mute`) with the failure reason.
+     * 2. If a supervisor AgentOS agent is configured, posts the failure into the supervisor Case so the agent investigates why it failed and advises the user in the drawer.
+     */
+    fun onWorkflowFailed(watch: Watch, failedItem: WorkItem, failureReason: String?) {
+        val now = clock.instant().toString()
+        val key = RunSequencing.keyOf(failedItem)
+        val current = RunSequencingState.of(failedItem.attributes) ?: RunSequencingState(footprint = Footprints.of(failedItem))
+        val qId = "failed-${failedItem.workflowId ?: failedItem.id}"
+        val reasonText = failureReason?.takeIf { it.isNotBlank() } ?: "Factory workflow ${failedItem.workflowId ?: ""} failed"
+        if (current.question?.id != qId) {
+            val updated = current.copy(
+                reason = reasonText,
+                question = SequencingQuestion(
+                    id = qId,
+                    prompt = "Factory run for $key failed ($reasonText). Do you want to launch a new Factory attempt for $key, or mute it?",
+                    options = listOf(
+                        SequencingOption(SequencingChoice.RETRY, "Retry $key (new run)"),
+                        SequencingOption(SequencingChoice.MUTE, "Mute $key"),
+                    ),
+                ),
+                decidedAt = now,
+            )
+            save(failedItem, updated)
+        }
+        val resolved = resolveTarget(watch, watch.owner) ?: return
+        runCatching {
+            cases.open(resolved.namespaceId, resolved.owner, resolved.caseId, resolved.caseTitle)
+            cases.post(
+                resolved.caseId,
+                resolved.owner,
+                "@${resolved.agent} [durable-supervisor-event] Factory workflow `${failedItem.workflowId}` for ticket **$key** (${failedItem.title ?: key}) just FAILED ($reasonText). " +
+                    "Briefly explain why it failed from this diagnostic (or inspect it if you have Factory tools) and tell the user whether they should retry it or check a blocker first.",
+            )
+        }.onFailure { logger.warn { "[Supervisor] Could not notify supervisor case of failed workflow ${failedItem.workflowId}: ${it.message}" } }
+    }
+
     // ---------------------------------------------------------------------------------------
     // What a human decides
     // ---------------------------------------------------------------------------------------
 
-    /** Answers the open question of an item: SEQUENCE (hold behind its blocker), PARALLEL (release it), MUTE (stop following it). */
+    /** Answers the open question of an item: RETRY (re-arm failed item for a new run), SEQUENCE (hold behind its blocker), PARALLEL (release it), MUTE (stop following it). */
     fun answer(incidentId: String, rawChoice: String): SequencingAck {
         val item = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
         val choice = SequencingChoice.normalize(rawChoice)
-            ?: throw IllegalArgumentException("The choice must be SEQUENCE, PARALLEL or MUTE (HOLD is accepted for SEQUENCE).")
+            ?: throw IllegalArgumentException("The choice must be RETRY, SEQUENCE, PARALLEL or MUTE (HOLD is accepted for SEQUENCE).")
         val state = RunSequencingState.of(item.attributes)
             ?: throw IllegalArgumentException("${RunSequencing.keyOf(item)} has no open question.")
         val question = state.question?.takeIf { it.open }
@@ -271,6 +313,16 @@ class RunSequencingService(
         val answered = question.copy(answeredChoice = choice, answeredAt = now.toString())
         val key = RunSequencing.keyOf(item)
         return when (choice) {
+            SequencingChoice.RETRY -> {
+                val rearmed = item.copy(
+                    workflowId = null,
+                    reopenCount = item.reopenCount + 1,
+                    appliedTransitions = emptyList(),
+                    attributes = state.copy(question = answered, reason = "re-armed for a new Factory run", decidedAt = now.toString()).toAttributes(item.attributes),
+                ).withStatus(IncidentStatus.TICKETED, now, "reopened from the supervisor: new attempt after workflow ${item.workflowId} failed")
+                incidents.save(rearmed)
+                ack(item.id, "$key is re-armed: a new Factory run will start on the next sweep.")
+            }
             SequencingChoice.PARALLEL -> {
                 save(item, state.copy(waitForIds = emptyList(), waitForKeys = emptyList(), question = answered, manual = true, reason = "released by the user: runs in parallel", decidedAt = now.toString()))
                 ack(item.id, "$key runs at the next sweep, in parallel.")
@@ -413,6 +465,8 @@ class RunSequencingService(
         val namespaceId: String,
         val owner: String?,
         val agent: String,
+        val modelName: String,
+        val availableModels: List<String>,
         val caseId: String,
         val caseTitle: String,
         val logKey: String,
@@ -432,20 +486,23 @@ class RunSequencingService(
         val owner = callerOwner ?: watch?.owner ?: fallbackWatch?.owner
         val listed = directory?.agents(ns, owner).orEmpty()
         val configuredMatch = configuredAgent?.let { wanted ->
-            listed.firstOrNull { it.name.equals(wanted, ignoreCase = true) }?.name
+            listed.firstOrNull { it.name.equals(wanted, ignoreCase = true) }
         }
         val explicitWatchMatch = fallbackWatch?.actions?.failureAnalysis?.architectAgent?.trim()?.takeIf { it.isNotEmpty() }
-        val agentName = configuredMatch
+        val chosenOption = configuredMatch
             ?: listed.firstOrNull {
                 it.name.equals("Supervisor", ignoreCase = true) ||
                     it.name.contains("Archay", ignoreCase = true) ||
                     it.name.contains("Architect", ignoreCase = true) ||
                     it.name.equals("Coday", ignoreCase = true)
-            }?.name
-            ?: listed.firstOrNull { !it.name.equals("Durablay", ignoreCase = true) }?.name
+            }
+            ?: listed.firstOrNull { !it.name.equals("Durablay", ignoreCase = true) }
+        val agentName = chosenOption?.name
             ?: configuredAgent
             ?: explicitWatchMatch
             ?: return null
+        val modelName = selectedModelOverride ?: chosenOption?.modelName ?: "BIGGEST"
+        val models = (listOf(modelName) + (directory?.models(ns, owner) ?: listOf("BIGGEST", "BIG", "SMALL"))).distinct()
         val caseId = if (watch != null && configuredNamespaceId == null) {
             caseIdOf(watch)
         } else {
@@ -453,7 +510,20 @@ class RunSequencingService(
         }
         val title = if (watch != null) "Durable supervisor · ${watch.name}" else "Durable supervisor"
         val logKey = watch?.id ?: ALL
-        return SupervisorTarget(ns, owner, agentName, caseId, title, logKey)
+        return SupervisorTarget(ns, owner, agentName, modelName, models, caseId, title, logKey)
+    }
+
+    /** Changes the model (`modelName`) of the Supervisor agent in AgentOS and remembers the choice. */
+    fun updateModel(watchId: String?, modelName: String, callerOwner: String? = null): String {
+        val clean = modelName.trim()
+        require(clean.isNotEmpty()) { "modelName is required" }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) }
+        val resolved = resolveTarget(watch, callerOwner)
+        if (resolved != null) {
+            directory?.updateAgentModel(resolved.namespaceId, resolved.agent, clean, resolved.owner)
+        }
+        selectedModelOverride = clean
+        return clean
     }
 
     private fun execute(command: SequencingCommand, watch: Watch?): String {
@@ -539,7 +609,11 @@ class RunSequencingService(
                     val isNew = synchronized(lock) { seenEvents.getOrPut(target.logKey) { mutableSetOf() }.add(id) }
                     if (!isNew) return@forEach
                     val role = if (event.role == "AGENT") "agent" else "user"
-                    val content = if (role == "user") event.text.substringAfter("\n\nUser: ", event.text) else event.text
+                    val content = if (role == "user") {
+                        event.text.substringAfter("\n\nUser: ", event.text).substringAfter("[durable-supervisor-event] ", event.text.substringAfter("\n\nUser: ", event.text))
+                    } else {
+                        event.text
+                    }
                     append(target.logKey, role, content.take(MESSAGE_CHARS), id, eventAt)
                 }
                 "ToolRequestEvent" -> {
@@ -586,7 +660,7 @@ class RunSequencingService(
             for (item in all) {
                 val state = RunSequencingState.of(item.attributes) ?: continue
                 sequencingEntry(watch, item, state, all)?.let { entries += it }
-                state.question?.takeIf { it.open && item.status.open }?.let { q ->
+                state.question?.takeIf { it.open && (item.status.open || item.status == IncidentStatus.FAILED) }?.let { q ->
                     questions += SupervisorQuestionView(
                         incidentId = item.id, watchId = watch.id, ticketKey = RunSequencing.keyOf(item),
                         title = item.title ?: RunSequencing.keyOf(item), prompt = q.prompt, options = q.options, questionId = q.id,
@@ -602,6 +676,8 @@ class RunSequencingService(
         return SupervisorFeedView(
             caseId = resolved?.caseId,
             agentName = resolved?.agent ?: configuredAgent,
+            modelName = resolved?.modelName ?: selectedModelOverride ?: "BIGGEST",
+            availableModels = resolved?.availableModels ?: listOf("BIGGEST", "BIG", "SMALL"),
             busy = isBusy,
             entries = entries.sortedByDescending { it.at }.take(MAX_ENTRIES),
             questions = questions,

@@ -114,6 +114,8 @@ data class SupervisorMessageInput(val watchId: String? = null, val content: Stri
 
 data class SupervisorAnswerInput(val choice: String = "")
 
+data class SupervisorModelInput(val watchId: String? = null, val modelName: String = "")
+
 /** [waitFor]: ids, Jira keys or `#42` of the items that must merge first; empty releases the item. */
 data class SequenceInput(val waitFor: List<String> = emptyList(), val reason: String? = null)
 
@@ -128,6 +130,10 @@ class SupervisorController(private val supervisor: RunSequencingService) {
     @PostMapping("/supervisor/messages")
     fun message(@RequestBody input: SupervisorMessageInput, http: HttpServletRequest): SupervisorMessageResult =
         supervisor.message(input.watchId, input.content, input.whenBusy, http.callerIdentity())
+
+    @PostMapping("/supervisor/model")
+    fun updateModel(@RequestBody input: SupervisorModelInput, http: HttpServletRequest): Map<String, String> =
+        mapOf("modelName" to supervisor.updateModel(input.watchId, input.modelName, http.callerIdentity()))
 
     @PostMapping("/supervisor/questions/{incidentId}/answer")
     fun answer(@PathVariable incidentId: String, @RequestBody input: SupervisorAnswerInput): SequencingAck =

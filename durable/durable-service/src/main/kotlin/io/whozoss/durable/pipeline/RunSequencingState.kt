@@ -50,11 +50,15 @@ object SequencingChoice {
     /** Stop following the item. */
     const val MUTE = "MUTE"
 
-    /** The spellings accepted from the cockpit and from a message: `HOLD` keeps holding, `UNBLOCK` runs in parallel. */
+    /** Reopen the failed item and start a fresh Factory workflow run on the next sweep. */
+    const val RETRY = "RETRY"
+
+    /** The spellings accepted from the cockpit and from a message: `HOLD` keeps holding, `UNBLOCK` runs in parallel, `RETRY` / `REOPEN` retries. */
     fun normalize(raw: String?): String? = when (raw?.trim()?.uppercase()) {
         SEQUENCE, "HOLD" -> SEQUENCE
         PARALLEL, "UNBLOCK" -> PARALLEL
         MUTE -> MUTE
+        RETRY, "REOPEN" -> RETRY
         else -> null
     }
 }

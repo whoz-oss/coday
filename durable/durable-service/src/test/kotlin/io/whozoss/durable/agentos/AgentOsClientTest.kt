@@ -137,7 +137,7 @@ class AgentOsClientTest {
         // Exactly what AgentOS' AgentLoop reads from the triggering message (after it strips the leading @agentName mention).
         val payload = mapper.readTree(prompt)
         assertEquals("CODAY_DURABLE__run_log_sweep", payload.path("search").path("tool").asText())
-        assertEquals(watch.id, payload.path("search").path("params").path("watchId").asText())
+        assertEquals(watch.id, payload.path("search").path("params").path("body").path("watchId").asText())
         assertTrue(payload.path("act").isMissingNode, "no act: the loop only triggers the sweep")
         assertEquals(setOf("search"), payload.fieldNames().asSequence().toSet())
         // And what is sent to AgentOS is that text.

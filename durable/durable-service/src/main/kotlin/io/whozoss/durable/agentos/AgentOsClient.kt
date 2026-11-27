@@ -47,6 +47,7 @@ data class AgentOsAgentOption(
     val name: String,
     val namespaceId: String? = null,
     val description: String? = null,
+    val modelName: String? = null,
 )
 
 /**
@@ -57,6 +58,12 @@ interface AgentOsDirectory {
     fun namespaces(owner: String?): List<AgentOsNamespaceOption>
 
     fun agents(namespaceId: String, owner: String?): List<AgentOsAgentOption>
+
+    /** Lists the AI model aliases/names available in [namespaceId] (plus standard aliases BIGGEST, BIG, SMALL). */
+    fun models(namespaceId: String, owner: String?): List<String> = listOf("BIGGEST", "BIG", "SMALL")
+
+    /** Updates the `modelName` of an AgentConfig in AgentOS and returns the applied `modelName`. */
+    fun updateAgentModel(namespaceId: String, agentName: String, modelName: String, owner: String?): String? = null
 }
 
 @Component
@@ -106,12 +113,53 @@ class AgentOsClient(
                 .mapNotNull { node ->
                     val id = node.text("id") ?: return@mapNotNull null
                     val name = node.text("name") ?: return@mapNotNull null
-                    AgentOsAgentOption(id, name, node.text("namespaceId"), node.text("description"))
+                    AgentOsAgentOption(id, name, node.text("namespaceId"), node.text("description"), node.text("modelName"))
                 }
                 .sortedBy { it.name.lowercase() }
         } catch (e: Exception) {
             logger.warn { "[AgentOS] agents of namespace $namespaceId not listed: ${e.message}" }
             emptyList()
+        }
+    }
+
+    override fun models(namespaceId: String, owner: String?): List<String> {
+        val standard = listOf("BIGGEST", "BIG", "SMALL")
+        if (namespaceId.isBlank()) return standard
+        return try {
+            val fromNamespace = rest.get().uri("/api/ai-models/by-parentId/{id}", namespaceId.trim()).asOwner(owner)
+                .retrieve().body(JsonNode::class.java).items()
+                .flatMap { listOfNotNull(it.text("alias"), it.text("apiModelName")) }
+            val fromPlatform = runCatching {
+                rest.get().uri("/api/ai-models/platform").asOwner(owner)
+                    .retrieve().body(JsonNode::class.java).items()
+                    .flatMap { listOfNotNull(it.text("alias"), it.text("apiModelName")) }
+            }.getOrDefault(emptyList())
+            (standard + fromNamespace + fromPlatform).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        } catch (e: Exception) {
+            logger.debug { "[AgentOS] models of namespace $namespaceId not listed: ${e.message}" }
+            standard
+        }
+    }
+
+    override fun updateAgentModel(namespaceId: String, agentName: String, modelName: String, owner: String?): String? {
+        if (namespaceId.isBlank() || agentName.isBlank() || modelName.isBlank()) return null
+        return try {
+            val list = rest.get().uri("/api/agent-configs/by-parentId/{id}", namespaceId.trim()).asOwner(owner)
+                .retrieve().body(JsonNode::class.java).items()
+            val current = list.firstOrNull { it.text("name").equals(agentName.trim(), ignoreCase = true) } as? ObjectNode
+                ?: return null
+            val id = current.text("id") ?: return null
+            val updated = current.deepCopy().apply { put("modelName", modelName.trim()) }
+            val saved = rest.put().uri("/api/agent-configs/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(updated)
+                .asOwner(owner)
+                .retrieve()
+                .body(JsonNode::class.java)
+            saved?.text("modelName") ?: modelName.trim()
+        } catch (e: Exception) {
+            logger.warn { "[AgentOS] could not update modelName of agent $agentName in $namespaceId: ${e.message}" }
+            null
         }
     }
 
@@ -283,7 +331,7 @@ class AgentOsClient(
          */
         fun sweepPrompt(watch: Watch): String =
             promptMapper.writeValueAsString(
-                mapOf("search" to mapOf("tool" to SWEEP_TOOL, "params" to mapOf("watchId" to watch.id))),
+                mapOf("search" to mapOf("tool" to SWEEP_TOOL, "params" to mapOf("body" to mapOf("watchId" to watch.id)))),
             )
     }
 }

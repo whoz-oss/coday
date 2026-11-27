@@ -71,9 +71,11 @@ object SlackMessages {
                 ?: incident.verdicts.lastOrNull { it.command == "fixability" }?.reason?.let { " — $it" }
                 ?: "")
 
-    fun workflowFailed(watch: Watch, incident: WorkItem, status: String?): String =
-        ":x: *coday-durable · ${watch.name}* — Factory workflow ${incident.workflowId} $status for ${label(incident)}" +
-            (incident.jiraKey?.let { " (ticket $it)" } ?: "") + ": a human has to take over." + mention(watch)
+    fun workflowFailed(watch: Watch, incident: WorkItem, status: String?, failureReason: String? = null): String =
+        ":x: *coday-durable · ${watch.name}* — Factory workflow `${incident.workflowId}` ${status ?: "failed"} for ${label(incident)}" +
+            (incident.jiraKey?.let { " (ticket $it)" } ?: "") +
+            (failureReason?.takeIf { it.isNotBlank() }?.let { "\n>• *Cause*: ${safe(it)}" } ?: "") +
+            "\n_A question has been opened in the Supervisor drawer (and you can reply to the Supervisor or click Reopen to retry)._" + mention(watch)
 
     /** Slack control characters of text somebody else wrote: no mention, no link, no markup comes out of it. */
     private fun safe(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

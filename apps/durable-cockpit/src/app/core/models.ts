@@ -601,6 +601,8 @@ export interface SupervisorMessage {
 export interface SupervisorFeed {
   caseId?: string
   agentName?: string
+  modelName?: string
+  availableModels?: string[]
   busy?: boolean
   entries: SupervisorEntry[]
   questions: SupervisorQuestion[]

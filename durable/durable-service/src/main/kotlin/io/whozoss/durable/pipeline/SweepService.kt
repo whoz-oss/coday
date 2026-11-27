@@ -207,24 +207,69 @@ class SweepService(
         var prs = 0
         var failed = 0
         var resolved = 0
-        incidents.findByWatch(watch.id, setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW)).forEach { incident ->
-            if (incident.status == IncidentStatus.FIXING && incident.workflowId != null) {
-                val state = runCatching { factory.get(watch.factoryNamespaceId, incident.workflowId, watch.owner) }
-                    .onFailure { logger.warn { "[Sweep] Factory unreachable for ${incident.workflowId}: ${it.message}" } }
-                    .getOrNull() ?: return@forEach
+        incidents.findByWatch(watch.id, setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW, IncidentStatus.TICKETED, IncidentStatus.DETECTED)).forEach { incident ->
+            val ticketKey = incident.jiraKey ?: incident.externalKey
+            // If an item is FIXING (or even TICKETED/DETECTED when a run was started manually from the drawer), check Factory!
+            if (incident.status in setOf(IncidentStatus.FIXING, IncidentStatus.TICKETED, IncidentStatus.DETECTED) && (incident.workflowId != null || ticketKey != null)) {
+                val initialState = incident.workflowId?.let { wfId ->
+                    runCatching { factory.get(watch.factoryNamespaceId, wfId, watch.owner) }
+                        .onFailure { logger.warn { "[Sweep] Factory unreachable for $wfId: ${it.message}" } }
+                        .getOrNull()
+                }
+                // If the tracked workflow is still stuck in ready/pending (or absent) or a newer workflow was started for this ticket in another workstream, adopt it!
+                val latestMatch = if (ticketKey != null && (initialState == null || !initialState.exists || initialState.status in setOf("ready", "pending"))) {
+                    runCatching { factory.findLatestForTicket(watch.factoryNamespaceId, ticketKey, incident.workflowId, watch.owner) }.getOrNull()
+                } else {
+                    null
+                }
+                val effectiveWorkflowId = latestMatch?.workflowId ?: incident.workflowId ?: return@forEach
+                val state = if (latestMatch != null) {
+                    io.whozoss.durable.factory.WorkflowState(
+                        exists = true,
+                        status = latestMatch.status,
+                        pullRequestUrl = latestMatch.pullRequestUrl,
+                        pullRequestNumber = latestMatch.pullRequestNumber,
+                        failureReason = latestMatch.failureReason,
+                    )
+                } else {
+                    initialState ?: return@forEach
+                }
+                if (!state.exists) return@forEach
+                val baseIncident = if (effectiveWorkflowId != incident.workflowId) {
+                    incident.copy(workflowId = effectiveWorkflowId)
+                } else {
+                    incident
+                }
                 when {
                     state.pullRequestUrl != null -> {
                         incidents.save(
-                            incident.copy(pullRequestUrl = state.pullRequestUrl, pullRequestNumber = state.pullRequestNumber)
+                            baseIncident.copy(pullRequestUrl = state.pullRequestUrl, pullRequestNumber = state.pullRequestNumber)
                                 .withStatus(IncidentStatus.IN_REVIEW, now, "PR ${state.pullRequestUrl}"),
                         )
-                        notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, incident, state), watch.namespaceId, watch.owner)
+                        notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, baseIncident, state), watch.namespaceId, watch.owner)
                         prs++
                     }
-                    state.status in DEAD_WORKFLOW_STATUSES -> {
-                        incidents.save(incident.withStatus(IncidentStatus.FAILED, now, "workflow ${state.status}"))
-                        notifier.send(watch.actions.slackChannel, SlackMessages.workflowFailed(watch, incident, state.status), watch.namespaceId, watch.owner)
+                    state.status?.lowercase() in DEAD_WORKFLOW_STATUSES -> {
+                        val note = listOfNotNull("workflow ${state.status}", state.failureReason).joinToString(": ")
+                        val failedItem = incidents.save(
+                            baseIncident.copy(
+                                attributes = state.failureReason?.let { baseIncident.attributes + ("workflowFailureReason" to it) } ?: baseIncident.attributes,
+                            ).withStatus(IncidentStatus.FAILED, now, note),
+                        )
+                        notifier.send(
+                            watch.actions.slackChannel,
+                            SlackMessages.workflowFailed(watch, failedItem, state.status, state.failureReason),
+                            watch.namespaceId,
+                            watch.owner,
+                        )
+                        sequencing?.onWorkflowFailed(watch, failedItem, state.failureReason)
                         failed++
+                    }
+                    baseIncident.status != IncidentStatus.FIXING && state.status?.lowercase() in setOf("running", "waiting_human", "waiting", "ready", "pending") -> {
+                        incidents.save(baseIncident.withStatus(IncidentStatus.FIXING, now, "workflow $effectiveWorkflowId"))
+                    }
+                    effectiveWorkflowId != incident.workflowId -> {
+                        incidents.save(baseIncident.copy(updatedAt = now))
                     }
                 }
             } else if (incident.status == IncidentStatus.IN_REVIEW &&
