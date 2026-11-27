@@ -227,6 +227,27 @@
                       @if (i.status === 'MUTED' && readinessReason(i); as reason) {
                         <small class="muted" style="display: block">{{ reason }}</small>
                       }
+                      @if (heldBy(i); as held) {
+                        <small class="seq" style="display: block">
+                          @if (held.keys.length > 0) {
+                            ⏳ Waiting for {{ held.keys.join(', ') }} PR merge
+                          } @else {
+                            ⏳ Waiting for your answer (Agent)
+                          }
+                        </small>
+                      }
+                      @if (sequencing(i); as seq) {
+                        @if (seq.reason) {
+                          <small class="muted" style="display: block">{{ seq.reason }}</small>
+                        }
+                        @if (footprintTags(i).length > 0) {
+                          <span class="row" style="gap: 4px; margin-top: 2px">
+                            @for (t of footprintTags(i); track t) {
+                              <span [class]="tag('')" title="Footprint of the plan">{{ t }}</span>
+                            }
+                          </span>
+                        }
+                      }
                     </td>
                   }
                   @if (hasService()) {

@@ -25,6 +25,9 @@ import {
   NamespaceOption,
   SourceKind,
   SourceKindInfo,
+  SequencingAck,
+  SupervisorFeed,
+  SupervisorMessageResult,
   SweepView,
   ToolDescription,
   ToolResult,
@@ -220,6 +223,30 @@ export class DurableApiService {
   /** Declares the PR by hand while the factory delivery adapter is a stub. */
   declarePullRequest(id: string, url: string, number?: number): Observable<Incident> {
     return this.http.post<Incident>(`${BASE}/incidents/${id}/pull-request`, { url, number })
+  }
+
+  /** The Agent drawer: what the supervisor did, what it asks, and the conversation (of one watch, or of every watch in mode Fix). */
+  supervisor(watchId?: string): Observable<SupervisorFeed> {
+    const params = watchId ? new HttpParams().set('watchId', watchId) : new HttpParams()
+    return this.http.get<SupervisorFeed>(`${BASE}/supervisor`, { params })
+  }
+
+  sendSupervisorMessage(
+    content: string,
+    watchId?: string,
+    whenBusy: 'follow-up' | 'interrupt' = 'follow-up'
+  ): Observable<SupervisorMessageResult> {
+    return this.http.post<SupervisorMessageResult>(`${BASE}/supervisor/messages`, { watchId, content, whenBusy })
+  }
+
+  /** Answers a `THE AGENT ASKS` card: SEQUENCE / PARALLEL / MUTE (HOLD is accepted for SEQUENCE). */
+  answerSupervisorQuestion(incidentId: string, choice: string): Observable<SequencingAck> {
+    return this.http.post<SequencingAck>(`${BASE}/supervisor/questions/${incidentId}/answer`, { choice })
+  }
+
+  /** Makes an item wait for others to merge; an empty list releases it. */
+  sequence(incidentId: string, waitFor: string[]): Observable<SequencingAck> {
+    return this.http.post<SequencingAck>(`${BASE}/incidents/${incidentId}/sequence`, { waitFor })
   }
 }
 

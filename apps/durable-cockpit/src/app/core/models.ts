@@ -532,3 +532,91 @@ export interface ApiError {
   error: string
   message?: string
 }
+
+/** One answer of a `THE AGENT ASKS` card: SEQUENCE (hold behind the blocker), PARALLEL (run now), MUTE (stop following the item). */
+export type SequencingChoice = 'SEQUENCE' | 'PARALLEL' | 'MUTE'
+
+export interface SequencingOption {
+  id: SequencingChoice | string
+  label: string
+}
+
+/** What a ticket's implementation plan touches, as the supervisor digested it (bounded). */
+export interface Footprint {
+  modules: string[]
+  files: string[]
+  summary: string
+}
+
+/** The sequencing of one item (`attributes.sequencing`): what it waits for to be merged, and why. */
+export interface ItemSequencing {
+  footprint: Footprint
+  waitForIds: string[]
+  waitForKeys: string[]
+  reason?: string
+  question?: { id: string; prompt: string; options: SequencingOption[]; answeredChoice?: string; answeredAt?: string }
+  decidedAt?: string
+  manual: boolean
+}
+
+/** One compact tool call of the supervisor: `sequence_after`, `start_workflow`, `ask_user`, `complete_sweep`. */
+export interface SupervisorToolCall {
+  tool: string
+  status: string
+  summary: string
+  durationMs?: number
+  tokens?: number
+}
+
+export interface SupervisorEntry {
+  id: string
+  at: string
+  watchId: string
+  watchName: string
+  kind: 'sweep' | 'sequencing' | string
+  toolCalls: SupervisorToolCall[]
+  /** Markdown. */
+  narrative?: string
+}
+
+/** An open `THE AGENT ASKS` card. */
+export interface SupervisorQuestion {
+  incidentId: string
+  watchId: string
+  ticketKey: string
+  title: string
+  prompt: string
+  options: SequencingOption[]
+  questionId: string
+}
+
+export interface SupervisorMessage {
+  id: string
+  role: 'user' | 'supervisor' | 'agent' | 'tool' | string
+  content: string
+  at: string
+  toolCall?: SupervisorToolCall
+}
+
+export interface SupervisorFeed {
+  caseId?: string
+  agentName?: string
+  busy?: boolean
+  entries: SupervisorEntry[]
+  questions: SupervisorQuestion[]
+  messages: SupervisorMessage[]
+}
+
+export interface SupervisorMessageResult {
+  reply: string
+  applied: boolean
+  posted: boolean
+}
+
+export interface SequencingAck {
+  incidentId: string
+  ticketKey: string
+  held: boolean
+  waitFor: string[]
+  message: string
+}

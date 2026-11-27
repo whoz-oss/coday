@@ -140,7 +140,11 @@ object ActionPlanner {
                 incident.status in setOf(IncidentStatus.DETECTED, IncidentStatus.TICKETED) &&
                 (hasTicketKey || needsTicket && !actions.jiraProjectKey.isNullOrBlank())
             if (wantsWorkflow) {
-                if (workflowBudget > 0) {
+                val sequencing = RunSequencing.gate(incident, incidents)
+                if (sequencing.held) {
+                    // Sequenced behind another item (or waiting for the user's answer): no start transition, no workflow, and no part of the budget.
+                    sequencing.note?.let { notes += it }
+                } else if (workflowBudget > 0) {
                     // The ticket is moved first, but the workflow starts whatever happens to the transition: a
                     // Jira workflow that does not offer the transition must not block the run (the failed
                     // transition is planned again from state by the next sweeps, see below).

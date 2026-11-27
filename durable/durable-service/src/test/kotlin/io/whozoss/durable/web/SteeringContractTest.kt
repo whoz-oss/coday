@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 class SteeringContractTest {
     private val steeringOperations = setOf(
         "inspect_source", "propose_watch", "create_watch", "start_watch", "update_watch_rules", "sweep_watch",
-        "list_watches", "get_watch", "list_items", "get_item",
+        "list_watches", "get_watch", "list_items", "get_item", "sequence_item",
     )
     private val sweepOperations = setOf("run_log_sweep", "record_pull_request")
 
@@ -59,7 +59,7 @@ class SteeringContractTest {
         assertEquals(
             setOf(
                 "inspectSource", "proposeWatch", "createWatch", "startWatch", "updateWatchRules", "sweepWatch",
-                "listWatches", "getWatch", "listItems", "getItem",
+                "listWatches", "getWatch", "listItems", "getItem", "sequenceItem",
             ),
             methods,
         )

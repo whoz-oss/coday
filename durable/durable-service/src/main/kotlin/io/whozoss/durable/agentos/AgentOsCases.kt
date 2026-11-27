@@ -21,6 +21,13 @@ data class CaseEventView(
     val questionId: String? = null,
     /** `AgentSelectedEvent`: the agent AgentOS selected for the turn (what really answers, whatever `@name` was written). */
     val agentName: String? = null,
+    /** `ToolRequestEvent` / `ToolResponseEvent`: tool identifier, name, args, success and duration. */
+    val toolRequestId: String? = null,
+    val toolName: String? = null,
+    val toolArgs: String? = null,
+    val toolSuccess: Boolean? = null,
+    val durationMs: Long? = null,
+    val timestamp: String? = null,
 )
 
 /**
@@ -177,15 +184,34 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
         }
     }
 
-    private fun viewOf(n: JsonNode) = CaseEventView(
-        id = n.path("id").textValue(),
-        type = n.path("type").asText(""),
-        role = n.path("actor").path("role").textValue(),
-        status = n.path("status").textValue(),
-        text = textOf(n.path("content")).ifEmpty { n.path("question").asText("") },
-        questionId = n.path("questionId").textValue(),
-        agentName = n.path("agentName").textValue(),
-    )
+    private fun viewOf(n: JsonNode): CaseEventView {
+        val rawType = n.path("type").asText("")
+        val normalizedType = when (rawType.lowercase()) {
+            "message", "messageevent" -> "MessageEvent"
+            "status", "casestatusevent" -> "CaseStatusEvent"
+            "agent_selected", "agentselectedevent" -> "AgentSelectedEvent"
+            "question", "questionevent" -> "QuestionEvent"
+            "answer", "answerevent" -> "AnswerEvent"
+            "tool_request", "toolrequestevent" -> "ToolRequestEvent"
+            "tool_response", "toolresponseevent" -> "ToolResponseEvent"
+            else -> rawType
+        }
+        return CaseEventView(
+            id = n.path("id").textValue(),
+            type = normalizedType,
+            role = n.path("actor").path("role").textValue()?.uppercase(),
+            status = n.path("status").textValue()?.uppercase(),
+            text = textOf(n.path("content")).ifEmpty { textOf(n.path("output")) }.ifEmpty { n.path("question").asText("") },
+            questionId = n.path("questionId").textValue(),
+            agentName = n.path("agentName").textValue(),
+            toolRequestId = n.path("toolRequestId").textValue(),
+            toolName = n.path("toolName").textValue(),
+            toolArgs = n.path("args").textValue(),
+            toolSuccess = if (n.has("success")) n.path("success").asBoolean(true) else null,
+            durationMs = if (n.has("durationMs") && !n.path("durationMs").isNull) n.path("durationMs").asLong() else null,
+            timestamp = n.path("timestamp").textValue(),
+        )
+    }
 
     /** A message is a string, or a list of parts `{type, content}`: the texts are joined. */
     private fun textOf(content: JsonNode): String = when {

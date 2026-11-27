@@ -37,7 +37,7 @@ class ArchitectAgentContractTest {
         val integrations = agent().path("integrations")
         assertTrue(integrations.isObject)
         // Every entry is an EMPTY list: an opt-out. A null value (all tools) or a filled list (some tools) would grant tools.
-        integrations.fields().forEach { (name, tools) ->
+        integrations.properties().forEach { (name, tools) ->
             assertTrue(tools.isArray && tools.size() == 0, "$name must be an explicit opt-out (an empty list), got: $tools")
         }
         // The built-in exchanges are ON by default and have write tools: opting out of both is what keeps this agent from writing files.

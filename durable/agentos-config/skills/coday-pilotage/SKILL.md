@@ -171,10 +171,12 @@ with a different guess.
 - A **GitHub** issue is announced on Slack and, in mode `FIX`, gets a Factory run when it is ready and unassigned (no Jira ticket, no Jira
   comment, no GitHub comment). A GitHub build is only reported on Slack: no Factory run, no rerun, no cancel.
 
-## Questions about what a watch found
+## Questions about what a watch found and sequencing runs
 
-`list_watches`, `get_watch`, `list_items`, `get_item`. Summarise status counts, what is blocked or incomplete and
-why. `update_watch_rules` changes only thresholds, ignored patterns, critical services, the statuses kept, the readiness
+`list_watches`, `get_watch`, `list_items`, `get_item`, `sequence_item`. Summarise status counts, what is blocked or incomplete and
+why.
+- **Sequencing runs (`CODAY_DURABLE_STEERING__sequence_item`)**: each item returned by `list_items` / `get_item` includes its implementation footprint (`footprintFiles`, `footprintModules`) and sequencing state (`sequencingHeld`, `waitForKeys`, `sequencingReason`). When two ready tickets touch the same files or modules (or depend on one another), call `sequence_item` with `waitFor: ["<blocker key>"]` so the dependent ticket waits until the blocker's pull request is merged (`RESOLVED` / `DONE`). To release a held item so it starts on the next sweep, call `sequence_item` with `waitFor: []`.
+- `update_watch_rules` changes only thresholds, ignored patterns, critical services, the statuses kept, the readiness
 switch (`readinessEnabled`) and the readiness criteria of
 one of the user's own watches; use it when the user asks for exactly that, and show the new rules back.
 

@@ -3,6 +3,7 @@ import {
   DiagnosisPhase,
   FailureDiagnosis,
   Incident,
+  ItemSequencing,
   KIND_DATADOG,
   KIND_FACTORY_RUNS,
   KIND_JIRA,
@@ -180,6 +181,7 @@ const INTERNAL_ATTRIBUTES = [
   'notifiedHash',
   'assignmentHold',
   'failureDiagnosis',
+  'sequencing',
 ]
 
 const PHASES: DiagnosisPhase[] = ['QUEUED', 'STARTING', 'ANALYSING', 'DIAGNOSED', 'UNAVAILABLE']
@@ -224,6 +226,80 @@ export function itemDiagnosis(item: Incident): FailureDiagnosis | undefined {
     summarySent: raw['summarySent'] === true,
     lastError: text(raw['lastError']),
   }
+}
+
+/** The active statuses of a blocker: its pull request is not merged yet. */
+const BLOCKER_ACTIVE: Incident['status'][] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', 'BLOCKED', 'NEEDS_INFO']
+
+/**
+ * The sequencing the supervisor stored on an item (`attributes.sequencing`), read defensively; undefined when the item was never sequenced.
+ * An item with nothing to say (no blocker, no reason, no question, no footprint) is not shown as sequenced.
+ */
+export function itemSequencing(item: Incident): ItemSequencing | undefined {
+  const raw = item.attributes?.['sequencing']
+  if (!isRecord(raw)) return undefined
+  const footprint: Record<string, unknown> = isRecord(raw['footprint']) ? raw['footprint'] : {}
+  const rawQuestion = raw['question']
+  const question: Record<string, unknown> | undefined = isRecord(rawQuestion) ? rawQuestion : undefined
+  const options: unknown[] = question && Array.isArray(question['options']) ? question['options'] : []
+  const state: ItemSequencing = {
+    footprint: {
+      modules: textList(footprint['modules']),
+      files: textList(footprint['files']),
+      summary: text(footprint['summary']) ?? '',
+    },
+    waitForIds: textList(raw['waitForIds']),
+    waitForKeys: textList(raw['waitForKeys']),
+    reason: text(raw['reason']),
+    question:
+      question && text(question['id'])
+        ? {
+            id: text(question['id']) as string,
+            prompt: text(question['prompt']) ?? '',
+            options: options
+              .filter(isRecord)
+              .map((o) => ({ id: text(o['id']) ?? '', label: text(o['label']) ?? '' }))
+              .filter((o) => o.id),
+            answeredChoice: text(question['answeredChoice']),
+            answeredAt: text(question['answeredAt']),
+          }
+        : undefined,
+    decidedAt: text(raw['decidedAt']),
+    manual: raw['manual'] === true,
+  }
+  const empty =
+    state.waitForIds.length === 0 &&
+    state.waitForKeys.length === 0 &&
+    !state.question &&
+    !state.reason &&
+    state.footprint.files.length === 0 &&
+    state.footprint.modules.length === 0
+  return empty ? undefined : state
+}
+
+/**
+ * What an item waits for before its Factory workflow starts: its blockers that have not merged yet (named by key), or a question the user has not
+ * answered. Undefined when nothing holds it (never sequenced, released, or every blocker merged). [all] are the listed items, to read the blockers'
+ * statuses; a blocker that is not listed is taken as still active (the supervisor, not the cockpit, decides when it is released).
+ */
+export function itemHeldBy(item: Incident, all: Incident[]): { keys: string[]; question: boolean } | undefined {
+  if (!['DETECTED', 'TICKETED'].includes(item.status) || item.workflowId) return undefined
+  const s = itemSequencing(item)
+  if (!s) return undefined
+  const question = !!s.question && !s.question.answeredChoice
+  const keys = s.waitForKeys.length > 0 ? s.waitForKeys : s.waitForIds
+  const pending = keys.filter((key, index) => {
+    const blocker = all.find(
+      (i) =>
+        i.id === s.waitForIds[index] ||
+        i.id === key ||
+        i.jiraKey === key ||
+        i.externalKey === key ||
+        i.externalKey?.endsWith(`#${key.replace('#', '')}`)
+    )
+    return !blocker || BLOCKER_ACTIVE.includes(blocker.status) || blocker.status === 'FAILED'
+  })
+  return pending.length > 0 || question ? { keys: pending, question } : undefined
 }
 
 export type ProcessingStage =

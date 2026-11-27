@@ -21,6 +21,8 @@ import {
   itemReadinessMissing,
   itemReadinessReason,
   itemService,
+  itemSequencing,
+  itemHeldBy,
   itemSourceStatus,
   itemStatusNote,
   itemTicketKey,
@@ -75,6 +77,7 @@ import {
 } from '../../shared/pills'
 import { CountdownComponent } from '../../shared/countdown'
 import { poll } from '../../shared/polling'
+import { SupervisorDrawerService } from '../../shared/supervisor/supervisor-drawer.service'
 import { breakdownRows, jiraCountsOf, logLines } from './watch-detail.helpers'
 
 type Tab = 'incidents' | 'sweeps' | 'logs' | 'categories' | 'config'
@@ -162,6 +165,10 @@ const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', '
     .source-line {
       margin-bottom: 12px;
     }
+    .seq {
+      color: var(--color-accent-700, #6d3fc4);
+      font-weight: 600;
+    }
     .source-line code {
       overflow-wrap: anywhere;
     }
@@ -180,6 +187,7 @@ export class WatchDetailComponent implements OnInit {
 
   protected readonly api = inject(DurableApiService)
   private readonly router = inject(Router)
+  private readonly supervisorDrawer = inject(SupervisorDrawerService)
 
   protected readonly tab = signal<Tab>('incidents')
   protected readonly summary = signal<WatchSummary | null>(null)
@@ -295,10 +303,27 @@ export class WatchDetailComponent implements OnInit {
   /** Status of an item in its source (Jira...), and why it has its status in the watch: read by the items table. */
   protected readonly sourceStatus = itemSourceStatus
   protected readonly statusNote = itemStatusNote
+  /** What the supervisor decided for an item: its footprint, why it waits, what it waits for (until the pull request of the blocker is merged). */
+  protected readonly sequencing = itemSequencing
+
+  /** What holds an item back before its Factory workflow starts, read against the listed items (blockers are named by key). */
+  protected heldBy(item: Incident): { keys: string[]; question: boolean } | undefined {
+    return itemHeldBy(item, this.incidents())
+  }
+
+  /** Footprint tags of an item: its files (bare names) and modules, a handful. */
+  protected footprintTags(item: Incident): string[] {
+    const f = itemSequencing(item)?.footprint
+    if (!f) return []
+    return [...f.files.map((p) => p.split('/').pop() ?? p), ...f.modules].slice(0, 6)
+  }
 
   private readonly destroyRef = inject(DestroyRef)
 
   ngOnInit(): void {
+    // The Agent drawer follows the watch shown, and goes back to every watch when the page is left.
+    this.supervisorDrawer.followWatch(this.id())
+    this.destroyRef.onDestroy(() => this.supervisorDrawer.followWatch(null))
     poll(this.destroyRef, () => this.load())
   }
 

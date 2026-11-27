@@ -32,5 +32,6 @@ parameters:
     - "get_watch"
     - "list_items"
     - "get_item"
+    - "sequence_item"
   timeoutSeconds: 60
   responseFormat: "yaml"

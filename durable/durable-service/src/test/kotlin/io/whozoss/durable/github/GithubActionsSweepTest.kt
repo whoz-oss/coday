@@ -200,7 +200,7 @@ class GithubActionsSweepTest {
         val failed = f.sweep(15, narrow)
 
         assertEquals(SweepStatus.FAILED, failed.sweep.status)
-        assertTrue("GITHUB_TOKEN" in failed.sweep.error!! && "mute its item" in failed.sweep.error!!, failed.sweep.error)
+        assertTrue("GITHUB_TOKEN" in failed.sweep.error!! && "mute its item" in failed.sweep.error, failed.sweep.error)
         assertEquals(IncidentStatus.DETECTED, f.item(run1).status, "not muted: the state is preserved")
         assertEquals(IncidentStatus.DETECTED, f.item("github-run:acme/app#2").status)
         assertTrue(f.notifier.sent.isEmpty())

@@ -16,7 +16,19 @@ data class DurableProperties(
     val jira: Jira = Jira(),
     val github: Github = Github(),
     val diagnosis: Diagnosis = Diagnosis(),
+    val supervisor: Supervisor = Supervisor(),
 ) {
+    /**
+     * The supervisor of the Factory runs (sequencing of ready items, the Agent drawer of the cockpit). Everything it decides is done in code; an agent is
+     * only something to talk to from the drawer.
+     */
+    data class Supervisor(
+        /** Name of the AgentOS agent the drawer talks to (a read-only agent of the watch namespace). Blank = the architect agent, else none: commands only. */
+        val agent: String = "",
+        /** Dedicated AgentOS namespace UUID where the supervisor's Case lives, so it never mixes with project namespaces. Blank = the watch's namespace. */
+        val namespaceId: String = "",
+    )
+
     data class Persistence(
         /** `embedded-neo4j` (default, in-process engine) or `neo4j` (standalone, configure spring.neo4j.*). */
         val mode: String = "embedded-neo4j",

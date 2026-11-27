@@ -90,7 +90,7 @@ class JiraTransitionsTest {
         val refused = FakeAppTools { _, _ -> AppToolResult(false, "", errorType = "AUTHORIZATION_REQUIRED", errorMessage = "authorize JIRA") }
         val outcome = JiraTickets(properties, RestJiraApi(properties.jira, refused)).transition(watch, item("To Do"), "In Progress")
         assertNull(outcome.ref)
-        assertTrue("AUTHORIZATION_REQUIRED" in outcome.error!! && "authorize JIRA" in outcome.error!!)
+        assertTrue("AUTHORIZATION_REQUIRED" in outcome.error!! && "authorize JIRA" in outcome.error)
 
         assertEquals("no Jira ticket yet", JiraTickets(properties, jira()).transition(watch, item("To Do", key = null), "x").error)
     }

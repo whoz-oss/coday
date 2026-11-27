@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal } from '@angular/core'
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
 import { ThemePickerComponent } from '@whoz-oss/design-system'
 import { DurableApiService } from './core/durable-api.service'
 import { ModuleManifest } from './core/models'
 import { statusClass } from './shared/pills'
+import { SupervisorDrawerComponent } from './shared/supervisor/supervisor-drawer.component'
+import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.service'
 
 /**
  * Top bar + routed page, in the style of the AgentOS shell of Coday (brand left, plain links with an underlined
@@ -12,7 +14,7 @@ import { statusClass } from './shared/pills'
  */
 @Component({
   selector: 'dc-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, ThemePickerComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, ThemePickerComponent, SupervisorDrawerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
@@ -38,12 +40,32 @@ import { statusClass } from './shared/pills'
             <span [class]="status('bad')">Service unreachable</span>
           </div>
         }
+        <button
+          class="btn btn-secondary btn-sm agent-toggle"
+          [class.on]="drawer.open()"
+          [attr.aria-pressed]="drawer.open()"
+          (click)="drawer.toggle()"
+          title="Supervisor agent: sequencing of the Factory runs"
+        >
+          <span class="material-icons ico lg" aria-hidden="true">smart_toy</span>
+          Agent
+          @if (drawer.openQuestions() > 0) {
+            <span class="badge" [attr.aria-label]="drawer.openQuestions() + ' open questions'">{{
+              drawer.openQuestions()
+            }}</span>
+          }
+        </button>
         <ds-theme-picker />
       </div>
     </header>
-    <main class="page">
-      <router-outlet />
-    </main>
+    <div class="layout" [class.with-drawer]="drawer.open()" [style.--drawer-width.px]="drawer.width()">
+      <main class="page">
+        <router-outlet />
+      </main>
+      @if (drawer.open()) {
+        <dc-supervisor-drawer />
+      }
+    </div>
   `,
   styles: `
     .topbar {
@@ -113,6 +135,41 @@ import { statusClass } from './shared/pills'
       margin: 0 auto;
       padding: 24px;
     }
+    /* Split view: the page keeps its width beside the drawer, it is not covered by it. */
+    .layout {
+      display: block;
+    }
+    .layout.with-drawer {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--drawer-width, 420px);
+      align-items: start;
+    }
+    .layout .page {
+      min-width: 0;
+    }
+    .agent-toggle {
+      position: relative;
+    }
+    .agent-toggle.on {
+      border-color: var(--color-accent, #5980a6);
+      background: var(--color-accent-100, #eef6ff);
+    }
+    .badge {
+      min-width: 18px;
+      padding: 0 5px;
+      border-radius: 9px;
+      background: var(--color-accent-700, #6d3fc4);
+      color: var(--color-bg, #fff);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 18px;
+      text-align: center;
+    }
+    @media (max-width: 960px) {
+      .layout.with-drawer {
+        display: block;
+      }
+    }
     @media (max-width: 760px) {
       .topbar {
         padding: 10px 16px;
@@ -127,14 +184,21 @@ import { statusClass } from './shared/pills'
     }
   `,
 })
-export class ShellComponent {
+export class ShellComponent implements OnDestroy {
   private readonly api = inject(DurableApiService)
+  protected readonly drawer = inject(SupervisorDrawerService)
   protected readonly manifest = signal<ModuleManifest | null>(null)
   protected readonly down = signal(false)
   protected readonly status = statusClass
 
   constructor() {
     this.api.module().subscribe({ next: (m) => this.manifest.set(m), error: () => this.down.set(true) })
+    // The badge of open questions lives in the topbar, drawer open or not.
+    this.drawer.start()
+  }
+
+  ngOnDestroy(): void {
+    this.drawer.stop()
   }
 
   protected configItems(m: ModuleManifest): { label: string; ok: boolean }[] {

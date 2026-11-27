@@ -248,7 +248,7 @@ class WatchService(
         return watches.save(
             current.copy(
                 sources = merged,
-                origin = current.origin?.copy(title = fresh.origin.title),
+                origin = origin.copy(title = fresh.origin.title),
                 updatedAt = clock.instant(),
             ),
         )

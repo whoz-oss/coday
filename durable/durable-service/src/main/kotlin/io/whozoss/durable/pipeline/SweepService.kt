@@ -82,6 +82,8 @@ class SweepService(
     properties: DurableProperties,
     /** The architect analysis of a failed Factory execution; null in fixtures that never analyse (a DIAGNOSE_FAILURE action is then refused, never swallowed). */
     private val diagnosis: FailureDiagnosisService? = null,
+    /** Decides which ready items wait for the merge of another one (see [RunSequencingService]); null in fixtures that never sequence. */
+    private val sequencing: RunSequencingService? = null,
 ) {
     private val sweepProps = properties.sweep
 
@@ -468,7 +470,9 @@ class SweepService(
     }
 
     private fun plan(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
-        val all = incidents.findByWatch(watch.id)
+        // The supervisor decides first, in code: what it stores is read back by the planner (RunSequencing.gate).
+        val found = incidents.findByWatch(watch.id)
+        val all = sequencing?.let { runCatching { it.supervise(watch, found) }.onFailure { e -> logger.warn { "[Sweep] sequencing skipped: ${e.message}" } }.getOrNull() } ?: found
         val touched = sweep.incidentIds.toSet()
         val criticalThisSweep = all.count {
             it.id in touched && it.critical && (it.createdAt >= sweep.createdAt || (it.reopenCount > 0 || completedIn(it, sweep)) && it.updatedAt >= sweep.createdAt)

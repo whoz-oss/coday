@@ -3,6 +3,7 @@ package io.whozoss.durable.web
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.pipeline.InspectResult
+import io.whozoss.durable.pipeline.SequencingAck
 import io.whozoss.durable.pipeline.SteeringItemDetail
 import io.whozoss.durable.pipeline.SteeringItemView
 import io.whozoss.durable.pipeline.SteeringRulesPatch
@@ -24,6 +25,9 @@ import org.springframework.web.bind.annotation.RestController
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class SteeringInspectRequest(val namespaceId: String = "", val url: String = "", val kind: SourceKind? = null)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringSequenceRequest(val waitFor: List<String> = emptyList(), val reason: String? = null)
 
 /**
  * The business operations of the general Coday agent (`operationId`s in `openapi/durable-agent-http-api.yaml`, tagged
@@ -87,4 +91,9 @@ class SteeringController(
     @GetMapping("/items/{id}")
     fun getItem(request: HttpServletRequest, @PathVariable id: String): SteeringItemDetail =
         steering.getItem(identity.owner(request), id)
+
+    /** Sequences an item behind `waitFor` (until their PR merges), or releases it (`waitFor` empty). */
+    @PostMapping("/items/{id}/sequence")
+    fun sequenceItem(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: SteeringSequenceRequest): SequencingAck =
+        steering.sequenceItem(identity.owner(request), id, body.waitFor, body.reason)
 }

@@ -34,11 +34,16 @@ const CHECK_EVERY_MS = 2_000
     />
 
     <section class="card stack ns">
-      <label class="field">
-        AgentOS namespace
+      <div class="field">
+        <label for="connections-namespace">AgentOS namespace</label>
         <div class="row nowrap">
           @if (namespaces().length > 0) {
-            <select class="input" [ngModel]="namespace()" (ngModelChange)="pickNamespace($event)">
+            <select
+              id="connections-namespace"
+              class="input"
+              [ngModel]="namespace()"
+              (ngModelChange)="pickNamespace($event)"
+            >
               <option value="">Select a namespace…</option>
               @for (ns of namespaces(); track ns.id) {
                 <option [value]="ns.id">{{ ns.name }}</option>
@@ -49,6 +54,7 @@ const CHECK_EVERY_MS = 2_000
             </select>
           } @else {
             <input
+              id="connections-namespace"
               class="input"
               [ngModel]="namespace()"
               (ngModelChange)="draft.set($event)"
@@ -61,7 +67,7 @@ const CHECK_EVERY_MS = 2_000
           </button>
         </div>
         <small>The namespace whose Atlassian and Datadog integrations coday-durable uses, as you (its user).</small>
-      </label>
+      </div>
     </section>
 
     @if (error()) {

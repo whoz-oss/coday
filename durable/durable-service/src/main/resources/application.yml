@@ -151,6 +151,11 @@ durable:
     # A message to the architect whose delivery is unclear is never sent again: after this delay its marker is looked for in the case.
     message-settle-minutes: ${DURABLE_DIAGNOSIS_MESSAGE_SETTLE_MINUTES:2}
     max-evidence-workflows: ${DURABLE_DIAGNOSIS_MAX_EVIDENCE_WORKFLOWS:3}
+  supervisor:
+    # Agent the cockpit's Agent drawer talks to (blank = the architect agent above, else auto-resolved in the supervisor namespace).
+    agent: ${DURABLE_SUPERVISOR_AGENT:}
+    # Dedicated AgentOS namespace for the supervisor Case (blank = the watch's namespace).
+    namespace-id: ${DURABLE_SUPERVISOR_NAMESPACE:bada6188-a179-4bd1-8d74-7c53f7981c0c}
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}

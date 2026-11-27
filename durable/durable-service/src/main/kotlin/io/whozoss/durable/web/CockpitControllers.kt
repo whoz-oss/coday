@@ -14,6 +14,10 @@ import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.pipeline.InspectResult
 import io.whozoss.durable.pipeline.NotFoundException
+import io.whozoss.durable.pipeline.RunSequencingService
+import io.whozoss.durable.pipeline.SequencingAck
+import io.whozoss.durable.pipeline.SupervisorFeedView
+import io.whozoss.durable.pipeline.SupervisorMessageResult
 import io.whozoss.durable.pipeline.SourceAdapters
 import io.whozoss.durable.pipeline.SourceOption
 import io.whozoss.durable.pipeline.SweepService
@@ -104,6 +108,35 @@ data class SourceKindView(
 )
 
 data class PullRequestInput(val url: String, val number: Int? = null)
+
+/** [whenBusy]: `follow-up` (default) queues the message behind the agent's current turn, `interrupt` stops that turn first. */
+data class SupervisorMessageInput(val watchId: String? = null, val content: String = "", val whenBusy: String? = null)
+
+data class SupervisorAnswerInput(val choice: String = "")
+
+/** [waitFor]: ids, Jira keys or `#42` of the items that must merge first; empty releases the item. */
+data class SequenceInput(val waitFor: List<String> = emptyList(), val reason: String? = null)
+
+/** The Agent drawer of the cockpit: what the supervisor did and asks, and what the user tells it. */
+@RestController
+@RequestMapping("/api/durable")
+class SupervisorController(private val supervisor: RunSequencingService) {
+    @GetMapping("/supervisor")
+    fun feed(@RequestParam(required = false) watchId: String?, http: HttpServletRequest): SupervisorFeedView =
+        supervisor.feed(watchId, http.callerIdentity())
+
+    @PostMapping("/supervisor/messages")
+    fun message(@RequestBody input: SupervisorMessageInput, http: HttpServletRequest): SupervisorMessageResult =
+        supervisor.message(input.watchId, input.content, input.whenBusy, http.callerIdentity())
+
+    @PostMapping("/supervisor/questions/{incidentId}/answer")
+    fun answer(@PathVariable incidentId: String, @RequestBody input: SupervisorAnswerInput): SequencingAck =
+        supervisor.answer(incidentId, input.choice)
+
+    @PostMapping("/incidents/{incidentId}/sequence")
+    fun sequence(@PathVariable incidentId: String, @RequestBody input: SequenceInput): SequencingAck =
+        supervisor.sequence(incidentId, input.waitFor, input.reason)
+}
 
 @RestController
 @RequestMapping("/api/durable")

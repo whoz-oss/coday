@@ -180,10 +180,10 @@ const AGENTS_DEBOUNCE_MS = 300
               watch.
             </div>
           } @else {
-            <label class="field">
-              Only this workstream (optional)
+            <div class="field">
+              <label for="wf-workstream">Only this workstream (optional)</label>
               @if (workstreamChoices().length > 0) {
-                <select class="input" formControlName="factoryWorkstream">
+                <select id="wf-workstream" class="input" formControlName="factoryWorkstream">
                   <option value="">All the workstreams I may read</option>
                   @for (w of workstreamChoices(); track w.id) {
                     <option [value]="w.id">{{ w.label }}</option>
@@ -194,6 +194,7 @@ const AGENTS_DEBOUNCE_MS = 300
                 </select>
               } @else {
                 <input
+                  id="wf-workstream"
                   class="input"
                   formControlName="factoryWorkstream"
                   placeholder="empty = every workstream I may read (a workstream id, name or namespace id)"
@@ -204,7 +205,7 @@ const AGENTS_DEBOUNCE_MS = 300
                 may read: the server refuses a workstream you cannot use. It is not the AgentOS namespace below, which
                 only hosts the schedule of the watch.
               </small>
-            </label>
+            </div>
           }
           <label class="field">
             Minutes a human wait lasts before it is reported
@@ -238,10 +239,10 @@ const AGENTS_DEBOUNCE_MS = 300
                 a Factory run) and Slack gets its summary. Nothing is retried, repaired or cancelled in Factory. A human
                 wait keeps the plain alert.
               </small>
-              <label class="field">
-                Architect agent
+              <div class="field">
+                <label for="wf-architect-agent">Architect agent</label>
                 @if (agents().length > 0) {
-                  <select class="input" formControlName="architectAgent">
+                  <select id="wf-architect-agent" class="input" formControlName="architectAgent">
                     <option value="">Select a read-only agent</option>
                     @for (a of agents(); track a.id) {
                       <option [value]="a.name">{{ a.name }}</option>
@@ -252,6 +253,7 @@ const AGENTS_DEBOUNCE_MS = 300
                   </select>
                 } @else {
                   <input
+                    id="wf-architect-agent"
                     class="input"
                     formControlName="architectAgent"
                     placeholder="Architect (the service default when empty)"
@@ -262,7 +264,7 @@ const AGENTS_DEBOUNCE_MS = 300
                   Its name must be exact and not the beginning of another agent's name: AgentOS picks a mention by
                   prefix.
                 </small>
-              </label>
+              </div>
               @if (form.value.failureResponse === 'DIAGNOSE_AND_TICKET') {
                 <label class="field">
                   Jira project of the technical tickets
@@ -379,10 +381,10 @@ const AGENTS_DEBOUNCE_MS = 300
             Name
             <input class="input" formControlName="name" placeholder="API prod – errors" />
           </label>
-          <label class="field">
-            Namespace AgentOS
+          <div class="field">
+            <label for="wf-namespace">Namespace AgentOS</label>
             @if (namespaces().length > 0) {
-              <select class="input" formControlName="namespaceId">
+              <select id="wf-namespace" class="input" formControlName="namespaceId">
                 @for (ns of namespaces(); track ns.id) {
                   <option [value]="ns.id">{{ ns.name }}</option>
                 }
@@ -391,7 +393,7 @@ const AGENTS_DEBOUNCE_MS = 300
                 }
               </select>
             } @else {
-              <input class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+              <input id="wf-namespace" class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
             }
             <small>
               Namespace of the ScheduledPrompt and of the Datadog / Jira / GitHub
@@ -404,12 +406,14 @@ const AGENTS_DEBOUNCE_MS = 300
                 >
               }
             </small>
-          </label>
+          </div>
           @if (!isRuns() && (!isFactory() || legacyFactory())) {
-            <label class="field">
-              {{ isFactory() ? 'Factory namespace read (this watch only)' : 'Factory destination namespace' }}
+            <div class="field">
+              <label for="wf-factory-namespace">{{
+                isFactory() ? 'Factory namespace read (this watch only)' : 'Factory destination namespace'
+              }}</label>
               @if (namespaces().length > 0) {
-                <select class="input" formControlName="factoryNamespaceId">
+                <select id="wf-factory-namespace" class="input" formControlName="factoryNamespaceId">
                   <option value="">Same as watch namespace</option>
                   @for (ns of namespaces(); track ns.id) {
                     <option [value]="ns.id">{{ ns.name }}</option>
@@ -419,19 +423,24 @@ const AGENTS_DEBOUNCE_MS = 300
                   }
                 </select>
               } @else {
-                <input class="input" formControlName="factoryNamespaceId" placeholder="default: the watch namespace" />
+                <input
+                  id="wf-factory-namespace"
+                  class="input"
+                  formControlName="factoryNamespaceId"
+                  placeholder="default: the watch namespace"
+                />
               }
               <small>
                 Namespace where the Factory runs are created (mode Fix): it needs a Git repository associated, the
                 BugAnalyst/BugFixer/BugReviewer agents and a Factory workstream mapped to it. Empty = the watch
                 namespace.
               </small>
-            </label>
+            </div>
           }
-          <label class="field">
-            Agent (optional)
+          <div class="field">
+            <label for="wf-agent">Agent (optional)</label>
             @if (agents().length > 0) {
-              <select class="input" formControlName="agentConfigId">
+              <select id="wf-agent" class="input" formControlName="agentConfigId">
                 <option value="">Default scheduler agent (Durablay)</option>
                 @for (a of agents(); track a.id) {
                   <option [value]="a.id">{{ a.name }}</option>
@@ -442,12 +451,13 @@ const AGENTS_DEBOUNCE_MS = 300
               </select>
             } @else {
               <input
+                id="wf-agent"
                 class="input"
                 formControlName="agentConfigId"
                 placeholder="default: DURABLE_AGENTOS_AGENT_CONFIG_ID"
               />
             }
-          </label>
+          </div>
         </div>
       </section>
 
@@ -609,10 +619,10 @@ const AGENTS_DEBOUNCE_MS = 300
             </label>
           }
           @if (form.value.mode === 'FIX' && !isFactory()) {
-            <label class="field">
-              Factory workflow type
+            <div class="field">
+              <label for="wf-workflow-type">Factory workflow type</label>
               @if (workflowOptions().length > 0) {
-                <select class="input" formControlName="workflowType">
+                <select id="wf-workflow-type" class="input" formControlName="workflowType">
                   @for (w of workflowOptions(); track w.id) {
                     <option [value]="w.id">{{ w.label }}</option>
                   }
@@ -621,9 +631,9 @@ const AGENTS_DEBOUNCE_MS = 300
                   }
                 </select>
               } @else {
-                <input class="input" formControlName="workflowType" placeholder="bug-fix" />
+                <input id="wf-workflow-type" class="input" formControlName="workflowType" placeholder="bug-fix" />
               }
-            </label>
+            </div>
             <label class="field">
               Max workflows per sweep
               <input class="input" type="number" min="0" formControlName="maxWorkflowsPerSweep" />

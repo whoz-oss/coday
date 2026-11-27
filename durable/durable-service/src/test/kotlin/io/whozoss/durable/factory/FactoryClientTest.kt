@@ -174,7 +174,7 @@ class FactoryClientTest {
         val started = client.start("ns", "bug-fix", "t", "CS-1", "key-1")
 
         assertNull(started.workflowId)
-        assertTrue("400" in started.error!! && "workflowType is invalid" in started.error!!, started.error)
+        assertTrue("400" in started.error!! && "workflowType is invalid" in started.error, started.error)
         assertEquals(listOf(startPath), requests.map { it.first })
     }
 

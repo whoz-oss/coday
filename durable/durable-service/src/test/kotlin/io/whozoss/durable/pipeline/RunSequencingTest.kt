@@ -1,0 +1,426 @@
+package io.whozoss.durable.pipeline
+
+import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.EvidenceSample
+import io.whozoss.durable.domain.IncidentCategory
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WatchActions
+import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.support.FakeAgentOsCases
+import io.whozoss.durable.support.InMemoryIncidentRepository
+import io.whozoss.durable.support.InMemorySweepRepository
+import io.whozoss.durable.support.InMemoryWatchRepository
+import io.whozoss.durable.support.MutableClock
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The sequencing of ready items: the planner's gate (merge, not PR open), the supervisor's decisions, the questions and the commands. */
+class RunSequencingTest {
+    private val now = Instant.parse("2026-01-01T10:00:00Z")
+    private val clock = MutableClock(now)
+    private val watches = InMemoryWatchRepository()
+    private val incidents = InMemoryIncidentRepository()
+    private val sweeps = InMemorySweepRepository()
+    private val agentOs = FakeAgentOsCases()
+    private val watch = Watch(
+        id = "w1", name = "Bugs", namespaceId = "ns", owner = "alice", createdAt = now, updatedAt = now,
+        actions = WatchActions(mode = WatchMode.FIX),
+    ).also { watches.save(it) }
+
+    private fun service(agent: String = "Supervisor") = RunSequencingService(
+        DurableProperties(supervisor = DurableProperties.Supervisor(agent = agent)), watches, incidents, sweeps, agentOs, clock,
+    )
+
+    private fun item(
+        key: String,
+        status: IncidentStatus = IncidentStatus.TICKETED,
+        description: String = "",
+        impact: Double = 0.5,
+        state: RunSequencingState? = null,
+        workflowId: String? = null,
+    ): WorkItem {
+        val base = WorkItem(
+            id = "id-$key", watchId = "w1", fingerprint = "jira:$key", sourceKind = SourceKind.JIRA, title = "[$key] Export fails",
+            externalKey = key, jiraKey = key, category = IncidentCategory.CODE, critical = true, impact = impact, status = status,
+            workflowId = workflowId, firstSeen = now, lastSeen = now, createdAt = now, updatedAt = now,
+            samples = if (description.isEmpty()) emptyList() else listOf(EvidenceSample(now, null, null, description)),
+        )
+        return incidents.save(state?.let { base.copy(attributes = it.toAttributes(base.attributes)) } ?: base)
+    }
+
+    private fun plan(all: List<WorkItem>) =
+        ActionPlanner.plan(all, watch.actions, criticalThisSweep = 0, workflowsStartedToday = 0)
+
+    private fun waitingFor(vararg blockers: WorkItem) = RunSequencingState(
+        waitForIds = blockers.map { it.id }, waitForKeys = blockers.map { RunSequencing.keyOf(it) },
+    )
+
+    private fun stateOf(key: String) = RunSequencingState.of(incidents.findById("id-$key")!!.attributes)
+
+    private fun starts(plan: ActionPlanner.Plan) = plan.actions.filter { it.kind == ActionKind.START_WORKFLOW }.map { it.incidentId }
+
+    // ---------------------------------------------------------------------------------------------
+    // The planner: a blocker holds the item until its PR is MERGED
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `an item waits while its blocker is detected, ticketed, fixing or in review, and starts once it is resolved or done`() {
+        val blockerStatuses = mapOf(
+            IncidentStatus.DETECTED to true, IncidentStatus.TICKETED to true, IncidentStatus.FIXING to true, IncidentStatus.IN_REVIEW to true,
+            IncidentStatus.BLOCKED to true, IncidentStatus.NEEDS_INFO to true, IncidentStatus.RESOLVED to false, IncidentStatus.DONE to false,
+        )
+        blockerStatuses.forEach { (status, holds) ->
+            incidents.items.clear()
+            val a = item("A-1", status, workflowId = "wf-1".takeIf { status == IncidentStatus.FIXING || status == IncidentStatus.IN_REVIEW })
+            val b = item("B-2", state = waitingFor(a), impact = 0.1)
+            val result = plan(listOf(a, b))
+            if (holds) {
+                assertFalse(b.id in starts(result), "held while A is $status")
+                assertContains(result.notes, "sequenced: B-2 waits for A-1 to merge")
+                assertTrue(result.actions.none { it.incidentId == b.id }, "no start transition either")
+            } else {
+                assertContains(starts(result), b.id, "released once A is $status")
+            }
+        }
+    }
+
+    @Test
+    fun `a blocker found by its key is as good as one found by its id`() {
+        val a = item("A-1", IncidentStatus.IN_REVIEW, workflowId = "wf")
+        val b = item("B-2", state = RunSequencingState(waitForKeys = listOf("a-1")))
+
+        assertFalse(b.id in starts(plan(listOf(a, b))))
+        assertTrue(b.id in starts(plan(listOf(a.copy(status = IncidentStatus.RESOLVED), b))))
+    }
+
+    @Test
+    fun `an item whose blocker is no longer tracked, or was muted, is not held for ever`() {
+        val a = item("A-1", IncidentStatus.MUTED)
+        val b = item("B-2", state = waitingFor(a))
+        assertTrue(b.id in starts(plan(listOf(a, b))))
+        assertTrue(b.id in starts(plan(listOf(b))))
+    }
+
+    @Test
+    fun `a failed blocker keeps the item held and says so, the user decides`() {
+        val a = item("A-1", IncidentStatus.FAILED, workflowId = "wf")
+        val b = item("B-2", state = waitingFor(a))
+
+        val result = plan(listOf(a, b))
+
+        assertTrue(starts(result).isEmpty())
+        assertContains(result.notes, "sequenced: B-2 held, A-1 failed (the user decides)")
+    }
+
+    @Test
+    fun `an item with an unanswered question is held, an answered one is not`() {
+        val open = SequencingQuestion("overlap-x", "Sequence or parallel?")
+        val held = item("B-2", state = RunSequencingState(question = open))
+        val result = plan(listOf(held))
+        assertTrue(starts(result).isEmpty())
+        assertContains(result.notes, "waiting for user answer on overlap-x")
+
+        val answered = item("B-3", state = RunSequencingState(question = open.copy(answeredChoice = "PARALLEL")))
+        assertTrue(answered.id in starts(plan(listOf(answered))))
+    }
+
+    @Test
+    fun `a held item does not use the workflow budget and an item without sequencing starts as before`() {
+        val a = item("A-1", IncidentStatus.FIXING, workflowId = "wf")
+        val held = item("B-2", state = waitingFor(a), impact = 0.9)
+        val free = item("C-3", impact = 0.1)
+        val capped = watch.actions.copy(maxWorkflowsPerSweep = 1)
+
+        val result = ActionPlanner.plan(listOf(a, held, free), capped, criticalThisSweep = 0, workflowsStartedToday = 0)
+
+        assertEquals(listOf(free.id), starts(result))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The supervisor: footprints, overlaps, questions
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `the footprint is a bounded digest of files, modules and a short summary`() {
+        val text = "Fix ActionPlanner.kt and durable/durable-service/src/main/kotlin/io/whozoss/durable/pipeline/SweepService.kt " +
+            "in the SweepService, plus apps/durable-cockpit/src/app/shell.component.ts. " + "x".repeat(5000)
+        val footprint = Footprints.of(item("A-1", description = text))
+
+        assertContains(footprint.files, "ActionPlanner.kt")
+        assertContains(footprint.files, "apps/durable-cockpit/src/app/shell.component.ts")
+        assertContains(footprint.modules, "SweepService")
+        assertFalse(footprint.files.any { it.endsWith("README.md") })
+        assertTrue(footprint.summary.length <= Footprints.SUMMARY_MAX)
+        assertFalse(footprint.summary.startsWith("[A-1]"))
+        assertTrue(footprint.files.size <= 12 && footprint.modules.size <= 12)
+    }
+
+    @Test
+    fun `two ready items naming the same file are sequenced, the better ranked one starts, the other waits for its merge`() {
+        val first = item("A-1", description = "Change ActionPlanner.kt to hold items", impact = 0.9)
+        val second = item("B-2", description = "Also touches ActionPlanner.kt for the notes", impact = 0.2)
+
+        val all = service().supervise(watch, listOf(first, second))
+
+        val state = stateOf("B-2")!!
+        assertEquals(listOf("id-A-1"), state.waitForIds)
+        assertEquals(listOf("A-1"), state.waitForKeys)
+        assertContains(state.reason!!, "ActionPlanner.kt")
+        assertNull(state.question)
+        assertNull(stateOf("A-1")?.waitForIds?.takeIf { it.isNotEmpty() })
+        assertEquals(listOf(first.id), starts(plan(all)))
+
+        // Idempotent: a second pass changes nothing.
+        val again = service().supervise(watch, incidents.findByWatch("w1"))
+        assertEquals(state.waitForIds, RunSequencingState.of(again.single { it.id == "id-B-2" }.attributes)!!.waitForIds)
+    }
+
+    @Test
+    fun `a ready item overlapping an item in flight waits for its pull request to be merged, then runs`() {
+        val inFlight = item("A-1", IncidentStatus.IN_REVIEW, description = "Edited SweepService.kt", workflowId = "wf")
+        val ready = item("B-2", description = "Needs a change in SweepService.kt")
+
+        val held = service().supervise(watch, listOf(inFlight, ready))
+        assertTrue(starts(plan(held)).isEmpty())
+
+        // The PR is merged: nothing else is needed, the planner releases it.
+        val merged = incidents.save(inFlight.copy(status = IncidentStatus.RESOLVED))
+        assertEquals(listOf(ready.id), starts(plan(listOf(merged, incidents.findById(ready.id)!!))))
+    }
+
+    @Test
+    fun `an overlap on a module name only is ambiguous and the item is held until the user answers`() {
+        val first = item("A-1", description = "The SweepService must also log", impact = 0.9)
+        val second = item("B-2", description = "SweepService drops a sweep", impact = 0.2)
+
+        val all = service().supervise(watch, listOf(first, second))
+
+        val question = stateOf("B-2")!!.question!!
+        assertTrue(question.open)
+        assertEquals(listOf("SEQUENCE", "PARALLEL", "MUTE"), question.options.map { it.id })
+        assertContains(question.prompt, "B-2 and A-1 both touch SweepService")
+        val result = plan(all)
+        assertEquals(listOf(first.id), starts(result))
+        assertContains(result.notes, "waiting for user answer on ${question.id}")
+
+        val feed = service().feed("w1")
+        assertEquals(listOf("B-2"), feed.questions.map { it.ticketKey })
+        assertEquals("id-B-2", feed.questions.single().incidentId)
+    }
+
+    @Test
+    fun `answering PARALLEL releases the item for the next sweep and the supervisor never holds it again`() {
+        val first = item("A-1", description = "The SweepService must also log", impact = 0.9)
+        val second = item("B-2", description = "SweepService drops a sweep", impact = 0.2)
+        val supervisor = service()
+        supervisor.supervise(watch, listOf(first, second))
+
+        val ack = supervisor.answer("id-B-2", "parallel")
+
+        assertFalse(ack.held)
+        val released = supervisor.supervise(watch, incidents.findByWatch("w1"))
+        assertEquals(setOf("id-A-1", "id-B-2"), starts(plan(released)).toSet())
+        assertTrue(stateOf("B-2")!!.manual)
+        assertEquals(0, supervisor.feed("w1").questions.size)
+    }
+
+    @Test
+    fun `answering SEQUENCE holds the item behind the other one until its merge, MUTE stops following it`() {
+        val first = item("A-1", description = "The SweepService must also log", impact = 0.9)
+        val second = item("B-2", description = "SweepService drops a sweep", impact = 0.2)
+        val third = item("C-3", description = "SweepService is slow", impact = 0.1)
+        val supervisor = service()
+        supervisor.supervise(watch, listOf(first, second, third))
+
+        val ack = supervisor.answer("id-B-2", "HOLD")
+        assertTrue(ack.held)
+        assertEquals(listOf("A-1"), ack.waitFor)
+        assertFalse("id-B-2" in starts(plan(incidents.findByWatch("w1"))))
+
+        supervisor.answer("id-C-3", "MUTE")
+        assertEquals(IncidentStatus.MUTED, incidents.findById("id-C-3")!!.status)
+
+        assertFailsWith<IllegalArgumentException> { supervisor.answer("id-B-2", "SEQUENCE") }
+        assertFailsWith<IllegalArgumentException> { supervisor.answer("id-A-1", "BOGUS") }
+        assertFailsWith<NotFoundException> { supervisor.answer("nope", "PARALLEL") }
+    }
+
+    @Test
+    fun `a blocker that fails raises one question, and the answer decides`() {
+        val a = item("A-1", IncidentStatus.FIXING, workflowId = "wf")
+        val b = item("B-2", state = waitingFor(a))
+        val supervisor = service()
+        incidents.save(a.withStatus(IncidentStatus.FAILED, now, "workflow failed"))
+
+        supervisor.supervise(watch, incidents.findByWatch("w1"))
+        supervisor.supervise(watch, incidents.findByWatch("w1"))
+
+        val question = stateOf("B-2")!!.question!!
+        assertEquals("blocked-id-A-1", question.id)
+        assertContains(question.prompt, "A-1")
+        assertTrue(starts(plan(incidents.findByWatch("w1"))).isEmpty())
+        assertEquals(1, supervisor.feed("w1").questions.size)
+
+        supervisor.answer(b.id, "PARALLEL")
+        assertTrue(b.id in starts(plan(incidents.findByWatch("w1"))))
+    }
+
+    @Test
+    fun `an overlap question about an item that left the flight is cleared by the supervisor`() {
+        val first = item("A-1", description = "The SweepService must also log", impact = 0.9)
+        val second = item("B-2", description = "SweepService drops a sweep", impact = 0.2)
+        val supervisor = service()
+        supervisor.supervise(watch, listOf(first, second))
+        assertTrue(stateOf("B-2")!!.question!!.open)
+
+        incidents.save(first.copy(status = IncidentStatus.MUTED))
+        val all = supervisor.supervise(watch, incidents.findByWatch("w1"))
+
+        assertNull(stateOf("B-2")!!.question)
+        assertContains(starts(plan(all)), second.id)
+        assertEquals(0, supervisor.feed("w1").questions.size)
+    }
+
+    @Test
+    fun `a watch that is not in mode FIX is left alone`() {
+        val first = item("A-1", description = "Change ActionPlanner.kt", impact = 0.9)
+        val second = item("B-2", description = "Change ActionPlanner.kt too")
+
+        service().supervise(watch.copy(actions = watch.actions.copy(mode = WatchMode.TICKET)), listOf(first, second))
+
+        assertNull(stateOf("B-2"))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Commands, messages, endpoints' logic
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `the sequencing commands are parsed from a sentence`() {
+        assertEquals(SequencingCommand.After("ABC-123", listOf("ABC-100")), SequencingCommands.parse("please run ABC-123 after ABC-100"))
+        assertEquals(SequencingCommand.After("ABC-3", listOf("ABC-1", "#2")), SequencingCommands.parse("Hold abc-3 until ABC-1 and #2"))
+        assertEquals(SequencingCommand.Unblock("ABC-123"), SequencingCommands.parse("unblock ABC-123"))
+        assertEquals(SequencingCommand.Unblock("ABC-7"), SequencingCommands.parse("run ABC-7 anyway"))
+        assertNull(SequencingCommands.parse("how are the runs doing?"))
+    }
+
+    @Test
+    fun `a command in a message works without AgentOS, sequences the item, then unblocks it`() {
+        val a = item("A-1", IncidentStatus.IN_REVIEW, workflowId = "wf")
+        val b = item("B-2")
+        val supervisor = service(agent = "")
+
+        val sequenced = supervisor.message("w1", "run B-2 after A-1", null)
+        assertTrue(sequenced.applied)
+        assertFalse(sequenced.posted)
+        assertEquals("B-2 waits for A-1 to merge.", sequenced.reply)
+        assertFalse(b.id in starts(plan(incidents.findByWatch("w1"))))
+        assertTrue(stateOf("B-2")!!.manual)
+        assertTrue(agentOs.cases.isEmpty())
+
+        // The supervisor never takes a human decision back.
+        supervisor.supervise(watch, incidents.findByWatch("w1"))
+        assertEquals(listOf("A-1"), stateOf("B-2")!!.waitForKeys)
+
+        val released = supervisor.message("w1", "unblock B-2", null)
+        assertTrue(released.applied)
+        assertTrue(b.id in starts(plan(incidents.findByWatch("w1"))))
+        assertEquals(listOf("user", "supervisor", "user", "supervisor"), supervisor.feed("w1").messages.map { it.role })
+        assertNotNull(a)
+    }
+
+    @Test
+    fun `a command that makes no sense is refused with the reason, nothing changes`() {
+        item("A-1", IncidentStatus.IN_REVIEW, workflowId = "wf")
+        item("B-2", state = RunSequencingState(waitForIds = listOf("id-A-1"), waitForKeys = listOf("A-1")))
+        val supervisor = service(agent = "")
+
+        val cycle = supervisor.message("w1", "run A-1 after B-2", null)
+        assertFalse(cycle.applied)
+        assertContains(cycle.reply, "already waits for")
+
+        val unknown = supervisor.message("w1", "run B-2 after ZZ-9", null)
+        assertFalse(unknown.applied)
+        assertContains(unknown.reply, "ZZ-9")
+
+        val started = supervisor.message("w1", "run B-2 after A-1", null)
+        assertTrue(started.applied)
+        incidents.save(incidents.findById("id-B-2")!!.copy(workflowId = "wf-2", status = IncidentStatus.FIXING))
+        val late = supervisor.message("w1", "run B-2 after A-1", null)
+        assertFalse(late.applied)
+        assertContains(late.reply, "already started")
+    }
+
+    @Test
+    fun `a free message goes to the supervisor agent case with a digest, the feed reads the case back`() {
+        item("A-1", IncidentStatus.IN_REVIEW, workflowId = "wf")
+        item("B-2")
+        val supervisor = service()
+
+        val sent = supervisor.message("w1", "what is going on?", "follow-up")
+
+        assertTrue(sent.posted)
+        val caseId = agentOs.caseId()
+        val posted = agentOs.landed(caseId).single()
+        assertTrue(posted.startsWith("@Supervisor ") && "A-1" in posted && "B-2" in posted && "User: what is going on?" in posted, posted)
+        assertFalse("Export fails" in posted, "the digest never carries a ticket")
+
+        agentOs.respond(caseId, "A-1 is in review.")
+        val feed = supervisor.feed("w1")
+        assertEquals(caseId, feed.caseId)
+        assertEquals("Supervisor", feed.agentName)
+        assertEquals(listOf("user" to "what is going on?", "agent" to "A-1 is in review."), feed.messages.map { it.role to it.content })
+
+        // Read again: no duplicate.
+        assertEquals(2, supervisor.feed("w1").messages.size)
+    }
+
+    @Test
+    fun `without a configured agent a free message is answered honestly, the feed has no case`() {
+        val supervisor = service(agent = "")
+
+        val result = supervisor.message("w1", "what is going on?", null)
+
+        assertFalse(result.posted)
+        assertContains(result.reply, "No supervisor agent")
+        assertNull(supervisor.feed("w1").caseId)
+        assertFailsWith<IllegalArgumentException> { supervisor.message("w1", "  ", null) }
+        assertFailsWith<NotFoundException> { supervisor.message("nope", "hello", null) }
+    }
+
+    @Test
+    fun `the feed shows the tool calls and the narrative of the latest sweep`() {
+        val a = item("A-1", IncidentStatus.FIXING, description = "Edit ActionPlanner.kt", workflowId = "wf")
+        val b = item("B-2", description = "Edit ActionPlanner.kt too")
+        val supervisor = service()
+        supervisor.supervise(watch, listOf(a, b))
+        sweeps.save(
+            io.whozoss.durable.domain.Sweep(
+                id = "s1", watchId = "w1", slot = "20260101T1000", status = io.whozoss.durable.domain.SweepStatus.COMPLETED,
+                phases = io.whozoss.durable.domain.SweepPhase.entries.map { io.whozoss.durable.domain.PhaseState(it, io.whozoss.durable.domain.PhaseStatus.DONE) },
+                summary = "3 events, 1 action(s)", createdAt = now, updatedAt = now, endedAt = now.plusSeconds(2),
+            ),
+        )
+
+        val feed = supervisor.feed("w1")
+
+        val tools = feed.entries.flatMap { it.toolCalls }.map { it.tool }
+        assertContains(tools, "sequence_after")
+        assertContains(tools, "complete_sweep")
+        val narrative = feed.entries.mapNotNull { it.narrative }.single { "Active / launched runs" in it }
+        assertContains(narrative, "A-1 (Factory running)")
+        assertContains(narrative, "B-2: waits for A-1 to merge")
+        assertContains(narrative, "ActionPlanner.kt")
+    }
+}

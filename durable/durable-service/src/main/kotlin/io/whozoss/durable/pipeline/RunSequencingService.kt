@@ -1,0 +1,692 @@
+package io.whozoss.durable.pipeline
+
+import io.whozoss.durable.agentos.AgentOsCaseException
+import io.whozoss.durable.agentos.AgentOsCases
+import io.whozoss.durable.agentos.AgentOsDirectory
+import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SweepStatus
+import io.whozoss.durable.domain.Watch
+import io.whozoss.durable.domain.WatchMode
+import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.store.IncidentRepository
+import io.whozoss.durable.store.SweepRepository
+import io.whozoss.durable.store.WatchRepository
+import mu.KLogging
+import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the cockpit's Supervisor drawer reads and sends
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** One compact tool call of the supervisor, as a pill: `sequence_after`, `start_workflow`, `ask_user`, `complete_sweep`. [status]: ok, held, asked, failed. */
+data class ToolCallView(
+    val tool: String,
+    val status: String,
+    val summary: String,
+    val durationMs: Long? = null,
+    val tokens: Long? = null,
+)
+
+/** One line of the feed: a sweep, or a sequencing decision. [narrative] is markdown. */
+data class SupervisorEntry(
+    val id: String,
+    val at: Instant,
+    val watchId: String,
+    val watchName: String,
+    val kind: String,
+    val toolCalls: List<ToolCallView> = emptyList(),
+    val narrative: String? = null,
+)
+
+/** An open `THE AGENT ASKS` card. */
+data class SupervisorQuestionView(
+    val incidentId: String,
+    val watchId: String,
+    val ticketKey: String,
+    val title: String,
+    val prompt: String,
+    val options: List<SequencingOption>,
+    val questionId: String,
+)
+
+/** [role]: user, supervisor (answers of the code), agent (answers of the AgentOS case), or tool (a live tool call in the AgentOS case). */
+data class SupervisorMessage(
+    val id: String,
+    val role: String,
+    val content: String,
+    val at: Instant,
+    val toolCall: ToolCallView? = null,
+)
+
+data class SupervisorFeedView(
+    /** The AgentOS case of the supervisor of the selected watch; null when no agent is configured or no watch is selected. */
+    val caseId: String?,
+    val agentName: String?,
+    /** True while the AgentOS supervisor case is actively thinking or executing a tool (`RUNNING`). */
+    val busy: Boolean = false,
+    val entries: List<SupervisorEntry>,
+    val questions: List<SupervisorQuestionView>,
+    val messages: List<SupervisorMessage>,
+)
+
+/** [applied]: a sequencing command was understood and done. [posted]: the message was handed to the supervisor agent's case. */
+data class SupervisorMessageResult(val reply: String, val applied: Boolean, val posted: Boolean)
+
+/** What a sequencing change did to an item. */
+data class SequencingAck(
+    val incidentId: String,
+    val ticketKey: String,
+    /** True when the item still waits (for a blocker, or for an answer). */
+    val held: Boolean,
+    val waitFor: List<String>,
+    val message: String,
+)
+
+/**
+ * The supervisor of the Factory runs of a watch in mode FIX: it decides, in code, which ready items must wait for the pull request of another one to be
+ * merged (so that plans touching the same files never run in parallel and conflict), asks the user when it cannot settle alone, and keeps the feed the
+ * cockpit's Agent drawer shows.
+ *
+ * What it decides is stored on the items ([RunSequencingState] in `attributes["sequencing"]`) and read by [ActionPlanner] through [RunSequencing.gate]:
+ * nothing here starts a workflow, and nothing is held that a human released. The rules, deliberately simple and deterministic:
+ * - a ready item whose [Footprint] names a FILE that an in-flight item (FIXING / IN_REVIEW) or a better ranked ready item also names waits for it
+ *   (auto-sequenced, said in `reason`);
+ * - an overlap on a module or component name only is ambiguous: the item is held and a [SequencingQuestion] is raised (SEQUENCE, PARALLEL or MUTE);
+ * - a blocker that FAILED keeps the item held and raises a question (the user decides: retry the blocker from its card, run anyway, or keep holding);
+ * - once a human decided ([RunSequencingState.manual]: an answer, `run X after Y`, `unblock X`), the supervisor never changes it by itself.
+ *
+ * A supervisor AgentOS case (`durable.supervisor.agent`, else the architect agent) can be talked to from the drawer; it is advisory (it reads a bounded
+ * digest of the state, never the tickets) and everything it is asked to do goes through the same commands the user has.
+ */
+@Service
+class RunSequencingService(
+    properties: DurableProperties,
+    private val watches: WatchRepository,
+    private val incidents: IncidentRepository,
+    private val sweeps: SweepRepository,
+    private val cases: AgentOsCases,
+    private val clock: Clock,
+    private val directory: AgentOsDirectory? = null,
+) {
+    private val configuredAgent: String? =
+        properties.supervisor.agent.trim().ifEmpty { properties.diagnosis.defaultArchitectAgent.trim() }.ifEmpty { null }
+    private val configuredNamespaceId: String? =
+        properties.supervisor.namespaceId.trim().ifEmpty { null }
+
+    private val lock = Any()
+    private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
+    private val seenEvents = mutableMapOf<String, MutableSet<String>>()
+    private val caseBusy = mutableMapOf<String, Boolean>()
+
+    // ---------------------------------------------------------------------------------------
+    // Deciding (called by the sweep, before the actions are planned)
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Stores the sequencing decisions for the ready items of [watch] and answers the items as they are now. Nothing changes for a watch that is not
+     * in mode FIX, nor for an item a human decided.
+     */
+    fun supervise(watch: Watch, all: List<WorkItem>): List<WorkItem> {
+        if (watch.actions.mode != WatchMode.FIX) return all
+        val now = clock.instant().toString()
+        val current = all.associateBy { it.id }.toMutableMap()
+        fun view() = all.map { current.getValue(it.id) }
+        fun store(item: WorkItem, state: RunSequencingState) {
+            val saved = incidents.save(item.copy(attributes = state.toAttributes(item.attributes), updatedAt = clock.instant()))
+            current[saved.id] = saved
+        }
+
+        val ready = view().filter { RunSequencing.readyForWorkflow(it) }
+            .sortedWith(compareByDescending<WorkItem> { it.impact }.thenBy { it.createdAt }.thenBy { it.id })
+            .take(MAX_CANDIDATES)
+
+        // 0. An overlap question about an item that is no longer in flight (merged, muted, failed) has nothing left to ask.
+        for (item in view()) {
+            if (!item.status.open) continue
+            val state = RunSequencingState.of(item.attributes) ?: continue
+            val question = state.question?.takeIf { it.open && it.id.startsWith(RunSequencing.OVERLAP_PREFIX) } ?: continue
+            val other = current[question.id.removePrefix(RunSequencing.OVERLAP_PREFIX)]
+            if (other != null && other.status in RunSequencing.ACTIVE) continue
+            store(
+                item,
+                state.copy(
+                    question = null, decidedAt = now,
+                    reason = "overlap cleared: ${other?.let { RunSequencing.keyOf(it) } ?: "the other item"} is no longer in flight",
+                ),
+            )
+        }
+
+        // 1. A blocker that failed: the item stays held (the gate) and the user is asked, once per failed blocker.
+        for (item in ready) {
+            val state = RunSequencingState.of(current.getValue(item.id).attributes) ?: continue
+            if (state.question?.open == true) continue
+            val failed = RunSequencing.gate(current.getValue(item.id), view()).failed.firstOrNull() ?: continue
+            val questionId = RunSequencing.BLOCKED_PREFIX + failed.id
+            if (state.question?.id == questionId) continue
+            val key = RunSequencing.keyOf(item)
+            store(
+                current.getValue(item.id),
+                state.copy(
+                    question = SequencingQuestion(
+                        id = questionId,
+                        prompt = "$key waits for ${RunSequencing.keyOf(failed)}, whose run failed. Retry ${RunSequencing.keyOf(failed)} (reopen it), " +
+                            "run $key anyway, or keep holding it?",
+                        options = listOf(
+                            SequencingOption(SequencingChoice.SEQUENCE, "Keep holding $key"),
+                            SequencingOption(SequencingChoice.PARALLEL, "Run $key anyway"),
+                            SequencingOption(SequencingChoice.MUTE, "Mute $key"),
+                        ),
+                    ),
+                    reason = "${RunSequencing.keyOf(failed)} failed",
+                    decidedAt = now,
+                ),
+            )
+        }
+
+        // 2. Overlaps: an item is compared with what is in flight and with the items ranked before it.
+        val inFlight = view().filter { it.status == IncidentStatus.FIXING || it.status == IncidentStatus.IN_REVIEW }
+        for ((index, item) in ready.withIndex()) {
+            val me = current.getValue(item.id)
+            val state = RunSequencingState.of(me.attributes)
+            val evaluable = state == null || (!state.manual && state.question == null && !RunSequencing.gate(me, view()).held)
+            if (!evaluable) continue
+            val footprint = Footprints.of(me)
+            if (footprint.files.isEmpty() && footprint.modules.isEmpty()) continue
+            val others = (inFlight + ready.take(index).map { current.getValue(it.id) })
+                .filter { it.id != me.id && it.status in RunSequencing.ACTIVE }
+                .filter { !RunSequencing.waitsFor(it, me, view()) }
+                .distinctBy { it.id }
+            val strong = linkedMapOf<WorkItem, List<String>>()
+            val weak = linkedMapOf<WorkItem, List<String>>()
+            for (other in others) {
+                val theirs = Footprints.of(other)
+                val files = Footprints.sharedFiles(footprint, theirs)
+                val modules = Footprints.sharedModules(footprint, theirs)
+                if (files.isNotEmpty()) strong[other] = files else if (modules.isNotEmpty()) weak[other] = modules
+            }
+            val key = RunSequencing.keyOf(me)
+            when {
+                strong.isNotEmpty() -> store(
+                    me,
+                    (state ?: RunSequencingState()).copy(
+                        footprint = footprint,
+                        waitForIds = strong.keys.map { it.id },
+                        waitForKeys = strong.keys.map { RunSequencing.keyOf(it) },
+                        reason = "touches the same files as " + strong.entries.joinToString("; ") { (o, f) -> "${RunSequencing.keyOf(o)} (${f.take(3).joinToString()})" } +
+                            ": $key starts once their pull request is merged",
+                        question = null,
+                        decidedAt = now,
+                    ),
+                )
+                weak.isNotEmpty() -> {
+                    val (other, modules) = weak.entries.first().toPair()
+                    val otherKey = RunSequencing.keyOf(other)
+                    store(
+                        me,
+                        (state ?: RunSequencingState()).copy(
+                            footprint = footprint,
+                            reason = "may overlap with $otherKey on ${modules.take(3).joinToString()}",
+                            question = SequencingQuestion(
+                                id = RunSequencing.OVERLAP_PREFIX + other.id,
+                                prompt = "$key and $otherKey both touch ${modules.take(3).joinToString()}. " +
+                                    "Sequence $key until $otherKey's PR is merged, or run in parallel?",
+                                options = listOf(
+                                    SequencingOption(SequencingChoice.SEQUENCE, "Sequence after $otherKey"),
+                                    SequencingOption(SequencingChoice.PARALLEL, "Run in parallel"),
+                                    SequencingOption(SequencingChoice.MUTE, "Hold / Mute"),
+                                ),
+                            ),
+                            decidedAt = now,
+                        ),
+                    )
+                }
+            }
+        }
+        return view()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What a human decides
+    // ---------------------------------------------------------------------------------------
+
+    /** Answers the open question of an item: SEQUENCE (hold behind its blocker), PARALLEL (release it), MUTE (stop following it). */
+    fun answer(incidentId: String, rawChoice: String): SequencingAck {
+        val item = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
+        val choice = SequencingChoice.normalize(rawChoice)
+            ?: throw IllegalArgumentException("The choice must be SEQUENCE, PARALLEL or MUTE (HOLD is accepted for SEQUENCE).")
+        val state = RunSequencingState.of(item.attributes)
+            ?: throw IllegalArgumentException("${RunSequencing.keyOf(item)} has no open question.")
+        val question = state.question?.takeIf { it.open }
+            ?: throw IllegalArgumentException("${RunSequencing.keyOf(item)} has no open question.")
+        val all = incidents.findByWatch(item.watchId)
+        val now = clock.instant()
+        val answered = question.copy(answeredChoice = choice, answeredAt = now.toString())
+        val key = RunSequencing.keyOf(item)
+        return when (choice) {
+            SequencingChoice.PARALLEL -> {
+                save(item, state.copy(waitForIds = emptyList(), waitForKeys = emptyList(), question = answered, manual = true, reason = "released by the user: runs in parallel", decidedAt = now.toString()))
+                ack(item.id, "$key runs at the next sweep, in parallel.")
+            }
+            SequencingChoice.MUTE -> {
+                val muted = item.copy(attributes = state.copy(question = answered, manual = true, decidedAt = now.toString()).toAttributes(item.attributes))
+                    .withStatus(IncidentStatus.MUTED, now, "muted from the supervisor")
+                incidents.save(muted)
+                ack(item.id, "$key is muted.")
+            }
+            else -> {
+                // An overlap question names its blocker in its id; a failed-blocker one keeps the blockers it already has.
+                val extra = question.id.takeIf { it.startsWith(RunSequencing.OVERLAP_PREFIX) }
+                    ?.removePrefix(RunSequencing.OVERLAP_PREFIX)?.let { id -> all.firstOrNull { it.id == id } }
+                val ids = (state.waitForIds + listOfNotNull(extra?.id)).distinct()
+                val keys = (state.waitForKeys + listOfNotNull(extra?.let { RunSequencing.keyOf(it) })).distinct()
+                save(item, state.copy(waitForIds = ids, waitForKeys = keys, question = answered, manual = true, reason = "held by the user until the blocker's PR is merged", decidedAt = now.toString()))
+                ack(item.id, "$key is held until its blocker's pull request is merged.")
+            }
+        }
+    }
+
+    /**
+     * Makes [incidentId] wait for [waitFor] (ids, Jira keys, `#42`...) to merge, or, with an empty list, releases it. A human decision: the
+     * supervisor never overrides it.
+     */
+    fun sequence(incidentId: String, waitFor: List<String>, reason: String? = null): SequencingAck {
+        val item = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
+        val all = incidents.findByWatch(item.watchId)
+        val blockers = waitFor.filter { it.isNotBlank() }.map { resolveOne(it, all) }
+        return sequenceItem(item, blockers, all, reason)
+    }
+
+    private fun sequenceItem(item: WorkItem, blockers: List<WorkItem>, all: List<WorkItem>, reason: String?): SequencingAck {
+        val key = RunSequencing.keyOf(item)
+        val now = clock.instant()
+        val state = RunSequencingState.of(item.attributes) ?: RunSequencingState(footprint = Footprints.of(item))
+        val open = state.question?.takeIf { it.open }
+        if (blockers.isEmpty()) {
+            save(
+                item,
+                state.copy(
+                    waitForIds = emptyList(), waitForKeys = emptyList(), manual = true, decidedAt = now.toString(),
+                    question = open?.copy(answeredChoice = SequencingChoice.PARALLEL, answeredAt = now.toString()) ?: state.question,
+                    reason = reason ?: "released by the user: runs at the next sweep",
+                ),
+            )
+            return ack(item.id, "$key runs at the next sweep.")
+        }
+        require(blockers.none { it.id == item.id }) { "$key cannot wait for itself." }
+        blockers.firstOrNull { RunSequencing.waitsFor(it, item, all) }?.let {
+            throw IllegalArgumentException("${RunSequencing.keyOf(it)} already waits for $key: that would block both for ever.")
+        }
+        require(item.status.open && item.workflowId == null) { "$key already started its Factory workflow (${item.status.name}): it can no longer wait." }
+        save(
+            item,
+            state.copy(
+                waitForIds = blockers.map { it.id }, waitForKeys = blockers.map { RunSequencing.keyOf(it) },
+                reason = reason ?: "sequenced by the user: $key starts once ${RunSequencing.keys(blockers)} is merged",
+                manual = true, decidedAt = now.toString(),
+                question = open?.copy(answeredChoice = SequencingChoice.SEQUENCE, answeredAt = now.toString()) ?: state.question,
+            ),
+        )
+        return ack(item.id, "$key waits for ${RunSequencing.keys(blockers)} to merge.")
+    }
+
+    private fun save(item: WorkItem, state: RunSequencingState) {
+        incidents.save(item.copy(attributes = state.toAttributes(item.attributes), updatedAt = clock.instant()))
+    }
+
+    private fun ack(incidentId: String, message: String): SequencingAck {
+        val item = incidents.findById(incidentId)!!
+        val gate = RunSequencing.gate(item, incidents.findByWatch(item.watchId))
+        val state = RunSequencingState.of(item.attributes)
+        return SequencingAck(item.id, RunSequencing.keyOf(item), gate.held, state?.waitForKeys.orEmpty(), message)
+    }
+
+    private fun resolveOne(token: String, items: List<WorkItem>): WorkItem {
+        val found = items.filter { RunSequencing.matches(it, token) }.distinctBy { it.id }
+        require(found.isNotEmpty()) { "No item of this watch is called $token." }
+        require(found.size == 1) { "$token designates several items; use its id." }
+        return found.single()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Messages
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * A line typed in the drawer. A sequencing command (`run ABC-2 after ABC-1`, `unblock ABC-2`) is done at once, in code, with or without AgentOS.
+     * Anything else goes to the supervisor agent's AgentOS case when one is configured (with a bounded digest of the state), else it is answered
+     * with what can be said.
+     */
+    fun message(watchId: String?, content: String, whenBusy: String?, callerOwner: String? = null): SupervisorMessageResult {
+        val text = content.trim()
+        require(text.isNotEmpty()) { "The message is empty." }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val logKey = watch?.id ?: ALL
+        val command = SequencingCommands.parse(text)
+        if (command != null) {
+            append(logKey, "user", text)
+            val (reply, applied) = try {
+                execute(command, watch) to true
+            } catch (e: IllegalArgumentException) {
+                (e.message ?: "That cannot be done.") to false
+            }
+            append(logKey, "supervisor", reply)
+            return SupervisorMessageResult(reply, applied, posted = false)
+        }
+        val resolved = resolveTarget(watch, callerOwner)
+        if (resolved == null) {
+            append(logKey, "user", text)
+            val reply = if (configuredAgent == null) {
+                "No supervisor agent is configured (DURABLE_SUPERVISOR_AGENT). I understand `run ABC-2 after ABC-1` and `unblock ABC-2`."
+            } else {
+                "Select a watch to talk to the supervisor agent. I understand `run ABC-2 after ABC-1` and `unblock ABC-2` everywhere."
+            }
+            append(logKey, "supervisor", reply)
+            return SupervisorMessageResult(reply, applied = false, posted = false)
+        }
+        return try {
+            val caseId = resolved.caseId
+            cases.open(resolved.namespaceId, resolved.owner, caseId, resolved.caseTitle)
+            if (whenBusy.equals("interrupt", ignoreCase = true) && busy(caseId, resolved.owner)) {
+                runCatching { cases.kill(caseId, resolved.owner) }
+            }
+            cases.post(caseId, resolved.owner, "@${resolved.agent} ${digest(watch)}\n\nUser: $text")
+            // The message lives in the case now: the feed reads it back from there, with the agent's answer.
+            SupervisorMessageResult("Sent to ${resolved.agent}.", applied = false, posted = true)
+        } catch (e: AgentOsCaseException) {
+            logger.warn { "[Supervisor] ${e.message}" }
+            append(logKey, "user", text)
+            val reply = "The supervisor agent could not be reached: ${e.message?.take(200)}"
+            append(logKey, "supervisor", reply)
+            SupervisorMessageResult(reply, applied = false, posted = false)
+        }
+    }
+
+    private data class SupervisorTarget(
+        val namespaceId: String,
+        val owner: String?,
+        val agent: String,
+        val caseId: String,
+        val caseTitle: String,
+        val logKey: String,
+    )
+
+    /**
+     * Resolves the AgentOS namespace, case and agent for the supervisor:
+     * - When `durable.supervisor.namespaceId` (`DURABLE_SUPERVISOR_NAMESPACE`) is set, every supervisor case is opened in that dedicated namespace
+     *   so it never mixes with project namespaces, and works even when no watch is selected (or before any watch exists).
+     * - Otherwise it falls back to the selected [watch] (or the first watch).
+     */
+    private fun resolveTarget(watch: Watch?, callerOwner: String? = null): SupervisorTarget? {
+        val fallbackWatch = watch
+            ?: watches.findAll().firstOrNull { it.actions.mode == WatchMode.FIX }
+            ?: watches.findAll().firstOrNull()
+        val ns = configuredNamespaceId ?: fallbackWatch?.namespaceId ?: return null
+        val owner = callerOwner ?: watch?.owner ?: fallbackWatch?.owner
+        val listed = directory?.agents(ns, owner).orEmpty()
+        val configuredMatch = configuredAgent?.let { wanted ->
+            listed.firstOrNull { it.name.equals(wanted, ignoreCase = true) }?.name
+        }
+        val explicitWatchMatch = fallbackWatch?.actions?.failureAnalysis?.architectAgent?.trim()?.takeIf { it.isNotEmpty() }
+        val agentName = configuredMatch
+            ?: listed.firstOrNull {
+                it.name.equals("Supervisor", ignoreCase = true) ||
+                    it.name.contains("Archay", ignoreCase = true) ||
+                    it.name.contains("Architect", ignoreCase = true) ||
+                    it.name.equals("Coday", ignoreCase = true)
+            }?.name
+            ?: listed.firstOrNull { !it.name.equals("Durablay", ignoreCase = true) }?.name
+            ?: configuredAgent
+            ?: explicitWatchMatch
+            ?: return null
+        val caseId = if (watch != null && configuredNamespaceId == null) {
+            caseIdOf(watch)
+        } else {
+            UUID.nameUUIDFromBytes("durable-supervisor|$ns|${watch?.id ?: ALL}".toByteArray()).toString()
+        }
+        val title = if (watch != null) "Durable supervisor · ${watch.name}" else "Durable supervisor"
+        val logKey = watch?.id ?: ALL
+        return SupervisorTarget(ns, owner, agentName, caseId, title, logKey)
+    }
+
+    private fun execute(command: SequencingCommand, watch: Watch?): String {
+        val pool = if (watch != null) incidents.findByWatch(watch.id) else watches.findAll().flatMap { incidents.findByWatch(it.id) }
+        return when (command) {
+            is SequencingCommand.After -> {
+                val target = resolveOne(command.target, pool)
+                val scope = incidents.findByWatch(target.watchId)
+                val blockers = command.blockers.map { resolveOne(it, scope) }
+                sequenceItem(target, blockers, scope, null).message
+            }
+            is SequencingCommand.Unblock -> {
+                val target = resolveOne(command.target, pool)
+                sequenceItem(target, emptyList(), incidents.findByWatch(target.watchId), null).message
+            }
+        }
+    }
+
+    private fun busy(caseId: String, owner: String?): Boolean =
+        runCatching { cases.events(caseId, owner) }.getOrNull()?.lastOrNull { it.type == "CaseStatusEvent" }?.status == "RUNNING"
+
+    /** What the agent is given: one line per open item (of the selected watch, or across all FIX watches when global), never a ticket. Bounded. */
+    private fun digest(watch: Watch?): String {
+        val targetWatches = if (watch != null) listOf(watch) else watches.findAll().filter { it.actions.mode == WatchMode.FIX }.ifEmpty { watches.findAll() }
+        val lines = targetWatches.flatMap { w ->
+            val all = incidents.findByWatch(w.id)
+            all.filter { it.status.open }.map { item ->
+                val state = RunSequencingState.of(item.attributes)
+                val files = state?.footprint?.files?.take(3)?.joinToString().orEmpty()
+                val gate = RunSequencing.gate(item, all)
+                "- [${w.name}] ${RunSequencing.keyOf(item)} ${item.status}" +
+                    (if (gate.held) " HELD (${gate.note})" else "") + (if (files.isNotEmpty()) " files: $files" else "")
+            }
+        }.take(DIGEST_ITEMS)
+        val header = if (watch != null) {
+            "[durable-supervisor] You supervise the Factory runs of the watch \"${watch.name}\". Items (bounded digest, no ticket text):"
+        } else {
+            "[durable-supervisor] You supervise the Factory runs across ${targetWatches.size} watch(es). Items (bounded digest, no ticket text):"
+        }
+        return (header + "\n" +
+            (if (lines.isEmpty()) "(no open items yet)" else lines.joinToString("\n")) +
+            "\nYou can inspect items (`list_items`, `get_item`), sequence or unblock them directly with `CODAY_DURABLE_STEERING__sequence_item` (`waitFor: [\"KEY\"]` to hold until PR merge, `waitFor: []` to unblock), and trigger a sweep with `sweep_watch`.").take(DIGEST_CHARS)
+    }
+
+    private fun append(
+        key: String,
+        role: String,
+        content: String,
+        id: String = UUID.randomUUID().toString(),
+        at: Instant = clock.instant(),
+        toolCall: ToolCallView? = null,
+    ) {
+        synchronized(lock) {
+            val log = messageLog.getOrPut(key) { mutableListOf() }
+            val existingIdx = log.indexOfFirst { it.id == id }
+            if (existingIdx >= 0) {
+                log[existingIdx] = SupervisorMessage(id, role, content, log[existingIdx].at, toolCall)
+            } else {
+                log += SupervisorMessage(id, role, content, at, toolCall)
+                while (log.size > MAX_MESSAGES) log.removeAt(0)
+            }
+        }
+    }
+
+    /** The new messages and tool calls of the case, kept in the log, plus whether the case is currently RUNNING. */
+    private fun syncCase(target: SupervisorTarget) {
+        val events = runCatching { cases.events(target.caseId, target.owner) }.getOrNull() ?: return
+        val first = synchronized(lock) { seenEvents[target.logKey] == null }
+        val lastStatus = events.lastOrNull { it.type == "CaseStatusEvent" }?.status
+        val isRunning = lastStatus == "RUNNING"
+        synchronized(lock) { caseBusy[target.logKey] = isRunning }
+
+        // Pair ToolRequestEvent with its ToolResponseEvent (by toolRequestId) so we can show live running -> done/failed pills!
+        val responsesByReqId = events.filter { it.type == "ToolResponseEvent" && !it.toolRequestId.isNullOrBlank() }
+            .associateBy { it.toolRequestId!! }
+
+        events.forEach { event ->
+            val id = event.id ?: return@forEach
+            val eventAt = event.timestamp?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: clock.instant()
+            when (event.type) {
+                "MessageEvent" -> {
+                    if (event.text.isBlank()) return@forEach
+                    val isNew = synchronized(lock) { seenEvents.getOrPut(target.logKey) { mutableSetOf() }.add(id) }
+                    if (!isNew) return@forEach
+                    val role = if (event.role == "AGENT") "agent" else "user"
+                    val content = if (role == "user") event.text.substringAfter("\n\nUser: ", event.text) else event.text
+                    append(target.logKey, role, content.take(MESSAGE_CHARS), id, eventAt)
+                }
+                "ToolRequestEvent" -> {
+                    val toolName = (event.toolName ?: "tool").substringAfter("__")
+                    val reqId = event.toolRequestId ?: id
+                    val resp = responsesByReqId[reqId]
+                    val status = when {
+                        resp == null -> if (isRunning) "running" else "ok"
+                        resp.toolSuccess == false -> "failed"
+                        else -> "ok"
+                    }
+                    val argsBrief = event.toolArgs?.replace(Regex("\\s+"), " ")?.trim()?.take(90).orEmpty()
+                    val pill = ToolCallView(
+                        tool = toolName,
+                        status = status,
+                        summary = argsBrief,
+                        durationMs = resp?.durationMs,
+                    )
+                    // Always upsert tool requests so a "running" pill updates to "ok" / "failed" with its duration once ToolResponseEvent lands.
+                    synchronized(lock) { seenEvents.getOrPut(target.logKey) { mutableSetOf() }.add(id) }
+                    append(target.logKey, "tool", "$toolName $argsBrief".trim(), "tool-$reqId", eventAt, pill)
+                }
+            }
+        }
+        if (first) logger.debug { "[Supervisor] case ${target.caseId} read for the first time" }
+    }
+
+    private fun caseIdOf(watch: Watch): String =
+        UUID.nameUUIDFromBytes("durable-supervisor|${watch.id}".toByteArray()).toString()
+
+    // ---------------------------------------------------------------------------------------
+    // The feed
+    // ---------------------------------------------------------------------------------------
+
+    fun feed(watchId: String?, callerOwner: String? = null): SupervisorFeedView {
+        val selected = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val scope = selected?.let { listOf(it) } ?: watches.findAll().filter { it.actions.mode == WatchMode.FIX }
+        val entries = mutableListOf<SupervisorEntry>()
+        val questions = mutableListOf<SupervisorQuestionView>()
+        for (watch in scope) {
+            val all = incidents.findByWatch(watch.id)
+            val recent = sweeps.findByWatch(watch.id, SWEEPS_PER_WATCH)
+            recent.forEachIndexed { index, sweep -> entries += sweepEntry(watch, sweep, all, latest = index == 0) }
+            for (item in all) {
+                val state = RunSequencingState.of(item.attributes) ?: continue
+                sequencingEntry(watch, item, state, all)?.let { entries += it }
+                state.question?.takeIf { it.open && item.status.open }?.let { q ->
+                    questions += SupervisorQuestionView(
+                        incidentId = item.id, watchId = watch.id, ticketKey = RunSequencing.keyOf(item),
+                        title = item.title ?: RunSequencing.keyOf(item), prompt = q.prompt, options = q.options, questionId = q.id,
+                    )
+                }
+            }
+        }
+        val resolved = resolveTarget(selected, callerOwner)
+        val key = resolved?.logKey ?: selected?.id ?: ALL
+        if (resolved != null) syncCase(resolved)
+        val messages = synchronized(lock) { messageLog[key].orEmpty().toList() }
+        val isBusy = synchronized(lock) { caseBusy[key] == true }
+        return SupervisorFeedView(
+            caseId = resolved?.caseId,
+            agentName = resolved?.agent ?: configuredAgent,
+            busy = isBusy,
+            entries = entries.sortedByDescending { it.at }.take(MAX_ENTRIES),
+            questions = questions,
+            messages = messages,
+        )
+    }
+
+    private fun sweepEntry(watch: Watch, sweep: Sweep, all: List<WorkItem>, latest: Boolean): SupervisorEntry {
+        val at = sweep.endedAt ?: sweep.updatedAt
+        val byId = all.associateBy { it.id }
+        val calls = mutableListOf<ToolCallView>()
+        sweep.actions.filter { it.kind == ActionKind.START_WORKFLOW }.forEach { action ->
+            val item = byId[action.incidentId]
+            val key = item?.let { RunSequencing.keyOf(it) } ?: action.incidentId.take(8)
+            calls += ToolCallView(
+                tool = "start_workflow",
+                status = if (action.error != null) "failed" else "ok",
+                summary = "$key" + (action.doneRef?.let { " → $it" } ?: action.error?.let { ": ${it.take(80)}" }.orEmpty()),
+            )
+        }
+        calls += ToolCallView(
+            tool = "complete_sweep",
+            status = when (sweep.status) { SweepStatus.COMPLETED -> "ok"; SweepStatus.RUNNING -> "running"; else -> "failed" },
+            summary = sweep.summary ?: sweep.status.name.lowercase(),
+            durationMs = sweep.endedAt?.let { Duration.between(sweep.createdAt, it).toMillis() },
+            tokens = (sweep.cost.tokensIn + sweep.cost.tokensOut).takeIf { it > 0 },
+        )
+        val narrative = if (latest && sweep.phases.all { it.status == PhaseStatus.DONE }) narrative(watch, sweep, all) else sweep.summary
+        return SupervisorEntry("sweep-${sweep.id}", at, watch.id, watch.name, "sweep", calls, narrative)
+    }
+
+    private fun sequencingEntry(watch: Watch, item: WorkItem, state: RunSequencingState, all: List<WorkItem>): SupervisorEntry? {
+        val at = state.decidedAt?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
+        val key = RunSequencing.keyOf(item)
+        val calls = mutableListOf<ToolCallView>()
+        if (state.waitForKeys.isNotEmpty() || state.waitForIds.isNotEmpty()) {
+            val gate = RunSequencing.gate(item, all)
+            calls += ToolCallView("sequence_after", if (gate.held) "held" else "ok", "$key after ${state.waitForKeys.joinToString()}")
+        }
+        state.question?.let { q ->
+            calls += ToolCallView("ask_user", if (q.open) "asked" else "ok", if (q.open) q.id else "${q.id} → ${q.answeredChoice}")
+        }
+        if (calls.isEmpty()) return null
+        return SupervisorEntry("sequence-${item.id}", at, watch.id, watch.name, "sequencing", calls, state.reason)
+    }
+
+    /** The state of the runs, as markdown: what runs, what waits for a merge, what made the supervisor wait. Built from the items, never stored. */
+    private fun narrative(watch: Watch, sweep: Sweep, all: List<WorkItem>): String {
+        val running = all.filter { it.status == IncidentStatus.FIXING || it.status == IncidentStatus.IN_REVIEW }
+        val held = all.filter { it.status.open && RunSequencingState.of(it.attributes) != null && RunSequencing.gate(it, all).held }
+        val signals = all.filter { it.status.open }.mapNotNull { item ->
+            val state = RunSequencingState.of(item.attributes) ?: return@mapNotNull null
+            val files = RunSequencing.blockersOf(state, all, item).flatMap { Footprints.sharedFiles(state.footprint, Footprints.of(it)) }.distinct()
+            files.takeIf { it.isNotEmpty() }?.let { "${RunSequencing.keyOf(item)}: ${it.take(3).joinToString()}" }
+        }
+        return buildString {
+            appendLine("**${watch.name}** · sweep ${sweep.slot} ${sweep.status.name.lowercase()}")
+            appendLine()
+            appendLine("**Active / launched runs**")
+            if (running.isEmpty()) appendLine("- none") else running.take(NARRATIVE_ITEMS).forEach {
+                appendLine("- ${RunSequencing.keyOf(it)} (${if (it.status == IncidentStatus.IN_REVIEW) "PR in review" else "Factory running"})")
+            }
+            appendLine()
+            appendLine("**Sequenced (waiting for PR merge)**")
+            if (held.isEmpty()) appendLine("- none") else held.take(NARRATIVE_ITEMS).forEach {
+                val key = RunSequencing.keyOf(it)
+                appendLine("- $key: ${RunSequencing.gate(it, all).note?.substringAfter("sequenced: ")?.removePrefix("$key ")}")
+            }
+            if (signals.isNotEmpty()) {
+                appendLine()
+                appendLine("**Strong signals**")
+                signals.take(NARRATIVE_ITEMS).forEach { appendLine("- $it") }
+            }
+        }.trim()
+    }
+
+    companion object : KLogging() {
+        private const val ALL = "*"
+        private const val MAX_CANDIDATES = 50
+        private const val MAX_ENTRIES = 30
+        private const val SWEEPS_PER_WATCH = 3
+        private const val MAX_MESSAGES = 100
+        private const val MESSAGE_CHARS = 4000
+        private const val DIGEST_ITEMS = 15
+        private const val DIGEST_CHARS = 2000
+        private const val NARRATIVE_ITEMS = 10
+    }
+}
