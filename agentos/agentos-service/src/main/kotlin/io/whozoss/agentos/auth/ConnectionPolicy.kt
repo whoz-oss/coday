@@ -1,5 +1,6 @@
 package io.whozoss.agentos.auth
 
+import io.whozoss.agentos.audit.AuditLog
 import io.whozoss.agentos.authSetting.*
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
@@ -57,6 +58,12 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         check(policies.values.all { p -> p.serviceScopes.all { (service, scopes) ->
             service.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && scopes.isNotEmpty() && scopes.all { it.isNotBlank() && it.none(Char::isWhitespace) }
         } }) { DENIED }
+        // The server-owned ceilings are what every governed connection is judged against: record what was loaded.
+        if (policies.isNotEmpty()) {
+            AuditLog.record("connection.policy.loaded", "SUCCESS", mapOf(
+                "policyId" to policies.keys.sorted().joinToString(","), "mode" to mode,
+            ))
+        }
     }
 
     fun isGoverned(setting: AuthSetting): Boolean = selected(setting).isNotEmpty()
@@ -84,7 +91,18 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         return selected(setting).map { it.resourceOrigins }.reduceOrNull { a, b -> a intersect b }.orEmpty()
     }
 
-    private fun selected(setting: AuthSetting): List<ConnectionPolicy> {
+    /** Whether any policy is configured: without one nothing is governed, so there is nothing to audit. */
+    fun hasPolicies(): Boolean = policies.isNotEmpty()
+
+    /** The IDs of the policies that govern [setting], by explicit binding or by its endpoints. */
+    fun policyIds(setting: AuthSetting): Set<String> = selectedIds(setting)
+
+    /** Whether any policy lets [integrationType] use a governed connection: its configuration is then audited. */
+    fun governsIntegrationType(integrationType: String): Boolean = policies.values.any { integrationType in it.allowedIntegrationTypes }
+
+    private fun selected(setting: AuthSetting): List<ConnectionPolicy> = selectedIds(setting).map { policies[it] ?: error(DENIED) }
+
+    private fun selectedIds(setting: AuthSetting): Set<String> {
         val data = setting.toDataMap()
         val explicit = names[setting.name].orEmpty() + ids[setting.metadata.id].orEmpty()
         // Endpoint classification follows aliases, even in compatibility mode. Any one endpoint binds
@@ -95,7 +113,7 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
                 data[key]?.let { url -> runCatching { endpoint(url) in allowed }.getOrDefault(false) } == true
             }
         }.keys
-        return (explicit + classified).map { policies[it] ?: error(DENIED) }
+        return explicit + classified
     }
 
     fun requireSetting(setting: AuthSetting) {

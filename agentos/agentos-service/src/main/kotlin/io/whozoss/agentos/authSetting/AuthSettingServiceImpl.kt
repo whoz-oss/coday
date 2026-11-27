@@ -1,5 +1,7 @@
 package io.whozoss.agentos.authSetting
 
+import io.whozoss.agentos.audit.AuditLog
+import io.whozoss.agentos.auth.ConnectionPolicyRegistry
 import io.whozoss.agentos.exception.ConfigNotFoundException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.permissions.Action
@@ -32,13 +34,15 @@ class AuthSettingServiceImpl(
     private val mergeStrategy: AuthSettingMergeStrategy,
     private val permissionService: PermissionService,
     private val userService: UserService,
+    /** Decides which settings are governed, so that changing one is audited. */
+    private val connectionPolicies: ConnectionPolicyRegistry = ConnectionPolicyRegistry(),
 ) : AuthSettingService {
     override fun create(entity: AuthSetting): AuthSetting {
         findByTriple(entity.namespaceId, entity.userId, entity.name)?.let {
             throw ConflictException(conflictMessage(entity))
         }
         assertConsistentAuthTypeAcrossLayers(entity)
-        return saveOrConflict(entity)
+        return audited("create", { entity }) { saveOrConflict(entity) }
     }
 
     override fun update(entity: AuthSetting): AuthSetting {
@@ -48,7 +52,7 @@ class AuthSettingServiceImpl(
                 throw ConflictException(conflictMessage(entity))
             }
         assertConsistentAuthTypeAcrossLayers(entity)
-        return saveOrConflict(entity)
+        return audited("update", { entity }, previous = { findById(entity.metadata.id) }) { saveOrConflict(entity) }
     }
 
     override fun findByIds(
@@ -58,7 +62,37 @@ class AuthSettingServiceImpl(
 
     override fun findByParent(parentId: UUID): List<AuthSetting> = repository.findByParent(parentId)
 
-    override fun delete(id: UUID): Boolean = repository.delete(id)
+    override fun delete(id: UUID): Boolean =
+        audited("delete", { findByIds(listOf(id), false).firstOrNull() }) { repository.delete(id) }
+
+    /**
+     * Runs [block] and writes the audit event of a change to a governed Auth Setting (one bound to a connection
+     * policy, by name, ID or endpoints): who, which setting, and whether it was done or failed. Its secret values are
+     * never recorded. [previous] is the setting before an update: an update that moves a setting out of a policy is
+     * recorded too. The acting user is the current request's, absent for a change made outside a request.
+     */
+    private fun <R> audited(action: String, setting: () -> AuthSetting?, previous: () -> AuthSetting? = { null }, block: () -> R): R {
+        // Without any policy nothing is governed: the settings are not even looked up, and nothing is audited.
+        val subject = if (connectionPolicies.hasPolicies()) setting() else null
+        val before = if (subject != null) previous() else null
+        val governed = listOfNotNull(subject, before).any { runCatching { connectionPolicies.isGoverned(it) }.getOrDefault(true) }
+        val result = try {
+            block()
+        } catch (e: Exception) {
+            if (governed) auditChange(action, subject, "ERROR")
+            throw e
+        }
+        if (governed) auditChange(action, subject, "SUCCESS")
+        return result
+    }
+
+    private fun auditChange(action: String, setting: AuthSetting?, outcome: String) {
+        AuditLog.record("connection.authsetting.$action", outcome, mapOf(
+            "userId" to runCatching { userService.getCurrentUser().id }.getOrNull(), "namespaceId" to setting?.namespaceId,
+            "authSettingName" to setting?.name, "authSettingId" to setting?.metadata?.id,
+            "policyId" to setting?.let { runCatching { connectionPolicies.policyIds(it).sorted().joinToString(",") }.getOrNull() },
+        ))
+    }
 
     override fun deleteByParent(parentId: UUID): Int = repository.deleteByParent(parentId)
 

@@ -49,6 +49,25 @@ HTTP_API converts and validates the freshly retrieved credential again after acq
 
 Server policy configuration is an immutable startup snapshot: changing config requires restart and stopping old instances/runs. AuthSettings are re-read at active tool invocation and before OAuth side effects/storage; changing pinned endpoints or base identity invalidates active tools. OAuth checks effective data again after waiting for consent and before storing refresh/new credentials. These checks reduce races; they do not revoke an already-dispatched request atomically. Stop active runs for immediate administrative revocation.
 
+## Audit
+
+Every use of a governed connection and every change that opens or widens one is written to a dedicated `AUDIT` logger, by the host and in one place (`AuditLog`), so that every governed connector is covered and plugins carry no audit code. Its level is pinned to `INFO` in `application.yml` (`logging.level.AUDIT`), so lowering the root level does not silence it. One event is one log line, `AUDIT event=... outcome=... key=value ...`, and each field is also put in the logging context: with the `docker` profile the Logstash encoder writes them as JSON fields next to `caseId`, `namespaceId`, `agentName` and `userId`.
+
+| Event | When | Fields (besides `event`, `outcome`) |
+|---|---|---|
+| `connection.tool.call` | a tool of a governed connection ran or was refused | `namespaceId`, `userId`, `caseId`, `agentName`, `integrationName`, `integrationType`, `toolName`, `authSettingName`, `authSettingId`, `policyId`, `objectIds` |
+| `connection.config.create`, `.update`, `.delete` | an integration configuration of a type some policy allows (`allowed-integration-types`) is changed | `userId`, `namespaceId`, `integrationName`, `integrationType`, `authSettingName`, `objectIds` |
+| `connection.authsetting.create`, `.update`, `.delete` | an Auth Setting that a policy governs (by name, ID or endpoints) is changed, or an update moves one out of its policy | `userId`, `namespaceId`, `authSettingName`, `authSettingId`, `policyId` |
+| `connection.policy.loaded` | startup, once | `policyId`, `mode` |
+
+`outcome` is `SUCCESS`, `DENIED` (a refused configuration change), `ERROR`, or the refusal code of the tool (`POLICY_DENIED`, `CONNECTION_POLICY_DENIED`, `AUTH_MISSING`...). `objectIds` holds only the arguments that name an object (`fileId`, `calendarId`, `eventId`, `messageId`: a key ending with `Id`). The host does not see the IDs of the objects a list returned, so those are not recorded.
+
+**Never recorded:** what a tool returned, any free-text argument such as a search query, a token, a client secret, the parameters of an integration. Values are bounded and stripped of control characters, so a value chosen by a caller cannot forge a line.
+
+**Tamper-proof is a deployment property, not a code property.** The service only writes the events to its standard output. To make them irrepudiable, ship them (Filebeat on the host) to a store that is append-only and that the people who administer AgentOS cannot edit or delete, and restrict who can reach it. Restricting who may change the connection policy files is part of the same requirement: the policy is server configuration, and `connection.policy.loaded` only records what a restart loaded.
+
+The field list is a starting point: it follows the keys the platform already logs and is meant to be adjusted to the log specification of the security team (for instance, an endpoint identifier).
+
 ## Migration
 
 The shipped default is `COMPATIBILITY` (`AGENTOS_CONNECTIONS_MODE`). Unbound legacy connections retain old behavior, **not** a governance guarantee. Configured endpoint policies still apply in compatibility mode. The shipped `google-workspace-readonly` endpoint policy limits registered Google OAuth to the read-only Workspace scopes it declares in `service-scopes` and to GOOGLE_WORKSPACE usage, even through aliases; installations using generic broad Google OAuth must migrate or explicitly review/replace that policy. A Google setting that matches no policy is not governed in compatibility mode, like any other unbound setting: set `STRICT` to refuse it.

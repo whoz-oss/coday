@@ -476,6 +476,9 @@ springdoc:
 logging:
   level:
     root: INFO
+    # The audit trail of governed connections (see AuditLog). Pinned, so that lowering the root level
+    # or the io.whozoss.agentos one never silences it.
+    AUDIT: INFO
     # INFO: some DEBUG lines of the tree carry prompts and tool payloads. For a debugging session, activate
     # the 'debug' profile (application-debug.yml), which raises it to DEBUG.
     io.whozoss.agentos: INFO
