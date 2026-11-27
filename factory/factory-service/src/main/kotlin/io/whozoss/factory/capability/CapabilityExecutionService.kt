@@ -2059,7 +2059,7 @@ class CapabilityExecutionService(
             // Every case of the run is created, driven and observed as the run owner recorded at creation (the
             // same identity for the root case and its sub-cases: a child case needs WRITE on its parent), never as
             // whoever triggered this continuation. `SessionRunService` has already refused a run without an owner.
-            externalUserId = runOwner,
+            externalUserId = runOwner ?: externalUserId,
             // The unique entry-agent/root case uses Factory's exact persisted
             // run title. Every other agent-step case uses its configured agent
             // name. Missing/blank values let the adapter keep its historical
@@ -2081,6 +2081,7 @@ class CapabilityExecutionService(
             agentName = agentId,
             environmentRef = persistedAttempt.environmentRef,
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
+            scope = scope,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an
@@ -2125,7 +2126,7 @@ class CapabilityExecutionService(
                 adapter.startTurn(binding.copy(caseId = caseId), agentId, brief)
             } catch (error: Exception) {
                 // Ambiguous dispatch: reconcile before deciding; never a false success.
-                runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId)) }
+                runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId, scope)) }
                     .getOrNull()
                     ?.let { return it }
             }
@@ -2144,7 +2145,7 @@ class CapabilityExecutionService(
         var waitingQuestion: String? = null
         val observed = try {
             adapter.observeTurnResult(
-                turn = TurnToken.unbaselined(caseId, reservation.attemptId),
+                turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope),
                 timeoutMs = agentObservationTimeoutMs ?: agentOsAdapterProperties.observationTimeoutMs,
                 onIntermediateVerdict = { waiting ->
                 if (waitingQuestion != waiting.questionRef) {
@@ -2186,7 +2187,7 @@ class CapabilityExecutionService(
                 },
             )
         } catch (error: Exception) {
-            runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId)) }.getOrElse {
+            runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId, scope)) }.getOrElse {
                 AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate(
                     reason = "AGENT_OBSERVATION_ERROR: ${error.message ?: error.toString()}",
                     evidence = mapOf("caseId" to caseId, "attemptId" to reservation.attemptId),

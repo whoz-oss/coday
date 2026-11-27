@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventList
+import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.logging.LogContext
 import io.whozoss.agentos.orchestration.CaseEventEmitter
 import io.whozoss.agentos.sdk.actor.Actor
@@ -104,7 +105,18 @@ class CaseRuntime(
      */
     private val maxIterations: Int = 100,
 ) : CaseEventEmitter by emitter {
+    /** The whole log of the case, re-runs included. Read it through [conversation] to reason on it. */
     private val eventList = InMemoryCaseEventList(inputEvents)
+
+    /**
+     * The conversation as it effectively stands: the log without what a re-run of a user message cut off
+     * (see [effectiveConversation]). This is the single door through which the runtime, the agents and their
+     * tools read the history, so that none of them ever sees a message that was replaced.
+     */
+    private fun conversation(): List<CaseEvent> = eventList.getAll().effectiveConversation()
+
+    /** The effective conversation, for the validation of a re-run (see [CaseServiceImpl.addMessage]). */
+    fun conversationSnapshot(): List<CaseEvent> = conversation()
 
     /**
      * The stop requested for the current turn, [StopRequest.NOT_REQUESTED] while there is none. Raised by
@@ -230,6 +242,7 @@ class CaseRuntime(
      * mark alone. The runtime stays alive and the SSE flow stays open for the next user message.
      */
     fun requestInterrupt() {
+        cancelAdmission()
         commandQueue.clear()
         raiseStopRequest(StopRequest.INTERRUPT)
     }
@@ -248,6 +261,7 @@ class CaseRuntime(
      * the command queue so no orphaned commands are left behind.
      */
     fun requestKill() {
+        cancelAdmission()
         raiseStopRequest(StopRequest.KILL)
         commandQueue.clear()
         cancelTurn()
@@ -258,6 +272,7 @@ class CaseRuntime(
      * as with [requestKill], but ends as [CaseStatus.IDLE].
      */
     fun requestShutdownStop() {
+        cancelAdmission()
         raiseStopRequest(StopRequest.SHUTDOWN)
         commandQueue.clear()
         cancelTurn()
@@ -295,7 +310,55 @@ class CaseRuntime(
         commandQueue.add(PendingCommand(content))
     }
 
+    /** Process-local ownership of an explicit turn, including blocking message persistence. */
+    class Admission internal constructor() {
+        @Volatile internal var cancelled = false
+    }
+
+    private var admission: Admission? = null
+    private var admissionWriting = false
+
+    fun pendingStatusMayPublish(): Boolean = synchronized(this) { admission?.cancelled != true }
+
+    fun claimAdmission(): Admission? = synchronized(this) {
+        // A cancelled writer retains its reservation until it leaves persistence.
+        if (admissionWriting || claimPending() == null) null
+        else Admission().also { admission = it; admissionWriting = true }
+    }
+
+    fun ownsAdmission(owner: Admission): Boolean = synchronized(this) {
+        admission === owner && !owner.cancelled && !_statusFlow.value.isTerminal()
+    }
+
+    fun releaseAdmission(owner: Admission) = synchronized(this) {
+        if (admission === owner) {
+            admissionWriting = false
+            if (owner.cancelled || _statusFlow.value != CaseStatus.PENDING && !isRunning()) admission = null
+        }
+    }
+
+    private fun cancelAdmission() = synchronized(this) {
+        admission?.cancelled = true
+    }
+
     fun isRunning(): Boolean = runInFlight.get()
+
+    /**
+     * Drop the event [eventId] and every later one from the in-memory history, so the next agent run no
+     * longer sees them, and forget the commands queued from the removed turn. Returns the number of events
+     * dropped, 0 when [eventId] is not in the history.
+     *
+     * Plain truncation: holds no admission lock and does no I/O. Checking that the case is idle is the
+     * caller's job ([CaseServiceImpl.rewindCase]).
+     */
+    fun rewindFrom(eventId: UUID): Int {
+        val removed = eventList.removeFrom(eventId)
+        if (removed > 0) {
+            commandQueue.clear()
+            pendingQuestionResumptions.clear()
+        }
+        return removed
+    }
 
     /**
      * Claim the [CaseStatus.PENDING] transition atomically, in memory only: a turn is queued and has not
@@ -309,7 +372,7 @@ class CaseRuntime(
      * calling [publishStatus] **outside** the monitor so no blocking I/O runs under the lock.
      */
     fun claimPending(): CaseStatus? = synchronized(this) {
-        if (!isRunning() && _statusFlow.value != CaseStatus.PENDING) {
+        if (!isRunning() && !_statusFlow.value.isTerminal() && _statusFlow.value != CaseStatus.PENDING) {
             _statusFlow.value = CaseStatus.PENDING
             CaseStatus.PENDING
         } else null
@@ -410,6 +473,7 @@ class CaseRuntime(
         content: List<MessageContent>,
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
+        rerunOf: UUID? = null,
     ) {
         if (logger.isDebugEnabled) {
             userTurnStartedAtNanos.set(System.nanoTime())
@@ -448,14 +512,41 @@ class CaseRuntime(
         }
 
         storeAndEmitEvent(
-            MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor, content = content, sessionContext = sessionContext),
+            MessageEvent(
+                caseId = id,
+                namespaceId = namespaceId,
+                actor = actor,
+                content = content,
+                sessionContext = sessionContext,
+                rerunOf = rerunOf,
+            ),
         )
-        selectAgent(content, eventList.getAll()).forEach { storeAndEmitEvent(it) }
+        // The new message is already in the log: for a re-run, the conversation is cut before the replaced message,
+        // so the agent is chosen from what stood before it.
+        selectAgent(content, conversation()).forEach { storeAndEmitEvent(it) }
     }
 
     // -------------------------------------------------------------------------
     // Main execution loop
     // -------------------------------------------------------------------------
+
+    /** An explicit authorized selection bypasses legacy mention/default resolution. */
+    fun addAddressedMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>?, selection: AgentSelectedEvent,
+        owner: Admission? = null): Boolean {
+        storeAndEmitEvent(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
+            content = content, sessionContext = sessionContext))
+        if (owner != null && !ownsAdmission(owner)) return false
+        storeAndEmitEvent(selection.copy(timestamp = Instant.now()))
+        return owner == null || ownsAdmission(owner)
+    }
+
+    /** Persist and broadcast team discussion without changing execution state. */
+    fun addHumanMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>? = null) {
+        storeAndEmitEvent(
+            MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor, content = content,
+                sessionContext = sessionContext, startsAgentTurn = false),
+        )
+    }
 
     /**
      * Run the execution loop for one agent turn.
@@ -472,13 +563,14 @@ class CaseRuntime(
      *   Terminal — the service evicts the runtime.
      * - Max iterations reached: transitions to [CaseStatus.ERROR]. Terminal.
      */
-    suspend fun run() {
+    suspend fun run(owner: Admission? = null) {
         val context = currentCoroutineContext()
         val claimed =
             synchronized(this) {
                 // A launch admitted by a CaseLaunchGate can be cancelled by Stop or Kill before it
                 // starts. Claiming the runtime and resetting the stop request must be atomic with that.
                 context.ensureActive()
+                if (owner != null && !ownsAdmission(owner)) return
                 if (!runInFlight.compareAndSet(false, true)) {
                     false
                 } else {
@@ -508,6 +600,9 @@ class CaseRuntime(
         } finally {
             turnJob.set(null)
             runInFlight.set(false)
+            synchronized(this) {
+                if (owner != null && admission === owner && !admissionWriting) admission = null
+            }
         }
     }
 
@@ -535,7 +630,7 @@ class CaseRuntime(
             // runTurns() so the AgentSelectedEvent is in the history before the loop
             // starts scanning backward.
             pendingQuestionResumptions.clear()
-            findQuestionsToResume(eventList.getAll()).let { questions ->
+            findQuestionsToResume(conversation()).let { questions ->
                 questions.firstOrNull()?.let(::resumeQuestion)
                 questions.drop(1).forEach(pendingQuestionResumptions::addLast)
             }
@@ -595,8 +690,8 @@ class CaseRuntime(
      * duplicate it in the history and on the SSE flow.
      */
     private fun closeAgentLeftOpenByCurrentTurn() {
-        val events = eventList.getAll()
-        val lastUserMessageIndex = events.indexOfLast { it is MessageEvent && it.actor.role == ActorRole.USER }
+        val events = conversation()
+        val lastUserMessageIndex = events.indexOfLast { it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn }
         val lastOrchestration =
             events
                 .drop(lastUserMessageIndex + 1)
@@ -651,7 +746,7 @@ class CaseRuntime(
                         "[CaseRuntime $id] Draining command queue, ${commandQueue.size} command(s) remaining"
                     }
                     val actor =
-                        resolveLastUserActor(eventList.getAll())
+                        resolveLastUserActor(conversation())
                             ?: return CaseStatus.ERROR
                     addUserMessage(actor, nextCommand.content)
                     iterationCount = 0
@@ -679,10 +774,10 @@ class CaseRuntime(
      * - [StepResult.STOP] when a kill is requested or no agent can be found.
      */
     private suspend fun processNextStep(): StepResult {
-        val events = eventList.getAll()
+        val events = conversation()
         logger.debug { "[CaseRuntime $id] processNextStep - total events: ${events.size}" }
 
-        val lastUserMessageIndex = events.indexOfLast { it is MessageEvent && it.actor.role == ActorRole.USER }
+        val lastUserMessageIndex = events.indexOfLast { it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn }
 
         for (i in events.lastIndex downTo 0) {
             val event = events[i]
@@ -709,8 +804,8 @@ class CaseRuntime(
                     logger.info { "[CaseRuntime $id] Rehydrating from AgentRunningEvent for agent: ${event.agentName}" }
                     runAgent(
                         event.agentName,
-                        eventList.getAll(),
-                        { eventList.getAll() },
+                        conversation(),
+                        { conversation() },
                         resolveUserId(events),
                     ) { agentMayContinue() }
                     return StepResult.CONTINUE
@@ -772,8 +867,8 @@ class CaseRuntime(
                     }
                     runAgent(
                         event.agentName,
-                        eventList.getAll(),
-                        { eventList.getAll() },
+                        conversation(),
+                        { conversation() },
                         userId,
                     ) { agentMayContinue() }
                     return if (isKillRequested()) StepResult.STOP else StepResult.CONTINUE
@@ -919,7 +1014,7 @@ class CaseRuntime(
     private fun resolveLastUserActor(events: List<CaseEvent>): Actor? =
         events
             .filterIsInstance<MessageEvent>()
-            .lastOrNull { it.actor.role == ActorRole.USER }
+            .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
             ?.actor
 
     companion object : KLogging() {

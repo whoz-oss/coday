@@ -433,24 +433,59 @@ describe('FactoryApiService', () => {
       expect(result).toEqual(expect.objectContaining({ attemptId: 'attempt-2', queued: true, idempotent: false }))
     })
 
-    it('openRetry posts to /retries', () => {
+    it('posts a failed-step retry with the exact body, namespace and idempotency key', () => {
       let result: unknown
       service
-        .openRetry('wf-1', { stepId: 'build', expectedRevision: 7, reasonCode: 'human_retry' }, 'ns-1')
-        .subscribe((r) => (result = r))
+        .retryFailedStep(
+          'wf/1',
+          'build/step',
+          { namespaceId: 'ns-1', expectedRevision: 8, additionalContext: 'Use staging' },
+          'retry-key-1'
+        )
+        .subscribe((value) => (result = value))
 
-      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1/retries')
+      const request = http.expectOne(
+        (r) => r.url === '/api/factory/workflows/wf%2F1/steps/build%2Fstep/failed-step-retries'
+      )
       expect(request.request.method).toBe('POST')
       expect(request.request.body).toEqual({
-        stepId: 'build',
-        expectedRevision: 7,
-        reasonCode: 'human_retry',
         namespaceId: 'ns-1',
+        expectedRevision: 8,
+        additionalContext: 'Use staging',
       })
+      expect(request.request.headers.get('Idempotency-Key')).toBe('retry-key-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
       expect(request.request.params.get('namespaceId')).toBe('ns-1')
-      request.flush({ data: { ok: true } })
+      request.flush({
+        data: {
+          workflowId: 'wf/1',
+          stepId: 'build/step',
+          attemptId: 'attempt-2',
+          previousAttemptId: 'attempt-1',
+          attemptNumber: 2,
+          revision: 9,
+          idempotent: false,
+          submissionId: 'submission-1',
+          queued: true,
+        },
+      })
 
-      expect(result).toEqual({ ok: true })
+      expect(result).toEqual(expect.objectContaining({ attemptId: 'attempt-2', attemptNumber: 2, queued: true }))
+    })
+
+    it('sends a failed-step retry without additionalContext when none is provided', () => {
+      service.retryFailedStep('wf-1', 'build', { namespaceId: 'ns-1', expectedRevision: 8 }, 'retry-key-2').subscribe()
+
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1/steps/build/failed-step-retries')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', expectedRevision: 8 })
+      request.flush({ data: {} })
+    })
+
+    it('rejects a failed-step retry without a namespace before any request is made', () => {
+      expect(() =>
+        service.retryFailedStep('wf-1', 'build', { namespaceId: '  ', expectedRevision: 8 }, 'retry-key-3')
+      ).toThrow('requires namespaceId')
+      http.expectNone(() => true)
     })
 
     it('cancelAttempt posts to /attempts/:id/cancel and encodes ids', () => {
@@ -501,6 +536,68 @@ describe('FactoryApiService', () => {
         .flush({ error: { code: 'SERVICE_UNAVAILABLE' } }, { status: 503, statusText: 'Service Unavailable' })
 
       expect(error).toEqual(expect.objectContaining({ code: 'SERVICE_UNAVAILABLE', status: 503 }))
+    })
+  })
+
+  describe('run concurrency admin setting', () => {
+    const settings = {
+      maxParallelRuns: 5,
+      defaultMaxParallelRuns: 5,
+      min: 1,
+      max: 20,
+      updatedAt: null,
+      updatedBy: null,
+    }
+
+    it('getRunConcurrency issues a GET and unwraps the { data } envelope', () => {
+      let result: unknown
+      service.getRunConcurrency().subscribe((value) => (result = value))
+
+      const request = http.expectOne('/api/factory/admin/settings/run-concurrency')
+      expect(request.request.method).toBe('GET')
+      expect(request.request.headers.get('X-Correlation-Id')).toBeTruthy()
+      request.flush({ data: settings })
+
+      expect(result).toEqual(settings)
+    })
+
+    it('updateRunConcurrency issues a PUT with the JSON body and unwraps the envelope', () => {
+      let result: unknown
+      service.updateRunConcurrency(7).subscribe((value) => (result = value))
+
+      const request = http.expectOne('/api/factory/admin/settings/run-concurrency')
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ maxParallelRuns: 7 })
+      expect(request.request.headers.get('Content-Type')).toBe('application/json')
+      expect(request.request.headers.get('X-Correlation-Id')).toBeTruthy()
+      expect(request.request.params.has('namespaceId')).toBe(false)
+      request.flush({ data: { ...settings, maxParallelRuns: 7, updatedBy: 'alice' } })
+
+      expect(result).toEqual({ ...settings, maxParallelRuns: 7, updatedBy: 'alice' })
+    })
+
+    it('updateRunConcurrency normalizes a 400 INVALID_MAX_PARALLEL_RUNS failure', () => {
+      let error: FactoryApiError | undefined
+      service.updateRunConcurrency(0).subscribe({ error: (e: FactoryApiError) => (error = e) })
+
+      http.expectOne('/api/factory/admin/settings/run-concurrency').flush(
+        {
+          error: {
+            code: 'INVALID_MAX_PARALLEL_RUNS',
+            message: 'maxParallelRuns must be an integer between 1 and 20',
+            details: { min: 1, max: 20 },
+          },
+        },
+        { status: 400, statusText: 'Bad Request' }
+      )
+
+      expect(error).toEqual(
+        expect.objectContaining({
+          code: 'INVALID_MAX_PARALLEL_RUNS',
+          status: 400,
+          details: { min: 1, max: 20 },
+        })
+      )
     })
   })
 
