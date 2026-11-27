@@ -1575,8 +1575,8 @@ class WorkflowService(
         }
         val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
         // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
-        // As for a resumption, the rerun acts on AgentOS as the run owner, never as whoever asks for the retry.
-        val runOwner = instance.runOwner() ?: throw runOwnerUnknown(workflowId)
+        // The rerun resolves its repository as the run owner when one is recorded, else as the requesting actor.
+        val runOwner = instance.runOwner() ?: actorId
         val repoRoot = requireRepoRoot(namespaceId, runOwner, "The namespace repository root could not be resolved; the retry was not queued.")
         val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
             .retryFailed(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
