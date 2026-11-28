@@ -33,9 +33,9 @@ class GooglePackagingUnitSpec : StringSpec({
             manager.getPlugin("agentos-google-workspace-plugin").pluginState shouldBe PluginState.STARTED
             val provider = manager.getExtensions(ToolPlugin::class.java, "agentos-google-workspace-plugin").single { it.integrationType == "GOOGLE_WORKSPACE" }
             provider.javaClass.classLoader.javaClass shouldBe PluginClassLoader::class.java
-            // Every service is enabled here, so all nine tools exist; with the empty object, none does.
+            // Every service is enabled here, so all eight tools exist (Drive 3, Calendar 2, Gmail 3); with the empty object, none does.
             val all = """{"drive":{"enabled":true,"allowMyDrive":true},"calendar":{"enabled":true,"allowedCalendarIds":["team@example.test"]},"gmail":{"enabled":true,"requiredLabelIds":["Label_1"]}}"""
-            provider.provideTools(jacksonObjectMapper().readTree(all), "GW", null).size shouldBe 9
+            provider.provideTools(jacksonObjectMapper().readTree(all), "GW", null).size shouldBe 8
             provider.provideTools(jacksonObjectMapper().readTree("{}"), "GW", null).size shouldBe 0
             provider.configSchema!!.path("additionalProperties").booleanValue() shouldBe false
         } finally { manager.stopPlugins(); manager.unloadPlugins() }
