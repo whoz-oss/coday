@@ -108,131 +108,14 @@
   flex-shrink: 0;
 }
 
+// Holds the shared case drawer, whose host fills it and owns the scrolling
+// (`flex: 1; min-height: 0; overflow-y: auto`).
 .mobile-drawer__list {
   flex: 1;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: 2px 0 10px;
-
-  &::-webkit-scrollbar {
-    width: 4px;
-  }
-  &::-webkit-scrollbar-thumb {
-    background: var(--color-divider);
-  }
-}
-
-.mobile-drawer__group-label {
-  padding: 12px 22px 4px;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-neutral-500);
-  font-family: var(--font-heading);
-  font-weight: 600;
-}
-
-.mobile-drawer__case-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 1px 8px;
-  padding: 8px 9px;
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid transparent;
-  width: calc(100% - 16px);
-  box-sizing: border-box;
-  overflow: hidden;
-  transition:
-    background 100ms,
-    border-color 100ms;
-
-  &:hover {
-    background: color-mix(in srgb, var(--color-text) 6%, transparent);
-  }
-
-  &--active {
-    background: var(--color-accent-100);
-    border-color: var(--color-accent-200);
-
-    .mobile-drawer__case-title {
-      color: var(--color-accent-900);
-    }
-
-    &:hover {
-      background: var(--color-accent-200);
-    }
-  }
-
-  &--confirming {
-    background: var(--red-bg);
-    border-color: var(--red);
-  }
-}
-
-.mobile-drawer__case-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
-  color: var(--color-text);
-  text-align: left;
-}
-
-// ── Case action buttons (star + delete) ──────────────────────────────────
-
-.mobile-drawer__case-actions,
-.mobile-drawer__case-confirm {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.mobile-drawer__case-btn {
-  @include ds.action-btn(28px);
-}
-
-// ── Delete confirmation ───────────────────────────────────────────────────
-
-.mobile-drawer__confirm-yes {
-  @include ds.confirm-btn-danger(30px);
-
-  width: 30px;
-  padding: 0;
-  justify-content: center;
-}
-
-.mobile-drawer__confirm-no {
-  @include ds.button-reset;
-
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--color-divider);
-  background: var(--color-bg);
-  color: var(--color-neutral-600);
-  transition:
-    color 120ms,
-    border-color 120ms;
-
-  &:hover {
-    color: var(--color-text);
-    border-color: var(--color-neutral-500);
-  }
-}
-
-.mobile-drawer__empty {
-  padding: 24px 20px;
-  font-size: 15px;
-  color: var(--color-neutral-500);
-  text-align: center;
-  margin: 0;
 }
 
 // ── User menu footer ──────────────────────────────────────────────────────────
