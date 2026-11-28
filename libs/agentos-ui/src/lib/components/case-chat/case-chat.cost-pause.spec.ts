@@ -77,6 +77,8 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
   let outsideInput: HTMLInputElement | null
 
   beforeEach(() => {
+    // A reply draft stored by another test would fill the composer (#1812).
+    localStorage.clear()
     requests = []
     outsideInput = null
     answers = new Subject<CaseMessageEvent>()

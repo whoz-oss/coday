@@ -16,12 +16,22 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-fieldset legend="Agent">
-        <ds-form-field label="Name" controlId="agent-config-name" required>
+        <ds-form-field
+          label="Name"
+          controlId="agent-config-name"
+          required
+          [hint]="nameHint"
+          [error]="
+            nameControl.hasError('camelCaseName') && (nameControl.dirty || nameControl.touched)
+              ? 'The name must be CamelCase (e.g. SupportAgent).'
+              : null
+          "
+        >
           <input
             dsControl
             id="agent-config-name"
             type="text"
-            placeholder="e.g. Support agent"
+            placeholder="e.g. SupportAgent"
             [formControl]="nameControl"
             autocomplete="off"
           />
