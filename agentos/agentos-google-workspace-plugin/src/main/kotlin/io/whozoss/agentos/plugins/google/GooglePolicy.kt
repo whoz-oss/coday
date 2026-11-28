@@ -52,11 +52,18 @@ internal class GooglePolicy private constructor(
             requireGoverned(node.isObject && node.fieldNames().asSequence().all { it in keys }, "INVALID_CONFIG", path,
                 "must be an object with only these keys: ${keys.sorted().joinToString(", ")}")
         }
+        /**
+         * The settings form sends `null` for every field the administrator left untouched (a list never filled, a
+         * cleared number, a section never opened). That is "not set", the same as a missing key, never a wrong type.
+         */
+        private fun set(node: JsonNode?): JsonNode? = node?.takeUnless { it.isNull || it.isMissingNode }
         private fun flag(section: JsonNode, key: String, path: String): Boolean {
-            requireGoverned(!section.has(key) || section.get(key).isBoolean, "INVALID_CONFIG", path, "must be true or false")
-            return section.get(key)?.booleanValue() ?: false
+            val value = set(section.get(key))
+            requireGoverned(value == null || value.isBoolean, "INVALID_CONFIG", path, "must be true or false")
+            return value?.booleanValue() ?: false
         }
-        private fun ids(node: JsonNode?, path: String): Set<String> {
+        private fun ids(raw: JsonNode?, path: String): Set<String> {
+            val node = set(raw)
             requireGoverned(node == null || (node.isArray && node.size() <= 100 && node.all { it.isTextual }), "INVALID_CONFIG", path,
                 "must be a list of at most 100 text IDs")
             val values = node?.mapIndexed { index, item -> item.textValue().also { value -> id(value, "$path[$index]") } } ?: emptyList()
@@ -66,15 +73,16 @@ internal class GooglePolicy private constructor(
         fun parse(node: JsonNode?): GooglePolicy {
             requireGoverned(node != null, "INVALID_CONFIG", ROOT, "are missing; save at least an empty object")
             obj(node!!, setOf("drive", "calendar", "gmail", "maxPages", "maxItems", "maxOutputChars"), ROOT)
-            val d = node.get("drive") ?: mapper.createObjectNode()
-            val c = node.get("calendar") ?: mapper.createObjectNode()
-            val g = node.get("gmail") ?: mapper.createObjectNode()
+            val d = set(node.get("drive")) ?: mapper.createObjectNode()
+            val c = set(node.get("calendar")) ?: mapper.createObjectNode()
+            val g = set(node.get("gmail")) ?: mapper.createObjectNode()
             obj(d, setOf("enabled", "allowedSharedDriveIds", "blockedSharedDriveIds", "allowMyDrive"), "drive")
             obj(c, setOf("enabled", "allowedCalendarIds"), "calendar")
             obj(g, setOf("enabled", "requiredLabelIds"), "gmail")
             fun limit(key: String, default: Int): Int {
-                requireGoverned(!node.has(key) || node.get(key).isInt, "INVALID_CONFIG", key, "must be an integer")
-                return node.get(key)?.intValue() ?: default
+                val value = set(node.get(key))
+                requireGoverned(value == null || value.isInt, "INVALID_CONFIG", key, "must be an integer")
+                return value?.intValue() ?: default
             }
             return GooglePolicy(flag(d, "enabled", "drive.enabled"), flag(c, "enabled", "calendar.enabled"), flag(g, "enabled", "gmail.enabled"),
                 ids(d.get("allowedSharedDriveIds"), "drive.allowedSharedDriveIds"), ids(d.get("blockedSharedDriveIds"), "drive.blockedSharedDriveIds"),

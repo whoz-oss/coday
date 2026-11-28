@@ -51,6 +51,30 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     // Services are opt-in, and what exists comes from the host
     // ---------------------------------------------------------------------------------------------------------
 
+    // The settings form sends null for each field the administrator never touched.
+    val untouchedForm = """{"drive":{"enabled":false,"allowedSharedDriveIds":null,"blockedSharedDriveIds":null,"allowMyDrive":false},
+        "calendar":{"enabled":false,"allowedCalendarIds":null},"gmail":{"enabled":false,"requiredLabelIds":null},
+        "maxPages":null,"maxItems":null,"maxOutputChars":null}"""
+    "the untouched form, with null for every field never filled, is a valid configuration with no tool" {
+        provider { error("No network") }.provideTools(mapper.readTree(untouchedForm), "GW", context).size shouldBe 0
+        provider { error("No network") }.provideTools(mapper.readTree("""{"drive":null,"calendar":null,"gmail":null}"""), "GW", context).size shouldBe 0
+    }
+    "null lists mean empty: enabling a service then asks for what to read, naming the field, and does not fail on the null" {
+        val refused = shouldThrow<GoogleConfigRefused> {
+            provider { error("No network") }.provideTools(mapper.readTree(
+                """{"drive":{"enabled":true,"allowedSharedDriveIds":null,"blockedSharedDriveIds":null,"allowMyDrive":false}}"""), "GW", context)
+        }
+        refused.field shouldBe "drive.allowedSharedDriveIds"
+        refused.reason shouldBe "is required when Drive is enabled: list at least one shared drive or allow My Drive"
+        // One list filled, the others left null by the form: valid.
+        provider { error("No network") }.provideTools(mapper.readTree(
+            """{"drive":{"enabled":true,"allowedSharedDriveIds":["d"],"blockedSharedDriveIds":null,"allowMyDrive":null}}"""), "GW", context).size shouldBe 4
+    }
+    "a cleared limit falls back to its default, and a wrong type is still refused" {
+        provider { error("No network") }.provideTools(mapper.readTree("""{"maxPages":null,"maxItems":null,"maxOutputChars":null}"""), "GW", context).size shouldBe 0
+        shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree("""{"maxPages":"3"}"""), "GW", context) }.field shouldBe "maxPages"
+        shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"allowedSharedDriveIds":"d"}}"""), "GW", context) }.field shouldBe "drive.allowedSharedDriveIds"
+    }
     "a service that is not enabled exposes no tool, whatever its section says" {
         listOf("{}", """{"gmail":{"enabled":false,"requiredLabelIds":[]}}""", """{"drive":{"allowMyDrive":true}}""").forEach { config ->
             provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context).size shouldBe 0
