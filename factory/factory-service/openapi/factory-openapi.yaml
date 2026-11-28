@@ -158,6 +158,49 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
+  /api/factory/admin/settings/github-token:
+    get:
+      tags:
+      - github-token-admin-controller
+      operationId: getGitHubTokenGithubTokenAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    put:
+      tags:
+      - github-token-admin-controller
+      operationId: updateGitHubTokenGithubTokenAdmin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+    delete:
+      tags:
+      - github-token-admin-controller
+      operationId: clearGitHubTokenGithubTokenAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/factory/workstreams:
     get:
       tags:
@@ -1395,8 +1438,8 @@ paths:
     post:
       tags:
       - workflows
-      summary: "Explicitly cancel a durable agent attempt (revision-fenced, interrupt/kill\
-        \ + reconcile)."
+      summary: "Explicitly cancel a durable agent attempt (Stop): authenticated kill,\
+        \ durable cancel, kill proof; also retries a Stop whose kill is not proven."
       operationId: cancelAttemptWorkflow
       parameters:
       - name: workflowId
@@ -1417,11 +1460,33 @@ paths:
               additionalProperties: {}
       responses:
         "200":
-          description: OK
+          description: Stop recorded; killResult and killProven report what AgentOS
+            did
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+        "403":
+          description: "STOP_NOT_AUTHORIZED: AgentOS refused the caller's kill; nothing\
+            \ was changed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: ATTEMPT_INVALID_TRANSITION or REVISION_CONFLICT; nothing was
+            sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: "STOP_RUNTIME_UNAVAILABLE: AgentOS could not be reached to\
+            \ authorize the caller; nothing was changed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/agent-step-questions/{interactionId}/answer:
     post:
       tags:
@@ -1820,6 +1885,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /api/factory/admin/settings/github-token/test:
+    post:
+      tags:
+      - github-token-admin-controller
+      operationId: testGitHubTokenGithubTokenAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
   /api/factory/admin/artifacts/{artifactId}/purge:
     post:
       tags:
@@ -3221,11 +3299,15 @@ components:
             $ref: "#/components/schemas/StepSummary"
         truncated:
           type: boolean
+        waitingExternal:
+          type: integer
+          format: int32
       required:
       - blocked
       - items
       - running
       - truncated
+      - waitingExternal
       - waitingHuman
     StepSummary:
       type: object
@@ -3476,6 +3558,9 @@ components:
         environments:
           type: integer
           format: int32
+        waitingExternal:
+          type: integer
+          format: int32
       required:
       - activeWorkflows
       - attempts
@@ -3484,6 +3569,7 @@ components:
       - failedOracles
       - humanActions
       - running
+      - waitingExternal
       - waitingHuman
     ControllerResumptionPackage:
       type: object
@@ -3667,6 +3753,8 @@ components:
         stepId:
           type: string
         message:
+          type: string
+        details:
           type: string
       required:
       - code
