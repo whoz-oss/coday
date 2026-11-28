@@ -183,6 +183,12 @@ data class AgentFinishedEvent(
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     val maxIterationsReached: Int? = null,
+    /** Tokens in the context of the last LLM call of this run (prompt incl. cache + its output). Null when not tracked. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val contextTokens: Long? = null,
+    /** Context window (tokens) of the model this run used, from AiModel.contextWindow. Null when not configured. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val contextWindow: Long? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.AGENT_FINISHED
 }

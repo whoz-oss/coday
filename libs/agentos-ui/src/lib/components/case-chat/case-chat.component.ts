@@ -136,7 +136,7 @@ import {
 import { FileChipComponent } from '../file-chip/file-chip.component'
 import { MessageImageComponent } from '../message-image/message-image.component'
 import { configChangeQuestionIds } from './config-change-questions'
-import { buildTurnMetrics, formatTurnDuration, TurnMetrics } from './turn-metrics'
+import { buildTurnMetrics, formatTurnDuration, latestContextUsage, TurnMetrics } from './turn-metrics'
 import { groupToolCalls, summarizeToolGroup, ToolGroupSummary, toolRunKey } from './tool-call-groups'
 import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
@@ -871,6 +871,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * same, so the running total of a turn counts it.
    */
   private readonly turnMetrics = computed(() => buildTurnMetrics(this.events()))
+
+  /** How full the model's context window is after the latest turn that reported it, for the usage strip. */
+  protected readonly contextUsage = computed(() => latestContextUsage(this.events()))
 
   /**
    * What the agent is doing right now — shown in place of a spinner while the turn runs.

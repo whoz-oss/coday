@@ -12,6 +12,7 @@ import { of, Subject, throwError } from 'rxjs'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseStateService } from '../../services/case-state.service'
 import { CaseUsageComponent } from './case-usage.component'
+import { ContextUsage } from '../case-chat/turn-metrics'
 
 const state = (caseId = 'case-a', canContinue = true): RunCostDto => ({
   caseId,
@@ -214,6 +215,84 @@ describe('CaseUsageComponent', () => {
     )
     return (pair as HTMLElement | undefined)?.querySelector('.usage__figure-value')?.textContent?.trim()
   }
+
+  /** The strip with the context input the chat would derive from the events, set before the first render. */
+  function renderWithContext(context: ContextUsage | null) {
+    TestBed.inject(CaseRunCostStateService).bind('case-a', true, false)
+    const fixture = TestBed.createComponent(CaseUsageComponent)
+    fixture.componentRef.setInput('context', context)
+    fixture.detectChanges()
+    tick(0)
+    fixture.detectChanges()
+    return fixture
+  }
+
+  const gaugeOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    fixture.nativeElement.querySelector('summary svg') as SVGElement | null
+  const labelsOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    Array.from(fixture.nativeElement.querySelectorAll('summary .usage__figure-label')).map((el) =>
+      (el as HTMLElement).textContent?.trim()
+    )
+
+  it('shows a context gauge with the used and window tokens, as a meter of the percent', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+
+    expect(labelsOf(fixture)).toEqual(['this run', 'threshold', 'conversation', 'tokens', 'context'])
+    expect(figure(fixture, 'context')?.replace(/\s+/g, ' ')).toBe('42k / 200k')
+    const gauge = gaugeOf(fixture)!
+    expect(gauge.getAttribute('role')).toBe('meter')
+    expect(gauge.getAttribute('aria-valuemin')).toBe('0')
+    expect(gauge.getAttribute('aria-valuemax')).toBe('100')
+    expect(gauge.getAttribute('aria-valuenow')).toBe('21')
+    expect(gauge.getAttribute('aria-label')).toBe('Context used: 42,000 of 200,000 tokens (21%)')
+    expect(gauge.classList.contains('usage__gauge--warning')).toBe(false)
+    expect(gauge.classList.contains('usage__gauge--critical')).toBe(false)
+    fixture.destroy()
+  }))
+
+  it('fills the ring by the ratio', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 100_000, windowTokens: 200_000, ratio: 0.5 })
+    const fill = fixture.nativeElement.querySelector('.usage__gauge-fill') as SVGElement
+    const circumference = Number(fill.getAttribute('stroke-dasharray'))
+
+    expect(circumference).toBeCloseTo(2 * Math.PI * 7)
+    expect(Number(fill.getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference / 2)
+    fixture.destroy()
+  }))
+
+  it('turns to a warning from 70% of the window', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 150_000, windowTokens: 200_000, ratio: 0.75 })
+
+    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--warning')).toBe(true)
+    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--critical')).toBe(false)
+    fixture.destroy()
+  }))
+
+  it('turns critical from 90% of the window', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 190_000, windowTokens: 200_000, ratio: 0.95 })
+
+    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--critical')).toBe(true)
+    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--warning')).toBe(false)
+    fixture.destroy()
+  }))
+
+  it('draws no gauge, and no empty context figure, when the context is unknown', fakeAsync(() => {
+    const fixture = renderWithContext(null)
+
+    expect(labelsOf(fixture)).toEqual(['this run', 'threshold', 'conversation', 'tokens'])
+    expect(gaugeOf(fixture)).toBeNull()
+    expect(fixture.nativeElement.textContent).not.toContain('0%')
+    fixture.destroy()
+  }))
+
+  it('shows the context gauge of a paused run too, still a readout without a decision', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+
+    expect(fixture.nativeElement.textContent).toContain('Paused · cost threshold reached')
+    expect(gaugeOf(fixture)).not.toBeNull()
+    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    fixture.destroy()
+  }))
 
   it('shows the live threshold of a parent pause while the child run is on display', fakeAsync(() => {
     costs.getRunCost.mockReturnValue(of(parentPause()))

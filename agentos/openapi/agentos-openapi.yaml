@@ -4676,6 +4676,12 @@ components:
             format: uuid
           agentName:
             type: string
+          contextTokens:
+            type: integer
+            format: int64
+          contextWindow:
+            type: integer
+            format: int64
           llmModel:
             type: string
           llmProvider:

@@ -1033,7 +1033,11 @@ class CaseServiceImpl(
                     // this run are done and the total is stable.
                     val enriched =
                         if (event is AgentFinishedEvent && usageAccumulator?.hasData == true) {
-                            event.copy(llmUsage = usageAccumulator.total)
+                            event.copy(
+                                llmUsage = usageAccumulator.total,
+                                contextTokens = usageAccumulator.lastContextTokens,
+                                contextWindow = usageAccumulator.lastContextWindow,
+                            )
                         } else {
                             event
                         }
