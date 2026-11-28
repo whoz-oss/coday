@@ -104,7 +104,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     private fun driveList(args: JsonNode): JsonNode {
         requireGoverned(policy.myDrive || policy.allowedDrives.isNotEmpty())
         val filters = mutableListOf("trashed = false")
-        args.get("query")?.textValue()?.let { filters.add("name contains ${quoted(it)}") }
+        // A keyword is looked for in the name and in the content: what a user means by "search my Drive".
+        args.get("query")?.textValue()?.let { filters.add("(name contains ${quoted(it)} or fullText contains ${quoted(it)})") }
         args.get("fullText")?.textValue()?.let { filters.add("fullText contains ${quoted(it)}") }
         args.get("mimeType")?.textValue()?.let {
             requireGoverned(GoogleContent.MIME_TYPE.matches(it), "INVALID_INPUT", reason = "mimeType must be a bare MIME type such as application/pdf")
@@ -157,7 +158,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         val (request, expected) = if (mime.startsWith(GoogleContent.GOOGLE_TYPE_PREFIX)) {
             val formats = GoogleContent.EXPORTS[mime]
                 ?: throw Refusal("UNSUPPORTED", reason = "Google cannot export this type of file (forms, sites, maps...)")
-            val format = requested ?: formats.first()
+            // A Sheet exported as CSV loses every tab but the first: with somewhere to save it, xlsx keeps them all.
+            val format = requested ?: if (mime == GoogleContent.SPREADSHEET && policy.downloadDirectory != null) GoogleContent.XLSX else formats.first()
             requireGoverned(format in formats, "INVALID_INPUT", reason = "format must be one of: ${formats.joinToString(", ")}")
             GoogleRequest("/drive/v3/files/$fileId/export", mapOf("mimeType" to format), content = true, maxBytes = policy.maxDownloadBytes) to format
         } else {

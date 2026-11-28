@@ -158,14 +158,15 @@ internal class GoogleTool(
     override val name = "${prefix}__${operation.suffix}"
     override val description = when (operation) {
         GoogleOperation.DRIVE_LIST ->
-            "List the Google Drive files this integration allows, by name (query), by content (fullText), by exact MIME type " +
+            "List the Google Drive files this integration allows, by keyword in the name or the content (query), by content only (fullText), by exact MIME type " +
                 "(mimeType, e.g. application/pdf or application/vnd.google-apps.spreadsheet) and/or inside one folder (folderId). " +
                 "Returns id, name, mimeType, size, modifiedTime and webViewLink. A list that hits a limit fails as a whole: narrow it."
         GoogleOperation.DRIVE_METADATA -> "Metadata of one allowed Google Drive file: id, name, mimeType, size, modifiedTime, webViewLink."
         GoogleOperation.DRIVE_READ ->
-            "Read any allowed Google Drive file by fileId, whatever its type. Google Docs come as Markdown, Sheets as CSV " +
-                "(first sheet only), Slides as plain text, Drawings as PNG; give format (a MIME type, e.g. application/pdf, or " +
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet for every sheet) to export another way. " +
+            "Read any allowed Google Drive file by fileId, whatever its type. Google Docs come as Markdown, Slides as plain text, " +
+                "Drawings as PNG, " +
+                (if (policy.downloadDirectory != null) "Sheets as an xlsx file with every tab (open it with readSpreadsheet)" else "Sheets as CSV of the first tab only") +
+                "; give format (a MIME type, e.g. application/pdf or text/csv) to export another way. Google Forms cannot be read: Google does not export them. " +
                 "Other files are downloaded as they are. Text comes back inline. " +
                 if (policy.downloadDirectory != null) {
                     "Long text and binary files (PDF, Office, images...) are saved to the case exchange instead, and the answer gives " +

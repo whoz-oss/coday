@@ -361,6 +361,22 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         refused.output.contains("text/markdown") shouldBe true
         exports shouldBe 0
     }
+    "a Sheet is exported as xlsx, every tab, when there is a folder to save it in" {
+        val dir = kotlin.io.path.createTempDirectory("gw")
+        val result = call("drive_read", withDownloads(dir), """{"fileId":"good"}""") {
+            if (it.path.endsWith("/export")) {
+                it.query["mimeType"] shouldBe GoogleContent.XLSX
+                GoogleResponse(200, GoogleContent.XLSX, byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+            } else owned(GoogleContent.SPREADSHEET, "Plan")
+        }
+        result.success shouldBe true
+        mapper.readTree(result.output).get("savedTo").textValue() shouldBe "google-drive/good-Plan.xlsx"
+    }
+    "a keyword is searched in the name and in the content" {
+        val queries = mutableListOf<String>()
+        call("drive_list", sharedDrive(), """{"query":"budget"}""") { queries.add(it.query.getValue("q")); response("""{"files":[]}""") }.success shouldBe true
+        queries.single() shouldBe "trashed = false and (name contains 'budget' or fullText contains 'budget')"
+    }
     "a binary file is saved to the google-drive folder of the case exchange, under a safe name" {
         val dir = kotlin.io.path.createTempDirectory("gw")
         val pdf = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x00, 0xFF.toByte())

@@ -13,12 +13,13 @@ internal object GoogleContent {
     const val FOLDER = "application/vnd.google-apps.folder"
     const val SHORTCUT = "application/vnd.google-apps.shortcut"
     const val GOOGLE_TYPE_PREFIX = "application/vnd.google-apps."
+    const val SPREADSHEET = "application/vnd.google-apps.spreadsheet"
+    const val XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     /** A bare MIME type: what an agent may give as a list filter or an export format. Never quoted, so never escaped. */
     val MIME_TYPE = Regex("[A-Za-z0-9][A-Za-z0-9.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9.+-]{0,126}")
 
     private const val DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    private const val XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     private const val PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
     /**
