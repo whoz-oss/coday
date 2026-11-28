@@ -328,6 +328,16 @@ agentos:
     #   neo4j                    - standalone Neo4j server (requires spring.neo4j.* config)
     # Override with env var: AGENTOS_PERSISTENCE_MODE
     mode: ${AGENTOS_PERSISTENCE_MODE:embedded-neo4j}
+  loop:
+    tools:
+      # Instances sharing the same Neo4j database consume the same AgentLoop tool queue.
+      # Set worker-enabled to false on instances that should only submit work.
+      worker-enabled: ${AGENTOS_LOOP_TOOLS_WORKER_ENABLED:true}
+      worker-count: ${AGENTOS_LOOP_TOOLS_WORKER_COUNT:5}
+      batch-size: ${AGENTOS_LOOP_TOOLS_BATCH_SIZE:5}
+      empty-poll-delay-ms: ${AGENTOS_LOOP_TOOLS_EMPTY_POLL_DELAY_MS:500}
+      result-poll-delay-ms: ${AGENTOS_LOOP_TOOLS_RESULT_POLL_DELAY_MS:500}
+      lease-seconds: ${AGENTOS_LOOP_TOOLS_LEASE_SECONDS:60}
   prompt:
     batch-translation:
       # Maximum number of prompts translated concurrently in a single batch-translate request.

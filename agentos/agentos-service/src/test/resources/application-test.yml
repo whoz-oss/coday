@@ -52,6 +52,10 @@ agentos:
     scheduler:
       # Disable the scheduler in tests to prevent background ticks from interfering.
       enabled: false
+  loop:
+    tools:
+      # Queue tests start their own workers against the test database.
+      worker-enabled: false
 
 logging:
   level:

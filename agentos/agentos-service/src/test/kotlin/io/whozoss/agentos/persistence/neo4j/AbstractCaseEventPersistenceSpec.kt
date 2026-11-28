@@ -1,5 +1,6 @@
 package io.whozoss.agentos.persistence.neo4j
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -8,13 +9,22 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.whozoss.agentos.agent.AgentExecutionContext
+import io.whozoss.agentos.agent.AgentLoop
+import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.caseEvent.CaseEventRepository
+import io.whozoss.agentos.caseEvent.CaseEventService
+import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -22,9 +32,24 @@ import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.user.User
+import io.whozoss.agentos.workflow.LoopRunContext
+import io.whozoss.agentos.workflow.LoopToolExecutionProperties
+import io.whozoss.agentos.workflow.LoopToolExecutor
+import io.whozoss.agentos.workflow.LoopToolQueue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Shared case-event persistence contract tests.
@@ -42,6 +67,12 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
 
     @Autowired
     lateinit var repo: CaseEventRepository
+
+    @Autowired
+    lateinit var loopRequests: LoopToolRequestRepository
+
+    @Autowired
+    lateinit var caseEvents: CaseEventService
 
     @Autowired
     lateinit var caseRepo: CaseRepository
@@ -128,6 +159,135 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             found shouldHaveSize 2
             found.filterIsInstance<ToolRequestEvent>() shouldHaveSize 1
             found.filterIsInstance<ToolResponseEvent>() shouldHaveSize 1
+        }
+
+        "agent loop claims are exclusive and expired leases fence old workers without replaying a started tool" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val request = ToolRequestEvent(
+                namespaceId = ns.id,
+                caseId = case.id,
+                toolRequestId = "loop-request",
+                toolName = "case__FreeCaseStarterForUser",
+                args = "{}",
+            )
+            val legacy = request.copy(metadata = EntityMetadata(), toolRequestId = "legacy-request")
+            repo.save(legacy)
+            val userId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            fun expireLease() {
+                driver.session().use { session ->
+                    session.run(
+                        $$"""
+                        MATCH (r:ToolRequestEvent {id: $id})
+                        SET r.executionAvailableAt = datetime.realtime() - duration('PT1S')
+                        """,
+                        mapOf("id" to request.id.toString()),
+                    ).consume()
+                }
+            }
+
+            loopRequests.enqueue(listOf(request), userId, agentId, "loop").single().id shouldBe request.id
+            val reEnqueued = loopRequests.enqueue(listOf(request.copy(args = "updated")), userId, agentId, "loop")
+            reEnqueued.single().args shouldBe "{}"
+            val first = coroutineScope {
+                List(2) { async(Dispatchers.IO) { loopRequests.claimBatch(60, 5) } }.awaitAll().flatten().single()
+            }
+            first.event.id shouldBe request.id
+            first.userId shouldBe userId
+            first.agentId shouldBe agentId
+            expireLease()
+
+            val recovered = loopRequests.claimBatch(60, 5).single()
+            recovered.executionStarted shouldBe false
+            loopRequests.begin(first) shouldBe false
+            loopRequests.begin(recovered) shouldBe true
+            expireLease()
+
+            val started = loopRequests.claimBatch(60, 5).single()
+            started.executionStarted shouldBe true
+            loopRequests.begin(started) shouldBe false
+            loopRequests.complete(recovered, ToolExecutionResult.success("stale")) shouldBe null
+            val response = loopRequests.complete(started, LoopToolRequestRepository.uncertainResult())
+            loopRequests.responses(listOf(request)).single().also {
+                it.id shouldBe response?.id
+                it.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe "OUTCOME_UNKNOWN"
+            }
+            loopRequests.claimBatch(60, 5).shouldBeEmpty()
+        }
+
+        "cancelling a loop batch writes terminal responses and prevents calls from starting" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val requests = List(2) { i ->
+                ToolRequestEvent(
+                    namespaceId = ns.id, caseId = case.id, toolRequestId = "req-$i", toolName = "tool", args = null,
+                )
+            }
+            loopRequests.enqueue(requests, UUID.randomUUID(), UUID.randomUUID(), "loop")
+            val claims = loopRequests.claimBatch(60, 5)
+            claims shouldHaveSize 2
+            loopRequests.begin(claims.first()) shouldBe true
+
+            val responses = loopRequests.cancel(requests).associateBy { it.toolRequestId }
+            val startedResponse = responses.getValue(claims.first().event.toolRequestId)
+            startedResponse.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe "OUTCOME_UNKNOWN"
+            responses.getValue(claims.last().event.toolRequestId).success shouldBe false
+            loopRequests.begin(claims.last()) shouldBe false
+            loopRequests.renew(claims.first(), 60) shouldBe false
+            loopRequests.cancel(requests).shouldBeEmpty()
+            loopRequests.responses(requests).map { it.id }.toSet() shouldBe responses.values.map { it.id }.toSet()
+        }
+
+        "a batch can finish on separate workers using the original case and triggering user" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val user = User(externalId = "trigger", email = "trigger@example.org")
+            val agentId = UUID.randomUUID()
+            val mapper = ObjectMapper()
+            val tool = mockk<StandardTool<*>>()
+            every { tool.name } returns "starter"
+            val bothStarted = CompletableDeferred<Unit>()
+            val started = AtomicInteger()
+            coEvery { tool.executeWithJson(any(), any()) } coAnswers {
+                val context = secondArg<ToolContext>()
+                context.userId shouldBe user.id
+                context.userExternalId shouldBe user.externalId
+                context.caseId shouldBe case.id
+                context.namespaceId shouldBe ns.id
+                if (started.incrementAndGet() == 2) bothStarted.complete(Unit)
+                bothStarted.await()
+                val output = mapper.readTree("""{"id":"${context.toolRequestId}"}""")
+                ToolExecutionResult.success("ok", structuredOutput = output)
+            }
+            val agent = AgentLoop(EntityMetadata(id = agentId), "loop", mapper, mockk(), listOf(tool), user)
+            val agents = mockk<AgentService>()
+            coEvery { agents.findAgentByName("loop", any(), any()) } coAnswers {
+                secondArg<AgentExecutionContext>().userId shouldBe user.id
+                agent
+            }
+            val requests = List(2) { i ->
+                ToolRequestEvent(
+                    namespaceId = ns.id, caseId = case.id, toolRequestId = "req-$i", toolName = "starter", args = "{}",
+                )
+            }
+            val published = mutableListOf<CaseEvent>()
+            val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {
+                published.add(it)
+            }
+            val properties = LoopToolExecutionProperties(workerCount = 1, emptyPollDelayMs = 20, resultPollDelayMs = 20)
+            val workers = List(2) { LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties) }
+            try {
+                workers.forEach(LoopToolExecutor::start)
+                val queue = LoopToolQueue(loopRequests, properties)
+                val results = withTimeout(10_000) { queue.execute(requests, context) { true } }
+                results.mapValues { it.value.structuredOutput?.get("id")?.asText() } shouldBe
+                    requests.associate { it.toolRequestId to it.toolRequestId }
+                published.filterIsInstance<ToolRequestEvent>().map { it.id } shouldBe requests.map { it.id }
+                published.filterIsInstance<ToolResponseEvent>() shouldHaveSize 2
+            } finally {
+                workers.forEach(LoopToolExecutor::stop)
+            }
         }
 
         "findByParent returns events ordered by timestamp then id" {

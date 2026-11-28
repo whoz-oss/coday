@@ -68,6 +68,12 @@ class Neo4jSchemaInitializer(
 
         neo4jClient
             .query(
+                "CREATE INDEX loop_tool_request_available IF NOT EXISTS " +
+                    "FOR (e:ToolRequestEvent) ON (e.executionStatus, e.executionAvailableAt)",
+            ).run()
+
+        neo4jClient
+            .query(
                 "CREATE INDEX case_namespace_id IF NOT EXISTS FOR (c:Case) ON (c.namespaceId)",
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index case_namespace_id created" }

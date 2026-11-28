@@ -8,6 +8,7 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
+import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -69,6 +70,7 @@ class AgentLoop(
     private val resolvedTools: Collection<StandardTool<*>> = emptyList(),
     private val triggerUser: User? = null,
     private val loopConfig: JsonNode? = null,
+    private val publishSavedEvent: (CaseEvent) -> Unit = {},
 ) : Agent {
     /**
      * AgentLoop does not call any LLM — these fields satisfy the [Agent] contract
@@ -76,6 +78,10 @@ class AgentLoop(
      */
     override val llmProvider: String = PROVIDER_NAME
     override val llmModel: String = MODEL_NAME
+
+    internal val triggerUserExternalId: String? get() = triggerUser?.externalId
+
+    internal fun findTool(name: String): StandardTool<*>? = resolvedTools.singleOrNull { it.name == name }
 
     override fun run(
         events: List<CaseEvent>,
@@ -123,7 +129,12 @@ class AgentLoop(
                                 agentName = name,
                                 triggerUser = triggerUser,
                                 tools = resolvedTools,
-                                caseEvents = events,
+                                agentId = id,
+                                // On rehydration the same selection generates the same request IDs.
+                                runId = events.lastOrNull {
+                                    it is AgentSelectedEvent || (it is MessageEvent && it.actor.role == ActorRole.USER)
+                                }?.id ?: events.last().id,
+                                publishEvent = publishSavedEvent,
                             ),
                         shouldContinue = shouldContinue,
                     )

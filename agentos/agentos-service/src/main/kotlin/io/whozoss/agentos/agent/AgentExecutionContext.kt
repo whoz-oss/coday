@@ -30,6 +30,8 @@ import java.util.UUID
  *   [io.whozoss.agentos.chat.UsageTrackingChatModel] to record each provider request.
  *   The caller retrieves the totals at the end of the run and attaches them to [io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent].
  *   Null when usage tracking is not needed (e.g. definition resolution, tests).
+ * @param publishSavedEvent Adds an already persisted event to the local case runtime and publishes it over SSE.
+ * @param deferredToolExecution A queued call can refresh credentials but cannot open a new interactive OAuth flow.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -39,6 +41,8 @@ data class AgentExecutionContext(
     val caseEventsProvider: () -> List<CaseEvent> = { emptyList() },
     val emitEvent: ((CaseEvent) -> CaseEvent)? = null,
     val usageAccumulator: UsageAccumulator? = null,
+    val publishSavedEvent: (CaseEvent) -> Unit = {},
+    val deferredToolExecution: Boolean = false,
 ) {
     fun toToolContext(
         userExternalId: String?,
