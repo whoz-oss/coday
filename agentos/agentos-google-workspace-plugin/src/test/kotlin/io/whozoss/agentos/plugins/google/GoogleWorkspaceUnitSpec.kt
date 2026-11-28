@@ -75,6 +75,52 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree("""{"maxPages":"3"}"""), "GW", context) }.field shouldBe "maxPages"
         shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"allowedSharedDriveIds":"d"}}"""), "GW", context) }.field shouldBe "drive.allowedSharedDriveIds"
     }
+    "a list the size of a real drive passes with the default limits, and a refusal of Google tells its HTTP status only" {
+        fun file(i: Int) = """{"id":"f$i","name":"File $i","mimeType":"text/plain","driveId":"sd"}"""
+        val listed = call("drive_list", sharedDrive("sd"), "{}") { response("{\"files\":[" + (1..60).joinToString(",") { file(it) } + "]}") }
+        listed.success shouldBe true
+        listed.output.contains("File 60") shouldBe true
+        val refused = call("gmail_search", gmailOf("Label_1"), "{}") { GoogleResponse(400, "application/json", "SECRET-BODY synthetic-token") }
+        refused.errorType shouldBe "UPSTREAM_ERROR"
+        refused.output shouldBe "Google Workspace request refused: UPSTREAM_ERROR (HTTP 400)"
+    }
+    "what the policy hides does not use the item budget, and My Drive is asked for the files I own only" {
+        val queries = mutableListOf<String>()
+        fun mine(i: Int) = """{"id":"m$i","name":"Mine $i","mimeType":"text/plain","ownedByMe":true}"""
+        fun shared(i: Int) = """{"id":"s$i","name":"Shared $i","mimeType":"text/plain","ownedByMe":false}"""
+        val result = call("drive_list", """{"drive":{"enabled":true,"allowMyDrive":true},"maxItems":3}""", "{}") {
+            queries.add(it.query.getValue("q"))
+            response("{\"files\":[" + ((1..2).map { i -> mine(i) } + (1..60).map { i -> shared(i) }).joinToString(",") + "]}")
+        }
+        result.success shouldBe true
+        result.output.contains("Mine 2") shouldBe true
+        result.output.contains("Shared") shouldBe false
+        queries.single().endsWith("and 'me' in owners") shouldBe true
+    }
+    "a shortcut to a file that is gone is left out of the list, and any other failure still fails the list" {
+        val shortcut = """{"id":"s1","name":"Link","mimeType":"application/vnd.google-apps.shortcut","driveId":"sd","shortcutDetails":{"targetId":"gone"}}"""
+        val plain = """{"id":"f1","name":"Plain","mimeType":"text/plain","driveId":"sd"}"""
+        suspend fun list(targetStatus: Int) = call("drive_list", sharedDrive("sd"), "{}") {
+            if (it.path == "/drive/v3/files") response("{\"files\":[$plain,$shortcut]}") else GoogleResponse(targetStatus, "", "")
+        }
+        val gone = list(404)
+        gone.success shouldBe true
+        gone.output.contains("Plain") shouldBe true
+        gone.output.contains("Link") shouldBe false
+        list(500).errorType shouldBe "UPSTREAM_ERROR"
+    }
+    "a file Google does not find is answered NOT_FOUND on a direct read" {
+        val result = call("drive_metadata", myDrive, """{"fileId":"gone"}""") { GoogleResponse(404, "", "") }
+        result.errorType shouldBe "NOT_FOUND"
+        result.output shouldBe "Google Workspace request refused: NOT_FOUND (HTTP 404)"
+    }
+    "the item budget of a list counts what is returned: more allowed files than maxItems fails the whole list" {
+        val result = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["sd"]},"maxItems":2}""", "{}") {
+            response("{\"files\":[" + (1..3).joinToString(",") { i -> """{"id":"f$i","name":"File $i","mimeType":"text/plain","driveId":"sd"}""" } + "]}")
+        }
+        result.errorType shouldBe "LIMIT_EXCEEDED"
+        result.output.contains("File") shouldBe false
+    }
     "a service that is not enabled exposes no tool, whatever its section says" {
         listOf("{}", """{"gmail":{"enabled":false,"requiredLabelIds":[]}}""", """{"drive":{"allowMyDrive":true}}""").forEach { config ->
             provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context).size shouldBe 0

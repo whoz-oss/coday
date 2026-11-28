@@ -9,9 +9,17 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     /** Page and item budgets of one tool call, shared by every upstream query that call makes. */
     private class Budget { var pages = 0; var items = 0 }
 
+    /** The status of an upstream answer, as a stable code and the bare HTTP number: never a body, a URL or a header. */
+    private fun requireOk(response: GoogleResponse) = when (response.status) {
+        200 -> Unit
+        404 -> throw Refusal("NOT_FOUND", reason = "HTTP 404")
+        else -> throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}")
+    }
+
     private fun json(path: String, query: Map<String, String> = emptyMap()): JsonNode {
         val response = transport.get(GoogleRequest(path, query), token)
-        requireGoverned(response.status == 200 && response.contentType.substringBefore(';') == "application/json" && response.body.length <= 262144, "UPSTREAM_ERROR")
+        requireOk(response)
+        requireGoverned(response.contentType.substringBefore(';') == "application/json" && response.body.length <= 262144, "UPSTREAM_ERROR")
         return mapper.readTree(response.body).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
     }
     private fun projected(node: JsonNode, keys: List<String>): JsonNode = mapper.createObjectNode().apply {
@@ -24,8 +32,12 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         requireGoverned(node.has(key) && node.get(key).isTextual && node.get(key).textValue().isNotBlank(), "UPSTREAM_ERROR")
         return node.get(key).textValue()
     }
-    /** Full pagination is internal. No result escapes until all pages and checks succeed. */
-    private fun pages(path: String, key: String, query: Map<String, String>, budget: Budget = Budget()): List<JsonNode> {
+    /**
+     * Full pagination is internal. No result escapes until all pages and checks succeed.
+     * [counts] tells which upstream items use the item budget: a Drive list only counts the files the policy lets
+     * through, so what the policy hides never eats the budget.
+     */
+    private fun pages(path: String, key: String, query: Map<String, String>, budget: Budget = Budget(), counts: (JsonNode) -> Boolean = { true }): List<JsonNode> {
         val items = mutableListOf<JsonNode>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
@@ -37,7 +49,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
             page.get(key)?.forEach { item ->
                 requireGoverned(item.isObject, "UPSTREAM_ERROR")
                 items.add(item)
-                requireGoverned(++budget.items <= policy.maxItems, "LIMIT_EXCEEDED")
+                requireGoverned(!counts(item) || ++budget.items <= policy.maxItems, "LIMIT_EXCEEDED")
             }
             cursor = page.get("nextPageToken")?.let { value ->
                 requireGoverned(value.isTextual && value.textValue().length in 1..2048 && value.textValue().none { it.isISOControl() }, "UPSTREAM_ERROR")
@@ -85,12 +97,14 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         // Shared drives are not reliably returned by the user corpus: each allowed one is asked for explicitly,
         // and My Drive is asked for (without the shared drives) only when it is allowed.
         val perSharedDrive = policy.allowedDrives.map { id -> common + mapOf("corpora" to "drive", "driveId" to id, "includeItemsFromAllDrives" to "true") }
-        val myDrive = if (policy.myDrive) listOf(common + mapOf("corpora" to "user", "includeItemsFromAllDrives" to "false")) else emptyList()
+        // My Drive is asked for only the files I own: what others shared into it is denied anyway.
+        val myDrive = if (policy.myDrive) listOf(common + mapOf("q" to "$q and 'me' in owners", "corpora" to "user", "includeItemsFromAllDrives" to "false")) else emptyList()
         val budget = Budget()
-        val files = (perSharedDrive + myDrive).flatMap { pages("/drive/v3/files", "files", it, budget) }
+        val files = (perSharedDrive + myDrive).flatMap { pages("/drive/v3/files", "files", it, budget) { file -> driveAllowed(file) } }
         val result = files.filter { file ->
             driveAllowed(file) && try { checkShortcut(file) } catch (e: Refusal) {
-                when (e.code) { "POLICY_DENIED", "UNSUPPORTED" -> false; else -> throw e }
+                // A shortcut whose target is missing or not readable is left out; any other failure fails the list.
+                when (e.code) { "POLICY_DENIED", "UNSUPPORTED", "NOT_FOUND" -> false; else -> throw e }
             }
         }.distinctBy { text(it, "id") }.map { driveMetadata(it) }
         return mapper.createObjectNode().set<JsonNode>("files", mapper.valueToTree(result))
@@ -101,7 +115,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         requireGoverned(mime == (if (export) "application/vnd.google-apps.document" else "text/plain"), "UNSUPPORTED")
         val response = transport.get(if (export) GoogleRequest("/drive/v3/files/$id/export", mapOf("mimeType" to "text/plain"))
             else GoogleRequest("/drive/v3/files/$id", mapOf("alt" to "media", "supportsAllDrives" to "true")), token)
-        requireGoverned(response.status == 200 && response.contentType.substringBefore(';') == "text/plain", "UPSTREAM_ERROR")
+        requireOk(response)
+        requireGoverned(response.contentType.substringBefore(';') == "text/plain", "UPSTREAM_ERROR")
         requireGoverned(response.body.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
         val after = driveFile(id)
         requireGoverned(before == after, "UPSTREAM_ERROR")

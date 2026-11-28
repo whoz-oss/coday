@@ -192,7 +192,7 @@ internal class GoogleTool(
         requireGoverned(credential.data.values.filter { it.length >= 4 }.none { output.contains(it) }, "UPSTREAM_ERROR")
         ToolExecutionResult.success(output)
     } catch (e: Refusal) {
-        ToolExecutionResult.error("Google Workspace request refused: ${e.code}", e.code)
+        ToolExecutionResult.error("Google Workspace request refused: ${e.code}" + (e.reason?.let { " ($it)" } ?: ""), e.code)
     } catch (_: Exception) {
         ToolExecutionResult.error("Google Workspace request refused: UPSTREAM_ERROR", "UPSTREAM_ERROR")
     }

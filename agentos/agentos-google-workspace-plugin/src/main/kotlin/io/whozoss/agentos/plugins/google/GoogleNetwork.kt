@@ -34,8 +34,8 @@ internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, pri
         val call = client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build().newCall(
             Request.Builder().url(url).get().header("Authorization", "Bearer $token").header("Accept", "application/json, text/plain").build())
         return call.execute().use { response ->
-            // Error bodies and redirect locations are neither read nor exposed.
-            requireGoverned(response.code == 200, "UPSTREAM_ERROR")
+            // Error bodies and redirect locations are neither read nor exposed: only the status travels on.
+            if (response.code != 200) return@use GoogleResponse(response.code, "", "")
             val body = response.body ?: throw Refusal("UPSTREAM_ERROR")
             val bounded = BoundedBodyReader.read(body.source(), 262144)
             requireGoverned(!bounded.truncated, "LIMIT_EXCEEDED")

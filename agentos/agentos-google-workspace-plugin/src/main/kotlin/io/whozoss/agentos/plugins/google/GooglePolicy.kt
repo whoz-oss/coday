@@ -90,7 +90,7 @@ internal class GooglePolicy private constructor(
                 ids(d.get("allowedSharedDriveIds"), "drive.allowedSharedDriveIds"), ids(d.get("blockedSharedDriveIds"), "drive.blockedSharedDriveIds"),
                 flag(d, "allowMyDrive", "drive.allowMyDrive"), flag(c, "allowMyCalendar", "calendar.allowMyCalendar"), ids(c.get("allowedCalendarIds"), "calendar.allowedCalendarIds"),
                 ids(g.get("requiredLabelIds"), "gmail.requiredLabelIds"),
-                limit("maxPages", 3), limit("maxItems", 50), limit("maxOutputChars", 16384)).also { it.validate() }
+                limit("maxPages", 3), limit("maxItems", 100), limit("maxOutputChars", 16384)).also { it.validate() }
         }
         val schema: JsonNode = mapper.readTree("""{
           "type":"object","additionalProperties":false,
@@ -115,7 +115,7 @@ internal class GooglePolicy private constructor(
               "enabled":{"type":"boolean","title":"Enable Gmail","description":"Gives the agent the Gmail tools. Off by default.","default":false},
               "requiredLabelIds":{"type":"array","title":"Required label IDs","description":"A message is readable only if it carries all these labels (label IDs, such as Label_123, not their display names).","maxItems":100,"uniqueItems":true,"items":{"type":"string"}}}},
             "maxPages":{"type":"integer","title":"Max pages per list","minimum":1,"maximum":10,"default":3},
-            "maxItems":{"type":"integer","title":"Max items per list","minimum":1,"maximum":100,"default":50},
+            "maxItems":{"type":"integer","title":"Max items per list","minimum":1,"maximum":100,"default":100},
             "maxOutputChars":{"type":"integer","title":"Max output characters","minimum":1024,"maximum":65536,"default":16384}
           }}""")
     }
