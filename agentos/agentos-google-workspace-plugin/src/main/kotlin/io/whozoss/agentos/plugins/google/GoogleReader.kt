@@ -120,7 +120,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     }
     private fun calendar(operation: GoogleOperation, args: JsonNode): JsonNode {
         val calendarId = args.get("calendarId").textValue()
-        requireGoverned(calendarId in policy.calendars)
+        requireGoverned(calendarId in policy.calendars || (policy.myCalendar && calendarId == GooglePolicy.MY_CALENDAR))
         val path = "/calendar/v3/calendars/$calendarId/events"
         return when (operation) {
             GoogleOperation.CALENDAR_GET -> {

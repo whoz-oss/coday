@@ -53,7 +53,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
 
     // The settings form sends null for each field the administrator never touched.
     val untouchedForm = """{"drive":{"enabled":false,"allowedSharedDriveIds":null,"blockedSharedDriveIds":null,"allowMyDrive":false},
-        "calendar":{"enabled":false,"allowedCalendarIds":null},"gmail":{"enabled":false,"requiredLabelIds":null},
+        "calendar":{"enabled":false,"allowMyCalendar":null,"allowedCalendarIds":null},"gmail":{"enabled":false,"requiredLabelIds":null},
         "maxPages":null,"maxItems":null,"maxOutputChars":null}"""
     "the untouched form, with null for every field never filled, is a valid configuration with no tool" {
         provider { error("No network") }.provideTools(mapper.readTree(untouchedForm), "GW", context).size shouldBe 0
@@ -314,6 +314,41 @@ class GoogleWorkspaceUnitSpec : StringSpec({
             response("""{"id":"other","summary":"SECRET"}""")
         }
         result.errorType shouldBe "UPSTREAM_ERROR"
+    }
+    "allowing my calendar alone enables the calendar tools, and nothing else" {
+        val names = provider { error("No network") }.provideTools(mapper.readTree("""{"calendar":{"enabled":true,"allowMyCalendar":true}}"""), "GW", context).map { it.name }
+        names.sorted() shouldBe listOf("GW__calendar_event", "GW__calendar_events")
+    }
+    "my calendar is the primary calendar of the connected account, and no other calendar comes with it" {
+        val paths = mutableListOf<String>()
+        val config = """{"calendar":{"enabled":true,"allowMyCalendar":true}}"""
+        call("calendar_events", config, """{"calendarId":"primary","timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-01-03T00:00:00Z"}""") {
+            paths.add(it.path); response("""{"items":[]}""")
+        }.success shouldBe true
+        call("calendar_event", config, """{"calendarId":"primary","eventId":"evt"}""") {
+            paths.add(it.path); response("""{"id":"evt","summary":"Mine"}""")
+        }.output.contains("Mine") shouldBe true
+        paths shouldBe listOf("/calendar/v3/calendars/primary/events", "/calendar/v3/calendars/primary/events/evt")
+        var calls = 0
+        call("calendar_event", config, """{"calendarId":"other@example.test","eventId":"evt"}""") { calls++; response("{}") }.errorType shouldBe "POLICY_DENIED"
+        calls shouldBe 0
+    }
+    "primary is refused when my calendar is not allowed, even if other calendars are listed" {
+        var calls = 0
+        val result = call("calendar_event", calendarOf("allowed"), """{"calendarId":"primary","eventId":"evt"}""") { calls++; response("{}") }
+        result.errorType shouldBe "INVALID_INPUT"
+        calls shouldBe 0
+    }
+    "my calendar and listed calendars combine, each on its own" {
+        val config = """{"calendar":{"enabled":true,"allowMyCalendar":true,"allowedCalendarIds":["team@example.test"]}}"""
+        listOf("primary", "team@example.test").forEach { id ->
+            call("calendar_event", config, """{"calendarId":"$id","eventId":"evt"}""") { response("""{"id":"evt","summary":"Meeting"}""") }.success shouldBe true
+        }
+    }
+    "the calendar tool description tells the agent how to name its own calendar only when it may" {
+        fun descriptionOf(config: String) = provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context).first { it.name == "GW__calendar_events" }.description
+        descriptionOf("""{"calendar":{"enabled":true,"allowMyCalendar":true}}""").contains("'primary'") shouldBe true
+        descriptionOf(calendarOf("team@example.test")).contains("primary") shouldBe false
     }
     "calendar invalid date window is a bounded input refusal" {
         call("calendar_events", calendarOf("allowed"), """{"calendarId":"allowed","timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-12-01T00:00:00Z"}""") { error("No network") }.errorType shouldBe "INVALID_INPUT"

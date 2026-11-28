@@ -129,7 +129,8 @@ internal class GoogleTool(
     private val transport: (String) -> GoogleTransport,
 ) : StandardTool<JsonNode> {
     override val name = "${prefix}__${operation.suffix}"
-    override val description = "Governed read-only ${operation.suffix}. Returns only authorized objects. No pagination tokens or raw responses. Text reads are bounded; unsupported formats and writes are refused."
+    override val description = "Governed read-only ${operation.suffix}. Returns only authorized objects. No pagination tokens or raw responses. Text reads are bounded; unsupported formats and writes are refused." +
+        (if (operation.service == GoogleService.CALENDAR && policy.myCalendar) " Use calendarId 'primary' for the connected user's own calendar." else "")
     override val version = "1.0.0"
     override val paramType = JsonNode::class.java
     override val inputSchema: String = mapper.createObjectNode().apply {
@@ -167,7 +168,11 @@ internal class GoogleTool(
         args.properties().forEach { (k, v) ->
             requireGoverned(v.isTextual && v.textValue().length in 1..(if (k == "query") 256 else 254) && v.textValue().none { it.isISOControl() }, "INVALID_INPUT")
         }
-        args.properties().forEach { (k, v) -> if (k.endsWith("Id")) GooglePolicy.id(v.textValue()) }
+        args.properties().forEach { (k, v) ->
+            // The one alias accepted as an ID: my calendar, and only when the policy allows it.
+            val mine = k == "calendarId" && policy.myCalendar && v.textValue() == GooglePolicy.MY_CALENDAR
+            if (k.endsWith("Id") && !mine) GooglePolicy.id(v.textValue())
+        }
         requireGoverned(binding?.userId != null && context.userId == binding.userId && context.namespaceId == binding.namespaceId, "AUTH_MISSING")
         val offered = offered(binding!!)
         requireGoverned(operation.service.name in offered.services)
