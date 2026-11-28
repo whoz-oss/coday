@@ -32,12 +32,22 @@
         </select>
       </ds-form-field>
 
-      <ds-form-field label="Name" controlId="integration-name" required>
+      <ds-form-field
+        label="Name"
+        controlId="integration-name"
+        required
+        [hint]="nameHint"
+        [error]="
+          nameControl.hasError('screamingCaseName') && (nameControl.dirty || nameControl.touched)
+            ? 'The name must be SCREAMING_UPPER_CASE (e.g. ATLASSIAN_JIRA).'
+            : null
+        "
+      >
         <input
           dsControl
           id="integration-name"
           type="text"
-          placeholder="Integration name"
+          placeholder="e.g. ATLASSIAN_JIRA"
           [formControl]="nameControl"
           autocomplete="off"
         />
