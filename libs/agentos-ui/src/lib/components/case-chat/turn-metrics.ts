@@ -128,6 +128,42 @@ export function buildTurnMetrics(events: CaseEvent[]): Map<string, TurnMetrics> 
   return metrics
 }
 
+/**
+ * How full the context window of the model is, as of the latest agent turn that reported it.
+ *
+ * The backend sends two figures on `AgentFinishedEvent`: the context size of the last LLM call of the
+ * run (prompt, cache and its output, not the sum of the turn, which adds every tool round) and the
+ * context window of the model that ran.
+ */
+export interface ContextUsage {
+  usedTokens: number
+  windowTokens: number
+  /** Used over window, from 0 to 1: a context larger than its window reads as full. */
+  ratio: number
+}
+
+/**
+ * The context of the latest agent turn that carries it, or null when none does or its window is unknown.
+ *
+ * Walks back to the last finished event with a context size, so a synthetic finished event without
+ * figures (a failed run) does not clear the gauge. An unknown figure is never turned into an empty gauge.
+ */
+export function latestContextUsage(events: CaseEvent[]): ContextUsage | null {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event?.type !== 'AgentFinishedEvent') continue
+    const { contextTokens, contextWindow } = event as AgentFinishedEvent
+    if (contextTokens === undefined || !Number.isFinite(contextTokens) || contextTokens <= 0) continue
+    if (contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) return null
+    return {
+      usedTokens: contextTokens,
+      windowTokens: contextWindow,
+      ratio: Math.min(contextTokens / contextWindow, 1),
+    }
+  }
+  return null
+}
+
 /** The pair's elapsed time, or undefined when it cannot be read as this turn's latency. */
 function turnDuration(startedAt: number | undefined, finishedAt: string): number | undefined {
   if (startedAt === undefined || Number.isNaN(startedAt)) return undefined

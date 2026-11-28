@@ -183,6 +183,8 @@ class CaseEventNodeMapper(
                     node.usageTotalTokens,
                     node.usageEstimatedCostUsd,
                     node.maxIterationsReached,
+                    node.contextTokens,
+                    node.contextWindow,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -479,6 +481,8 @@ class CaseEventNodeMapper(
                     null
                 },
             maxIterationsReached = n.maxIterationsReached,
+            contextTokens = n.contextTokens,
+            contextWindow = n.contextWindow,
         )
 
     private fun toDomain(n: AgentRunningEventNode) =
@@ -718,6 +722,8 @@ class CaseEventNodeMapper(
             usageTotalTokens = e.llmUsage?.totalTokens,
             usageEstimatedCostUsd = e.llmUsage?.estimatedCostUsd,
             maxIterationsReached = e.maxIterationsReached,
+            contextTokens = e.contextTokens,
+            contextWindow = e.contextWindow,
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

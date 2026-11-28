@@ -103,6 +103,7 @@ class StubCaseUsageComponent {
   readonly caseId = input('')
   readonly canWrite = input(false)
   readonly running = input(false)
+  readonly context = input<unknown>(null)
 }
 
 // eslint-disable-next-line @angular-eslint/component-selector

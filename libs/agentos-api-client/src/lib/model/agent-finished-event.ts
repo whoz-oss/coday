@@ -19,6 +19,8 @@ export interface AgentFinishedEvent {
   type: 'AgentFinishedEvent'
   agentId: string
   agentName: string
+  contextTokens?: number
+  contextWindow?: number
   llmModel?: string
   llmProvider?: string
   llmUsage?: LlmUsage

@@ -115,7 +115,7 @@ class UsageTrackingChatModel(
         awaitPermission()
         providerCost?.clear()
         return delegate.call(prompt).also {
-            accumulator.record(withProviderCost(CostCalculator.extract(it, apiType, model)))
+            accumulator.record(withProviderCost(CostCalculator.extract(it, apiType, model)), model.contextWindow)
         }
     }
 
@@ -216,7 +216,7 @@ class UsageTrackingChatModel(
     }
 
     private fun recordLast(lastUsage: AtomicReference<LlmUsage?>) {
-        lastUsage.getAndSet(null)?.let { accumulator.record(withProviderCost(it)) }
+        lastUsage.getAndSet(null)?.let { accumulator.record(withProviderCost(it), model.contextWindow) }
     }
 
     /** The provider's own figure is authoritative; the estimate remains the fallback. */
