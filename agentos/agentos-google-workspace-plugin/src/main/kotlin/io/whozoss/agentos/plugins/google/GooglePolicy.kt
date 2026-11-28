@@ -44,8 +44,6 @@ internal class GooglePolicy private constructor(
             "is required when Drive is enabled: list at least one shared drive or allow My Drive")
         requireGoverned(!calendarEnabled || myCalendar || calendars.isNotEmpty(), "INVALID_CONFIG", "calendar.allowedCalendarIds",
             "is required when Calendar is enabled: allow My Calendar or list at least one calendar")
-        requireGoverned(!gmailEnabled || labels.isNotEmpty(), "INVALID_CONFIG", "gmail.requiredLabelIds",
-            "is required when Gmail is enabled: list at least one label, it is the only thing that grants access to a message")
     }
     companion object {
         private val mapper = jacksonObjectMapper()
@@ -140,10 +138,10 @@ internal class GooglePolicy private constructor(
               "allowMyCalendar":{"type":"boolean","title":"Allow my calendar","description":"When true, the agent can read the main calendar of the Google account that connects, so each user's own. The agent names it primary. No other calendar comes with it.","default":false},
               "allowedCalendarIds":{"type":"array","title":"Allowed other calendar IDs","description":"Exact IDs of other calendars (an email-like address such as team@group.calendar.google.com). The aliases primary and me are refused here: use Allow my calendar for your own.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}}}},
             "gmail":{"type":"object","title":"Gmail","additionalProperties":false,
-              "description":"Disabled unless Enabled is ticked. Then at least one label must be listed. Stopgap: a label is the only grant, and anyone (or any Gmail filter) who adds it to a message makes that message readable by the agent. Labels are not a confidentiality boundary.",
+              "description":"Disabled unless Enabled is ticked. Then the whole mailbox of the Google account that connects is readable, unless required labels are listed to narrow it. Labels are not a confidentiality boundary: anyone (or any Gmail filter) who adds them to a message makes it readable.",
               "properties":{
               "enabled":{"type":"boolean","title":"Enable Gmail","description":"Gives the agent the Gmail tools. Off by default.","default":false},
-              "requiredLabelIds":{"type":"array","title":"Required label IDs","description":"A message is readable only if it carries all these labels (label IDs, such as Label_123, not their display names).","maxItems":100,"uniqueItems":true,"items":{"type":"string"}}}},
+              "requiredLabelIds":{"type":"array","title":"Required label IDs","description":"Optional. When listed, a message is readable only if it carries all these labels (label IDs, such as Label_123, not their display names). Empty: every message of the mailbox is readable.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}}}},
             "maxPages":{"type":"integer","title":"Max pages per list","minimum":1,"maximum":10,"default":3},
             "maxItems":{"type":"integer","title":"Max items per list","minimum":1,"maximum":100,"default":100},
             "maxOutputChars":{"type":"integer","title":"Max output characters","minimum":1024,"maximum":65536,"default":16384}

@@ -136,7 +136,6 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         listOf(
             """{"drive":{"enabled":true}}""" to "drive.allowedSharedDriveIds",
             """{"calendar":{"enabled":true}}""" to "calendar.allowedCalendarIds",
-            """{"gmail":{"enabled":true}}""" to "gmail.requiredLabelIds",
         ).forEach { (config, field) ->
             val refused = shouldThrow<GoogleConfigRefused> { provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context) }
             refused.code shouldBe "INVALID_CONFIG"
@@ -638,6 +637,25 @@ class GoogleWorkspaceUnitSpec : StringSpec({
             response("""{"id":"good","labelIds":["Label_1"],"payload":{"headers":[]}}""")
         }.success shouldBe true
         paths shouldBe listOf("/gmail/v1/users/me/messages/good")
+    }
+    "gmail without required labels reads the whole mailbox, and searches it without a label filter" {
+        val config = """{"gmail":{"enabled":true}}"""
+        provider { error("No network") }.provideTools(mapper.readTree(config), "GW", null).size shouldBe 3
+        provider { error("No network") }.provideTools(mapper.readTree("""{"gmail":{"enabled":true,"requiredLabelIds":null}}"""), "GW", null).size shouldBe 3
+        val queries = mutableListOf<Map<String, String>>()
+        val result = call("gmail_search", config, """{"query":"invoice"}""") {
+            when (it.path) {
+                "/gmail/v1/users/me/messages" -> { queries.add(it.query); response("""{"messages":[{"id":"m1"}]}""") }
+                else -> response("""{"id":"m1","labelIds":["INBOX"],"payload":{"headers":[{"name":"Subject","value":"Invoice"}]}}""")
+            }
+        }
+        result.success shouldBe true
+        result.output.contains("Invoice") shouldBe true
+        queries.single().containsKey("labelIds") shouldBe false
+        queries.single()["q"] shouldBe "invoice"
+        call("gmail_metadata", config, """{"messageId":"m2"}""") {
+            response("""{"id":"m2","labelIds":[],"payload":{"headers":[{"name":"Subject","value":"Hi"}]}}""")
+        }.success shouldBe true
     }
     "gmail reads only inline plain text of a labelled message and rechecks it" {
         val result = call("gmail_read", gmailOf("Label_1"), """{"messageId":"good"}""") {

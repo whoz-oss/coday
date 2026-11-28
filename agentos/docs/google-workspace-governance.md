@@ -13,7 +13,7 @@ Tools are named `<configName>__<suffix>`; configuration names must match `[A-Za-
 | `drive_read` | `fileId`, optional `format` | Read **any** allowed file, see [Reading Drive files](#reading-drive-files) |
 | `calendar_events` | `calendarId`, `timeMin`, `timeMax` | Read events in an explicit RFC3339 window of at most 31 days |
 | `calendar_event` | `calendarId`, `eventId` | Read an event on an explicitly allowed calendar |
-| `gmail_search` | optional `query` | Gmail search narrowed by the required labels; the live labels of every candidate are rechecked |
+| `gmail_search` | optional `query` | Gmail search of the mailbox, narrowed by the required labels when listed (live labels rechecked) |
 | `gmail_metadata` | `messageId` | Selected message ID and Subject/From/To/Date headers |
 | `gmail_read` | `messageId` | Selected message's inline single-part `text/plain` body only |
 
@@ -51,7 +51,7 @@ The service validates a `GOOGLE_WORKSPACE` configuration when it is created or u
 
 ## Services are opt-in, and the platform decides what exists
 
-Drive, Calendar and Gmail each have an **Enabled** checkbox (`drive.enabled`, `calendar.enabled`, `gmail.enabled`), off by default. A service that is not enabled has **no tool at all**, whatever else its section says. An enabled service is still denied everything until its section lists what may be read: at least one shared drive or `allowMyDrive` for Drive, `allowMyCalendar` or one other calendar for Calendar, one label for Gmail. Saving a configuration that enables a service with nothing to read is refused, naming the field.
+Drive, Calendar and Gmail each have an **Enabled** checkbox (`drive.enabled`, `calendar.enabled`, `gmail.enabled`), off by default. A service that is not enabled has **no tool at all**, whatever else its section says. An enabled service is still denied everything until its section lists what may be read: at least one shared drive or `allowMyDrive` for Drive, `allowMyCalendar` or one other calendar for Calendar. Gmail needs nothing more: enabled, it reads the mailbox of the connected account, narrowed by `requiredLabelIds` when listed. Saving a configuration that enables a service with nothing to read is refused, naming the field.
 
 The plugin holds no Google scope, URL or origin. They come from the server connection policy (`agentos.connections.policies.<id>.service-scopes` and `resource-origins`, see [connection-policies.md](connection-policies.md)), which the host hands to the plugin through the connection capability. An enabled service fails the load (`SERVICE_UNAVAILABLE`) unless the policy offers it to the bound Auth Setting, that is, unless the setting requests all the scopes the policy lists for that service. No policy, or not exactly one resource origin, fails the load (`POLICY_MISSING`); there is no built-in fallback. To keep a service off at Google's side as well, leave its scope out of the bound Auth Setting.
 
@@ -62,8 +62,8 @@ The plugin holds no Google scope, URL or origin. They come from the server conne
 - Shortcut metadata and reads require both shortcut and target to be governed, with a freshly fetched target; a read returns the target's content. Denied targets are filtered from lists and refuse direct reads. Recursive shortcuts are unsupported.
 - `folderId` lists one folder: the folder is fetched and must pass the policy **before** any list query, and only its own drive is then asked, so browsing never leaves the allowed perimeter. `mimeType` must be a bare MIME type; `query` and `fullText` are quoted and escaped by the plugin. Target lookup errors/missing policy facts fail the entire list rather than implying denial was fully checked.
 - `calendar.allowMyCalendar` (default false) lets the agent read the main calendar of the Google account that connects, so each user reads their own: the agent names it `primary`, Google's alias, which is accepted only when this box is ticked, and ticking it opens no other calendar. `calendar.allowedCalendarIds` names the exact IDs of other calendars (a shared team calendar, for instance); the aliases `primary` and `me` are refused there. IDs are verified before event requests; direct event reads verify the returned event ID. No cross-calendar links are followed.
-- Gmail is granted **by label only**, as a stopgap until it is redesigned: `gmail.requiredLabelIds` is required when Gmail is enabled, and a message is readable only if it carries **all** of them, checked on the live message at every access (a search is narrowed by the first label, then each candidate is rechecked). All calls use `users/me`; the agent cannot select another account, and the plugin no longer checks which Google account is connected.
-- **Labels are not a confidentiality boundary.** Anyone with access to the mailbox, and any Gmail filter, can add a label to a message and thereby make it readable by the agent. Use a label only for mail you are content to expose, and prefer a dedicated account. No thread expansion.
+- Gmail, once enabled, reads the **whole mailbox** of the Google account that connects. `gmail.requiredLabelIds` is an optional narrowing: when listed, a message is readable only if it carries **all** of them, checked on the live message at every access (a search is narrowed by the first label, then each candidate is rechecked). All calls use `users/me`; the agent cannot select another account.
+- **Labels are a filter, not a confidentiality boundary.** Anyone with access to the mailbox, and any Gmail filter, can add a label to a message and thereby make it readable by the agent. Without labels, enable Gmail only for agents and users that may read every email of the connected account, and leave the Gmail scope out of the Auth Setting otherwise. No thread expansion.
 - Drive content and Gmail text reads re-fetch policy facts after fetching content and discard output if metadata changes or selection no longer passes. This reduces races but is not a Google-side transactional snapshot: a move away and back between checks cannot be detected. Administrator-enforced Google ACLs, account separation and read-only OAuth grants remain necessary.
 - Configuration is copied into immutable sets when tools are constructed and revalidated at every execution. A mutable source JsonNode cannot widen a running tool. A configuration change applies when tools are resolved for a new run; it does not revoke an already-resolved run mid-turn. Stop active runs for immediate revocation.
 
@@ -122,8 +122,8 @@ parameters:
     allowMyCalendar: true   # each user's own main calendar, named primary
     allowedCalendarIds: [team_calendar_id@group.calendar.google.com]
   gmail:
-    enabled: false          # stopgap: when true, requiredLabelIds is the only grant
-    requiredLabelIds: [Label_example]
+    enabled: false          # when true: the whole mailbox, narrowed by requiredLabelIds if listed
+    requiredLabelIds: [Label_example]   # optional
   maxPages: 3
   maxItems: 50
   maxOutputChars: 16384

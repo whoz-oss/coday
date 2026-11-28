@@ -257,11 +257,11 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         }
     }
     /**
-     * The labels are the whole grant: a message is readable only if it carries every required label, checked on the
-     * live message at every access. Labels are user-mutable, so this is a stopgap and not a confidentiality boundary.
+     * The required labels, when listed, narrow the mailbox: a message is readable only if it carries all of them,
+     * checked on the live message at every access. None listed: every message of the connected mailbox is readable.
+     * Labels are user-mutable, so they are a filter and not a confidentiality boundary.
      */
     private fun message(id: String, full: Boolean = false): JsonNode {
-        requireGoverned(policy.labels.isNotEmpty())
         GooglePolicy.id(id)
         val message = json("/gmail/v1/users/me/messages/$id", mapOf("format" to if (full) "full" else "metadata", "fields" to if (full) "id,labelIds,payload" else "id,labelIds,payload(headers)"))
         requireGoverned(text(message, "id") == id, "UPSTREAM_ERROR")
@@ -287,9 +287,10 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     }
     private fun gmail(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
         GoogleOperation.GMAIL_SEARCH -> {
-            requireGoverned(policy.labels.isNotEmpty())
-            // The list is narrowed by the first label; the live labels of every candidate are checked for all of them.
-            val query = mapOf("maxResults" to "100", "fields" to "nextPageToken,messages(id)", "labelIds" to policy.labels.first()) +
+            // With labels, the list is narrowed by the first one and the live labels of every candidate are checked for
+            // all of them. Without, the whole mailbox is searched.
+            val query = mapOf("maxResults" to "100", "fields" to "nextPageToken,messages(id)") +
+                (policy.labels.firstOrNull()?.let { mapOf("labelIds" to it) } ?: emptyMap()) +
                 (args.get("query")?.let { mapOf("q" to it.textValue()) } ?: emptyMap())
             val candidates = pages("/gmail/v1/users/me/messages", "messages", query)
             val selected = candidates.map { text(it, "id") }.distinct().mapNotNull { id ->
