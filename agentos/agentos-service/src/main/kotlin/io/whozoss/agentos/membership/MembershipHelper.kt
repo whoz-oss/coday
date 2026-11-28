@@ -28,6 +28,34 @@ internal fun requireNoDuplicateUserIds(members: List<UserMembershipRole>) {
 }
 
 /**
+ * The users among [entries] who are granted a role on the entity, do not already hold a relation on it, and hold
+ * none on [namespaceId]: those who may not be invited (#1630). No lookup when no entry adds anyone.
+ *
+ * Shared by [CaseMembershipController] (which rejects with 422) and the `ShareCase` tool (which returns an error
+ * result), so that the namespace boundary is written once. Entries are (userId, targetRole?) pairs, a null role
+ * being a revocation, which adds nobody.
+ */
+internal fun findInviteesOutsideNamespace(
+    entityType: EntityType,
+    entityId: String,
+    namespaceId: UUID,
+    entries: List<Pair<String, PermissionRelation?>>,
+    permissionService: PermissionService,
+): List<String> {
+    val grantedIds = entries.filter { it.second != null }.map { it.first }
+    val newIds =
+        grantedIds
+            .takeIf { it.isNotEmpty() }
+            ?.let { ids -> ids - permissionService.listRelationsForUsers(entityType, entityId, ids).keys }
+            .orEmpty()
+    return newIds
+        .takeIf { it.isNotEmpty() }
+        ?.let { ids ->
+            ids - permissionService.listRelationsForUsers(EntityType.NAMESPACE, namespaceId.toString(), ids).keys
+        }.orEmpty()
+}
+
+/**
  * Resolves the users holding a direct ADMIN or MEMBER relation on [entityId] for the
  * given [entityType], with role precedence ADMIN > MEMBER for a user holding both
  * (should not normally happen given the single-relation invariant, but defended anyway).

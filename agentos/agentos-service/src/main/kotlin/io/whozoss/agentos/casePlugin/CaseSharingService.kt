@@ -1,0 +1,206 @@
+package io.whozoss.agentos.casePlugin
+
+import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.membership.findInviteesOutsideNamespace
+import io.whozoss.agentos.membership.resolveMembers
+import io.whozoss.agentos.permissions.Action
+import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionRelation
+import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.membership.MemberItem
+import io.whozoss.agentos.user.User
+import io.whozoss.agentos.user.UserService
+import mu.KLogging
+import org.springframework.stereotype.Service
+import java.util.UUID
+
+/**
+ * Service backing the `ShareCase` tool of the `CASE` integration: gives users of the namespace the MEMBER or ADMIN
+ * role on a case.
+ *
+ * It replays, for the tool, the rules of `PATCH /api/cases/{id}/members` (`CaseMembershipController`), which a tool
+ * does not go through (`@PreAuthorize` does not apply). Every refusal is decided **before anything is written**
+ * ([CaseShareRefusedException]), in this order:
+ *
+ * 1. The caller must hold Case WRITE on the case (case ADMIN, namespace ADMIN or super-admin). Like
+ *    `@PreAuthorize`, it is checked before the case is read.
+ * 2. The case must exist, not be deleted, and belong to the caller's namespace. Steps 1 and 2 refuse with the same
+ *    [CaseShareRefusal.NOT_FOUND], so that a caller learns nothing about a case it may not share.
+ * 3. Every user given by `userId` or `externalId` must exist ([CaseShareRefusal.UNKNOWN_USER]). The REST endpoint
+ *    silently skips unknown ids; a tool tells the LLM instead.
+ * 4. The caller's own entry is dropped, so that an agent never changes the role of its own user. A user given
+ *    twice keeps ADMIN. When nothing remains, [CaseShareRefusal.NOTHING_TO_SHARE].
+ * 5. Invitees must already hold a relation on the namespace, unless they hold one on the case already
+ *    ([CaseShareRefusal.NOT_IN_NAMESPACE], the rule of #1630, shared with the REST endpoint through
+ *    [findInviteesOutsideNamespace]). All or nothing.
+ *
+ * It only grants or changes roles, never revokes.
+ *
+ * ## Why this service injects repositories, not [io.whozoss.agentos.caseFlow.CaseService]
+ *
+ * Same constraint as [CaseToolService]: `CaseService -> AgentService -> ToolRegistryService -> plugins`, so a
+ * service wired into the `CASE` plugin must not inject `CaseService`, which would close a cycle.
+ * [CaseRepository], [PermissionService] and [UserService] have no upward dependency on the tool registry.
+ */
+@Service
+class CaseSharingService(
+    private val caseRepository: CaseRepository,
+    private val permissionService: PermissionService,
+    private val userService: UserService,
+) {
+    /**
+     * Applies the share and returns the resulting members of the case.
+     *
+     * @throws CaseShareRefusedException when a business rule refuses the share, before anything is written. Any
+     *   other failure is thrown as is.
+     */
+    fun share(request: CaseShareRequest): List<MemberItem> {
+        requireCanShare(request)
+        val users = resolveUsers(request.members)
+        val entries = toShareEntries(request, users)
+        val externalIdById = users.associate { (user, _) -> user.id.toString() to user.externalId }
+        val caseIdStr = request.caseId.toString()
+
+        val outsiders =
+            findInviteesOutsideNamespace(
+                entityType = EntityType.CASE,
+                entityId = caseIdStr,
+                namespaceId = request.callerNamespaceId,
+                entries = entries,
+                permissionService = permissionService,
+            )
+        if (outsiders.isNotEmpty()) {
+            refuse(
+                CaseShareRefusal.NOT_IN_NAMESPACE,
+                "Only members of the case's namespace can be invited. Not in the namespace: " +
+                    outsiders.joinToString { externalIdById[it] ?: it },
+            )
+        }
+
+        permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries)
+        logger.info {
+            "[CaseSharing] case ${request.caseId} shared by user ${request.callerUserId}: " +
+                "${entries.size} entry(ies) applied"
+        }
+        return resolveMembers(request.caseId, EntityType.CASE, permissionService, userService)
+    }
+
+    /** Case WRITE first, then existence and namespace: all refused as one and the same NOT_FOUND. */
+    private fun requireCanShare(request: CaseShareRequest) {
+        val canWrite =
+            permissionService.hasPermission(
+                request.callerUserId.toString(),
+                EntityType.CASE,
+                request.caseId.toString(),
+                Action.WRITE,
+            )
+        val inNamespace =
+            canWrite &&
+                caseRepository.findByIds(listOf(request.caseId)).firstOrNull()?.namespaceId == request.callerNamespaceId
+        if (!inNamespace) {
+            refuse(CaseShareRefusal.NOT_FOUND, "No such case, or you may not share it.")
+        }
+    }
+
+    /** Each entry with the user it designates; an entry matching no active user refuses the whole share. */
+    private fun resolveUsers(members: List<CaseShareEntry>): List<Pair<User, PermissionRelation>> {
+        val userIds = members.mapNotNull { it.userId }.toSet()
+        val externalIds = members.mapNotNull { it.externalId }.toSet()
+        val byId =
+            userIds
+                .takeIf { it.isNotEmpty() }
+                ?.let { ids -> userService.findByIds(ids.toList()).associateBy { it.id } }
+                .orEmpty()
+        val byExternalId =
+            externalIds
+                .takeIf { it.isNotEmpty() }
+                ?.let { ids -> userService.findByExternalIds(ids).associateBy { it.externalId } }
+                .orEmpty()
+
+        val resolved =
+            members.map { entry ->
+                entry to (entry.userId?.let { byId[it] } ?: entry.externalId?.let { byExternalId[it] })
+            }
+        val unknown = resolved.filter { it.second == null }.map { (entry, _) -> entry.userId?.toString() ?: entry.externalId }
+        if (unknown.isNotEmpty()) {
+            refuse(CaseShareRefusal.UNKNOWN_USER, "Unknown user(s), nothing was shared: ${unknown.joinToString()}")
+        }
+        return resolved.mapNotNull { (entry, user) -> user?.let { it to entry.role } }
+    }
+
+    /**
+     * The (userId, role) pairs to apply: one per user, ADMIN winning when a user is given with both roles, and
+     * the caller left out.
+     */
+    private fun toShareEntries(
+        request: CaseShareRequest,
+        users: List<Pair<User, PermissionRelation>>,
+    ): List<Pair<String, PermissionRelation?>> {
+        val entries =
+            users
+                .filter { (user, _) -> user.id != request.callerUserId }
+                .groupBy({ it.first.id }, { it.second })
+                .map { (userId, roles) ->
+                    userId.toString() to (PermissionRelation.ADMIN.takeIf { it in roles } ?: PermissionRelation.MEMBER)
+                }
+        if (entries.isEmpty()) {
+            refuse(CaseShareRefusal.NOTHING_TO_SHARE, "The only user given is yourself.")
+        }
+        return entries
+    }
+
+    /** Logs and throws the refusal: the business rule that failed, before anything is written. */
+    private fun refuse(
+        reason: CaseShareRefusal,
+        message: String,
+    ): Nothing {
+        logger.info { "[CaseSharing] refused ($reason): $message" }
+        throw CaseShareRefusedException(reason = reason, message = message)
+    }
+
+    companion object : KLogging()
+}
+
+/**
+ * What the `ShareCase` tool asks for: give [members] their role on [caseId].
+ *
+ * The `caller*` fields come from the run, never from LLM input.
+ */
+data class CaseShareRequest(
+    val callerUserId: UUID,
+    val callerNamespaceId: UUID,
+    val caseId: UUID,
+    val members: List<CaseShareEntry>,
+)
+
+/** One user to share with, designated by exactly one of [userId] or [externalId], and the [role] to give. */
+data class CaseShareEntry(
+    val userId: UUID?,
+    val externalId: String?,
+    val role: PermissionRelation,
+)
+
+/** Why a share was refused: a business rule, never a failure. The name is the stable `errorType` of the tool. */
+enum class CaseShareRefusal {
+    /** The case does not exist, is in another namespace, or the caller may not share it: the three look the same. */
+    NOT_FOUND,
+
+    /** A user given matches no active user. */
+    UNKNOWN_USER,
+
+    /** A user to invite holds no relation on the namespace of the case. */
+    NOT_IN_NAMESPACE,
+
+    /** Once the caller's own entry is dropped, nobody is left. */
+    NOTHING_TO_SHARE,
+}
+
+/**
+ * A share refused by a business rule of [CaseSharingService], decided before anything is written. [reason] is the
+ * `errorType` the tool reports; [message] is safe to show to the LLM. Like [CaseStarterRefusedException], it is
+ * control flow and carries no stack trace.
+ */
+class CaseShareRefusedException(
+    val reason: CaseShareRefusal,
+    override val message: String,
+) : RuntimeException(message, null, false, false)

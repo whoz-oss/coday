@@ -18,6 +18,8 @@ import java.util.UUID
  * - [FreeCaseStarterTool] (`FreeCaseStarter`): starts a new, independent case with another agent, for the
  *   current user.
  * - [FreeCaseStarterForUserTool] (`FreeCaseStarterForUser`): the same, for a user named by the caller.
+ * - [ShareCaseTool] (`ShareCase`): gives users of the namespace the MEMBER or ADMIN role on a case, by default the
+ *   current one.
  *
  * Like [io.whozoss.agentos.redirect.RedirectToolPlugin], this class is NOT annotated
  * with `@Component`: it is instantiated as a `@Bean` in [CasePluginConfiguration], so that the
@@ -27,14 +29,15 @@ import java.util.UUID
  *
  * An admin creates an [io.whozoss.agentos.integrationConfig.IntegrationConfig] of type `CASE` and
  * assigns it to the relevant [io.whozoss.agentos.agentConfig.AgentConfig] via `integrations`.
- * The three tools are provided by every config. To grant only some of them, the agent names them in its
- * `integrations` map (`CASE_x: [ReadCase, FreeCaseStarter]`); an agent that maps the config to `null` receives
- * all three.
+ * The four tools are provided by every config. To grant only some of them, the agent names them in its
+ * `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps the config to `null` receives
+ * all four.
  *
  * ## Configuration
  *
  * - `includesTechnicalEvents`: read side, shape of the transcript returned by `ReadCase`.
- * - `agents` / `deniedAgents`: start side, shared by both starter tools. They have no effect on `ReadCase`.
+ * - `agents` / `deniedAgents`: start side, shared by both starter tools. They have no effect on `ReadCase` or
+ *   `ShareCase`.
  *
  * Starting a case for another user is not a parameter: it is a tool of its own, which an agent has to be
  * granted, and the service additionally requires the calling user to be ADMIN of the namespace.
@@ -48,10 +51,13 @@ import java.util.UUID
  * @param caseStarterService Starts the cases for [FreeCaseStarterTool]. It reaches `CaseService`
  *   through a `@Lazy` proxy, so injecting it here does not close the
  *   `CaseService -> AgentService -> ToolRegistryService -> plugins` cycle.
+ * @param caseSharingService Shares the cases for [ShareCaseTool]. It injects repositories, not `CaseService`,
+ *   for the same reason as the case events loader.
  */
 class CaseToolPlugin(
     private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?) -> List<CaseEvent>?,
     private val caseStarterService: CaseStarterService,
+    private val caseSharingService: CaseSharingService,
 ) : ToolPlugin {
     override val integrationType: String = INTEGRATION_TYPE
     override val configSchema: JsonNode = CONFIG_SCHEMA
@@ -92,6 +98,10 @@ class CaseToolPlugin(
                 allowedAgents = config.stringList("agents").ifEmpty { listOf("*") },
                 deniedAgents = config.stringList("deniedAgents").toSet(),
             ),
+            ShareCaseTool(
+                configName = configName,
+                caseSharingService = caseSharingService,
+            ),
         )
     }
 
@@ -104,7 +114,7 @@ class CaseToolPlugin(
                 {
                   "type": "object",
                   "title": "Case Plugin Configuration",
-                  "description": "Lets an agent work with other cases of the namespace: read the transcript of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. An agent can be granted only some of the three tools by naming them in its integrations.",
+                  "description": "Lets an agent work with other cases of the namespace: read the transcript of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). An agent can be granted only some of the four tools by naming them in its integrations.",
                   "properties": {
                     "includesTechnicalEvents": {
                       "type": "boolean",
