@@ -56,6 +56,7 @@ import { EFFORT_OPTIONS } from '../composer-autocomplete/effort-command'
 import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { SideQuestionApiService } from '../../services/side-question-api.service'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
+import { COMPOSER_DRAFT_KEY_PREFIX } from '../../services/composer-draft.service'
 import { ConfirmDialogComponent, DrawerComponent, KebabMenuComponent } from '@whoz-oss/design-system'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseUsageComponent } from '../case-usage/case-usage.component'
@@ -188,6 +189,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   }
 
   beforeEach(() => {
+    // The reply drafts live in localStorage, which outlives a test: one test's draft must not fill the next composer.
+    localStorage.clear()
     calls = []
     showTechnical = signal(true)
     aiModels = {
@@ -1381,52 +1384,289 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
-  describe('unsent prompt (#1788)', () => {
-    const hasDraft = (): boolean => TestBed.inject(UnsentDraftService).hasUnsentDraft()
+  /**
+   * The reply typed and not sent is the draft of its case (#1812). The chat is rendered here (with stand-ins for the
+   * heavy children, like the rewind button tests), because the effect that stores the draft runs with the view.
+   */
+  describe('reply draft (#1812)', () => {
+    const key = (caseId: string): string => COMPOSER_DRAFT_KEY_PREFIX + caseId
+    const stored = (caseId: string): string | null => localStorage.getItem(key(caseId))
+    let originalEventSource: typeof EventSource
+    let params: Subject<Record<string, string>>
+    let sideApi: { ask: jest.Mock }
 
-    it('counts as unsent once something is typed, and not for whitespace', () => {
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      params = new Subject<Record<string, string>>()
+      sideApi = { ask: jest.fn().mockReturnValue(new Subject()) }
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: sideApi })
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: 'c-1', ns: 'ns-1' } }, queryParams: params },
+      })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Opens the chat the way the shell does: attached and rendered, so that ngOnInit and the effects run. */
+    function open(): ComponentRef<CaseChatComponent> {
       const ref = makeComponent()
-      expect(hasDraft()).toBe(false)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return ref
+    }
 
-      ref.instance['inputValue'].set('hello')
-      expect(hasDraft()).toBe(true)
+    /** Lets the effects of the chat run, which is when the draft is stored. */
+    const flush = (ref: ComponentRef<CaseChatComponent>): void => ref.changeDetectorRef.detectChanges()
 
-      ref.instance['inputValue'].set('  \n ')
-      expect(hasDraft()).toBe(false)
+    it('restores the stored draft of the case in the composer when the chat opens', () => {
+      localStorage.setItem(key('c-1'), 'unfinished reply')
+
+      const ref = makeComponent()
+
+      expect(ref.instance['inputValue']()).toBe('unfinished reply')
+      expect(ref.instance['canSend']).toBe(true)
       ref.destroy()
     })
 
-    it('is forgotten when the chat is destroyed', () => {
+    it('starts empty when the case has no draft, or only the draft of another case', () => {
+      localStorage.setItem(key('c-2'), 'another case')
+
       const ref = makeComponent()
-      ref.instance['inputValue'].set('hello')
 
-      ref.destroy()
-
-      expect(hasDraft()).toBe(false)
-    })
-
-    it('is cleared by a successful send, so that nothing is asked afterwards', async () => {
-      const ref = makeComponent()
-      ref.instance['inputValue'].set('hello')
-
-      await ref.instance['submit']()
-
-      expect(http.post).toHaveBeenCalledTimes(1)
-      expect(hasDraft()).toBe(false)
+      expect(ref.instance['inputValue']()).toBe('')
       ref.destroy()
     })
 
-    it('stays unsent when the send fails', async () => {
-      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    it('stores what is typed under the id of the case, and removes it when the composer is blanked', () => {
+      const ref = open()
+      try {
+        ref.instance['inputValue'].set('hello')
+        flush(ref)
+        expect(stored('c-1')).toBe('hello')
+
+        ref.instance['inputValue'].set('  ')
+        flush(ref)
+        expect(stored('c-1')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps one draft per case across a case switch, and gives each back when its case is shown again', () => {
+      localStorage.setItem(key('c-2'), 'draft B')
+      const ref = open()
+      try {
+        ref.instance['inputValue'].set('draft A')
+
+        // Switched before the effect had the time to store the last keystrokes.
+        params.next({ case: 'c-2' })
+
+        expect(stored('c-1')).toBe('draft A')
+        expect(ref.instance['inputValue']()).toBe('draft B')
+        flush(ref)
+        expect(stored('c-2')).toBe('draft B')
+        expect(stored('c-1')).toBe('draft A')
+
+        params.next({ case: 'c-1' })
+
+        expect(ref.instance['inputValue']()).toBe('draft A')
+        flush(ref)
+        expect(stored('c-2')).toBe('draft B')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows an empty composer on a case that has no draft, and does not copy the draft of the previous case', () => {
+      const ref = open()
+      try {
+        ref.instance['inputValue'].set('draft A')
+
+        params.next({ case: 'c-2' })
+        flush(ref)
+
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(stored('c-2')).toBeNull()
+        expect(stored('c-1')).toBe('draft A')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('removes the draft once the message is sent', async () => {
+      localStorage.setItem(key('c-1'), 'hello')
+      const ref = open()
+      try {
+        await ref.instance['submit']()
+        flush(ref)
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'hello', userId: 'default-user' })
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(stored('c-1')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the draft when the send fails', async () => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      localStorage.setItem(key('c-1'), 'hello')
       http.post.mockReturnValueOnce(throwError(() => new Error('offline')))
+      const ref = open()
+      try {
+        await ref.instance['submit']()
+        flush(ref)
+
+        expect(ref.instance['inputValue']()).toBe('hello')
+        expect(stored('c-1')).toBe('hello')
+      } finally {
+        ref.destroy()
+        error.mockRestore()
+      }
+    })
+
+    it('removes the draft of the case a message was sent from, even when the chat moved to another case meanwhile', async () => {
+      localStorage.setItem(key('c-1'), 'hello')
+      localStorage.setItem(key('c-2'), 'draft B')
+      const ref = open()
+      try {
+        const post = new Subject<object>()
+        http.post.mockReturnValueOnce(post)
+        const sending = ref.instance['submit']()
+
+        // The user opens case c-2 while the send of c-1 is in flight.
+        params.next({ case: 'c-2' })
+        expect(ref.instance['inputValue']()).toBe('draft B')
+        post.next({})
+        post.complete()
+        await sending
+        flush(ref)
+
+        expect(stored('c-1')).toBeNull()
+        expect(ref.instance['inputValue']()).toBe('draft B')
+        expect(stored('c-2')).toBe('draft B')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('removes the draft of a send with files, even when the chat moved to another case meanwhile', async () => {
+      localStorage.setItem(key('c-1'), 'hello')
+      const ref = open()
+      try {
+        attachments(ref).addFiles([new File(['x'], 'report.pdf')])
+        const post = new Subject<object>()
+        http.post.mockReturnValueOnce(post)
+        const sending = ref.instance['submit']()
+        // Let the upload finish and the message be posted.
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+
+        params.next({ case: 'c-2' })
+        post.next({})
+        post.complete()
+        await sending
+
+        expect(stored('c-1')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('removes the draft consumed by a /btw side question', async () => {
+      localStorage.setItem(key('c-1'), '/btw what is the plan?')
+      const ref = open()
+      try {
+        await ref.instance['submit']()
+        flush(ref)
+
+        expect(sideApi.ask).toHaveBeenCalledWith('c-1', 'what is the plan?')
+        expect(stored('c-1')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the text of a command that could not be applied', async () => {
+      localStorage.setItem(key('c-1'), '/effort high')
+      const ref = open()
+      try {
+        // The case is not in the loaded list: the effort cannot be changed, the text stays.
+        await ref.instance['submit']()
+        flush(ref)
+
+        expect(stored('c-1')).toBe('/effort high')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the draft on a reopen', () => {
+      localStorage.setItem(key('c-1'), 'draft')
+      const ref = open()
+      try {
+        ref.instance['_sseStatus'].set('KILLED')
+
+        ref.instance['reopen']()
+        flush(ref)
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/reopen', {})
+        expect(ref.instance['inputValue']()).toBe('draft')
+        expect(stored('c-1')).toBe('draft')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not register as an unsent prompt: leaving loses nothing, so nothing is asked (#1788)', () => {
+      const ref = open()
+      try {
+        ref.instance['inputValue'].set('hello')
+        flush(ref)
+
+        expect(TestBed.inject(UnsentDraftService).hasUnsentDraft()).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('stores the last keystrokes when the chat is destroyed before its effect ran', () => {
       const ref = makeComponent()
-      ref.instance['inputValue'].set('hello')
+      ref.instance['inputValue'].set('typed just before leaving')
 
-      await ref.instance['submit']()
-
-      expect(hasDraft()).toBe(true)
-      log.mockRestore()
       ref.destroy()
+
+      expect(stored('c-1')).toBe('typed just before leaving')
     })
   })
 
