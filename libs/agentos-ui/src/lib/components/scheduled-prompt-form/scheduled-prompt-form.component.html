@@ -94,7 +94,12 @@
         </ds-form-field>
 
         @if (showDayFilter()) {
-          <ds-form-field label="Days of week" hint="Leave empty to run every day of the week.">
+          <ds-form-field
+            label="Days of week"
+            required
+            hint="The prompt runs every week on each selected day."
+            [error]="form.hasError('daysRequired') ? 'Select at least one day.' : null"
+          >
             <div class="ds-inline ds-inline--wrap">
               @for (day of dayOptions; track day.value) {
                 <label dsCheck>

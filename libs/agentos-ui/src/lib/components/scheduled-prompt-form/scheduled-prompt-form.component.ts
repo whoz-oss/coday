@@ -105,7 +105,7 @@ export class ScheduledPromptFormComponent implements OnInit {
         validators: [jsonValidator],
       }),
     },
-    { validators: [endDateRequiredValidator, occurrenceCountRequiredValidator] }
+    { validators: [endDateRequiredValidator, occurrenceCountRequiredValidator, daysRequiredForWeekValidator] }
   )
 
   protected get nameControl() {
@@ -193,13 +193,17 @@ export class ScheduledPromptFormComponent implements OnInit {
   // ---------------------------------------------------------------------------
 
   ngOnInit(): void {
-    this.startDateControl.setValue(todayIsoDate())
+    const today = todayIsoDate()
+    this.startDateControl.setValue(today)
 
     const scheduledPromptId = this.route.snapshot.paramMap.get('scheduledPromptId')
     if (scheduledPromptId) {
       this.isEditMode.set(true)
       this.loadPromptAndResources(scheduledPromptId)
     } else {
+      // Make the default explicit: the prompt runs on today's weekday unless the user picks other days.
+      const todayDay = dayOfWeekFromIsoDate(today)
+      if (todayDay) this.daysControl.setValue([todayDay])
       this.loadResources()
     }
   }
@@ -245,6 +249,11 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.promptContentControl.setValue(def.promptContent)
     this.unitControl.setValue(def.recurrence.unit)
     this.daysControl.setValue(def.recurrence.days ?? [])
+    if (def.recurrence.unit === SchedulerUnit.WEEK && this.daysControl.value.length === 0) {
+      // Legacy weekly prompt saved without days: the scheduler fires on the start date's weekday.
+      const startDay = dayOfWeekFromIsoDate(def.planning.startDate)
+      if (startDay) this.daysControl.setValue([startDay])
+    }
     this.timeUtcControl.setValue(def.recurrence.timeUtc)
     this.startDateControl.setValue(def.planning.startDate)
     this.endTypeControl.setValue(def.planning.endType)
@@ -293,7 +302,7 @@ export class ScheduledPromptFormComponent implements OnInit {
       promptContent: this.promptContentControl.value.trim(),
       recurrence: {
         unit: this.unitControl.value,
-        days: this.daysControl.value,
+        days: this.unitControl.value === SchedulerUnit.WEEK ? this.daysControl.value : [],
         timeUtc: this.timeUtcControl.value,
       },
       planning: {
@@ -363,6 +372,15 @@ function occurrenceCountRequiredValidator(group: AbstractControl): ValidationErr
   return null
 }
 
+function daysRequiredForWeekValidator(group: AbstractControl): ValidationErrors | null {
+  const unit = group.get('unit')?.value as SchedulerUnit | undefined
+  const days = group.get('days')?.value as DayOfWeek[] | null | undefined
+  if (unit === SchedulerUnit.WEEK && (!days || days.length === 0)) {
+    return { daysRequired: true }
+  }
+  return null
+}
+
 function jsonValidator(control: AbstractControl): ValidationErrors | null {
   const value = (control.value as string)?.trim()
   if (!value) return null
@@ -372,6 +390,24 @@ function jsonValidator(control: AbstractControl): ValidationErrors | null {
   } catch {
     return { invalidJson: true }
   }
+}
+
+const DAYS_BY_UTC_INDEX: DayOfWeek[] = [
+  DayOfWeek.SUNDAY,
+  DayOfWeek.MONDAY,
+  DayOfWeek.TUESDAY,
+  DayOfWeek.WEDNESDAY,
+  DayOfWeek.THURSDAY,
+  DayOfWeek.FRIDAY,
+  DayOfWeek.SATURDAY,
+]
+
+/** Weekday of a `YYYY-MM-DD` date, parsed as UTC to avoid timezone drift. `null` when empty or invalid. */
+export function dayOfWeekFromIsoDate(iso: string): DayOfWeek | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso ?? '')) return null
+  const time = new Date(`${iso}T00:00:00Z`).getTime()
+  if (Number.isNaN(time)) return null
+  return DAYS_BY_UTC_INDEX[new Date(time).getUTCDay()] ?? null
 }
 
 function todayIsoDate(): string {
