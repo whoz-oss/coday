@@ -19,9 +19,10 @@ class CaseToolPluginUnitSpec :
         val namespaceId: UUID = UUID.randomUUID()
         val noopLoader: (UUID, UUID, UUID?) -> List<CaseEvent>? = { _, _, _ -> emptyList() }
         val starterService = mockk<CaseStarterService>()
+        val sharingService = mockk<CaseSharingService>()
         val mapper = jacksonObjectMapper()
 
-        fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) = CaseToolPlugin(loader, starterService)
+        fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) = CaseToolPlugin(loader, starterService, sharingService)
 
         /** Anonymous context: no user, no case events. What a ReadCase caller without identity looks like. */
         fun context() =
@@ -47,6 +48,8 @@ class CaseToolPluginUnitSpec :
 
         fun List<StandardTool<*>>.starterForUser() = filterIsInstance<FreeCaseStarterForUserTool>().single()
 
+        fun List<StandardTool<*>>.shareCase() = filterIsInstance<ShareCaseTool>().single()
+
         // -------------------------------------------------------------------------
         // context == null guard
         // -------------------------------------------------------------------------
@@ -64,13 +67,14 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the three tools, ReadCase and the two starters, when context is provided" {
+        "provides the four tools, ReadCase, the two starters and ShareCase, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 3
+            tools shouldHaveSize 4
             tools.readCase()
             tools.starter()
             tools.starterForUser()
+            tools.shareCase()
         }
 
         "the configSchema declares the read and the start parameters, and refuses anything else" {
@@ -96,7 +100,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 3
+            tools shouldHaveSize 4
         }
 
         // -------------------------------------------------------------------------
@@ -108,7 +112,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 3
+            tools shouldHaveSize 4
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -116,7 +120,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 3
+            tools shouldHaveSize 4
             tools.readCase()
         }
 
@@ -133,11 +137,13 @@ class CaseToolPluginUnitSpec :
             val tools = plugin().provideTools(config = null, configName = "CASE_prod", context = context())
             tools.starter().name shouldBe "CASE_prod__FreeCaseStarter"
             tools.starterForUser().name shouldBe "CASE_prod__FreeCaseStarterForUser"
+            tools.shareCase().name shouldBe "CASE_prod__ShareCase"
         }
 
         "uses default tool names when configName is null" {
             val tools = plugin().provideTools(config = null, configName = null, context = context())
-            tools.map { it.name } shouldContainExactlyInAnyOrder listOf("ReadCase", "FreeCaseStarter", "FreeCaseStarterForUser")
+            tools.map { it.name } shouldContainExactlyInAnyOrder
+                listOf("ReadCase", "FreeCaseStarter", "FreeCaseStarterForUser", "ShareCase")
         }
 
         // -------------------------------------------------------------------------

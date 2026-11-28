@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
- * `FreeCaseStarter` and `FreeCaseStarterForUser`).
+ * `FreeCaseStarter`, `FreeCaseStarterForUser` and `ShareCase`).
  *
  * Declared in a dedicated `@Configuration` class (mirroring
  * [io.whozoss.agentos.redirect.RedirectConfiguration] and
@@ -20,16 +20,20 @@ import org.springframework.context.annotation.Configuration
  *   repositories rather than `CaseService`, which would close the cycle.
  * - [CaseStarterService]: the start side. It is safe to inject: it reaches `CaseService` through a `@Lazy`
  *   proxy.
+ * - [CaseSharingService]: the share side (`ShareCase`). Like [CaseToolService], it injects repositories rather than
+ *   `CaseService`.
  */
 @Configuration
 class CasePluginConfiguration(
     private val caseToolService: CaseToolService,
     private val caseStarterService: CaseStarterService,
+    private val caseSharingService: CaseSharingService,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
         CaseToolPlugin(
             caseEventsLoader = caseToolService::findCaseEvents,
             caseStarterService = caseStarterService,
+            caseSharingService = caseSharingService,
         )
 }

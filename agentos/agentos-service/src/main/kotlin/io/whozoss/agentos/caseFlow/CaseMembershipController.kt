@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.membership.findInviteesOutsideNamespace
 import io.whozoss.agentos.membership.requireNoDuplicateUserIds
 import io.whozoss.agentos.membership.resolveMembers
 import io.whozoss.agentos.permissions.EntityType
@@ -108,18 +109,8 @@ class CaseMembershipController(
         caseIdStr: String,
         entries: List<Pair<String, PermissionRelation?>>,
     ) {
-        val grantedIds = entries.filter { it.second != null }.map { it.first }
-        val newIds =
-            grantedIds
-                .takeIf { it.isNotEmpty() }
-                ?.let { ids -> ids - permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, ids).keys }
-                .orEmpty()
         val outsiders =
-            newIds
-                .takeIf { it.isNotEmpty() }
-                ?.let { ids ->
-                    ids - permissionService.listRelationsForUsers(EntityType.NAMESPACE, case.namespaceId.toString(), ids).keys
-                }.orEmpty()
+            findInviteesOutsideNamespace(EntityType.CASE, caseIdStr, case.namespaceId, entries, permissionService)
         if (outsiders.isNotEmpty()) {
             throw UnprocessableEntityException(
                 "Only members of the case's namespace can be invited: ${outsiders.joinToString()}",

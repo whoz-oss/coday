@@ -23,8 +23,9 @@ import java.util.UUID
  * [io.whozoss.agentos.integrationConfig.IntegrationsProperties.autoGrantableTypes].
  *
  * An agent then names `CASE` in its `integrations`, optionally narrowing it to one tool
- * (`CASE: [ReadCase]`). Tools are named `CASE__ReadCase`, `CASE__FreeCaseStarter` (for the current user) and
- * `CASE__FreeCaseStarterForUser` (for a user the caller names, ADMIN of the namespace only).
+ * (`CASE: [ReadCase]`). Tools are named `CASE__ReadCase`, `CASE__FreeCaseStarter` (for the current user),
+ * `CASE__FreeCaseStarterForUser` (for a user the caller names, ADMIN of the namespace only) and `CASE__ShareCase`
+ * (gives users of the namespace access to a case).
  *
  * ## Parameters
  *
@@ -132,8 +133,9 @@ class CaseIntegrationConfigSeeder(
         const val DEFAULT_CONFIG_NAME = "CASE"
 
         private const val DEFAULT_DESCRIPTION =
-            "Lets an agent read the transcript of another case (ReadCase) and start a new case with another " +
-                "agent (FreeCaseStarter). Created automatically from agentos.case-plugin.enabled-by-default; " +
+            "Lets an agent read the transcript of another case (ReadCase), start a new case with another " +
+                "agent (FreeCaseStarter) and share a case with other members of the namespace (ShareCase). " +
+                "Created automatically from agentos.case-plugin.enabled-by-default; " +
                 "override it for a namespace with a configuration of the same name."
     }
 }
