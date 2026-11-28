@@ -68,7 +68,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         refused.reason shouldBe "is required when Drive is enabled: list at least one shared drive or allow My Drive"
         // One list filled, the others left null by the form: valid.
         provider { error("No network") }.provideTools(mapper.readTree(
-            """{"drive":{"enabled":true,"allowedSharedDriveIds":["d"],"blockedSharedDriveIds":null,"allowMyDrive":null}}"""), "GW", context).size shouldBe 4
+            """{"drive":{"enabled":true,"allowedSharedDriveIds":["d"],"blockedSharedDriveIds":null,"allowMyDrive":null}}"""), "GW", context).size shouldBe 3
     }
     "a cleared limit falls back to its default, and a wrong type is still refused" {
         provider { error("No network") }.provideTools(mapper.readTree("""{"maxPages":null,"maxItems":null,"maxOutputChars":null}"""), "GW", context).size shouldBe 0
@@ -129,7 +129,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     "only the enabled services have tools" {
         val names = provider { error("No network") }.provideTools(mapper.readTree(
             """{"drive":{"enabled":true,"allowedSharedDriveIds":["d"]},"calendar":{"enabled":true,"allowedCalendarIds":["team@example.test"]}}"""), "GW", context).map { it.name }
-        names.size shouldBe 6
+        names.size shouldBe 5
         names.none { it.contains("gmail") } shouldBe true
     }
     "an enabled service without anything to read is refused at the field that is missing" {
@@ -144,7 +144,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         }
     }
     "save-time validation needs no host policy: without a context only the configuration is checked" {
-        provider { error("No network") }.provideTools(mapper.readTree(myDrive), "GW", null).size shouldBe 4
+        provider { error("No network") }.provideTools(mapper.readTree(myDrive), "GW", null).size shouldBe 3
     }
     "an enabled service the platform policy does not offer fails the load, naming the service" {
         val bound = context.copy(connectionCapability = FakeCapability(services = mapOf("DRIVE" to setOf(DRIVE_SCOPE))))
@@ -296,15 +296,202 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("Hello") shouldBe true
         paths.size shouldBe 3
     }
-    "drive exports a native document only as plain text" {
-        val result = call("drive_export", myDrive, """{"fileId":"good"}""") {
+    "a Google Doc is exported as Markdown by default, after the metadata recheck" {
+        val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
             if (it.path.endsWith("/export")) {
-                it.query["mimeType"] shouldBe "text/plain"
-                response("Exported", "text/plain")
-            } else response("""{"id":"good","ownedByMe":true,"mimeType":"application/vnd.google-apps.document"}""")
+                it.query["mimeType"] shouldBe "text/markdown"
+                it.content shouldBe true
+                response("# Exported", "text/markdown")
+            } else response("""{"id":"good","ownedByMe":true,"name":"Doc","mimeType":"application/vnd.google-apps.document"}""")
         }
         result.success shouldBe true
-        result.output.contains("Exported") shouldBe true
+        result.output.contains("# Exported") shouldBe true
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Drive: any file type
+    // ---------------------------------------------------------------------------------------------------------
+
+    fun withDownloads(dir: java.nio.file.Path, extra: String = "") =
+        """{"drive":{"enabled":true,"allowMyDrive":true,"downloadDirectory":"${dir.toString().replace("\\", "\\\\")}"$extra}}"""
+    fun owned(mime: String, name: String = "File", id: String = "good") =
+        response("""{"id":"$id","ownedByMe":true,"name":"$name","mimeType":"$mime"}""")
+
+    listOf(
+        Triple("application/vnd.google-apps.spreadsheet", "text/csv", "a,b\n1,2"),
+        Triple("application/vnd.google-apps.presentation", "text/plain", "Slide one"),
+    ).forEach { (mime, format, body) ->
+        "a $mime is exported as $format and returned inline" {
+            val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
+                if (it.path.endsWith("/export")) { it.query["mimeType"] shouldBe format; response(body, format) } else owned(mime)
+            }
+            result.success shouldBe true
+            mapper.readTree(result.output).get("text").textValue() shouldBe body
+        }
+    }
+    listOf("text/csv", "application/json", "text/markdown", "application/xml", "application/x-yaml", "text/x-python").forEach { mime ->
+        "a $mime file is downloaded as it is and returned inline" {
+            val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
+                if (it.query["alt"] == "media") response("content of $mime", mime) else owned(mime)
+            }
+            result.success shouldBe true
+            mapper.readTree(result.output).get("text").textValue() shouldBe "content of $mime"
+        }
+    }
+    "text is decoded with the charset Google names" {
+        val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") GoogleResponse(200, "text/plain; charset=ISO-8859-1", "caf\u00e9".toByteArray(Charsets.ISO_8859_1))
+            else owned("text/plain")
+        }
+        mapper.readTree(result.output).get("text").textValue() shouldBe "caf\u00e9"
+    }
+    "a requested export format is used when Google offers it for the type, and refused otherwise" {
+        val dir = kotlin.io.path.createTempDirectory("gw")
+        val result = call("drive_read", withDownloads(dir), """{"fileId":"good","format":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}""") {
+            if (it.path.endsWith("/export")) GoogleResponse(200, it.query.getValue("mimeType"), byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+            else owned("application/vnd.google-apps.spreadsheet", "Budget")
+        }
+        result.success shouldBe true
+        mapper.readTree(result.output).get("savedTo").textValue() shouldBe "google-drive/good-Budget.xlsx"
+        var exports = 0
+        val refused = call("drive_read", myDrive, """{"fileId":"good","format":"image/png"}""") {
+            if (it.path.endsWith("/export")) { exports++; response("x") } else owned("application/vnd.google-apps.document")
+        }
+        refused.errorType shouldBe "INVALID_INPUT"
+        refused.output.contains("text/markdown") shouldBe true
+        exports shouldBe 0
+    }
+    "a binary file is saved to the google-drive folder of the case exchange, under a safe name" {
+        val dir = kotlin.io.path.createTempDirectory("gw")
+        val pdf = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x00, 0xFF.toByte())
+        val result = call("drive_read", withDownloads(dir), """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") GoogleResponse(200, "application/pdf", pdf) else owned("application/pdf", "../../Q3 report: final.pdf")
+        }
+        result.success shouldBe true
+        val saved = mapper.readTree(result.output).get("savedTo").textValue()
+        saved shouldBe "google-drive/good-_.._Q3 report_ final.pdf"
+        java.nio.file.Files.readAllBytes(dir.resolve(saved)).toList() shouldBe pdf.toList()
+        java.nio.file.Files.list(dir.resolve("google-drive")).use { it.count() } shouldBe 1
+        java.nio.file.Files.list(dir).use { entries -> entries.map { it.fileName.toString() }.toList() } shouldBe listOf("google-drive")
+    }
+    "names that try to leave the folder never do" {
+        listOf("..", "a/b", "/etc/passwd", "x".repeat(400), "", "...hidden").forEach { name ->
+            val fileName = GoogleContent.fileName("id1", name, ".pdf")
+            fileName.contains('/') shouldBe false
+            fileName.startsWith("id1-") shouldBe true
+            (fileName.length <= 4 + 100 + 4) shouldBe true
+            val dir = java.nio.file.Path.of("/tmp/case/google-drive")
+            dir.resolve(fileName).normalize().parent shouldBe dir
+        }
+    }
+    "a binary file without a download folder is refused with the setting to change, and its content is never fetched" {
+        var contentCalls = 0
+        val result = call("drive_read", myDrive, """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") { contentCalls++; GoogleResponse(200, "application/pdf", byteArrayOf(1, 2)) } else owned("application/pdf")
+        }
+        result.errorType shouldBe "UNSUPPORTED"
+        result.output.contains("drive.downloadDirectory") shouldBe true
+        contentCalls shouldBe 0
+    }
+    "long text is truncated with a marker without a download folder, and saved whole with one" {
+        val long = "line\n".repeat(10_000)
+        val truncated = call("drive_read", myDrive, """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") response(long, "text/plain") else owned("text/plain")
+        }
+        truncated.success shouldBe true
+        (truncated.output.length <= 16384) shouldBe true
+        val node = mapper.readTree(truncated.output)
+        node.get("truncated").booleanValue() shouldBe true
+        node.get("text").textValue().contains("[truncated: showing") shouldBe true
+        val dir = kotlin.io.path.createTempDirectory("gw")
+        val saved = call("drive_read", withDownloads(dir), """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") response(long, "text/plain") else owned("text/plain", "notes.txt")
+        }
+        saved.success shouldBe true
+        java.nio.file.Files.readString(dir.resolve(mapper.readTree(saved.output).get("savedTo").textValue())) shouldBe long
+    }
+    "a file larger than maxDownloadBytes is refused, and the cap is what the content request carries" {
+        val caps = mutableListOf<Long>()
+        call("drive_read", """{"drive":{"enabled":true,"allowMyDrive":true,"maxDownloadBytes":2097152}}""", """{"fileId":"good"}""") {
+            if (it.content) { caps.add(it.maxBytes); throw Refusal("LIMIT_EXCEEDED") } else owned("text/plain")
+        }.errorType shouldBe "LIMIT_EXCEEDED"
+        caps shouldBe listOf(2097152L)
+    }
+    "a file moved out of the allowed drives while it is read is neither returned nor written" {
+        val dir = kotlin.io.path.createTempDirectory("gw")
+        var metadataCalls = 0
+        val result = call("drive_read", """{"drive":{"enabled":true,"allowedSharedDriveIds":["allowed"],"downloadDirectory":"$dir"}}""", """{"fileId":"good"}""") {
+            if (it.query["alt"] == "media") GoogleResponse(200, "application/pdf", byteArrayOf(1, 2, 3))
+            else { metadataCalls++; response("""{"id":"good","driveId":"${if (metadataCalls == 1) "allowed" else "denied"}","name":"SECRET","mimeType":"application/pdf"}""") }
+        }
+        result.errorType shouldBe "POLICY_DENIED"
+        java.nio.file.Files.exists(dir.resolve("google-drive")) shouldBe false
+    }
+    "a shortcut is read as its target once the target passes the policy, and refused when it does not" {
+        val shortcut = """{"id":"link","driveId":"allowed","name":"Link","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"target"}}"""
+        val read = call("drive_read", sharedDrive(), """{"fileId":"link"}""") {
+            when {
+                it.query["alt"] == "media" -> { it.path shouldBe "/drive/v3/files/target"; response("target text", "text/plain") }
+                it.path.endsWith("/link") -> response(shortcut)
+                else -> response("""{"id":"target","driveId":"allowed","name":"Target","mimeType":"text/plain"}""")
+            }
+        }
+        read.success shouldBe true
+        mapper.readTree(read.output).get("text").textValue() shouldBe "target text"
+        call("drive_read", sharedDrive(), """{"fileId":"link"}""") {
+            if (it.path.endsWith("/link")) response(shortcut) else response("""{"id":"target","driveId":"denied","mimeType":"text/plain"}""")
+        }.errorType shouldBe "POLICY_DENIED"
+    }
+    "Google types that cannot be exported, and folders, are refused with a reason" {
+        listOf("application/vnd.google-apps.form", "application/vnd.google-apps.folder").forEach { mime ->
+            val result = call("drive_read", myDrive, """{"fileId":"good"}""") { owned(mime) }
+            result.errorType shouldBe "UNSUPPORTED"
+            result.output.contains("(") shouldBe true
+        }
+    }
+    "drive list filters by content, type and folder, and checks the folder before any query" {
+        val queries = mutableListOf<Map<String, String>>()
+        val listed = call("drive_list", sharedDrive(), """{"fullText":"it's","mimeType":"application/pdf","folderId":"folder"}""") {
+            if (it.path == "/drive/v3/files/folder") response("""{"id":"folder","driveId":"allowed","mimeType":"application/vnd.google-apps.folder"}""")
+            else {
+                queries.add(it.query)
+                response("""{"files":[{"id":"f","driveId":"allowed","name":"Report","mimeType":"application/pdf","size":"1234","modifiedTime":"2026-11-27T10:00:00Z","webViewLink":"https://drive.google.com/file/d/f/view","parents":["SECRET"]}]}""")
+            }
+        }
+        listed.success shouldBe true
+        queries.single()["q"] shouldBe "trashed = false and fullText contains 'it\\'s' and mimeType = 'application/pdf' and 'folder' in parents"
+        queries.single()["driveId"] shouldBe "allowed"
+        val file = mapper.readTree(listed.output).get("files").single()
+        file.get("size").textValue() shouldBe "1234"
+        file.get("webViewLink").textValue() shouldBe "https://drive.google.com/file/d/f/view"
+        listed.output.contains("SECRET") shouldBe false
+        var lists = 0
+        call("drive_list", sharedDrive(), """{"folderId":"folder"}""") {
+            if (it.path == "/drive/v3/files/folder") response("""{"id":"folder","driveId":"denied","mimeType":"application/vnd.google-apps.folder"}""")
+            else { lists++; response("""{"files":[]}""") }
+        }.errorType shouldBe "POLICY_DENIED"
+        lists shouldBe 0
+        call("drive_list", sharedDrive(), """{"mimeType":"x' or '1'='1"}""") { lists++; response("""{"files":[]}""") }.errorType shouldBe "INVALID_INPUT"
+        lists shouldBe 0
+    }
+    "a saved download folder must be the case exchange token, so no fixed path and no namespace exchange" {
+        provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"enabled":true,"allowMyDrive":true,"downloadDirectory":"{{CASE_EXCHANGE}}"}}"""), "GW", null).size shouldBe 3
+        provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"enabled":true,"allowMyDrive":true,"downloadDirectory":""}}"""), "GW", null).size shouldBe 3
+        listOf("{{NAMESPACE_EXCHANGE}}", "/tmp/anywhere", "{{CASE_EXCHANGE}}/../x", "relative").forEach { dir ->
+            shouldThrow<GoogleConfigRefused> {
+                provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"enabled":true,"allowMyDrive":true,"downloadDirectory":"$dir"}}"""), "GW", null)
+            }.field shouldBe "drive.downloadDirectory"
+        }
+        // At run time an unresolved token never becomes a path: the service drops the integration, and a token left
+        // in place by mistake is refused here too.
+        shouldThrow<GoogleConfigRefused> {
+            provider { error("No network") }.provideTools(mapper.readTree("""{"drive":{"enabled":true,"allowMyDrive":true,"downloadDirectory":"{{NAMESPACE_EXCHANGE}}"}}"""), "GW", context)
+        }.field shouldBe "drive.downloadDirectory"
+    }
+    "the read tool tells the agent where long and binary files go only when a folder is configured" {
+        fun description(config: String) = provider { error("No network") }.provideTools(mapper.readTree(config), "GW", context).single { it.name == "GW__drive_read" }.description
+        description(withDownloads(java.nio.file.Path.of("/tmp/case"))).contains("savedTo") shouldBe true
+        description(myDrive).contains("cannot be read") shouldBe true
     }
     "drive incomplete search discards even governed results" {
         val result = call("drive_list", myDrive, "{}") {
@@ -548,7 +735,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
             tool.executeWithJson(it, context).success shouldBe false
         }
         calls shouldBe 0
-        tools.size shouldBe 4
+        tools.size shouldBe 3
     }
     "binding rejects cross user and cross namespace execution and credentials" {
         var calls = 0

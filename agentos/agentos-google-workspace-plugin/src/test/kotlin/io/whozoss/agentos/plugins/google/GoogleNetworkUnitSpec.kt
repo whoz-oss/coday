@@ -27,7 +27,7 @@ class GoogleNetworkUnitSpec : StringSpec({
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .header("Content-Type", "application/json").body("{}".toResponseBody("application/json".toMediaType())).build()
             }).build()
-            GoogleHttpTransport(client, origin).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token").body shouldBe "{}"
+            GoogleHttpTransport(client, origin).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token").text shouldBe "{}"
             client.followRedirects shouldBe false
             client.followSslRedirects shouldBe false
             client.retryOnConnectionFailure shouldBe false
@@ -72,6 +72,25 @@ class GoogleNetworkUnitSpec : StringSpec({
                     .body("x".repeat(262145).toResponseBody("text/plain".toMediaType())).build()
             }.build()
             shouldThrow<Refusal> { GoogleHttpTransport(client, origin).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
+        } finally { holder.shutdown() }
+    }
+    "a content request accepts any type, keeps the bytes as they are and is capped at its own limit" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val pdf = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x00, 0xFF.toByte(), 0x0A)
+            val accepts = mutableListOf<String?>()
+            val client = holder.client.newBuilder().addInterceptor { chain ->
+                accepts.add(chain.request().header("Accept"))
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Type", "application/pdf").body(pdf.toResponseBody("application/pdf".toMediaType())).build()
+            }.build()
+            val transport = GoogleHttpTransport(client, origin)
+            val big = GoogleRequest("/drive/v3/files/good", mapOf("alt" to "media"), content = true, maxBytes = 1024)
+            transport.get(big, "synthetic-token").body.toList() shouldBe pdf.toList()
+            val small = big.copy(maxBytes = 3)
+            shouldThrow<Refusal> { transport.get(small, "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
+            transport.get(GoogleRequest("/drive/v3/files/good"), "synthetic-token")
+            accepts shouldBe listOf("*/*", "*/*", "application/json")
         } finally { holder.shutdown() }
     }
 })

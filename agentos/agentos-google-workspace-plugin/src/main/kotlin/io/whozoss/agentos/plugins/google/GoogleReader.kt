@@ -1,9 +1,19 @@
 package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 internal class GoogleReader(private val policy: GooglePolicy, private val transport: GoogleTransport, private val token: String) {
+    companion object {
+        /** The folder of the case exchange that downloaded Drive files go to: what `savedTo` paths start with. */
+        const val DOWNLOAD_FOLDER = "google-drive"
+        /** Room kept in the output budget for the metadata around an inline text and its truncation marker. */
+        private const val INLINE_HEADROOM = 512
+    }
     private val mapper = jacksonObjectMapper()
 
     /** Page and item budgets of one tool call, shared by every upstream query that call makes. */
@@ -19,8 +29,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     private fun json(path: String, query: Map<String, String> = emptyMap()): JsonNode {
         val response = transport.get(GoogleRequest(path, query), token)
         requireOk(response)
-        requireGoverned(response.contentType.substringBefore(';') == "application/json" && response.body.length <= 262144, "UPSTREAM_ERROR")
-        return mapper.readTree(response.body).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
+        requireGoverned(response.contentType.substringBefore(';').trim() == "application/json" && response.body.size <= GoogleRequest.METADATA_MAX_BYTES, "UPSTREAM_ERROR")
+        return mapper.readTree(response.text).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
     }
     private fun projected(node: JsonNode, keys: List<String>): JsonNode = mapper.createObjectNode().apply {
         keys.forEach { key -> node.get(key)?.let { value ->
@@ -58,7 +68,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         } while (cursor != null)
         return items
     }
-    private val driveFields = "id,name,mimeType,driveId,ownedByMe,trashed,shortcutDetails(targetId,targetMimeType)"
+    private val driveFields = "id,name,mimeType,driveId,ownedByMe,trashed,size,modifiedTime,webViewLink,shortcutDetails(targetId,targetMimeType)"
     private fun driveAllowed(file: JsonNode): Boolean {
         text(file, "id"); text(file, "mimeType")
         requireGoverned(!file.has("trashed") || file.get("trashed").isBoolean, "UPSTREAM_ERROR")
@@ -77,28 +87,46 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         requireGoverned(driveAllowed(file))
         return file
     }
-    private fun checkShortcut(file: JsonNode): Boolean = when (text(file, "mimeType")) {
-        "application/vnd.google-apps.shortcut" -> {
+    /** The file a read is about: the file itself, or the target of a shortcut once the target passes the policy too. */
+    private fun readable(file: JsonNode): JsonNode = when (text(file, "mimeType")) {
+        GoogleContent.SHORTCUT -> {
             val details = file.get("shortcutDetails") ?: throw Refusal("UPSTREAM_ERROR")
-            val targetId = text(details, "targetId")
-            GooglePolicy.id(targetId)
-            val target = driveFile(targetId)
-            // Deliberately no recursive shortcut traversal or dereferenced content.
-            requireGoverned(text(target, "mimeType") != "application/vnd.google-apps.shortcut", "UNSUPPORTED")
-            true
+            val target = driveFile(text(details, "targetId").also { GooglePolicy.id(it) })
+            // Deliberately no recursive shortcut traversal.
+            requireGoverned(text(target, "mimeType") != GoogleContent.SHORTCUT, "UNSUPPORTED", reason = "a shortcut to a shortcut is not followed")
+            target
         }
-        else -> true
+        else -> file
     }
-    private fun driveMetadata(file: JsonNode) = projected(file, listOf("id", "name", "mimeType"))
+    private fun checkShortcut(file: JsonNode): Boolean { readable(file); return true }
+    private fun driveMetadata(file: JsonNode) = projected(file, listOf("id", "name", "mimeType", "size", "modifiedTime", "webViewLink"))
+    private fun quoted(value: String) = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
     private fun driveList(args: JsonNode): JsonNode {
         requireGoverned(policy.myDrive || policy.allowedDrives.isNotEmpty())
-        val q = args.get("query")?.textValue()?.let { name -> "trashed = false and name contains '${name.replace("\\", "\\\\").replace("'", "\\'")}'" } ?: "trashed = false"
+        val filters = mutableListOf("trashed = false")
+        args.get("query")?.textValue()?.let { filters.add("name contains ${quoted(it)}") }
+        args.get("fullText")?.textValue()?.let { filters.add("fullText contains ${quoted(it)}") }
+        args.get("mimeType")?.textValue()?.let {
+            requireGoverned(GoogleContent.MIME_TYPE.matches(it), "INVALID_INPUT", reason = "mimeType must be a bare MIME type such as application/pdf")
+            filters.add("mimeType = '$it'")
+        }
+        // A folder is browsed only once it passes the policy itself, and then only its own drive is asked.
+        val folder = args.get("folderId")?.textValue()?.let { id ->
+            driveFile(id).also {
+                requireGoverned(text(it, "mimeType") == GoogleContent.FOLDER, "INVALID_INPUT", reason = "folderId must be the ID of a folder")
+                filters.add("${quoted(id)} in parents")
+            }
+        }
+        val q = filters.joinToString(" and ")
         val common = mapOf("q" to q, "pageSize" to "100", "spaces" to "drive", "supportsAllDrives" to "true", "fields" to "nextPageToken,incompleteSearch,files($driveFields)")
+        val folderDrive = folder?.get("driveId")?.textValue()
+        val drives = if (folder == null) policy.allowedDrives.toList() else listOfNotNull(folderDrive)
         // Shared drives are not reliably returned by the user corpus: each allowed one is asked for explicitly,
         // and My Drive is asked for (without the shared drives) only when it is allowed.
-        val perSharedDrive = policy.allowedDrives.map { id -> common + mapOf("corpora" to "drive", "driveId" to id, "includeItemsFromAllDrives" to "true") }
+        val perSharedDrive = drives.map { id -> common + mapOf("corpora" to "drive", "driveId" to id, "includeItemsFromAllDrives" to "true") }
         // My Drive is asked for only the files I own: what others shared into it is denied anyway.
-        val myDrive = if (policy.myDrive) listOf(common + mapOf("q" to "$q and 'me' in owners", "corpora" to "user", "includeItemsFromAllDrives" to "false")) else emptyList()
+        val askMyDrive = policy.myDrive && (folder == null || folderDrive == null)
+        val myDrive = if (askMyDrive) listOf(common + mapOf("q" to "$q and 'me' in owners", "corpora" to "user", "includeItemsFromAllDrives" to "false")) else emptyList()
         val budget = Budget()
         val files = (perSharedDrive + myDrive).flatMap { pages("/drive/v3/files", "files", it, budget) { file -> driveAllowed(file) } }
         val result = files.filter { file ->
@@ -109,18 +137,91 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         }.distinctBy { text(it, "id") }.map { driveMetadata(it) }
         return mapper.createObjectNode().set<JsonNode>("files", mapper.valueToTree(result))
     }
-    private fun driveContent(id: String, export: Boolean): JsonNode {
-        val before = driveFile(id)
-        val mime = text(before, "mimeType")
-        requireGoverned(mime == (if (export) "application/vnd.google-apps.document" else "text/plain"), "UNSUPPORTED")
-        val response = transport.get(if (export) GoogleRequest("/drive/v3/files/$id/export", mapOf("mimeType" to "text/plain"))
-            else GoogleRequest("/drive/v3/files/$id", mapOf("alt" to "media", "supportsAllDrives" to "true")), token)
+
+    /**
+     * Reads any allowed file. A Google type is exported (its default format, or the one asked for among those Google
+     * offers for it); any other file is downloaded as it is. The policy facts are fetched again after the content and
+     * the content is discarded, before anything is returned or written, if they changed or no longer pass.
+     *
+     * Text is returned inline when it fits the output budget. Otherwise, and for every binary file, it is saved to the
+     * case exchange when a download directory is configured; without one, text is truncated with a marker and a binary
+     * file is refused. One file the agent may read is not a list, so a cut is not a partial authorization claim.
+     */
+    private fun driveRead(args: JsonNode): JsonNode {
+        val id = args.get("fileId").textValue()
+        val requested = args.get("format")?.textValue()
+        val file = readable(driveFile(id))
+        val mime = text(file, "mimeType")
+        requireGoverned(mime != GoogleContent.FOLDER, "UNSUPPORTED", reason = "a folder has no content: list it with drive_list and folderId")
+        val fileId = text(file, "id")
+        val (request, expected) = if (mime.startsWith(GoogleContent.GOOGLE_TYPE_PREFIX)) {
+            val formats = GoogleContent.EXPORTS[mime]
+                ?: throw Refusal("UNSUPPORTED", reason = "Google cannot export this type of file (forms, sites, maps...)")
+            val format = requested ?: formats.first()
+            requireGoverned(format in formats, "INVALID_INPUT", reason = "format must be one of: ${formats.joinToString(", ")}")
+            GoogleRequest("/drive/v3/files/$fileId/export", mapOf("mimeType" to format), content = true, maxBytes = policy.maxDownloadBytes) to format
+        } else {
+            requireGoverned(requested == null || requested == mime, "UNSUPPORTED",
+                reason = "format only applies to Google Docs, Sheets, Slides and Drawings; other files are read as they are")
+            GoogleRequest("/drive/v3/files/$fileId", mapOf("alt" to "media", "supportsAllDrives" to "true"), content = true, maxBytes = policy.maxDownloadBytes) to mime
+        }
+        // Known before the download: a binary file with nowhere to save it is refused without fetching its content.
+        requireGoverned(GoogleContent.isTextual(expected) || policy.downloadDirectory != null, "UNSUPPORTED",
+            reason = "this file is binary ($expected): set drive.downloadDirectory to {{CASE_EXCHANGE}} to read it")
+        val response = transport.get(request, token)
         requireOk(response)
-        requireGoverned(response.contentType.substringBefore(';') == "text/plain", "UPSTREAM_ERROR")
-        requireGoverned(response.body.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
-        val after = driveFile(id)
-        requireGoverned(before == after, "UPSTREAM_ERROR")
-        return mapper.createObjectNode().put("id", id).put("text", response.body)
+        val after = readable(driveFile(id))
+        requireGoverned(after == file, "UPSTREAM_ERROR", reason = "the file changed while it was read; read it again")
+        val type = response.contentType.substringBefore(';').trim().ifEmpty { expected }
+        val result = mapper.createObjectNode().put("id", fileId).put("name", file.path("name").asText("")).put("mimeType", mime)
+        if (type != mime) result.put("format", type)
+        return when {
+            GoogleContent.isTextual(type) -> inlineOrSaved(result, response, file, type)
+            policy.downloadDirectory != null -> saved(result, response, file, type)
+            else -> throw Refusal("UNSUPPORTED", reason = "this file is binary ($type): set drive.downloadDirectory to {{CASE_EXCHANGE}} to read it")
+        }
+    }
+
+    private fun inlineOrSaved(result: ObjectNode, response: GoogleResponse, file: JsonNode, type: String): JsonNode {
+        val content = response.text
+        val budget = policy.maxOutputChars - INLINE_HEADROOM
+        val inline = result.deepCopy().put("text", content)
+        return when {
+            inline.toString().length <= budget -> inline
+            policy.downloadDirectory != null -> saved(result, response, file, type)
+            else -> {
+                // The longest prefix whose JSON fits: escaping can make the JSON longer than the text.
+                var shown = minOf(content.length, budget)
+                var node: ObjectNode
+                do {
+                    node = result.deepCopy().put("truncated", true).put("text", content.take(shown) +
+                        "... [truncated: showing $shown of ${content.length} chars; set drive.downloadDirectory to {{CASE_EXCHANGE}} to read the whole file]")
+                    shown = shown * 3 / 4
+                } while (node.toString().length > policy.maxOutputChars && shown > 0)
+                node
+            }
+        }
+    }
+
+    /** Writes the file under the download folder of the case exchange, atomically, and answers its relative path. */
+    private fun saved(result: ObjectNode, response: GoogleResponse, file: JsonNode, type: String): JsonNode {
+        val root = policy.downloadDirectory?.let { runCatching { Path.of(it) }.getOrNull() }
+        // The saved token is resolved by the service for each run; an unresolved one is never used as a path.
+        requireGoverned(root != null && root.isAbsolute, "UNSUPPORTED", reason = "the case exchange is not available to this run")
+        val folder = root!!.resolve(DOWNLOAD_FOLDER).normalize()
+        val name = GoogleContent.fileName(text(file, "id"), file.path("name").asText(""), GoogleContent.extension(type))
+        val target = folder.resolve(name).normalize()
+        requireGoverned(target.parent == folder, "UNSUPPORTED")
+        Files.createDirectories(folder)
+        val temporary = Files.createTempFile(folder, ".download-", ".part")
+        try {
+            Files.write(temporary, response.body)
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+        return result.put("savedTo", "$DOWNLOAD_FOLDER/$name").put("bytes", response.body.size)
+            .put("hint", "Open it with the case exchange file tools: readDocument (docx), readAsImage (pdf, pptx, images), readSpreadsheet (xlsx), readFile (text).")
     }
     private fun calendarEvent(node: JsonNode): JsonNode {
         GooglePolicy.id(text(node, "id"))
@@ -215,8 +316,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
         GoogleOperation.DRIVE_LIST -> driveList(args)
         GoogleOperation.DRIVE_METADATA -> driveFile(args.get("fileId").textValue()).also { checkShortcut(it) }.let { driveMetadata(it) }
-        GoogleOperation.DRIVE_READ -> driveContent(args.get("fileId").textValue(), false)
-        GoogleOperation.DRIVE_EXPORT -> driveContent(args.get("fileId").textValue(), true)
+        GoogleOperation.DRIVE_READ -> driveRead(args)
         GoogleOperation.CALENDAR_LIST, GoogleOperation.CALENDAR_GET -> calendar(operation, args)
         GoogleOperation.GMAIL_SEARCH, GoogleOperation.GMAIL_METADATA, GoogleOperation.GMAIL_READ -> gmail(operation, args)
     }

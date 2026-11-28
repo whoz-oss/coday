@@ -21,6 +21,8 @@ internal class GooglePolicy private constructor(
     val allowedDrives: Set<String>, val blockedDrives: Set<String>, val myDrive: Boolean,
     val myCalendar: Boolean, val calendars: Set<String>, val labels: Set<String>,
     val maxPages: Int, val maxItems: Int, val maxOutputChars: Int,
+    /** The case exchange: `{{CASE_EXCHANGE}}` as saved, its absolute path once the service resolved it for a run. */
+    val downloadDirectory: String?, val maxDownloadBytes: Long,
 ) {
     fun enabled(service: GoogleService): Boolean = when (service) {
         GoogleService.DRIVE -> driveEnabled
@@ -32,6 +34,9 @@ internal class GooglePolicy private constructor(
         requireGoverned(maxPages in 1..10, "INVALID_CONFIG", "maxPages", "must be an integer between 1 and 10")
         requireGoverned(maxItems in 1..100, "INVALID_CONFIG", "maxItems", "must be an integer between 1 and 100")
         requireGoverned(maxOutputChars in 1024..65536, "INVALID_CONFIG", "maxOutputChars", "must be an integer between 1024 and 65536")
+        requireGoverned(maxDownloadBytes in MIN_DOWNLOAD_BYTES..MAX_DOWNLOAD_BYTES, "INVALID_CONFIG", "drive.maxDownloadBytes",
+            "must be an integer between 1048576 (1 MB) and 52428800 (50 MB)")
+        downloadDirectory?.let { requireGoverned(isDirectory(it), "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE) }
         requireGoverned((allowedDrives intersect blockedDrives).isEmpty(), "INVALID_CONFIG", "drive.blockedSharedDriveIds",
             "a shared drive ID cannot be both allowed and blocked")
         (allowedDrives + blockedDrives + calendars + labels).forEach { id(it) }
@@ -47,6 +52,23 @@ internal class GooglePolicy private constructor(
         private const val ROOT = "parameters"
         /** Google's own alias for the main calendar of the connected account: the only way to name my calendar. */
         const val MY_CALENDAR = "primary"
+        const val CASE_EXCHANGE_TOKEN = "{{CASE_EXCHANGE}}"
+        const val DEFAULT_DOWNLOAD_BYTES = 20L * 1024 * 1024
+        private const val MIN_DOWNLOAD_BYTES = 1024L * 1024
+        private const val MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024
+        const val DOWNLOAD_DIRECTORY_RULE = "must be exactly {{CASE_EXCHANGE}}: files are saved in its google-drive folder, so they stay " +
+            "in the case, never in a fixed path or the namespace exchange"
+
+        /** The saved form: the case exchange token itself. Files go to [GoogleReader.DOWNLOAD_FOLDER] under it. */
+        fun isTokenDirectory(value: String): Boolean = value == CASE_EXCHANGE_TOKEN
+
+        /**
+         * The saved form, or the absolute path the service resolved it to for this run. Any other token (the namespace
+         * exchange first of all) is refused: a token the service did not resolve would be written as a literal path.
+         */
+        private fun isDirectory(value: String): Boolean = isTokenDirectory(value) || (
+            "{{" !in value && value.length <= 4096 && value.none { it.isISOControl() } &&
+                runCatching { java.nio.file.Path.of(value) }.getOrNull()?.let { path -> path.isAbsolute && path.none { it.toString() == ".." || it.toString() == "." } } == true)
         private const val BARE_ID = "must be a bare ID (letters, digits and _ @ . + - only, 1 to 254 characters, not primary or me), not a URL or a display name"
         fun id(value: String, field: String? = null) =
             requireGoverned(value.length in 1..254 && value.matches(Regex("[A-Za-z0-9_@.+-]+")) && value !in setOf(".", "..", "primary", "me"), "INVALID_INPUT", field, BARE_ID)
@@ -78,7 +100,7 @@ internal class GooglePolicy private constructor(
             val d = set(node.get("drive")) ?: mapper.createObjectNode()
             val c = set(node.get("calendar")) ?: mapper.createObjectNode()
             val g = set(node.get("gmail")) ?: mapper.createObjectNode()
-            obj(d, setOf("enabled", "allowedSharedDriveIds", "blockedSharedDriveIds", "allowMyDrive"), "drive")
+            obj(d, setOf("enabled", "allowedSharedDriveIds", "blockedSharedDriveIds", "allowMyDrive", "downloadDirectory", "maxDownloadBytes"), "drive")
             obj(c, setOf("enabled", "allowMyCalendar", "allowedCalendarIds"), "calendar")
             obj(g, setOf("enabled", "requiredLabelIds"), "gmail")
             fun limit(key: String, default: Int): Int {
@@ -86,11 +108,17 @@ internal class GooglePolicy private constructor(
                 requireGoverned(value == null || value.isInt, "INVALID_CONFIG", key, "must be an integer")
                 return value?.intValue() ?: default
             }
+            val directory = set(d.get("downloadDirectory"))
+            requireGoverned(directory == null || directory.isTextual, "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE)
+            val download = set(d.get("maxDownloadBytes"))
+            requireGoverned(download == null || download.isIntegralNumber, "INVALID_CONFIG", "drive.maxDownloadBytes", "must be an integer")
             return GooglePolicy(flag(d, "enabled", "drive.enabled"), flag(c, "enabled", "calendar.enabled"), flag(g, "enabled", "gmail.enabled"),
                 ids(d.get("allowedSharedDriveIds"), "drive.allowedSharedDriveIds"), ids(d.get("blockedSharedDriveIds"), "drive.blockedSharedDriveIds"),
                 flag(d, "allowMyDrive", "drive.allowMyDrive"), flag(c, "allowMyCalendar", "calendar.allowMyCalendar"), ids(c.get("allowedCalendarIds"), "calendar.allowedCalendarIds"),
                 ids(g.get("requiredLabelIds"), "gmail.requiredLabelIds"),
-                limit("maxPages", 3), limit("maxItems", 100), limit("maxOutputChars", 16384)).also { it.validate() }
+                limit("maxPages", 3), limit("maxItems", 100), limit("maxOutputChars", 16384),
+                // A form leaves an untouched text field as "": that is "no download folder", not an invalid one.
+                directory?.textValue()?.trim()?.takeIf { it.isNotEmpty() }, download?.longValue() ?: DEFAULT_DOWNLOAD_BYTES).also { it.validate() }
         }
         val schema: JsonNode = mapper.readTree("""{
           "type":"object","additionalProperties":false,
@@ -102,7 +130,9 @@ internal class GooglePolicy private constructor(
               "enabled":{"type":"boolean","title":"Enable Drive","description":"Gives the agent the Drive tools. Off by default.","default":false},
               "allowedSharedDriveIds":{"type":"array","title":"Allowed shared drive IDs","description":"Bare IDs (the last segment of the shared drive URL). Only files of these shared drives are visible. Each one is queried explicitly.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}},
               "blockedSharedDriveIds":{"type":"array","title":"Blocked shared drive IDs","description":"Explicitly denied shared drives. An ID cannot appear in both lists.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}},
-              "allowMyDrive":{"type":"boolean","title":"Allow My Drive","description":"When true, files you own in your own My Drive are visible (not files shared with you).","default":false}}},
+              "allowMyDrive":{"type":"boolean","title":"Allow My Drive","description":"When true, files you own in your own My Drive are visible (not files shared with you).","default":false},
+              "downloadDirectory":{"type":"string","title":"Case exchange (for long and binary files)","description":"Write {{CASE_EXCHANGE}} to let the agent read long text and binary files (PDF, Office, images...): they are saved in the google-drive folder of the case files, where the agent opens them with its file tools. Leave empty and the agent reads text only (long text truncated)."},
+              "maxDownloadBytes":{"type":"integer","title":"Max download size (bytes)","description":"Largest file read or saved. Between 1 MB and 50 MB. Google exports at most 10 MB.","minimum":1048576,"maximum":52428800,"default":20971520}}},
             "calendar":{"type":"object","title":"Calendar","additionalProperties":false,
               "description":"Disabled unless Enabled is ticked. Then allow your own calendar and/or list at least one other calendar.",
               "properties":{

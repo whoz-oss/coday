@@ -20,6 +20,11 @@ internal object GoogleNetwork {
 
 /** [origin] is `https://host[:port]`, read from the platform connection policy: no host is written in this class. */
 internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, private val origin: String) : GoogleTransport {
+    private companion object {
+        const val METADATA_TIMEOUT_SECONDS = 20L
+        const val CONTENT_TIMEOUT_SECONDS = 120L
+    }
+
     override fun get(request: GoogleRequest, token: String): GoogleResponse {
         val id = "[A-Za-z0-9_@.+-]{1,254}"
         val allowedPath = Regex("/drive/v3/files(?:/$id(?:/export)?)?|/calendar/v3/calendars/$id/events(?:/$id)?|/gmail/v1/users/me/(?:profile|messages(?:/$id)?)")
@@ -31,15 +36,20 @@ internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, pri
         request.query.forEach { (key, value) -> builder.addQueryParameter(key, value) }
         val url = builder.build()
         requireGoverned(url.scheme == "https" && url.host == base.host && url.port == base.port && url.username.isEmpty() && url.password.isEmpty() && OutboundUrlPolicy().validate(url.toString()) is UrlCheck.Ok, "UPSTREAM_ERROR")
-        val call = client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build().newCall(
-            Request.Builder().url(url).get().header("Authorization", "Bearer $token").header("Accept", "application/json, text/plain").build())
+        // A content request (export, alt=media) takes any type and gets the time a large file needs; a metadata
+        // request takes JSON only.
+        val timeout = if (request.content) CONTENT_TIMEOUT_SECONDS else METADATA_TIMEOUT_SECONDS
+        val call = client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build().newCall(
+            Request.Builder().url(url).get().header("Authorization", "Bearer $token")
+                .header("Accept", if (request.content) "*/*" else "application/json").build())
         return call.execute().use { response ->
             // Error bodies and redirect locations are neither read nor exposed: only the status travels on.
-            if (response.code != 200) return@use GoogleResponse(response.code, "", "")
+            if (response.code != 200) return@use GoogleResponse(response.code, "", ByteArray(0))
             val body = response.body ?: throw Refusal("UPSTREAM_ERROR")
-            val bounded = BoundedBodyReader.read(body.source(), 262144)
-            requireGoverned(!bounded.truncated, "LIMIT_EXCEEDED")
-            GoogleResponse(response.code, response.header("Content-Type").orEmpty(), bounded.bytes.toString(Charsets.UTF_8))
+            val bounded = BoundedBodyReader.read(body.source(), request.maxBytes)
+            requireGoverned(!bounded.truncated, "LIMIT_EXCEEDED",
+                reason = if (request.content) "the file is larger than drive.maxDownloadBytes" else null)
+            GoogleResponse(response.code, response.header("Content-Type").orEmpty(), bounded.bytes)
         }
     }
 }

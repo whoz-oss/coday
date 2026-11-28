@@ -1,6 +1,6 @@
 # Google Workspace governance (`GOOGLE_WORKSPACE`)
 
-A PF4J plugin exposing **up to nine curated read-only tools** (only those of the services you enable), not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
+A PF4J plugin exposing **up to eight curated read-only tools** (only those of the services you enable), not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
 
 ## Tool catalog
 
@@ -8,19 +8,42 @@ Tools are named `<configName>__<suffix>`; configuration names must match `[A-Za-
 
 | Suffix | Arguments | Capability |
 |---|---|---|
-| `drive_list` | optional `query` | Search file names by literal substring, list projected metadata |
-| `drive_metadata` | `fileId` | Verify object membership, return id/name/MIME type |
-| `drive_read` | `fileId` | Read only `text/plain` files, bounded UTF-8 text |
-| `drive_export` | `fileId` | Export only native Google Docs as `text/plain` |
+| `drive_list` | optional `query` (name contains), `fullText` (content contains), `mimeType` (exact type), `folderId` (one allowed folder) | List allowed files: id, name, MIME type, size, modifiedTime, webViewLink |
+| `drive_metadata` | `fileId` | Verify object membership, return the same projected metadata |
+| `drive_read` | `fileId`, optional `format` | Read **any** allowed file, see [Reading Drive files](#reading-drive-files) |
 | `calendar_events` | `calendarId`, `timeMin`, `timeMax` | Read events in an explicit RFC3339 window of at most 31 days |
 | `calendar_event` | `calendarId`, `eventId` | Read an event on an explicitly allowed calendar |
 | `gmail_search` | optional `query` | Gmail search narrowed by the required labels; the live labels of every candidate are rechecked |
 | `gmail_metadata` | `messageId` | Selected message ID and Subject/From/To/Date headers |
 | `gmail_read` | `messageId` | Selected message's inline single-part `text/plain` body only |
 
-Calendar returns only event id, summary, description, location, status and projected start/end date/time/timezone. Attendees, organizer, attachments, conference links and raw calendar response data are excluded. Drive list never returns parents, permissions, shortcut target IDs or raw Drive data. Gmail never returns snippets, thread IDs, arbitrary headers, counts or unrelated label IDs.
+Calendar returns only event id, summary, description, location, status and projected start/end date/time/timezone. Attendees, organizer, attachments, conference links and raw calendar response data are excluded. Drive list never returns parents, permissions, owners, shortcut target IDs or raw Drive data; `webViewLink` is the link a user opens with their own Google rights, it grants nothing. Gmail never returns snippets, thread IDs, arbitrary headers, counts or unrelated label IDs.
 
-Unsupported: writes of any kind, permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, binary downloads, Sheets/Slides exports, shortcut content dereferencing, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
+Unsupported: writes of any kind, permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, a raw Drive `q` query, shortcuts to shortcuts, exports of Forms/Sites/Maps, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
+
+## Reading Drive files
+
+`drive_read` takes any file the policy allows and decides from its live `mimeType` how to hand it over. The policy is about **which** files, never about their format.
+
+| File | Request to Google | Default format | Other formats (`format`) |
+|---|---|---|---|
+| Google Doc | `export` | `text/markdown` | `text/plain`, `text/html`, `application/pdf`, docx, rtf, odt, epub |
+| Google Sheet | `export` | `text/csv` (first sheet only) | `text/tab-separated-values`, `application/pdf`, xlsx (every sheet), ods |
+| Google Slides | `export` | `text/plain` | `application/pdf`, pptx, odp |
+| Google Drawing | `export` | `image/png` | `image/jpeg`, `image/svg+xml`, `application/pdf` |
+| Apps Script | `export` | script JSON | |
+| Other Google types (Forms, Sites, Maps), folders | none | `UNSUPPORTED` with the reason | |
+| Any other file (text, PDF, Office, images, zip...) | `alt=media` | as it is | `format` is refused |
+| Shortcut | as for its target, once the target passes the policy | | |
+
+The answer is text **inline** when the content is textual (the rule of the HTTP plugin: `text/*`, `+json`, `+xml`, `+yaml`, JSON, XML, YAML, JavaScript) and fits `maxOutputChars`. Otherwise:
+
+- with `drive.downloadDirectory` set to `{{CASE_EXCHANGE}}`, the file is written to `google-drive/<fileId>-<name>.<ext>` in the case exchange and the answer gives `savedTo`, `bytes` and the MIME type. The agent opens it with its case exchange file tools: `readDocument` (docx), `readAsImage` (pdf, pptx, images), `readSpreadsheet` (xlsx), `readFile` (text). The name keeps only letters, digits, `_ . -` and spaces, never starts with a dot and is written atomically, so it cannot leave the folder;
+- without it, long text is returned **truncated with a marker** (`[truncated: showing X of Y chars ...]`) and a binary file is refused `UNSUPPORTED` with the setting to change, **before** its content is fetched.
+
+`drive.downloadDirectory` must be exactly `{{CASE_EXCHANGE}}`: the service resolves it per run with its own permission rules (`ExchangePathRunIntegration`), and drops the integration from a run where it cannot. A fixed path and `{{NAMESPACE_EXCHANGE}}` are refused at save: a downloaded document stays in the case and is never published to every member of the namespace. Content is fetched with `Accept: */*`, a 120-second timeout and a cap of `drive.maxDownloadBytes` (20 MB by default, 1 MB to 50 MB; Google itself exports at most 10 MB). A file over the cap is refused `LIMIT_EXCEEDED`, never cut.
+
+The policy facts of the file (and of a shortcut's target) are fetched again after the content: if they changed or no longer pass, the content is neither returned nor written. Truncating the content of **one** allowed file is not a partial authorization claim; lists keep their all-or-nothing rule below.
 
 ## Save-time validation
 
@@ -36,7 +59,8 @@ The plugin holds no Google scope, URL or origin. They come from the server conne
 
 - `drive.allowedSharedDriveIds` is a positive membership allowlist; every returned object must carry an allowed `driveId`. `blockedSharedDriveIds` explicitly denies membership. Overlapping allow/block sets are invalid rather than ambiguous. IDs are not path prefixes. A list asks Google **for each allowed shared drive explicitly** (`corpora=drive&driveId=<id>`), because the user corpus does not reliably return shared drive files, and asks for My Drive (`corpora=user`, without shared drives) only when `allowMyDrive` is set. Blocked or unlisted drives are never queried. The page and item budgets are shared by all these queries.
 - `drive.allowMyDrive` defaults to false. When true, only objects with no `driveId` **and `ownedByMe: true`** pass. This intentionally excludes files shared from another person's My Drive, including files placed in shared folders. It is ownership scope, not folder-path scope.
-- Shortcut metadata requires both shortcut and target to be governed, with a freshly fetched target. Denied targets are filtered from lists and refuse direct reads. Recursive shortcuts and shortcut content reads are unsupported. Target lookup errors/missing policy facts fail the entire list rather than implying denial was fully checked.
+- Shortcut metadata and reads require both shortcut and target to be governed, with a freshly fetched target; a read returns the target's content. Denied targets are filtered from lists and refuse direct reads. Recursive shortcuts are unsupported.
+- `folderId` lists one folder: the folder is fetched and must pass the policy **before** any list query, and only its own drive is then asked, so browsing never leaves the allowed perimeter. `mimeType` must be a bare MIME type; `query` and `fullText` are quoted and escaped by the plugin. Target lookup errors/missing policy facts fail the entire list rather than implying denial was fully checked.
 - `calendar.allowMyCalendar` (default false) lets the agent read the main calendar of the Google account that connects, so each user reads their own: the agent names it `primary`, Google's alias, which is accepted only when this box is ticked, and ticking it opens no other calendar. `calendar.allowedCalendarIds` names the exact IDs of other calendars (a shared team calendar, for instance); the aliases `primary` and `me` are refused there. IDs are verified before event requests; direct event reads verify the returned event ID. No cross-calendar links are followed.
 - Gmail is granted **by label only**, as a stopgap until it is redesigned: `gmail.requiredLabelIds` is required when Gmail is enabled, and a message is readable only if it carries **all** of them, checked on the live message at every access (a search is narrowed by the first label, then each candidate is rechecked). All calls use `users/me`; the agent cannot select another account, and the plugin no longer checks which Google account is connected.
 - **Labels are not a confidentiality boundary.** Anyone with access to the mailbox, and any Gmail filter, can add a label to a message and thereby make it readable by the agent. Use a label only for mail you are content to expose, and prefer a dedicated account. No thread expansion.
@@ -47,7 +71,7 @@ The plugin holds no Google scope, URL or origin. They come from the server conne
 
 Calendar event windows must be positive and no longer than exactly `Duration.ofDays(31)` (744 hours). A window exceeding the limit by one nanosecond is refused before any event request; timezone offsets are compared as instants, without day truncation.
 
-`maxPages` defaults to 3 (1–10), `maxItems` to 100 (1–100), `maxOutputChars` to 16384 (1024–65536). Raw bodies are capped at 262144 bytes by the reused bounded reader; text content must fit half the output character budget to leave room for JSON escaping and metadata. Oversized output is refused, never truncated into a partial authorization claim.
+`maxPages` defaults to 3 (1–10), `maxItems` to 100 (1–100), `maxOutputChars` to 16384 (1024–65536), `drive.maxDownloadBytes` to 20971520 (1 MB–50 MB). Metadata bodies are capped at 262144 bytes and must be JSON; file content is capped at `drive.maxDownloadBytes` (see [Reading Drive files](#reading-drive-files)). A list or metadata answer over a bound is refused, never truncated into a partial authorization claim.
 
 Lists consume pagination internally and buffer only within item/page budgets. No raw cursors, total counts, result-size estimates, links or denied entries are returned. A remaining page after the budget, repeated/malformed cursor, malformed entry, `incompleteSearch`, truncated body, or failed later request discards **all** earlier results. `maxItems` counts the items a list would **return**: a Drive file the policy hides (a file shared into My Drive, a blocked drive) does not use the budget, and My Drive is asked for the files I own only (`'me' in owners`). Gmail and Calendar candidates all count. Narrow searches if a list hits a limit. The error/latency can still reveal that a request hit a limit or failed; this is not a noninterference system.
 
@@ -70,7 +94,7 @@ Use the narrowest subset needed. Registered OAuth uses AgentOS's native encrypte
 
 Tools require a native user UUID, OAuth token whose `Credential.userId` matches that user, and the same user/namespace as tool resolution. The captured integration-specific supplier is used rather than a possibly different invocation supplier. No anonymous or static-token fallback. Account-to-native-user identity is a trusted native OAuth binding. Drive, Calendar and Gmail do not independently equate the native identity email to the Google account email.
 
-Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET, the built-in fixed route set and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout, public-address DNS policy and JVM TLS/proxy configuration.
+Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET, the built-in fixed route set and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout for metadata and 120 seconds for file content, public-address DNS policy and JVM TLS/proxy configuration.
 
 ### Infrastructure rationale
 
@@ -91,6 +115,8 @@ parameters:
     allowedSharedDriveIds: [example_shared_drive_id]
     blockedSharedDriveIds: [example_blocked_drive_id]
     allowMyDrive: false
+    downloadDirectory: "{{CASE_EXCHANGE}}"  # long and binary files go to google-drive/ in the case files
+    maxDownloadBytes: 20971520
   calendar:
     enabled: true
     allowMyCalendar: true   # each user's own main calendar, named primary
