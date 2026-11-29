@@ -6383,6 +6383,8 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+        serviceAuthSettingName:
+          type: string
         setupCommand:
           type: string
       required:
@@ -6401,12 +6403,19 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+          description: "Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName;\
+            \ saving by name drops the id."
+        serviceAuthSettingName:
+          type: string
+          description: "Name of the auth setting used for the association's Git operations,\
+            \ resolved like an integration's: user on this namespace > namespace >\
+            \ user > platform. Required unless the legacy serviceAuthSettingId is\
+            \ sent. Wins when both are sent."
         setupCommand:
           type: string
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
-      - serviceAuthSettingId
     NamespaceListItem:
       type: object
       properties:

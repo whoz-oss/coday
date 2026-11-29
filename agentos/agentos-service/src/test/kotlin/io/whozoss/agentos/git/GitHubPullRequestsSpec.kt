@@ -47,7 +47,7 @@ class GitHubPullRequestsSpec : StringSpec({
         val requests = mutableListOf<HttpRequest>()
         val client = mockk<HttpClient>()
         val accounts = mockk<GitServiceAccountResolver> {
-            every { resolve(settings) } returns GitCredentials.UsernamePassword("service-account", secret)
+            every { resolve(settings, any()) } returns GitCredentials.UsernamePassword("service-account", secret)
         }
         every { client.send(any<HttpRequest>(), any<HttpResponse.BodyHandler<String>>()) } answers {
             requests.add(firstArg())

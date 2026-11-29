@@ -84,6 +84,16 @@ class AuthSettingServiceImpl(
             ?: throw ConfigNotFoundException(namespaceId, userId, name)
     }
 
+    override fun resolveSharedAuthSetting(
+        namespaceId: UUID,
+        name: String,
+    ): AuthSetting? =
+        listOfNotNull(
+            repository.findByNamespaceIdAndUserIdAndName(null, null, name),
+            repository.findByNamespaceIdAndUserIdAndName(namespaceId, null, name),
+        ).sortedWith(LAYER_COMPARATOR)
+            .reduceOrNull { base, override -> mergeStrategy.merge(base, override) }
+
     override fun findByTriple(
         namespaceId: UUID?,
         userId: UUID?,

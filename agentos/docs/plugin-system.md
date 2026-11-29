@@ -220,6 +220,18 @@ The `Credential.data` keys are the ones documented on the SDK `Credential` class
 `password` for `BASIC_AUTH`, and `accessToken` / `refreshToken` / `expiresAt` / `tokenType` / `scope`
 for `OAUTH_TOKENS`.
 
+### One resolution rule
+
+An Auth Setting is always referenced by **name** and resolved through the same four layers, for every consumer: user on this namespace > namespace > user > platform (`HTTP_API`, `MCP_*`, `BASH`, the `GIT` tools, and the namespace Git association). The only question left per consumer is *for whom* the name resolves:
+
+| Consumer | Resolves for |
+|---|---|
+| Integrations (`HTTP_API`, `MCP_*`, `BASH`, `GIT` tools) | the user running the case |
+| Namespace Git association, operations of a case family (base fetch, remote and PR observation) | the user who created the family's root case, the same identity whichever thread runs the operation |
+| Namespace Git association, namespace clone, and families created without a user (scheduled prompt, agent-started case) | nobody: only the shared layers apply, namespace > platform |
+
+The consequence is the same everywhere: a personal Auth Setting with the same name wins for that user. One `GITHUB_TOKEN` Auth Setting, defined at platform, namespace or user level, therefore serves the BASH `gh` commands (`$GITHUB_TOKEN`), the GIT tools and the Git association with the same precedence. The Git association only reads static secrets (`BEARER_TOKEN`, `API_KEY`, `BASIC_AUTH`) and never a per-user `Credential` row. An association saved before names existed references a namespace-shared setting by id; it is still read that way until it is saved again by name. See [git-workspaces.md](git-workspaces.md).
+
 ### Using the credential in BASH commands
 
 The `BASH` plugin hands the credential to its commands as an environment variable **named after the Auth

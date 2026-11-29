@@ -2,7 +2,6 @@ package io.whozoss.agentos.git
 
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
-import jakarta.validation.constraints.NotNull
 import java.util.UUID
 
 /**
@@ -18,8 +17,19 @@ data class NamespaceGitRequest(
     val repositoryUrl: String,
     /** Defaults to `main` when omitted. */
     val mainBranch: String? = null,
-    @field:NotNull(message = "serviceAuthSettingId is required")
-    val serviceAuthSettingId: UUID,
+    @field:Schema(
+        description =
+            "Name of the auth setting used for the association's Git operations, resolved like an " +
+                "integration's: user on this namespace > namespace > user > platform. Required unless the " +
+                "legacy serviceAuthSettingId is sent. Wins when both are sent.",
+    )
+    val serviceAuthSettingName: String? = null,
+    @field:Schema(
+        description =
+            "Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName; saving by " +
+                "name drops the id.",
+    )
+    val serviceAuthSettingId: UUID? = null,
     val autoWorktreeForRootCases: Boolean = false,
     val setupCommand: String? = null,
 )

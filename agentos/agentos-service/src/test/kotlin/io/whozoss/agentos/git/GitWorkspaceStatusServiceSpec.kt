@@ -51,7 +51,7 @@ class GitWorkspaceStatusServiceSpec :
                 bindings = f.bindings,
                 storage = f.storage,
                 runner = statusRunner,
-                accounts = mockk { every { resolve(settings) } returns GitCredentials.UsernamePassword("test", "unused") },
+                accounts = mockk { every { resolve(settings, any()) } returns GitCredentials.UsernamePassword("test", "unused") },
                 hosting = hosting,
                 clock = clock,
             )
