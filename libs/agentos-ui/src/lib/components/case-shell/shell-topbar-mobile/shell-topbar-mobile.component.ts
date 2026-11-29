@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 
 /**
  * ShellTopbarMobileComponent — mobile top bar.
@@ -8,6 +9,7 @@ import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
  */
 @Component({
   selector: 'agentos-shell-topbar-mobile',
+  imports: [NamespaceMenuComponent],
   templateUrl: './shell-topbar-mobile.component.html',
   styleUrl: './shell-topbar-mobile.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,7 +31,16 @@ export class ShellTopbarMobileComponent {
   readonly drawerToggled = output<void>()
   readonly createRequested = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
+  readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
   readonly nsMenuToggled = output<MouseEvent>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()
+
+  /**
+   * Escape in the menu filter. `nsMenuClosed` is typed `Event` (the backdrop click), and the shell stops its
+   * propagation, which is harmless on a synthetic one.
+   */
+  protected closeMenu(): void {
+    this.nsMenuClosed.emit(new Event('close'))
+  }
 }

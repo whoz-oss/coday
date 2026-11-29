@@ -6,6 +6,7 @@ import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
@@ -15,6 +16,7 @@ import io.whozoss.agentos.sdk.api.namespace.NamespaceDto
 import io.whozoss.agentos.sdk.api.namespace.NamespaceListItem
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
+import io.whozoss.agentos.user.PersonalNamespaceProvisioner
 import io.whozoss.agentos.user.UserService
 import jakarta.validation.Valid
 import mu.KLogging
@@ -51,6 +53,7 @@ class NamespaceController(
     private val namespaceService: NamespaceService,
     private val userService: UserService,
     private val permissionService: PermissionService,
+    private val favoriteService: FavoriteService,
 ) : NamespaceApi {
     private val crud =
         EntityCrudDelegate<NamespaceDto>(
@@ -81,23 +84,65 @@ class NamespaceController(
     @PreAuthorize("isAuthenticated()")
     override fun listAll(): List<NamespaceListItem> {
         val currentUser = userService.getCurrentUser()
+        val userId = currentUser.id.toString()
+        val favorites = favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE)
+        val personalKey = PersonalNamespaceProvisioner.namespaceExternalId(currentUser.externalId)
         if (currentUser.isAdmin) {
             return namespaceService
                 .findAll()
                 .filter { it.metadata.removed != true }
-                .map { it.toListItem(SUPER_ADMIN, namespaceService.resolveAdminCaseListing(it)) }
+                .map {
+                    it.toListItem(
+                        role = SUPER_ADMIN,
+                        adminCaseListingEffective = namespaceService.resolveAdminCaseListing(it),
+                        favorite = it.metadata.id.toString() in favorites,
+                        personal = it.externalId == personalKey,
+                    )
+                }
         }
-        val userId = currentUser.id.toString()
         val readableIds = namespaceService.findIdsVisibleTo(userId, Action.READ)
         if (readableIds.isEmpty()) return emptyList()
         val namespaces = namespaceService.findByIds(readableIds)
         val adminIdsSet = namespaceService.findIdsVisibleTo(userId, Action.WRITE).toSet()
         return namespaces.map { ns ->
             ns.toListItem(
-                if (ns.metadata.id in adminIdsSet) ADMIN else MEMBER,
-                namespaceService.resolveAdminCaseListing(ns),
+                role = if (ns.metadata.id in adminIdsSet) ADMIN else MEMBER,
+                adminCaseListingEffective = namespaceService.resolveAdminCaseListing(ns),
+                favorite = ns.metadata.id.toString() in favorites,
+                personal = ns.externalId == personalKey,
             )
         }
+    }
+
+    /** PUT /api/namespaces/{id}/star — star the namespace for the current user. */
+    @PutMapping("/{id}/star")
+    @ResponseStatus(HttpStatus.OK)
+    @PreAuthorize("hasPermission(#id, 'Namespace', 'READ')")
+    override fun starNamespace(
+        @PathVariable id: UUID,
+    ) = setFavorite(id, favorite = true)
+
+    /** DELETE /api/namespaces/{id}/star — remove the namespace from the current user's starred ones. */
+    @DeleteMapping("/{id}/star")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasPermission(#id, 'Namespace', 'READ')")
+    override fun unstarNamespace(
+        @PathVariable id: UUID,
+    ) = setFavorite(id, favorite = false)
+
+    /**
+     * The right to star a namespace is the right to read it (`@PreAuthorize` above), so the favorite store
+     * only needs both nodes to exist: false means the user or the namespace is missing or removed.
+     */
+    private fun setFavorite(
+        id: UUID,
+        favorite: Boolean,
+    ) {
+        val userId = userService.getCurrentUser().id.toString()
+        if (!favoriteService.setFavorite(userId, EntityType.NAMESPACE, id.toString(), favorite)) {
+            throw ResourceNotFoundException("Namespace not found: $id")
+        }
+        logger.info { "User $userId ${if (favorite) "starred" else "unstarred"} namespace $id" }
     }
 
     @GetMapping("/{id}")
@@ -283,9 +328,12 @@ fun Namespace.toDto() =
 // runCostThreshold is intentionally absent from NamespaceListItem — it is an admin-configuration
 // detail not needed in list views. Full value is available via getById / update.
 // adminCaseListingEffective is the exception: the UI needs the resolved value, not the raw override.
+// favorite and personal are caller-relative, resolved by the controller for the current user.
 private fun Namespace.toListItem(
     role: String,
     adminCaseListingEffective: AdminCaseListing,
+    favorite: Boolean,
+    personal: Boolean,
 ) =
     NamespaceListItem(
         id = metadata.id,
@@ -296,4 +344,6 @@ private fun Namespace.toListItem(
         defaultAgentName = defaultAgentName,
         role = role,
         adminCaseListingEffective = adminCaseListingEffective,
+        favorite = favorite,
+        personal = personal,
     )

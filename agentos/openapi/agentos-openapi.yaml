@@ -2605,6 +2605,35 @@ paths:
           description: OK
       tags:
       - namespace-controller
+  /api/namespaces/{id}/star:
+    delete:
+      operationId: unstarNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - namespace-controller
+    put:
+      operationId: starNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - namespace-controller
   /api/namespaces/{namespaceId}/admins/{targetUserId}:
     delete:
       operationId: revokeAdmin
@@ -6392,11 +6421,19 @@ components:
           type: string
         externalId:
           type: string
+        favorite:
+          type: boolean
+          description: "Whether the caller starred this namespace. Read-only, per\
+            \ user."
         id:
           type: string
           format: uuid
         name:
           type: string
+        personal:
+          type: boolean
+          description: Whether this is the caller's personal namespace (externalId
+            user:<caller externalId>). Read-only.
         role:
           type: string
           description: The caller's effective role on this namespace.
@@ -6405,8 +6442,10 @@ components:
           - ADMIN
           - MEMBER
       required:
+      - favorite
       - id
       - name
+      - personal
       - role
     NamespaceRoleEntry:
       type: object

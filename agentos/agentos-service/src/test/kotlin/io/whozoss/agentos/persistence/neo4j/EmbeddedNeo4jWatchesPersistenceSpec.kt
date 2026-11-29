@@ -352,6 +352,83 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // Namespace favorites — same [:WATCHES] edge, no direct permission edge required
+        // -------------------------------------------------------------------------
+
+        "a namespace can be starred without any permission edge (super-admin path) and unstarred again" {
+            val user = createUser()
+            val namespace = createNamespace()
+            val userId = user.id.toString()
+            val namespaceId = namespace.id.toString()
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldContain namespaceId
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, false) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldNotContain namespaceId
+        }
+
+        "starring a namespace twice, or unstarring one never starred, succeeds (idempotent)" {
+            val user = createUser()
+            val namespace = createNamespace()
+            val userId = user.id.toString()
+            val namespaceId = namespace.id.toString()
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, false) shouldBe true
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
+
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespaceId)
+        }
+
+        "a namespace favorite is per-user: A's star is not seen by B" {
+            val userA = createUser("a@example.com")
+            val userB = createUser("b@example.com")
+            val namespaceId = createNamespace().id.toString()
+
+            favoriteService.setFavorite(userA.id.toString(), EntityType.NAMESPACE, namespaceId, true)
+
+            favoriteService.listFavoriteIds(userA.id.toString(), EntityType.NAMESPACE) shouldContain namespaceId
+            favoriteService.listFavoriteIds(userB.id.toString(), EntityType.NAMESPACE) shouldNotContain namespaceId
+        }
+
+        "a soft-deleted namespace cannot be starred and is no longer listed as a favorite" {
+            val user = createUser()
+            val userId = user.id.toString()
+            val gone = createNamespace("gone")
+            val goneId = gone.id.toString()
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, goneId, true) shouldBe true
+            namespaceRepository.delete(gone.id) shouldBe true
+
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldNotContain goneId
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, goneId, true) shouldBe false
+        }
+
+        "setFavorite on a namespace or a user that does not exist returns false" {
+            val user = createUser()
+            val namespace = createNamespace()
+
+            favoriteService.setFavorite(user.id.toString(), EntityType.NAMESPACE, UUID.randomUUID().toString(), true) shouldBe false
+            favoriteService.setFavorite(UUID.randomUUID().toString(), EntityType.NAMESPACE, namespace.id.toString(), true) shouldBe false
+        }
+
+        "case favorites are unaffected by namespace favorites" {
+            val user = createUser()
+            val namespace = createNamespace()
+            val case = createCase(namespace.id)
+            val userId = user.id.toString()
+            permissionNodeRepository.createAdminPermission(userId = userId, entityId = case.id.toString(), entityLabel = "Case")
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespace.id.toString(), true)
+            favoriteService.setFavorite(userId, EntityType.CASE, case.id.toString(), true)
+
+            favoriteService.listFavoriteIds(userId, EntityType.CASE) shouldBe setOf(case.id.toString())
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespace.id.toString())
+            favoriteIds(userId) shouldBe setOf(case.id.toString())
+        }
+
+        // -------------------------------------------------------------------------
         // markRead / countUnread
         // -------------------------------------------------------------------------
 

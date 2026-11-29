@@ -18,8 +18,16 @@ export interface NamespaceListItem {
   defaultAgentName?: string
   description?: string
   externalId?: string
+  /**
+   * Whether the caller starred this namespace. Read-only, per user.
+   */
+  favorite: boolean
   id: string
   name: string
+  /**
+   * Whether this is the caller\'s personal namespace (externalId user:<caller externalId>). Read-only.
+   */
+  personal: boolean
   /**
    * The caller\'s effective role on this namespace.
    */
