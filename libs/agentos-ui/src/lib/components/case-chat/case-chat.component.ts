@@ -100,7 +100,12 @@ import {
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { ComposerDraftService } from '../../services/composer-draft.service'
-import { ExchangeFileRef, ExchangeSelectionAction, ExchangeStateService } from '../../services/exchange-state.service'
+import {
+  ExchangeFileRef,
+  ExchangeOpenRequest,
+  ExchangeSelectionAction,
+  ExchangeStateService,
+} from '../../services/exchange-state.service'
 import { ExchangeDrawerWidthService } from '../../services/exchange-drawer-width.service'
 import { exchangeMutationScope, isImageFile } from '../../services/exchange-content.utils'
 import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.component'
@@ -138,6 +143,7 @@ import { MessageImageComponent } from '../message-image/message-image.component'
 import { configChangeQuestionIds } from './config-change-questions'
 import { buildTurnMetrics, formatTurnDuration, latestContextUsage, TurnMetrics } from './turn-metrics'
 import { groupToolCalls, summarizeToolGroup, ToolGroupSummary, toolRunKey } from './tool-call-groups'
+import { writtenExchangeFiles, writtenFilesOfCalls } from './exchange-written-files'
 import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
 import { AudioMessageComponent } from '../audio-message/audio-message.component'
@@ -661,8 +667,30 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected openMembersPanel(): void {
+    this.fileOpenRequest.set(null)
     this.drawerPanel.set('members')
     this.exchangeOpen.set(true)
+  }
+
+  /** The file the chat asks the Files panel to show; each request has its own `seq`, so a second click on a file counts. */
+  protected readonly fileOpenRequest = signal<ExchangeOpenRequest | null>(null)
+  private openSeq = 0
+
+  /** Open button of a file an agent wrote: the Files panel opens on it. */
+  protected openExchangeFile(ref: ExchangeFileRef): void {
+    this.drawerPanel.set('files')
+    this.exchangeOpen.set(true)
+    this.fileOpenRequest.set({ ref, seq: ++this.openSeq })
+  }
+
+  protected readonly writtenFilesOfCalls = writtenFilesOfCalls
+
+  protected fileLabel(ref: ExchangeFileRef): string {
+    return ref.path.split('/').pop() || ref.path
+  }
+
+  protected openFileTitle(ref: ExchangeFileRef): string {
+    return `Open ${mentionScopeWord(ref.scope)}:${ref.path} in the files panel`
   }
 
   // Header action outputs — handled by CaseShellComponent
@@ -933,6 +961,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
 
     const turnMetrics = this.turnMetrics()
+
+    // The Open actions of the exchange files a call wrote: read once here, not parsed by the template on every check.
+    for (const call of toolCallMap.values()) {
+      call.writtenFiles = writtenExchangeFiles(call.toolName, call.args, call.response?.success)
+    }
 
     const items: TimelineItem[] = []
     const seenToolIds = new Set<string>()
@@ -1883,6 +1916,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.expandedToolGroups.set(new Set())
     this.isAtBottom.set(true)
     this.drawerPanel.set('files')
+    this.fileOpenRequest.set(null)
     this.isEditing.set(false)
     this.autocomplete.reset()
     this.sideQuestions.dismiss()

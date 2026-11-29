@@ -953,6 +953,53 @@
     }
   }
 
+  // Open buttons of the exchange files a call (or a group) wrote: a wrapping row under the header, in the card palette.
+  &__tool-call-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    min-width: 0;
+    padding: 0 11px 6px;
+  }
+
+  &__tool-call-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 1px 8px 1px 6px;
+    background: transparent;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-pill, 0);
+    color: var(--color-accent-700);
+    font-family: var(--font-heading);
+    font-size: 11px;
+    cursor: pointer;
+
+    .material-icons {
+      flex: none;
+      font-size: 13px;
+    }
+
+    &:hover {
+      background: color-mix(in srgb, var(--color-text) 4%, transparent);
+      border-color: var(--color-accent-300);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+
+  &__tool-call-open-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   &__tool-call-output {
     border-top: 1px solid var(--color-divider);
     display: flex;

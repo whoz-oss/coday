@@ -94,6 +94,7 @@ class StubExchangeShellComponent {
   readonly active = input(false)
   readonly selectable = input(false)
   readonly referenced = input<unknown[]>([])
+  readonly openRequest = input<unknown>(null)
   readonly referenceToggled = output<unknown>()
   readonly closeRequested = output<void>()
 }
@@ -2332,6 +2333,183 @@ describe('CaseChatComponent — submit with attachments', () => {
         emit('CaseStatusEvent', { id: 's-1', caseId: 'c-1', metadata, timestamp: '', status: 'KILLED' })
         expect(current().status).toBe('failed')
       })
+    })
+  })
+
+  describe('Open buttons of the exchange files an agent wrote', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const write = (path: string, content = 'x') => ({ operation: 'write', path, content })
+    const request = (id: string, toolName: string, args: object): ToolRequestEvent => ({
+      ...base,
+      id: `req-${id}`,
+      type: 'ToolRequestEvent',
+      toolName,
+      toolRequestId: id,
+      args: JSON.stringify(args),
+    })
+    const response = (id: string, toolName: string, success = true): ToolResponseEvent => ({
+      ...base,
+      id: `res-${id}`,
+      type: 'ToolResponseEvent',
+      toolName,
+      toolRequestId: id,
+      output: { content: 'ok' },
+      success,
+      images: [],
+      toolMetadata: {},
+    })
+    const edit = (id: string, paths: string[], success = true) => [
+      request(id, 'case-exchange__editFiles', { edits: paths.map((path) => write(path)) }),
+      response(id, 'case-exchange__editFiles', success),
+    ]
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function renderChat(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const ref = makeComponent()
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const openButtons = (host: HTMLElement): HTMLButtonElement[] =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.case-chat__tool-call-open'))
+
+    it('shows one Open button per written file under a successful call, without expanding it', () => {
+      const { ref, host } = renderChat(edit('t-1', ['docs/report.md', 'notes/todo.md']))
+      try {
+        const buttons = openButtons(host)
+        expect(buttons.map((button) => button.querySelector('.case-chat__tool-call-open-name')?.textContent)).toEqual([
+          'report.md',
+          'todo.md',
+        ])
+        expect(buttons).toHaveLength(2)
+        expect(buttons[0]!.getAttribute('aria-label')).toBe('Open case:docs/report.md in the files panel')
+        // The card is still collapsed.
+        expect(host.querySelector('.case-chat__tool-call-output')).toBeNull()
+        // The buttons are not nested in the header button.
+        expect(host.querySelector('.case-chat__tool-call-header .case-chat__tool-call-open')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the Files panel on the file, also from the Members panel, with a new request each click', () => {
+      const { ref, host } = renderChat(edit('t-1', ['docs/report.md']))
+      try {
+        ref.instance['openMembersPanel']()
+        expect(ref.instance['drawerPanel']()).toBe('members')
+        const click = () => openButtons(host)[0]!.click()
+
+        click()
+
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+        expect(ref.instance['drawerPanel']()).toBe('files')
+        const first = ref.instance['fileOpenRequest']()
+        expect(first?.ref).toEqual({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'docs/report.md' })
+
+        click()
+
+        expect(ref.instance['fileOpenRequest']()?.seq).toBeGreaterThan(first!.seq)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('forgets the request when the Members panel is shown', () => {
+      const { ref, host } = renderChat(edit('t-1', ['a.md']))
+      try {
+        openButtons(host)[0]!.click()
+        expect(ref.instance['fileOpenRequest']()).not.toBeNull()
+
+        ref.instance['openMembersPanel']()
+
+        expect(ref.instance['fileOpenRequest']()).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows the move destination of a namespace move, with the namespace label', () => {
+      const { ref, host } = renderChat([
+        request('t-1', 'namespace-exchange__moveFile', { from: 'a.md', to: 'archive/a.md' }),
+        response('t-1', 'namespace-exchange__moveFile'),
+      ])
+      try {
+        const buttons = openButtons(host)
+        expect(buttons).toHaveLength(1)
+        expect(buttons[0]!.getAttribute('aria-label')).toBe('Open namespace:archive/a.md in the files panel')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows nothing for a failed or pending call, a read, or a tool outside the exchanges', () => {
+      const { ref, host } = renderChat([
+        ...edit('t-1', ['failed.md'], false),
+        request('t-2', 'case-exchange__editFiles', { edits: [write('pending.md')] }),
+        request('t-3', 'case-exchange__readFile', { path: 'read.md' }),
+        response('t-3', 'case-exchange__readFile'),
+        request('t-4', 'FILES__editFiles', { edits: [write('plain.md')] }),
+        response('t-4', 'FILES__editFiles'),
+      ])
+      try {
+        expect(openButtons(host)).toHaveLength(0)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows the deduplicated buttons of a collapsed group, in call order', () => {
+      const { ref, host } = renderChat([...edit('t-1', ['a.md', 'b.md']), ...edit('t-2', ['b.md', 'c.md'])])
+      try {
+        expect(ref.instance['timeline']().map((item) => item.kind)).toEqual(['toolGroup'])
+        expect(ref.instance['isToolGroupExpanded']('group-t-1')).toBe(false)
+        expect(openButtons(host).map((button) => button.getAttribute('aria-label'))).toEqual([
+          'Open case:a.md in the files panel',
+          'Open case:b.md in the files panel',
+          'Open case:c.md in the files panel',
+        ])
+      } finally {
+        ref.destroy()
+      }
     })
   })
 
