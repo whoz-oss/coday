@@ -24,6 +24,7 @@ import {
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
 import {
   ExchangeFileRef,
+  ExchangeOpenRequest,
   ExchangeSaveStatus,
   ExchangeScope,
   ExchangeSelectionAction,
@@ -74,6 +75,8 @@ export class ExchangeShellComponent {
   readonly selectable = input(false)
   /** Files the message references: the drawer checks exactly these. */
   readonly referenced = input<ExchangeFileRef[]>([])
+  /** The file to show, asked by the host (the chat's Open buttons). Handled once per `seq`. */
+  readonly openRequest = input<ExchangeOpenRequest | null>(null)
   readonly closeRequested = output<void>()
   readonly referenceToggled = output<ExchangeReferenceToggle>()
   /** The user asked an agent to act on a selection of the previewed document. */
@@ -126,7 +129,8 @@ export class ExchangeShellComponent {
   private selectionGeneration = 0
   /** Size and modification time of the file in the listing when its content was last requested. */
   private loadedStamp: string | null = null
-
+  /** `seq` of the last open request handled: a request is acted on once, whatever re-renders follow. */
+  private handledOpenSeq: number | null = null
   // ── Delete confirmation ─────────────────────────────────────────────────────
   protected readonly pendingDelete = signal<ExchangeFileRef | null>(null)
   protected readonly confirmOpen = computed(() => this.pendingDelete() !== null)
@@ -193,6 +197,15 @@ export class ExchangeShellComponent {
     effect(() => {
       const ref = this.selectedFile()
       if (ref && this.scopeForbidden(ref.scope)) this.clearSelection()
+    })
+    // A file the chat asks to show. Read once per request: the selection it leads to must not re-run this effect.
+    effect(() => {
+      const request = this.openRequest()
+      untracked(() => {
+        if (!request || request.seq === this.handledOpenSeq) return
+        this.handledOpenSeq = request.seq
+        this.openRequestedFile(request.ref)
+      })
     })
     for (const scope of [ExchangeFileEntryScopeEnum.CASE, ExchangeFileEntryScopeEnum.NAMESPACE]) {
       const isCase = scope === ExchangeFileEntryScopeEnum.CASE
@@ -317,6 +330,28 @@ export class ExchangeShellComponent {
   }
 
   protected onFileSelected(ref: ExchangeFileRef): void {
+    this.selectFile(ref, false)
+  }
+
+  /**
+   * Show a file the host asked for. Refused quietly on a forbidden scope, a no-op on the file already open, and refused
+   * with a message while another file holds unsaved edits: nothing the user typed is ever dropped.
+   */
+  private openRequestedFile(ref: ExchangeFileRef): void {
+    if (this.scopeForbidden(ref.scope) || this.isStillSelected(ref)) return
+    if (this.viewerDirty()) {
+      this.actionError.set('Save or discard your changes before opening another file.')
+      return
+    }
+    this.actionError.set(null)
+    this.selectFile(ref, true)
+  }
+
+  /**
+   * Select [ref] and load it. With [trustName] (a file an agent just wrote, usually deeper than the directory being
+   * browsed) an unlisted file is judged viewable by its name in both scopes; a list click keeps the stricter rule.
+   */
+  private selectFile(ref: ExchangeFileRef, trustName: boolean): void {
     if (this.scopeForbidden(ref.scope)) return
     const generation = ++this.selectionGeneration
     this.selectedFile.set(ref)
@@ -327,7 +362,7 @@ export class ExchangeShellComponent {
     const file = this.findFile(ref)
     // A file reached through the filter lives deeper than the directory being browsed: judge it by its
     // manifest entry, or by its name alone when even that is unknown.
-    const viewable = file ? canViewFile(file) : this.canViewUnlisted(ref)
+    const viewable = file ? canViewFile(file) : this.canViewUnlisted(ref, trustName)
     this.canViewSelected.set(viewable)
     if (!viewable) {
       this.selectionGeneration++
@@ -570,8 +605,8 @@ export class ExchangeShellComponent {
     return status === 'forbidden' || unavailable
   }
 
-  private canViewUnlisted(ref: ExchangeFileRef): boolean {
-    if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE) return false
+  private canViewUnlisted(ref: ExchangeFileRef, trustName: boolean): boolean {
+    if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE && !trustName) return false
     return isBlobPreviewFile(ref.path) || isFormatViewable(ref.path)
   }
 

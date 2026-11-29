@@ -14,6 +14,7 @@
         [active]="exchangeOpen()"
         [selectable]="true"
         [referenced]="referencedFiles()"
+        [openRequest]="fileOpenRequest()"
         (referenceToggled)="onReferenceToggled($event)"
         (closeRequested)="exchangeOpen.set(false)"
         (selectionActionRequested)="onSelectionAction($event)"
@@ -493,6 +494,10 @@
                     }}</span>
                   </button>
 
+                  @if (writtenFilesOfCalls(item.calls); as writtenFiles) {
+                    <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: writtenFiles }" />
+                  }
+
                   @if (isToolGroupExpanded(item.groupId)) {
                     <div class="case-chat__tool-group-calls">
                       @for (call of item.calls; track call.requestId) {
@@ -735,6 +740,26 @@
   </span>
 </ng-template>
 
+<!-- The Open buttons of the exchange files a tool call, or a group of them, wrote. -->
+<ng-template #openFilesRow let-files>
+  @if (files.length > 0) {
+    <div class="case-chat__tool-call-files">
+      @for (file of files; track file.scope + ':' + file.path) {
+        <button
+          type="button"
+          class="case-chat__tool-call-open"
+          [title]="openFileTitle(file)"
+          [attr.aria-label]="openFileTitle(file)"
+          (click)="openExchangeFile(file)"
+        >
+          <span class="material-icons" aria-hidden="true">open_in_new</span>
+          <span class="case-chat__tool-call-open-name">{{ fileLabel(file) }}</span>
+        </button>
+      }
+    </div>
+  }
+</ng-template>
+
 <!-- One tool call: standalone in the timeline, or inside an expanded group. -->
 <ng-template #toolCallCard let-call>
   <div
@@ -780,6 +805,10 @@
       }
       <span class="case-chat__tool-call-chevron">{{ isToolCallExpanded(call.requestId) ? '▼' : '▶' }}</span>
     </button>
+
+    @if (call.writtenFiles?.length) {
+      <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: call.writtenFiles }" />
+    }
 
     @if (isToolCallExpanded(call.requestId)) {
       <div class="case-chat__tool-call-output">

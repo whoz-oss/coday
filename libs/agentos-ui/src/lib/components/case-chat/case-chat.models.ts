@@ -9,6 +9,7 @@ import {
 import { DelegationPresentation } from '../delegation/models/delegation.models'
 import { TurnMetrics } from './turn-metrics'
 import { MentionedFile } from '../composer-attachments/composer-attachments.utils'
+import { ExchangeFileRef } from '../../services/exchange-state.service'
 
 export interface ToolCall {
   requestId: string
@@ -20,6 +21,8 @@ export interface ToolCall {
   response?: ToolResponseEvent
   /** Enrichment phase traces from multi-step parameter generation (null when no enrichment). */
   enrichmentPhases?: EnrichmentPhaseTrace[] | null
+  /** Exchange files this call wrote, for the Open actions; computed once per timeline build. */
+  writtenFiles?: ExchangeFileRef[]
 }
 
 /** A technical event, displayed only when the technical logs preference is enabled. */

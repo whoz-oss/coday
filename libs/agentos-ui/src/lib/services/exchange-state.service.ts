@@ -52,6 +52,12 @@ export interface ExchangeFileRef {
   path: string
 }
 
+/** A request from outside the drawer (the chat) to show a file. [seq] makes two clicks on the same file distinct. */
+export interface ExchangeOpenRequest {
+  ref: ExchangeFileRef
+  seq: number
+}
+
 /** Save progress of the file being edited in the viewer. `conflict`: the file changed since it was opened. */
 export type ExchangeSaveStatus = 'idle' | 'saving' | 'error' | 'conflict'
 
