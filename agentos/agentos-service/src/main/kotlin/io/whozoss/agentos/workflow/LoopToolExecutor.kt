@@ -26,11 +26,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 @Component
@@ -110,6 +112,7 @@ class LoopToolExecutor(
 
         // Resolve the live tool as the original user. Never serialize tool instances or credentials.
         val startedAt = TimeSource.Monotonic.markNow()
+        val timeoutSeconds = properties.executionTimeoutSeconds
         val execution = async { invoke(claim) }
         val leaseRenewalMs = properties.leaseSeconds * 1000 / 3
         val heartbeat = launch {
@@ -124,10 +127,19 @@ class LoopToolExecutor(
             }
             execution.cancel()
         }
-        try {
-            requests.complete(claim, execution.await(), startedAt.elapsedNow().inWholeMilliseconds)
+        val result = try {
+            // Bound the wait even if a plugin does not immediately respond to cancellation.
+            withTimeoutOrNull(timeoutSeconds.seconds) { execution.await() }
         } finally {
             heartbeat.cancel()
+        }
+        val durationMs = startedAt.elapsedNow().inWholeMilliseconds
+        if (result == null) {
+            execution.cancel()
+            // The result is durable now; the worker still owns its slot until invocation actually returns.
+            requests.markTimedOut(claim, timeoutSeconds, durationMs)
+        } else {
+            requests.complete(claim, result, durationMs)
         }
     }
 
@@ -160,6 +172,7 @@ class LoopToolExecutor(
             ?: return ToolExecutionResult.error("The triggering user is no longer available.")
         val toolContext = context.toToolContext(externalId, agent.name)
             .copy(toolRequestId = request.toolRequestId)
+        currentCoroutineContext().ensureActive()
         if (!requests.begin(claim)) return ToolExecutionResult.error("The tool call is no longer active.")
         currentCoroutineContext().ensureActive()
         return try {

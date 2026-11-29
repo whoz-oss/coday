@@ -142,18 +142,38 @@ class LoopToolRequestRepository(
         claim: ClaimedLoopToolRequest,
         result: ToolExecutionResult,
         durationMs: Long? = null,
+    ): ToolResponseEvent? = finish(claim, if (result.success) "DONE" else "FAILED", durationMs) { result }
+
+    /** Use the persisted start marker to distinguish a missed deadline from an unknown tool outcome. */
+    @Transactional
+    fun markTimedOut(claim: ClaimedLoopToolRequest, timeoutSeconds: Long, durationMs: Long): ToolResponseEvent? =
+        finish(claim, "FAILED", durationMs) { started ->
+            val message = "Tool call timed out after $timeoutSeconds seconds."
+            if (started) {
+                ToolExecutionResult.error("$message Its outcome is unknown.", OUTCOME_UNKNOWN)
+            } else {
+                ToolExecutionResult.error("$message The tool was not invoked.", "TIMEOUT")
+            }
+        }
+
+    private fun finish(
+        claim: ClaimedLoopToolRequest,
+        status: String,
+        durationMs: Long?,
+        result: (started: Boolean) -> ToolExecutionResult,
     ): ToolResponseEvent? {
-        val updated = neo4j.query(
+        val started = neo4j.query(
             $$"""
             MATCH (r:ToolRequestEvent {id: $id})
             $$LOCK_REQUEST
             WHERE $$OWNS_LEASE
             SET r.executionStatus = $status
             REMOVE r.executionLeaseToken, r.executionAvailableAt
-            RETURN r.id AS id
+            RETURN coalesce(r.executionStarted, false) AS started
             """,
-        ).bindAll(leaseParameters(claim) + ("status" to if (result.success) "DONE" else "FAILED")).ids().isNotEmpty()
-        return if (updated) saveResponse(claim.event, result, durationMs) else null
+        ).bindAll(leaseParameters(claim) + ("status" to status))
+            .fetch().one().map { it.getValue("started") as Boolean }.orElse(null)
+        return started?.let { saveResponse(claim.event, result(it), durationMs) }
     }
 
     @Transactional

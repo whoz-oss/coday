@@ -1,6 +1,7 @@
 package io.whozoss.agentos.persistence.neo4j
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -8,20 +9,30 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentLoop
 import io.whozoss.agentos.agent.AgentService
+import io.whozoss.agentos.agentConfig.AgentConfig
+import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventRepository
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.casePlugin.CaseStarterService
+import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
+import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -32,10 +43,13 @@ import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.scheduledPrompt.UserContextProvider
+import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.User
+import io.whozoss.agentos.user.UserService
 import io.whozoss.agentos.workflow.LoopRunContext
 import io.whozoss.agentos.workflow.LoopToolExecutionProperties
 import io.whozoss.agentos.workflow.LoopToolExecutor
@@ -48,7 +62,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -290,6 +308,127 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             }
         }
 
+        "a timed-out ACT interrupts its blocking context provider and frees the only worker for the next request" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val user = User(externalId = "trigger", email = "trigger@example.org")
+            val agentId = UUID.randomUUID()
+            val mapper = jacksonObjectMapper()
+            val unblock = CountDownLatch(1)
+            val providerEntered = CompletableDeferred<Unit>()
+            val interruptions = AtomicInteger()
+            val providerCalls = AtomicInteger()
+            val provider = mockk<UserContextProvider>()
+            every { provider.provideUserContext(user.externalId, ns.id) } answers {
+                if (providerCalls.incrementAndGet() == 1) {
+                    providerEntered.complete(Unit)
+                    try {
+                        unblock.await()
+                    } catch (e: InterruptedException) {
+                        interruptions.incrementAndGet()
+                        throw e
+                    }
+                }
+                UserContextResult.Success(null)
+            }
+            val cases = mockk<CaseService> {
+                every { findById(case.id, false) } returns case
+                every { create(any()) } answers { firstArg() }
+                every { addMessage(any(), any(), any(), any(), any()) } returns Unit
+            }
+            val starter = CaseStarterService(
+                caseService = cases,
+                userService = mockk<UserService> { every { findById(user.id) } returns user },
+                agentConfigService = mockk<AgentConfigService> {
+                    every { findDeployedByNamespaceIdAndUserIdAndName(ns.id, user.id, "Reporter") } returns
+                        listOf(AgentConfig(namespaceId = ns.id, name = "Reporter"))
+                },
+                permissionService = mockk<PermissionService>(relaxUnitFun = true),
+                userSessionContextResolver = UserSessionContextResolver(provider),
+            )
+            val tool = FreeCaseStarterForUserTool("case", starter)
+            val agent = AgentLoop(EntityMetadata(id = agentId), "loop", mapper, mockk(), listOf(tool), user)
+            val agents = mockk<AgentService> { coEvery { findAgentByName("loop", any(), any()) } returns agent }
+            fun request(prompt: String): ToolRequestEvent {
+                val input = FreeCaseStarterForUserTool.Input("Reporter", prompt, user.id.toString())
+                return ToolRequestEvent(
+                    namespaceId = ns.id,
+                    caseId = case.id,
+                    toolRequestId = prompt,
+                    toolName = tool.name,
+                    args = mapper.writeValueAsString(input),
+                )
+            }
+            val blocked = request("blocked")
+            val next = request("next")
+            val properties = timeoutProperties()
+            val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
+            val queue = LoopToolQueue(loopRequests, properties)
+            val worker = LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties)
+            try {
+                worker.start()
+                withTimeout(8_000) {
+                    val firstResult = async { queue.execute(listOf(blocked), context) { true } }
+                    providerEntered.await()
+                    val nextResult = queue.execute(listOf(next), context) { true }
+
+                    firstResult.await().getValue(blocked.toolRequestId).also {
+                        it.errorType shouldBe "OUTCOME_UNKNOWN"
+                        it.output shouldContain "timed out after 2 seconds"
+                    }
+                    nextResult.getValue(next.toolRequestId).success shouldBe true
+                }
+                interruptions.get() shouldBe 1
+                providerCalls.get() shouldBe 2
+                verify(exactly = 1) { cases.create(match { it.title == "next" }) }
+                verify(exactly = 0) { cases.create(match { it.title == "blocked" }) }
+                loopRequests.responses(listOf(blocked, next)) shouldHaveSize 2
+                loopRequests.claimBatch(60, 5).shouldBeEmpty()
+            } finally {
+                worker.stop()
+                unblock.countDown()
+            }
+        }
+
+        "a timeout before invocation is persisted even while tool resolution is blocked" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val user = User(externalId = "trigger", email = "trigger@example.org")
+            val agentId = UUID.randomUUID()
+            val releaseResolution = CountDownLatch(1)
+            val resolutionStarted = CompletableDeferred<Unit>()
+            val tool = mockk<StandardTool<*>> { every { name } returns "tool" }
+            val agent = AgentLoop(EntityMetadata(id = agentId), "loop", ObjectMapper(), mockk(), listOf(tool), user)
+            val agents = mockk<AgentService> {
+                coEvery { findAgentByName("loop", any(), any()) } coAnswers {
+                    resolutionStarted.complete(Unit)
+                    releaseResolution.await()
+                    agent
+                }
+            }
+            val request = ToolRequestEvent(
+                namespaceId = ns.id, caseId = case.id, toolRequestId = "before-start", toolName = "tool", args = null,
+            )
+            val properties = timeoutProperties()
+            val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
+            val worker = LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties)
+            try {
+                worker.start()
+                val queue = LoopToolQueue(loopRequests, properties)
+                val result = withTimeout(8_000) {
+                    val queued = async { queue.execute(listOf(request), context) { true } }
+                    resolutionStarted.await()
+                    queued.await()
+                }
+                result.getValue(request.toolRequestId).errorType shouldBe "TIMEOUT"
+                loopRequests.claimBatch(60, 5).shouldBeEmpty()
+            } finally {
+                worker.stop()
+                releaseResolution.countDown()
+            }
+            coVerify(exactly = 0) { tool.executeWithJson(any(), any()) }
+        }
+
         "findByParent returns events ordered by timestamp then id" {
             val ns = namespaceRepo.save(namespace())
             val case = caseRepo.save(case(ns.id))
@@ -375,5 +514,17 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             repo.findByParent(case1.id).shouldBeEmpty()
             repo.findByParent(case2.id) shouldHaveSize 1
         }
+    }
+
+    private fun timeoutProperties(): LoopToolExecutionProperties {
+        val source = MapConfigurationPropertySource(
+            mapOf(
+                "agentos.loop.tools.worker-count" to "1",
+                "agentos.loop.tools.empty-poll-delay-ms" to "20",
+                "agentos.loop.tools.result-poll-delay-ms" to "20",
+                "agentos.loop.tools.execution-timeout-seconds" to "2",
+            ),
+        )
+        return Binder(source).bind("agentos.loop.tools", Bindable.of(LoopToolExecutionProperties::class.java)).get()
     }
 }

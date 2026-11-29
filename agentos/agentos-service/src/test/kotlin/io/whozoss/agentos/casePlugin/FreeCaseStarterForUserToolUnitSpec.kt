@@ -8,10 +8,10 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.mockk.every
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -40,10 +40,10 @@ class FreeCaseStarterForUserToolUnitSpec :
 
         fun started() = StartedCase(caseId = newCaseId, userId = targetId, agentName = "Reporter")
 
-        fun service() = mockk<CaseStarterService> { every { start(any()) } returns started() }
+        fun service() = mockk<CaseStarterService> { coEvery { start(any()) } returns started() }
 
         fun refusingService(reason: CaseStarterRefusal) =
-            mockk<CaseStarterService> { every { start(any()) } throws CaseStarterRefusedException(reason, "No.") }
+            mockk<CaseStarterService> { coEvery { start(any()) } throws CaseStarterRefusedException(reason, "No.") }
 
         fun tool(
             starter: CaseStarterService = service(),
@@ -73,7 +73,7 @@ class FreeCaseStarterForUserToolUnitSpec :
 
         "the userId is handed to the service, which owns the ADMIN and target user checks" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
 
             tool(starter).execute(input(), context())
 
@@ -89,7 +89,7 @@ class FreeCaseStarterForUserToolUnitSpec :
             val starter = service()
 
             tool(starter).execute(input(user = "  "), context()).errorType shouldBe "MISSING_INPUT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "a userId absent from the JSON fails the deserialization, like a missing agentName or prompt, and nothing is started" {
@@ -98,7 +98,7 @@ class FreeCaseStarterForUserToolUnitSpec :
             shouldThrow<Exception> {
                 tool(starter).executeWithJson("""{"agentName": "Reporter", "prompt": "go"}""", context())
             }
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "a userId that is not a UUID is INVALID_INPUT, and nothing is started" {
@@ -107,7 +107,7 @@ class FreeCaseStarterForUserToolUnitSpec :
             val result = tool(starter).execute(input(user = "alice@example.com"), context())
 
             result.errorType shouldBe "INVALID_INPUT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "null input is MISSING_INPUT" {
@@ -128,7 +128,9 @@ class FreeCaseStarterForUserToolUnitSpec :
         }
 
         "a failure of the service is not caught by the tool: it is left to the agent layer" {
-            val starter = mockk<CaseStarterService> { every { start(any()) } throws IllegalStateException("Neo4j unavailable") }
+            val starter = mockk<CaseStarterService> {
+                coEvery { start(any()) } throws IllegalStateException("Neo4j unavailable")
+            }
 
             shouldThrow<IllegalStateException> { tool(starter).execute(input(), context()) }
         }
@@ -141,7 +143,7 @@ class FreeCaseStarterForUserToolUnitSpec :
             val starter = service()
 
             tool(starter).execute(input(), context(events = emptyList())).errorType shouldBe "MISSING_CASE_CONTEXT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "an agent outside the allowed patterns, or denied, is UNAUTHORIZED_AGENT, before anything is started" {
@@ -149,7 +151,7 @@ class FreeCaseStarterForUserToolUnitSpec :
 
             tool(starter, allowedAgents = listOf("Profile*")).execute(input(), context()).errorType shouldBe "UNAUTHORIZED_AGENT"
             tool(starter, deniedAgents = setOf("reporter")).execute(input(), context()).errorType shouldBe "UNAUTHORIZED_AGENT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "the output is the case id, as for the other starter, so that a caller reads either the same way" {

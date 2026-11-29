@@ -27,6 +27,9 @@ import java.util.UUID
  *
  * ### Exception handling
  *
+ * This call is synchronous. Use finite connection and request timeouts for remote calls
+ * and let [InterruptedException] propagate so a cancelled tool call can release its worker.
+ *
  * Unexpected exceptions thrown by [provideUserContext] are caught by the executor and
  * treated as [UserContextResult.TransientFailure] with a warning log.
  */

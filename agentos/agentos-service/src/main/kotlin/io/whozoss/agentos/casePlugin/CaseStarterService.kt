@@ -15,6 +15,10 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import mu.KLogging
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Service
@@ -99,7 +103,7 @@ class CaseStarterService(
      * @throws CaseStarterRefusedException when a business rule refuses the start, before anything is written.
      *   Any other failure is thrown as is.
      */
-    fun start(request: CaseStarterRequest): StartedCase {
+    suspend fun start(request: CaseStarterRequest): StartedCase {
         val callerCase = resolveCallerCase(request.callerCaseId)
         if (isInStartedCase(callerCase)) {
             refuse(
@@ -118,7 +122,11 @@ class CaseStarterService(
                 "Agent '${request.agentName}' is not available to the target user in this namespace.",
             )
 
-        val sessionContext = resolveSessionContext(targetUser = targetUser, request = request)
+        // Context resolution can block in a plugin. Keep interruption away from case writes and compensation.
+        val sessionContext = runInterruptible(Dispatchers.IO) {
+            resolveSessionContext(targetUser = targetUser, request = request)
+        }
+        currentCoroutineContext().ensureActive()
 
         val case = createCase(request = request, callerCase = callerCase)
         startConversation(

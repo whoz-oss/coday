@@ -3,6 +3,7 @@ package io.whozoss.agentos.context
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextProvider
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
+import kotlinx.coroutines.CancellationException
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -45,12 +46,16 @@ class UserSessionContextResolver(
         namespaceId: UUID,
     ): UserContextResult =
         userContextProvider?.let { provider ->
-            runCatching {
+            try {
                 provider.provideUserContext(
                     userExternalId = userExternalId,
                     namespaceId = namespaceId,
                 )
-            }.getOrElse { e ->
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 logger.warn(e) {
                     "[UserSessionContextResolver] UserContextProvider threw unexpectedly" +
                         " for user='$userExternalId' namespace=$namespaceId" +
