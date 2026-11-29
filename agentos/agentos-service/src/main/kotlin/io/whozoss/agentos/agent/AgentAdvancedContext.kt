@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -77,11 +78,15 @@ data class AgentAdvancedContext(
      * it is injected as a [UserMessage] immediately before that message to maintain the
      * alternating user/assistant pattern expected by most LLM APIs. Session context on
      * earlier or passive messages is ignored. Passive text remains discussion history.
+     *
+     * Only the events since the last context reset (ClearContext or CompactContext tool of the CASE integration)
+     * are converted, see [sinceContextReset]; the case log itself is untouched.
      */
     internal fun convertEventsToMessages(
-        events: List<CaseEvent>,
+        allEvents: List<CaseEvent>,
         maxDetailedChars: Int = 300_000,
     ): List<Message> {
+        val events = allEvents.sinceContextReset()
         val plan =
             ToolReplayPlanner(
                 maxDetailedChars = maxDetailedChars,

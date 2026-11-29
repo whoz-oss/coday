@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.collections.shouldContain
 import io.mockk.mockk
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
@@ -67,14 +68,16 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the four tools, ReadCase, the two starters and ShareCase, when context is provided" {
+        "provides the six tools, ReadCase, the two starters, ShareCase, ClearContext and CompactContext, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 4
+            tools shouldHaveSize 6
             tools.readCase()
             tools.starter()
             tools.starterForUser()
             tools.shareCase()
+            tools.filterIsInstance<ClearContextTool>().single()
+            tools.filterIsInstance<CompactContextTool>().single()
         }
 
         "the configSchema declares the read and the start parameters, and refuses anything else" {
@@ -100,7 +103,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 4
+            tools shouldHaveSize 6
         }
 
         // -------------------------------------------------------------------------
@@ -112,7 +115,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 4
+            tools shouldHaveSize 6
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -120,7 +123,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 4
+            tools shouldHaveSize 6
             tools.readCase()
         }
 
@@ -138,12 +141,21 @@ class CaseToolPluginUnitSpec :
             tools.starter().name shouldBe "CASE_prod__FreeCaseStarter"
             tools.starterForUser().name shouldBe "CASE_prod__FreeCaseStarterForUser"
             tools.shareCase().name shouldBe "CASE_prod__ShareCase"
+            tools.map { it.name } shouldContain "CASE_prod__ClearContext"
+            tools.map { it.name } shouldContain "CASE_prod__CompactContext"
         }
 
         "uses default tool names when configName is null" {
             val tools = plugin().provideTools(config = null, configName = null, context = context())
             tools.map { it.name } shouldContainExactlyInAnyOrder
-                listOf("ReadCase", "FreeCaseStarter", "FreeCaseStarterForUser", "ShareCase")
+                listOf(
+                    "ReadCase",
+                    "FreeCaseStarter",
+                    "FreeCaseStarterForUser",
+                    "ShareCase",
+                    "ClearContext",
+                    "CompactContext",
+                )
         }
 
         // -------------------------------------------------------------------------

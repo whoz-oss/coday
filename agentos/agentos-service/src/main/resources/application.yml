@@ -281,7 +281,8 @@ agentos:
     # (shipped default), CaseIntegrationConfigSeeder creates it at startup if absent, so an agent
     # only has to name 'CASE' in its integrations to receive ReadCase, FreeCaseStarter (cases for the
     # current user) and FreeCaseStarterForUser (cases for a user it names, ADMIN of the namespace only),
-    # and ShareCase (gives users of the namespace access to a case).
+    # and ShareCase (gives users of the namespace access to a case), ClearContext and CompactContext (stop
+    # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the
