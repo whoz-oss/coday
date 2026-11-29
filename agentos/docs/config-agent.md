@@ -108,7 +108,7 @@ created without an explicit `enabled`.
   apply time the server reads it through `IntegrationConfigApi.getById` with the rights of the user
   who clicks, drops its id and scope, and merges `value` over it (objects key by key), so the agent
   copies parameters it never sees and only overrides some (for example a `GIT_REPOSITORY`'s
-  `serviceAuthSettingId`, set to `{"$op": ...}` of the auth setting created in the new namespace).
+  `serviceAuthSettingName`, set to the plain name of an auth setting).
   The card says which integration is copied.
 - A namespace's Git repository is an integration of type `GIT_REPOSITORY` (one per namespace,
   shared): the generic integration API applies the same validation as the namespace Git screen, so

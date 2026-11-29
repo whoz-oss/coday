@@ -9,7 +9,7 @@ import java.util.UUID
  *
  * A dedicated projection rather than the raw integration configuration: the screen needs the
  * preparation state of the checkout alongside the settings, and must never expose a secret — the
- * service account appears as an id, never as a token.
+ * service account appears as a name (or a legacy id), never as a token.
  */
 @Schema(name = "NamespaceGit")
 data class NamespaceGitResource(
@@ -20,7 +20,9 @@ data class NamespaceGitResource(
     val associated: Boolean,
     val repositoryUrl: String? = null,
     val mainBranch: String? = null,
-    /** UUID of the namespace-shared auth setting used for every Git operation. Never the secret. */
+    /** Name of the auth setting used for the Git operations, resolved like an integration's. Never the secret. */
+    val serviceAuthSettingName: String? = null,
+    /** Legacy reference: set only on an association saved by id, until it is saved again by name. */
     val serviceAuthSettingId: UUID? = null,
     /** Whether a new root case gets a detached worktree. */
     val autoWorktreeForRootCases: Boolean = false,

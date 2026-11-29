@@ -12,6 +12,13 @@ export interface NamespaceGitRequest {
   autoWorktreeForRootCases: boolean
   mainBranch?: string
   repositoryUrl: string
-  serviceAuthSettingId: string
+  /**
+   * Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName; saving by name drops the id.
+   */
+  serviceAuthSettingId?: string
+  /**
+   * Name of the auth setting used for the association\'s Git operations, resolved like an integration\'s: user on this namespace > namespace > user > platform. Required unless the legacy serviceAuthSettingId is sent. Wins when both are sent.
+   */
+  serviceAuthSettingName?: string
   setupCommand?: string
 }

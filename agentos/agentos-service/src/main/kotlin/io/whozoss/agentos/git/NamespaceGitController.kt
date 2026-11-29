@@ -1,6 +1,7 @@
 package io.whozoss.agentos.git
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
@@ -20,14 +21,11 @@ import java.util.UUID
 /**
  * Namespace settings: associate a repository, and choose whether new root cases get a worktree.
  *
- * A dedicated surface rather than the generic integration-configuration screens, for three
+ * A dedicated surface rather than the generic integration-configuration screens, for two
  * reasons this feature made concrete:
  *
  * - the association is a **capability of the namespace**, not a tool an agent can pick, and the
  *   generic screens list every namespace configuration as agent-selectable;
- * - the service account must be referenced by **UUID**, while the generic form's auth picker
- *   stores a *name* — and a name is resolved through the user-level overlays, so a member with a
- *   homonymous personal setting would silently become the Git identity;
  * - the screen needs the checkout's preparation state next to the settings, which the generic
  *   CRUD has no notion of.
  *
@@ -65,6 +63,7 @@ class NamespaceGitController(
             associated = true,
             repositoryUrl = settings.repositoryUrl,
             mainBranch = settings.mainBranch,
+            serviceAuthSettingName = settings.serviceAuthSettingName,
             serviceAuthSettingId = settings.serviceAuthSettingId,
             autoWorktreeForRootCases = settings.autoWorktreeForRootCases,
             setupCommand = settings.setupCommand,
@@ -94,6 +93,10 @@ class NamespaceGitController(
         namespaceService.findById(namespaceId)
             ?: throw ResourceNotFoundException("Namespace not found: $namespaceId")
         val existing = integrationConfigService.findActiveNamespaceSingleton(namespaceId, GitRepositoryIntegration.TYPE)
+        val serviceAuthSettingName = request.serviceAuthSettingName?.trim()?.takeIf { it.isNotEmpty() }
+        if (serviceAuthSettingName == null && request.serviceAuthSettingId == null) {
+            throw BadRequestException("serviceAuthSettingName is required")
+        }
 
         val parameters =
             objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(
@@ -103,7 +106,11 @@ class NamespaceGitController(
                         GitRepositoryIntegration.PARAM_MAIN_BRANCH,
                         request.mainBranch?.trim()?.takeIf { it.isNotEmpty() } ?: GitRepositoryIntegration.DEFAULT_MAIN_BRANCH,
                     )
-                    put(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID, request.serviceAuthSettingId.toString())
+                    // Saving by name drops the legacy id: the row then carries exactly one reference.
+                    when (serviceAuthSettingName) {
+                        null -> put(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID, request.serviceAuthSettingId.toString())
+                        else -> put(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME, serviceAuthSettingName)
+                    }
                     put(GitRepositoryIntegration.PARAM_AUTO_WORKTREE, request.autoWorktreeForRootCases)
                     request.setupCommand?.trim()?.takeIf { it.isNotEmpty() }?.let {
                         put(GitRepositoryIntegration.PARAM_SETUP_COMMAND, it)
