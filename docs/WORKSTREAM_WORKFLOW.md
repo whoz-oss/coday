@@ -170,7 +170,7 @@ for that workstream.
 The npm dist-tag `workstream-<slug>` is what consumers install, and `coday-web` downloads its
 AgentOS/Factory JARs at startup from the GitHub prerelease of the **same version**. The
 `publish-npm` job therefore runs at the very end of `workstream-build.yml`, `needs`-ing the
-`prerelease` job (which itself waits for the JAR builds and the GitHub Packages publishes).
+`prerelease` job (which itself waits for the two JVM build jobs; each builds its JARs, then publishes them to GitHub Packages from the same workspace, only once every JAR of that platform has built).
 The dist-tag only moves once everything it depends on can be downloaded. Publishing npm first
 opened a window where a freshly published tag pointed at a version with no JARs yet.
 
