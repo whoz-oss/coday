@@ -6,7 +6,8 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
- * `FreeCaseStarter`, `FreeCaseStarterForUser` and `ShareCase`).
+ * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext` and `CompactContext`).
+ * The two context tools are stateless and need no service.
  *
  * Declared in a dedicated `@Configuration` class (mirroring
  * [io.whozoss.agentos.redirect.RedirectConfiguration] and
