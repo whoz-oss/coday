@@ -33,6 +33,8 @@ import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.scheduledPrompt.ExecutionWindowService
+import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -91,6 +93,12 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
 
     @Autowired
     lateinit var caseEvents: CaseEventService
+
+    @Autowired
+    lateinit var executionWindow: ExecutionWindowService
+
+    @Autowired
+    lateinit var schedulerProperties: SchedulerProperties
 
     @Autowired
     lateinit var caseRepo: CaseRepository
@@ -294,7 +302,11 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 published.add(it)
             }
             val properties = LoopToolExecutionProperties(workerCount = 1, emptyPollDelayMs = 20, resultPollDelayMs = 20)
-            val workers = List(2) { LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties) }
+            val workers = List(2) {
+                LoopToolExecutor(
+                    loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
+                )
+            }
             try {
                 workers.forEach(LoopToolExecutor::start)
                 val queue = LoopToolQueue(loopRequests, properties)
@@ -364,7 +376,9 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             val properties = timeoutProperties()
             val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
             val queue = LoopToolQueue(loopRequests, properties)
-            val worker = LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties)
+            val worker = LoopToolExecutor(
+                loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
+            )
             try {
                 worker.start()
                 withTimeout(8_000) {
@@ -411,7 +425,9 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             )
             val properties = timeoutProperties()
             val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
-            val worker = LoopToolExecutor(loopRequests, caseRepo, caseEvents, agents, mockk(), properties)
+            val worker = LoopToolExecutor(
+                loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
+            )
             try {
                 worker.start()
                 val queue = LoopToolQueue(loopRequests, properties)

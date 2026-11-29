@@ -8,11 +8,14 @@ import io.whozoss.agentos.caseEvent.ClaimedLoopToolRequest
 import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.delegation.SubCaseManager
+import io.whozoss.agentos.scheduledPrompt.ExecutionWindowService
+import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.scheduledPrompt.exponentialBackoffMs
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,8 +47,11 @@ class LoopToolExecutor(
     private val agents: AgentService,
     private val subCases: SubCaseManager,
     private val properties: LoopToolExecutionProperties,
+    private val executionWindowService: ExecutionWindowService,
+    private val schedulerProperties: SchedulerProperties,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(dispatcher + SupervisorJob())
 
     @EventListener(ApplicationReadyEvent::class)
     fun start() {
@@ -81,14 +87,19 @@ class LoopToolExecutor(
                 var submitted = 0
                 var pauseMs = 0L
                 try {
-                    while (reserved < properties.batchSize && slots.tryAcquire()) reserved++
-                    val batch = requests.claimBatch(properties.leaseSeconds, reserved)
-                    for (claim in batch) {
-                        work.send(claim)
-                        submitted++
+                    // Capacity may have become available after the window closed. Gate claims, not in-flight work.
+                    if (!executionWindowService.isWithinExecutionWindow()) {
+                        pauseMs = schedulerProperties.pausedPollDelayMs
+                    } else {
+                        while (reserved < properties.batchSize && slots.tryAcquire()) reserved++
+                        val batch = requests.claimBatch(properties.leaseSeconds, reserved)
+                        for (claim in batch) {
+                            work.send(claim)
+                            submitted++
+                        }
+                        if (batch.isEmpty()) pauseMs = properties.emptyPollDelayMs
+                        errors = 0
                     }
-                    if (batch.isEmpty()) pauseMs = properties.emptyPollDelayMs
-                    errors = 0
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
