@@ -84,19 +84,29 @@ jobs:
   # GitHub prerelease of the same version at startup. Publishing npm first opened a
   # window where the dist-tag pointed at a version whose JARs did not exist yet.
   #
+  # It also resolves, ONCE, the JVM project lists every downstream job needs, so that
+  # no other job has to install Node/pnpm or call `nx show`.
+  #
   # Outputs consumed by all downstream jobs:
-  #   version  -- 0.0.0-workstream-<slug>.<n>
-  #   tag      -- workstream-<slug>-<n>
-  #   slug     -- <slug>
+  #   version           -- 0.0.0-workstream-<slug>.<n>
+  #   tag               -- workstream-<slug>-<n>
+  #   slug              -- <slug>
+  #   agentos_projects  -- JSON array of the Nx projects tagged platform:jvm-agentos
+  #   factory_projects  -- JSON array of the Nx projects tagged platform:jvm-factory
+  #   apps              -- JSON array of the Nx projects tagged type:app (membership tests only:
+  #                        an app is built with bootJar, a lib with jar)
   # ─────────────────────────────────────────────────────────────────────────────
   prepare:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # push the reservation tag
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag:     ${{ steps.version.outputs.tag }}
-      slug:    ${{ steps.slug.outputs.slug }}
+      version:          ${{ steps.version.outputs.version }}
+      tag:              ${{ steps.version.outputs.tag }}
+      slug:             ${{ steps.slug.outputs.slug }}
+      agentos_projects: ${{ steps.jvm.outputs.agentos_projects }}
+      factory_projects: ${{ steps.jvm.outputs.factory_projects }}
+      apps:             ${{ steps.jvm.outputs.apps }}
     steps:
       # fetch-depth: 0 is MANDATORY -- and the reason is now SILENT failure, not loud.
       # Version computation reads refs/tags/workstream-<slug>-* to derive the counter.
@@ -113,9 +123,9 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PAT }}
 
-      # No node/pnpm setup here: this job only computes and reserves the version.
       # npm publishing happens in the LAST job (publish-npm), once every other
-      # artifact is available.
+      # artifact is available. Node/pnpm are set up here only to resolve the JVM project
+      # lists (see "Resolve JVM projects" below).
 
       # github.ref_name is the short branch name, e.g. "workstream/talent-portal/master".
       # The slug is its second path segment ("talent-portal").
@@ -197,6 +207,39 @@ jobs:
           git push origin "refs/tags/${TAG}"
           echo "::notice::Reserved tag ${TAG} at ${SHA}."
 
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Resolve the JVM projects ONCE for the whole workflow (tag-driven: a new
+      # platform:jvm-* project is picked up without editing this file).
+      # An empty list fails loudly: it would publish an incomplete artifact set that
+      # looks coherent.
+      - name: Resolve JVM projects
+        id: jvm
+        run: |
+          AGENTOS=$(npx nx show projects --projects="tag:platform:jvm-agentos" --json --quiet | jq -c '.')
+          FACTORY=$(npx nx show projects --projects="tag:platform:jvm-factory" --json --quiet | jq -c '.')
+          APPS=$(npx nx show projects --projects="tag:type:app" --json --quiet | jq -c '.')
+
+          [ "$(echo "$AGENTOS" | jq length)" -gt 0 ] || { echo "::error::No platform:jvm-agentos project resolved"; exit 1; }
+          [ "$(echo "$FACTORY" | jq length)" -gt 0 ] || { echo "::error::No platform:jvm-factory project resolved"; exit 1; }
+
+          echo "agentos_projects=${AGENTOS}" >> $GITHUB_OUTPUT
+          echo "factory_projects=${FACTORY}" >> $GITHUB_OUTPUT
+          echo "apps=${APPS}" >> $GITHUB_OUTPUT
+          echo "AgentOS projects: ${AGENTOS}"
+          echo "Factory projects: ${FACTORY}"
+          echo "Apps:             ${APPS}"
+
       - name: Write job summary
         if: always()
         run: |
@@ -213,75 +256,21 @@ jobs:
           echo "| Run | ${{ github.run_id }} |" >> $GITHUB_STEP_SUMMARY
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Jobs 2a / 2b: Resolve the list of JVM projects per platform.
+  # Jobs 2a / 2b: Build, stage and publish the JVM artifacts, per platform.
   #
-  # Two lightweight jobs (no JDK, no Gradle) running in parallel after prepare.
-  # Each resolves its own platform tag so the downstream build and publish jobs
-  # are fully isolated: agentos and factory never share a Gradle invocation or
-  # a GitHub Packages matrix runner.
-  # ─────────────────────────────────────────────────────────────────────────────
-  compute-agentos-projects:
-    runs-on: ubuntu-latest
-    needs: prepare
-    outputs:
-      projects: ${{ steps.resolve.outputs.projects }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Resolve AgentOS JVM projects from tag
-        id: resolve
-        run: |
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-agentos" --json --quiet | jq -c '.' || echo '[]')
-          echo "projects=$PROJECTS" >> $GITHUB_OUTPUT
-
-  compute-factory-projects:
-    runs-on: ubuntu-latest
-    needs: prepare
-    outputs:
-      projects: ${{ steps.resolve.outputs.projects }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Resolve Factory JVM projects from tag
-        id: resolve
-        run: |
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-factory" --json --quiet | jq -c '.' || echo '[]')
-          echo "projects=$PROJECTS" >> $GITHUB_OUTPUT
-
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Jobs 3a / 3b: Build JARs per platform and upload as separate artifacts.
-  #
-  # AgentOS and Factory each get their own runner, their own Gradle invocation
+  # AgentOS and Factory each get their own runner, their own Gradle invocations
   # rooted in their respective subfolder (agentos/ or factory/), and their own
   # uploaded artifact (agentos-jars / factory-jars).
   #
-  # A single Gradle call per platform is intentional: Gradle resolves
+  # A single Gradle build call per platform is intentional: Gradle resolves
   # inter-project dependencies more efficiently when all tasks are submitted
   # together, and the daemon warm-up cost is paid once per build.
+  #
+  # Each job then publishes its modules to GitHub Packages FROM THE SAME WORKSPACE,
+  # in a separate Gradle call that runs only after every JAR of the platform has
+  # built: nothing is published to GitHub Packages if any module failed to compile,
+  # and no module is compiled twice. These jobs need no Node: the project lists come
+  # from the prepare outputs (no `nx show` here).
   #
   # Both jobs run in parallel after prepare.
   # ─────────────────────────────────────────────────────────────────────────────
@@ -290,17 +279,9 @@ jobs:
     needs: prepare
     permissions:
       contents: read
+      packages: write   # publish to GitHub Packages
     steps:
       - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
 
       - name: Set up JDK 25
         uses: actions/setup-java@v5
@@ -309,13 +290,10 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       # Stamp agentos/gradle/libs.versions.toml so Gradle embeds the correct version
-      # in JAR manifests and filenames. Done with sed directly -- no tsx invocation
-      # needed since we only need the TOML update, not the npm publish (already done
-      # in prepare).
+      # in JAR manifests, filenames and GitHub Packages coordinates. Done with sed
+      # directly -- no tsx invocation needed. (npm is stamped and published by the
+      # last job, publish-npm.)
       - name: Stamp AgentOS Gradle version in libs.versions.toml
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
@@ -324,31 +302,31 @@ jobs:
           echo "Stamped agentos/gradle/libs.versions.toml with version ${VERSION}"
           grep -E '^(agentosSdk|agentosService) =' agentos/gradle/libs.versions.toml
 
-      # Derive Gradle tasks from the project list and type tags, then build all at once.
+      # Derive Gradle tasks from the prepare outputs (pure bash + jq, no nx).
       # type:app -> :<name>:bootJar  (Spring Boot fat jar, no version in filename)
       # type:lib -> :<name>:jar      (standard jar, Gradle embeds version in filename)
+      # Every project also gets a :<name>:publish task for the GitHub Packages step.
       - name: Resolve AgentOS Gradle tasks
         id: gradle
         run: |
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]')
-          TASKS=""
-          for PROJECT in $PROJECTS; do
-            TAGS=$(npx nx show project "$PROJECT" --json --quiet | jq -r '.tags[]')
-            if echo "$TAGS" | grep -q "type:app"; then
-              TASKS="$TASKS :${PROJECT}:bootJar"
+          PROJECTS='${{ needs.prepare.outputs.agentos_projects }}'
+          APPS='${{ needs.prepare.outputs.apps }}'
+          BUILD=""
+          PUBLISH=""
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if echo "$APPS" | jq -e --arg p "$PROJECT" 'index($p)' > /dev/null; then
+              BUILD="$BUILD :${PROJECT}:bootJar"
             else
-              TASKS="$TASKS :${PROJECT}:jar"
+              BUILD="$BUILD :${PROJECT}:jar"
             fi
+            PUBLISH="$PUBLISH :${PROJECT}:publish"
           done
-          echo "tasks=$(echo $TASKS | xargs)" >> $GITHUB_OUTPUT
-
-      - name: Grant execute permission for gradlew
-        working-directory: agentos
-        run: chmod +x gradlew
+          echo "build_tasks=${BUILD# }" >> $GITHUB_OUTPUT
+          echo "publish_tasks=${PUBLISH# }" >> $GITHUB_OUTPUT
 
       - name: Build AgentOS JARs
         working-directory: agentos
-        run: ./gradlew ${{ steps.gradle.outputs.tasks }} --no-daemon
+        run: ./gradlew ${{ steps.gradle.outputs.build_tasks }} --no-daemon
 
       # Naming contract: "<artifactId>-<version>.jar" -- identical to release.yml.
       # type:app: bootJar produces <name>.jar (no version suffix) -> rename explicitly.
@@ -356,12 +334,12 @@ jobs:
       - name: Stage AgentOS JARs with versioned names
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]')
+          PROJECTS='${{ needs.prepare.outputs.agentos_projects }}'
+          APPS='${{ needs.prepare.outputs.apps }}'
           mkdir -p /tmp/agentos-jars
 
-          for PROJECT in $PROJECTS; do
-            TAGS=$(npx nx show project "$PROJECT" --json --quiet | jq -r '.tags[]')
-            if echo "$TAGS" | grep -q "type:app"; then
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if echo "$APPS" | jq -e --arg p "$PROJECT" 'index($p)' > /dev/null; then
               cp "agentos/${PROJECT}/build/libs/${PROJECT}.jar" \
                  "/tmp/agentos-jars/${PROJECT}-${VERSION}.jar"
             else
@@ -373,6 +351,18 @@ jobs:
           sha256sum *.jar > checksums.sha256
           echo "Staged AgentOS files:"
           cat checksums.sha256
+
+      # Same command the `publish` Nx target runs (./gradlew :<p>:publish from agentos/),
+      # minus its redundant `assemble` pre-step. Separate call AFTER the build step: a
+      # compile failure in any module publishes nothing. Compile tasks are up to date
+      # (same workspace, same stamped catalog). The credentials are the ones the
+      # repositories block of each build.gradle.kts reads.
+      - name: Publish AgentOS artifacts to GitHub Packages
+        working-directory: agentos
+        run: ./gradlew ${{ steps.gradle.outputs.publish_tasks }} --no-daemon
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
 
       - name: Upload staged AgentOS JARs
         uses: actions/upload-artifact@v4
@@ -386,17 +376,9 @@ jobs:
     needs: prepare
     permissions:
       contents: read
+      packages: write   # publish to GitHub Packages
     steps:
       - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
 
       - name: Set up JDK 25
         uses: actions/setup-java@v5
@@ -405,11 +387,8 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       # Stamp factory/gradle/libs.versions.toml so Gradle embeds the correct version
-      # in JAR manifests and filenames.
+      # in JAR manifests, filenames and GitHub Packages coordinates.
       - name: Stamp Factory Gradle version in libs.versions.toml
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
@@ -418,31 +397,31 @@ jobs:
           echo "Stamped factory/gradle/libs.versions.toml with version ${VERSION}"
           grep -E '^(factorySdk|factoryService) =' factory/gradle/libs.versions.toml
 
-      # Derive Gradle tasks from the project list and type tags, then build all at once.
+      # Derive Gradle tasks from the prepare outputs (pure bash + jq, no nx).
       # type:app -> :<name>:bootJar  (Spring Boot fat jar, no version in filename)
       # type:lib -> :<name>:jar      (standard jar, Gradle embeds version in filename)
+      # Every project also gets a :<name>:publish task for the GitHub Packages step.
       - name: Resolve Factory Gradle tasks
         id: gradle
         run: |
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]')
-          TASKS=""
-          for PROJECT in $PROJECTS; do
-            TAGS=$(npx nx show project "$PROJECT" --json --quiet | jq -r '.tags[]')
-            if echo "$TAGS" | grep -q "type:app"; then
-              TASKS="$TASKS :${PROJECT}:bootJar"
+          PROJECTS='${{ needs.prepare.outputs.factory_projects }}'
+          APPS='${{ needs.prepare.outputs.apps }}'
+          BUILD=""
+          PUBLISH=""
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if echo "$APPS" | jq -e --arg p "$PROJECT" 'index($p)' > /dev/null; then
+              BUILD="$BUILD :${PROJECT}:bootJar"
             else
-              TASKS="$TASKS :${PROJECT}:jar"
+              BUILD="$BUILD :${PROJECT}:jar"
             fi
+            PUBLISH="$PUBLISH :${PROJECT}:publish"
           done
-          echo "tasks=$(echo $TASKS | xargs)" >> $GITHUB_OUTPUT
-
-      - name: Grant execute permission for gradlew
-        working-directory: factory
-        run: chmod +x gradlew
+          echo "build_tasks=${BUILD# }" >> $GITHUB_OUTPUT
+          echo "publish_tasks=${PUBLISH# }" >> $GITHUB_OUTPUT
 
       - name: Build Factory JARs
         working-directory: factory
-        run: ./gradlew ${{ steps.gradle.outputs.tasks }} --no-daemon
+        run: ./gradlew ${{ steps.gradle.outputs.build_tasks }} --no-daemon
 
       # Naming contract: "<artifactId>-<version>.jar" -- identical to release.yml.
       # type:app: bootJar produces <name>.jar (no version suffix) -> rename explicitly.
@@ -450,12 +429,12 @@ jobs:
       - name: Stage Factory JARs with versioned names
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]')
+          PROJECTS='${{ needs.prepare.outputs.factory_projects }}'
+          APPS='${{ needs.prepare.outputs.apps }}'
           mkdir -p /tmp/factory-jars
 
-          for PROJECT in $PROJECTS; do
-            TAGS=$(npx nx show project "$PROJECT" --json --quiet | jq -r '.tags[]')
-            if echo "$TAGS" | grep -q "type:app"; then
+          for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
+            if echo "$APPS" | jq -e --arg p "$PROJECT" 'index($p)' > /dev/null; then
               cp "factory/${PROJECT}/build/libs/${PROJECT}.jar" \
                  "/tmp/factory-jars/${PROJECT}-${VERSION}.jar"
             else
@@ -468,6 +447,16 @@ jobs:
           echo "Staged Factory files:"
           cat checksums.sha256
 
+      # Same command the `publish` Nx target runs (./gradlew :<p>:publish from factory/),
+      # minus its redundant `assemble` pre-step. Separate call AFTER the build step: a
+      # compile failure in any module publishes nothing.
+      - name: Publish Factory artifacts to GitHub Packages
+        working-directory: factory
+        run: ./gradlew ${{ steps.gradle.outputs.publish_tasks }} --no-daemon
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+
       - name: Upload staged Factory JARs
         uses: actions/upload-artifact@v4
         with:
@@ -476,141 +465,25 @@ jobs:
           retention-days: 1
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Jobs 4a / 4b: Publish each JVM artifact to GitHub Packages, per platform.
+  # Job 3: Create the GitHub prerelease and attach all staged JARs.
   #
-  # Two independent matrix jobs -- agentos and factory runners never share a
-  # Gradle daemon or a libs.versions.toml. Each stamps only its own catalog
-  # and calls `pnpm nx publish <project>` (which invokes the appropriate
-  # Gradle publish task via the project's nx target).
-  #
-  # Both run in parallel after their respective compute-*-projects jobs.
-  # ─────────────────────────────────────────────────────────────────────────────
-  publish-agentos:
-    name: publish ${{ matrix.project }} (agentos) to github packages
-    runs-on: ubuntu-latest
-    needs: [prepare, compute-agentos-projects]
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        project: ${{ fromJson(needs.compute-agentos-projects.outputs.projects) }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@v5
-        with:
-          java-version: '25'
-          distribution: 'temurin'
-          cache: 'gradle'
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Grant execute permission for gradlew
-        working-directory: agentos
-        run: chmod +x gradlew
-
-      - name: Stamp AgentOS Gradle version in libs.versions.toml
-        run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          sed -i "s/^agentosSdk = .*/agentosSdk = \"${VERSION}\"/" agentos/gradle/libs.versions.toml
-          sed -i "s/^agentosService = .*/agentosService = \"${VERSION}\"/" agentos/gradle/libs.versions.toml
-          echo "Stamped agentos/gradle/libs.versions.toml with version ${VERSION}"
-          grep -E '^(agentosSdk|agentosService) =' agentos/gradle/libs.versions.toml
-
-      - name: Publish to GitHub Packages
-        run: pnpm nx publish ${{ matrix.project }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
-
-  publish-factory:
-    name: publish ${{ matrix.project }} (factory) to github packages
-    runs-on: ubuntu-latest
-    needs: [prepare, compute-factory-projects]
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        project: ${{ fromJson(needs.compute-factory-projects.outputs.projects) }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@v5
-        with:
-          java-version: '25'
-          distribution: 'temurin'
-          cache: 'gradle'
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Grant execute permission for gradlew
-        working-directory: factory
-        run: chmod +x gradlew
-
-      - name: Stamp Factory Gradle version in libs.versions.toml
-        run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          sed -i "s/^factorySdk = .*/factorySdk = \"${VERSION}\"/" factory/gradle/libs.versions.toml
-          sed -i "s/^factoryService = .*/factoryService = \"${VERSION}\"/" factory/gradle/libs.versions.toml
-          echo "Stamped factory/gradle/libs.versions.toml with version ${VERSION}"
-          grep -E '^(factorySdk|factoryService) =' factory/gradle/libs.versions.toml
-
-      - name: Publish to GitHub Packages
-        run: pnpm nx publish ${{ matrix.project }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
-
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Job 5: Create the GitHub prerelease and attach all staged JARs.
-  #
-  # Waits for both build-*-jars (JARs ready) and both publish-* jobs (packages
-  # published) so the release is only visible once the full artifact set is
+  # Waits for both build-*-jars: each of them has built its JARs AND published them to
+  # GitHub Packages, so the release is only visible once the full artifact set is
   # coherent across both platforms.
   #
   # Tag format: workstream-<slug>-<n>  e.g. workstream-forge-4
   # FLAT and DASH-ONLY by design -- no slashes (see rule 1 above).
   # The tag was already pushed by the "Reserve workstream tag" step in prepare,
   # so `gh release create` attaches to the existing tag without needing --target.
+  #
+  # No checkout and no Node here: `gh` only needs GH_REPO and the downloaded files.
   # ─────────────────────────────────────────────────────────────────────────────
   prerelease:
     runs-on: ubuntu-latest
-    needs: [prepare, build-agentos-jars, build-factory-jars, publish-agentos, publish-factory]
+    needs: [prepare, build-agentos-jars, build-factory-jars]
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
       - name: Download staged AgentOS JARs
         uses: actions/download-artifact@v4
         with:
@@ -626,6 +499,7 @@ jobs:
       - name: Create GitHub prerelease and upload JARs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
           SLUG="${{ needs.prepare.outputs.slug }}"
@@ -652,7 +526,7 @@ jobs:
           echo "::notice::Prerelease published: ${TAG}"
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # Job 6: Stamp versions and publish the npm packages. LAST ON PURPOSE.
+  # Job 4: Stamp versions and publish the npm packages. LAST ON PURPOSE.
   #
   # Runs only once the whole artifact set exists: JARs built, GitHub Packages
   # published and the GitHub prerelease (with JARs + checksums) created. The npm
