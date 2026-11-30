@@ -264,7 +264,13 @@
                                     [name]="file.name"
                                   />
                                 } @else {
-                                  <agentos-file-chip [name]="file.name" [path]="file.path" [scope]="file.scope" />
+                                  <agentos-file-chip
+                                    [name]="file.name"
+                                    [path]="file.path"
+                                    [scope]="file.scope"
+                                    [openable]="true"
+                                    (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                  />
                                 }
                               }
                             </div>
@@ -610,7 +616,9 @@
             [disabled]="attachments.isUploading()"
             [references]="referencedFiles()"
             (removed)="attachments.remove($event)"
+            [referencesOpenable]="true"
             (referenceRemoved)="removeReference($event)"
+            (referenceOpened)="openExchangeFile($event)"
             (filesSelected)="attachments.addFiles($event)"
           />
           <textarea
