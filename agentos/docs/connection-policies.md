@@ -35,6 +35,21 @@ All matching policy bindings intersect. An OAuth setting using **any** configure
 
 Authentication endpoints are exact normalized HTTPS URLs (host case and default port normalize). Path and query remain part of the match. No wildcards, suffix matching, userinfo, fragments, backslashes, dot segments or encoded path separators. Governed OAuth requests disable redirects and retries. Standard OIDC discovery checks the discovery URL before fetch and returned authorization/token URLs before use. Governed MCP dynamic discovery/registration is refused in this release; allowlist fields reserve the endpoint contract without claiming dynamic MCP support.
 
+## Plugin declarations
+
+A plugin may declare the services it calls and the scopes each one needs at minimum (`ToolPlugin.requiredServiceScopes()`): what its code requires, written where that code lives. It is a declaration, never a grant: the policy above stays the only place where a scope is allowed, so a plugin release cannot widen what a platform allows.
+
+At startup `ConnectionPolicyPluginCheck` compares each policy with the loaded plugins of its `allowed-integration-types` that declare something:
+
+| Finding | Effect |
+|---|---|
+| the policy lists a service no such plugin declares (a typo, a removed service) | startup fails |
+| the policy does not allow a scope a declared service needs (it could never work) | startup fails |
+| a declared service the policy does not offer | warning: it will never be available |
+| the policy allows more scopes for a service than the plugin needs | warning: least privilege |
+
+A plugin that is not deployed, or an older JAR that declares nothing, is not checked. The Google Workspace plugin declares `DRIVE`, `CALENDAR`, `GMAIL`, `GMAIL_DRAFTS` and `CALENDAR_WRITE`.
+
 ## Effective overlays and lifecycle
 
 The platform-owned binding never participates in tenant overlay merging. A governed lower layer freezes auth type and endpoint fields; overlays may only narrow scopes. Effective settings are validated again before credential use. Actual saved/new/refreshed OAuth scopes must be known, nonempty, within both requested scopes and every policy ceiling. Editing requested scopes does not downgrade an old broad grant: reconnect with narrow consent. Only a validated same-refresh-grant may preserve scope evidence when refresh **omits** scope; explicit blank/null fails. Credential user, base setting ID and credential type are checked.
@@ -70,7 +85,7 @@ The field list is a starting point: it follows the keys the platform already log
 
 ## Migration
 
-The shipped default is `COMPATIBILITY` (`AGENTOS_CONNECTIONS_MODE`). Unbound legacy connections retain old behavior, **not** a governance guarantee. Configured endpoint policies still apply in compatibility mode. The shipped `google-workspace-readonly` endpoint policy limits registered Google OAuth to the read-only Workspace scopes it declares in `service-scopes` and to GOOGLE_WORKSPACE usage, even through aliases; installations using generic broad Google OAuth must migrate or explicitly review/replace that policy. A Google setting that matches no policy is not governed in compatibility mode, like any other unbound setting: set `STRICT` to refuse it.
+The shipped default is `COMPATIBILITY` (`AGENTOS_CONNECTIONS_MODE`). Unbound legacy connections retain old behavior, **not** a governance guarantee. Configured endpoint policies still apply in compatibility mode. The shipped `google-workspace-readonly` endpoint policy limits registered Google OAuth to the Workspace scopes it declares in `service-scopes` (the read-only ones, plus `gmail.compose` and `calendar.events` for the two opt-in write services of the Google plugin, offered only to an Auth Setting that requests them) and to GOOGLE_WORKSPACE usage, even through aliases; installations using generic broad Google OAuth must migrate or explicitly review/replace that policy. A Google setting that matches no policy is not governed in compatibility mode, like any other unbound setting: set `STRICT` to refuse it.
 
 1. Inventory settings, overlays and integration types without exporting secrets.
 2. Add server-owned name and base-UUID bindings and exact endpoint/resource ceilings.

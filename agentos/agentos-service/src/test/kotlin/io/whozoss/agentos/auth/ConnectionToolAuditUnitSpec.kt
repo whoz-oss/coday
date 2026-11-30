@@ -87,6 +87,37 @@ class ConnectionToolAuditUnitSpec : StringSpec({
             capture.everything() shouldNotContain "SECRET"
         }
     }
+    "a write is audited with the created ID and the domains it reached, from an allowlist of metadata keys only" {
+        AuditCapture().use { capture ->
+            val run = resolve {
+                ToolExecutionResult.success("SECRET-OUTPUT", mapOf(
+                    "createdId" to "evt-1", "recipientDomains" to "client.com,whoz.com", "connectedAccountDomain" to "whoz.com",
+                    "toolName" to "forged", "recipients" to "SECRET-alice@whoz.com", "count" to 3,
+                ))
+            }
+
+            run.resolved.executeWithJson("""{"calendarId":"primary","attendees":"SECRET-alice@whoz.com"}""", context).success shouldBe true
+
+            val event = capture.named("connection.tool.call").single()
+            event.fields["createdId"] shouldBe "evt-1"
+            event.fields["recipientDomains"] shouldBe "client.com,whoz.com"
+            event.fields["connectedAccountDomain"] shouldBe "whoz.com"
+            // A metadata key outside the allowlist can neither add a field nor overwrite one the host sets.
+            event.fields["toolName"] shouldBe "alias__read"
+            event.fields.containsKey("recipients") shouldBe false
+            event.fields.containsKey("count") shouldBe false
+            capture.everything() shouldNotContain "SECRET"
+        }
+    }
+    "a failed write records no creation facts" {
+        AuditCapture().use { capture ->
+            val run = resolve { ToolExecutionResult(output = "nope", success = false, errorType = "POLICY_DENIED", metadata = mapOf("createdId" to "evt-1")) }
+
+            run.resolved.executeWithJson("""{"calendarId":"primary"}""", context)
+
+            capture.named("connection.tool.call").single().fields.containsKey("createdId") shouldBe false
+        }
+    }
     "a refusal of the tool is audited under its refusal code" {
         AuditCapture().use { capture ->
             val run = resolve { ToolExecutionResult.error("nope", "POLICY_DENIED") }

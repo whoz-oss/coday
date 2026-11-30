@@ -1,6 +1,6 @@
 # Google Workspace governance (`GOOGLE_WORKSPACE`)
 
-A PF4J plugin exposing **up to eight curated read-only tools** (only those of the services you enable), not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
+A PF4J plugin exposing **up to ten curated tools** (only those of the services you enable): eight read-only tools and two write tools, the creation of a Gmail draft (never sent) and of a Calendar event (inviting only allowed domains). It is not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
 
 ## Tool catalog
 
@@ -16,10 +16,12 @@ Tools are named `<configName>__<suffix>`; configuration names must match `[A-Za-
 | `gmail_search` | optional `query` | Gmail search of the mailbox, narrowed by the required labels when listed (live labels rechecked) |
 | `gmail_metadata` | `messageId` | Selected message ID and Subject/From/To/Date headers |
 | `gmail_read` | `messageId` | Selected message's inline single-part `text/plain` body only |
+| `gmail_draft_create` | `to`, optional `cc`, `subject`, `body` | Create a plain-text draft, **never sent** (service `GMAIL_DRAFTS`, see [Write services](#write-services)) |
+| `calendar_event_create` | `calendarId`, `summary`, `start`, `end`, optional `description`, `location`, `timeZone`, `attendees` | Create one event inviting only allowed domains (service `CALENDAR_WRITE`) |
 
 Calendar returns only event id, summary, description, location, status and projected start/end date/time/timezone. Attendees, organizer, attachments, conference links and raw calendar response data are excluded. Drive list never returns parents, permissions, owners, shortcut target IDs or raw Drive data; `webViewLink` is the link a user opens with their own Google rights, it grants nothing. Gmail never returns snippets, thread IDs, arbitrary headers, counts or unrelated label IDs.
 
-Unsupported: writes of any kind, permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, a raw Drive `q` query, shortcuts to shortcuts, exports of Forms/Sites/Maps, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
+Unsupported: writes other than the two creations below (no send, update, delete, permission change, upload...), permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, a raw Drive `q` query, shortcuts to shortcuts, exports of Forms/Sites/Maps, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
 
 ## Reading Drive files
 
@@ -45,6 +47,32 @@ The answer is text **inline** when the content is textual (the rule of the HTTP 
 
 The policy facts of the file (and of a shortcut's target) are fetched again after the content: if they changed or no longer pass, the content is neither returned nor written. Truncating the content of **one** allowed file is not a partial authorization claim; lists keep their all-or-nothing rule below.
 
+## Write services
+
+Two services write, each with its own section, its own Enabled box (off by default) and its own scope in the connection policy. They are services of their own so that **a read-only Auth Setting never receives them**: the host offers a service only when the bound setting requests all of its scopes. Use a separate Auth Setting (for example `GOOGLE_COMPOSE`) and a separate integration of type `GOOGLE_WORKSPACE` (for example `GOOGLE_WORKSPACE_COMPOSE`) for writes; the existing read-only integration does not change.
+
+The transport has a fixed route set per method. A POST exists for exactly `POST /gmail/v1/users/me/drafts` and `POST /calendar/v3/calendars/{id}/events`. There is no route to send mail (`drafts.send`, `messages.send`), to update, patch, import or delete, so no argument can reach them. The plugin builds every byte it sends; a write is sent once (no retry, no redirect), after every check passed.
+
+### Gmail drafts (`gmailDrafts`, scope `gmail.compose`)
+
+- `to` and `cc` are comma-separated plain addresses (`local@domain`, at most 50 in all). Display names, angle brackets, quotes and comments are refused rather than parsed. No `bcc`, attachment, HTML, thread reply or update.
+- The plugin writes the MIME message itself: `To`, `Cc`, `Subject` (RFC 2047 encoded when not ASCII), `MIME-Version`, `Content-Type: text/plain; charset=UTF-8`, `Content-Transfer-Encoding: base64`, then the body in base64. Line breaks are refused in every argument but the body, and the body is encoded, so no argument can add a header.
+- The answer gives `draftId` and `sent: false`. **A person sends the draft from Gmail**: that click is the human check.
+- `gmailDrafts.connectedAccountDomains` (optional): when listed, the address of the connected account is read (`users/me/profile`) before the creation and must be in one of these domains. Empty: any connected account, a personal one included (useful to test).
+
+### Calendar events (`calendarWrite`, scope `calendar.events`)
+
+- `calendarId` must be `primary` with `calendarWrite.allowMyCalendar`, or one of `calendarWrite.writableCalendarIds`. Reading a calendar (`calendar.allowedCalendarIds`) never grants writing to it.
+- `calendarWrite.allowedAttendeeDomains` is **required**. Every attendee (comma-separated, at most 100) must have exactly one of these domains, lower-cased: a subdomain, a look-alike (`whoz.com.evil.io`) or an address without a domain is refused before anything is sent. The refusal does not echo the address.
+- Imposed by the plugin, never chosen by the agent: `guestsCanInviteOthers=false`, `guestsCanModify=false`, default reminders, `sendUpdates=all` (`none` without attendees). Conference data, attachments, visibility, organizer and extended properties are never sent. No update or delete.
+- `start` and `end` are both RFC3339 date-times with an offset, or both dates (all-day event); the event lasts at most 31 days. `timeZone` is an optional IANA name.
+- `calendarWrite.connectedAccountDomains` (optional): when listed, the owner of the connected account's primary calendar (the `summary` of its event list, readable with `calendar.events`) must be in one of these domains.
+- **Groups:** an address of a group of an allowed domain passes, and Google invites every member of the group, external members included. Govern group membership in the Workspace admin console.
+
+Domains in these lists are bare lower-case DNS names of at least two labels (`example.com`), compared exactly, without wildcard; at most 50 per list. They are set by the administrator and never compared with the AgentOS user.
+
+Each write is audited by the host (`connection.tool.call`) with, besides the usual fields, `createdId`, `recipientDomains` (the domains reached, never the addresses) and `connectedAccountDomain` when it was checked. The host reads them from the tool result metadata through an allowlist of these three keys.
+
 ## Save-time validation
 
 The service validates a `GOOGLE_WORKSPACE` configuration when it is created or updated (`PluginConfigValidationPolicy`), by asking the plugin to build its tools from the saved parameters, without network or credentials. An invalid configuration is refused with HTTP 422 and the integration form shows the reason, e.g. `INVALID_CONFIG at drive.blockedSharedDriveIds: a shared drive ID cannot be both allowed and blocked`. The rules stay owned by the plugin. Each row is validated alone: a namespace row that is valid alone but conflicts once merged with the platform row is still reported at run time as a load failure.
@@ -53,7 +81,7 @@ The service validates a `GOOGLE_WORKSPACE` configuration when it is created or u
 
 Drive, Calendar and Gmail each have an **Enabled** checkbox (`drive.enabled`, `calendar.enabled`, `gmail.enabled`), off by default. A service that is not enabled has **no tool at all**, whatever else its section says. An enabled service is still denied everything until its section lists what may be read: at least one shared drive or `allowMyDrive` for Drive, `allowMyCalendar` or one other calendar for Calendar. Gmail needs nothing more: enabled, it reads the mailbox of the connected account, narrowed by `requiredLabelIds` when listed. Saving a configuration that enables a service with nothing to read is refused, naming the field.
 
-The plugin holds no Google scope, URL or origin. They come from the server connection policy (`agentos.connections.policies.<id>.service-scopes` and `resource-origins`, see [connection-policies.md](connection-policies.md)), which the host hands to the plugin through the connection capability. An enabled service fails the load (`SERVICE_UNAVAILABLE`) unless the policy offers it to the bound Auth Setting, that is, unless the setting requests all the scopes the policy lists for that service. No policy, or not exactly one resource origin, fails the load (`POLICY_MISSING`); there is no built-in fallback. To keep a service off at Google's side as well, leave its scope out of the bound Auth Setting.
+The plugin holds no Google URL or origin, and grants no scope. They come from the server connection policy (`agentos.connections.policies.<id>.service-scopes` and `resource-origins`, see [connection-policies.md](connection-policies.md)), which the host hands to the plugin through the connection capability. The plugin only **declares** the scope each service needs (`requiredServiceScopes()`), so that the host checks at startup that its policy and the plugin agree: a service name the policy lists but the plugin does not know, or a needed scope the policy does not allow, fails the startup. An enabled service fails the load (`SERVICE_UNAVAILABLE`) unless the policy offers it to the bound Auth Setting, that is, unless the setting requests all the scopes the policy lists for that service. No policy, or not exactly one resource origin, fails the load (`POLICY_MISSING`); there is no built-in fallback. To keep a service off at Google's side as well, leave its scope out of the bound Auth Setting.
 
 ## Policy semantics
 
@@ -84,7 +112,9 @@ Bind `authSettingName` to a native **`OAUTH_REGISTERED`** Auth Setting whose end
 - authorization and token URLs exactly those the policy lists (for Google, `https://accounts.google.com/o/oauth2/v2/auth` and `https://oauth2.googleapis.com/token`);
 - nonempty scopes, all of them listed by the policy (its `service-scopes`).
 
-The shipped `google-workspace-readonly` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes and the single origin `https://www.googleapis.com`. Changing a scope or an origin is a configuration change, not a release.
+The shipped `google-workspace-readonly` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes, `GMAIL_DRAFTS` (`gmail.compose`) and `CALENDAR_WRITE` (`calendar.events`), and the single origin `https://www.googleapis.com`. The policy keeps its historical id: an Auth Setting requesting only the read-only scopes is offered only the read services. Changing a scope or an origin is a configuration change, not a release.
+
+With an **External** OAuth application, `gmail.readonly` and `gmail.compose` are restricted scopes and `calendar.events` a sensitive one at Google: add them to the consent screen and to the verification request, or mark the OAuth client as trusted in the Workspace admin console (accounts of that domain only). Avoid the Testing publishing status: its refresh tokens expire after 7 days.
 
 Actual scope evidence in the native credential's `scope` field must be nonempty and within the setting's requested scopes and the policy's allowed scopes; the plugin additionally requires, on every call, that the grant covers the scopes of the service being called and contains nothing outside what the policy currently offers. The service rejects broad, unknown, blank or missing saved grant evidence **before refresh**, including when the setting was narrowed after consent; it does not silently refresh a rejected grant. Reconnect/reconsent with least privilege (revoke the old provider grant if necessary). Editing requested scopes does not downgrade a saved Google grant.
 
@@ -94,7 +124,7 @@ Use the narrowest subset needed. Registered OAuth uses AgentOS's native encrypte
 
 Tools require a native user UUID, OAuth token whose `Credential.userId` matches that user, and the same user/namespace as tool resolution. The captured integration-specific supplier is used rather than a possibly different invocation supplier. No anonymous or static-token fallback. Account-to-native-user identity is a trusted native OAuth binding. Drive, Calendar and Gmail do not independently equate the native identity email to the Google account email.
 
-Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET, the built-in fixed route set and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout for metadata and 120 seconds for file content, public-address DNS policy and JVM TLS/proxy configuration.
+Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET on the built-in read route set, POST on the two write routes only, and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout for metadata and 120 seconds for file content, public-address DNS policy and JVM TLS/proxy configuration.
 
 ### Infrastructure rationale
 
@@ -129,13 +159,32 @@ parameters:
   maxOutputChars: 16384
 ```
 
+A second integration for writes, bound to its own Auth Setting requesting `gmail.compose` and/or `calendar.events`:
+
+```yaml
+name: GOOGLE_WORKSPACE_COMPOSE
+integrationType: GOOGLE_WORKSPACE
+authSettingName: GOOGLE_COMPOSE
+autoGrant: false
+parameters:
+  gmailDrafts:
+    enabled: true
+    connectedAccountDomains: []           # empty: any connected account; [example.com] in production
+  calendarWrite:
+    enabled: true
+    allowMyCalendar: true
+    writableCalendarIds: []
+    allowedAttendeeDomains: [example.com] # required
+    connectedAccountDomains: []
+```
+
 Create the IntegrationConfig at platform or namespace-shared scope. `GOOGLE_WORKSPACE` is in the default user-scope-denied list because a personal overlay could widen shared object policy. If you override `AGENTOS_INTEGRATIONS_USER_SCOPE_DENIED_TYPES`, retain `GOOGLE_WORKSPACE`; list replacement otherwise disables that guard. Administrators and filesystem configuration must be trusted. Avoid allowing users to update shared governance configuration. Arrays in overlays replace rather than intersect.
 
 Bind only the tools needed in the agent's integration allowlist. `autoGrant` is not enabled and this network-reaching type is not in the default auto-grantable list.
 
 ## Bypass limits
 
-These rules govern **only this plugin's tools**. An agent also given HTTP_API, MCP, BASH, Git, browser tools, file access containing tokens, or another Google connector may bypass this perimeter. Do not bind the same broad credentials or give such integrations to a restricted agent. Remove alternate routes, use least-privilege read-only Google accounts/OAuth scopes and enforce Google ACLs/network policy. This plugin does not globally intercept HTTP, retrofit ACLs onto other plugins, revoke saved Google grants, or make Gmail labels a security boundary.
+These rules govern **only this plugin's tools**. The write scopes are wider than the two tools: `gmail.compose` lets any holder of the token **send** mail, and `calendar.events` lets it change every event of the user's calendars. An agent given a write integration must have no HTTP_API, MCP, BASH, Git, browser tool or other connector using the same Auth Setting, and the write Auth Setting must not be shared with read-only integrations. An agent also given HTTP_API, MCP, BASH, Git, browser tools, file access containing tokens, or another Google connector may bypass this perimeter. Do not bind the same broad credentials or give such integrations to a restricted agent. Remove alternate routes, use least-privilege read-only Google accounts/OAuth scopes and enforce Google ACLs/network policy. This plugin does not globally intercept HTTP, retrofit ACLs onto other plugins, revoke saved Google grants, or make Gmail labels a security boundary.
 
 ## Build and deploy
 

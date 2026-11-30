@@ -48,18 +48,26 @@ internal class GuardedConnectionTool<T>(
             audit(context, objectIds, "ERROR")
             throw e
         }
-        audit(context, objectIds, if (result.success) "SUCCESS" else result.errorType ?: "FAILURE")
+        audit(context, objectIds, if (result.success) "SUCCESS" else result.errorType ?: "FAILURE", writeFactsOf(result))
         return result
     }
 
-    private fun audit(context: ToolContext, objectIds: String?, outcome: String) {
+    private fun audit(context: ToolContext, objectIds: String?, outcome: String, facts: Map<String, String?> = emptyMap()) {
         val extra = runCatching { details() }.getOrDefault(emptyMap())
         AuditLog.record("connection.tool.call", outcome, mapOf(
             "namespaceId" to bound.namespaceId, "userId" to bound.userId, "caseId" to (context.caseId ?: bound.caseId),
             "agentName" to bound.agentName, "integrationName" to integrationName, "integrationType" to integrationType,
             "toolName" to delegate.name, "authSettingName" to bound.authSettingName, "objectIds" to objectIds,
-        ) + extra)
+        ) + extra + facts)
     }
+
+    /**
+     * The facts a write tool reports about what it created, read from its result metadata by an allowlist of keys:
+     * the ID of the created object, the domains (never the addresses) it reached, the domain of the connected account.
+     * Any other metadata key is ignored, and only textual values are kept, so a plugin cannot inject other fields.
+     */
+    private fun writeFactsOf(result: ToolExecutionResult): Map<String, String?> =
+        if (!result.success) emptyMap() else WRITE_FACT_KEYS.mapNotNull { key -> (result.metadata[key] as? String)?.let { key to it } }.toMap()
 
     /**
      * Only the arguments that name an object (`fileId`, `calendarId`, `eventId`, `messageId`: a key ending with
@@ -78,5 +86,6 @@ internal class GuardedConnectionTool<T>(
 
     private companion object {
         val mapper = ObjectMapper()
+        val WRITE_FACT_KEYS = listOf("createdId", "recipientDomains", "connectedAccountDomain")
     }
 }

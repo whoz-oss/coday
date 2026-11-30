@@ -27,7 +27,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
     }
 
     private fun json(path: String, query: Map<String, String> = emptyMap()): JsonNode {
-        val response = transport.get(GoogleRequest(path, query), token)
+        val response = transport.send(GoogleRequest(path, query), token)
         requireOk(response)
         requireGoverned(response.contentType.substringBefore(';').trim() == "application/json" && response.body.size <= GoogleRequest.METADATA_MAX_BYTES, "UPSTREAM_ERROR")
         return mapper.readTree(response.text).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
@@ -170,7 +170,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         // Known before the download: a binary file with nowhere to save it is refused without fetching its content.
         requireGoverned(GoogleContent.isTextual(expected) || policy.downloadDirectory != null, "UNSUPPORTED",
             reason = "this file is binary ($expected): set drive.downloadDirectory to {{CASE_EXCHANGE}} to read it")
-        val response = transport.get(request, token)
+        val response = transport.send(request, token)
         requireOk(response)
         val after = readable(driveFile(id))
         requireGoverned(after == file, "UPSTREAM_ERROR", reason = "the file changed while it was read; read it again")
@@ -322,5 +322,7 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         GoogleOperation.DRIVE_READ -> driveRead(args)
         GoogleOperation.CALENDAR_LIST, GoogleOperation.CALENDAR_GET -> calendar(operation, args)
         GoogleOperation.GMAIL_SEARCH, GoogleOperation.GMAIL_METADATA, GoogleOperation.GMAIL_READ -> gmail(operation, args)
+        // The writes belong to GoogleWriter: the reader never sends a POST.
+        GoogleOperation.GMAIL_DRAFT_CREATE, GoogleOperation.CALENDAR_EVENT_CREATE -> throw Refusal("UNSUPPORTED")
     }
 }

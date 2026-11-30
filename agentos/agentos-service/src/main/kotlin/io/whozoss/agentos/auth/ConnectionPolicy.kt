@@ -94,6 +94,12 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
     /** Whether any policy is configured: without one nothing is governed, so there is nothing to audit. */
     fun hasPolicies(): Boolean = policies.isNotEmpty()
 
+    /**
+     * The loaded policies by id, as normalized at startup (the service scopes are part of the allowed scopes). Read
+     * only; used to compare them with what the plugins declare ([ConnectionPolicyPluginCheck]).
+     */
+    fun policies(): Map<String, ConnectionPolicy> = policies
+
     /** The IDs of the policies that govern [setting], by explicit binding or by its endpoints. */
     fun policyIds(setting: AuthSetting): Set<String> = selectedIds(setting)
 

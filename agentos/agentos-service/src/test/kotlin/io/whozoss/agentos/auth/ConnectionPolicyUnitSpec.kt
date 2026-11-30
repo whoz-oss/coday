@@ -73,6 +73,29 @@ class ConnectionPolicyUnitSpec : StringSpec({
         // A scope that no service declares is not allowed at all.
         shouldThrow<IllegalStateException> { registry.requireSetting(both.copy(scopes = "drive.read other")) }
     }
+    "in the shipped Google policy, a read-only Auth Setting is offered no write service, and a compose one only its own" {
+        val readonly = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.readonly"
+        val google = ConnectionPolicy(allowedAuthTypes = setOf(AuthType.OAUTH_REGISTERED),
+            authorizationUrls = setOf("https://accounts.google.com/o/oauth2/v2/auth"), tokenUrls = setOf("https://oauth2.googleapis.com/token"),
+            allowedIntegrationTypes = setOf("GOOGLE_WORKSPACE"), resourceOrigins = setOf("https://www.googleapis.com"),
+            serviceScopes = mapOf(
+                "DRIVE" to setOf("https://www.googleapis.com/auth/drive.readonly"),
+                "CALENDAR" to setOf("https://www.googleapis.com/auth/calendar.readonly"),
+                "GMAIL" to setOf("https://www.googleapis.com/auth/gmail.readonly"),
+                "GMAIL_DRAFTS" to setOf("https://www.googleapis.com/auth/gmail.compose"),
+                "CALENDAR_WRITE" to setOf("https://www.googleapis.com/auth/calendar.events"),
+            ))
+        val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("google-workspace-readonly" to google)))
+        val read = OAuthRegisteredAuthSetting(name = "GOOGLE_WORKSPACE", authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth",
+            tokenUrl = "https://oauth2.googleapis.com/token", scopes = readonly)
+        registry.requireIntegration(read, "GOOGLE_WORKSPACE")
+        registry.serviceScopes(read).keys shouldBe setOf("DRIVE", "CALENDAR", "GMAIL")
+        val compose = read.copy(name = "GOOGLE_COMPOSE", scopes = "https://www.googleapis.com/auth/gmail.compose")
+        registry.requireIntegration(compose, "GOOGLE_WORKSPACE")
+        registry.serviceScopes(compose).keys shouldBe setOf("GMAIL_DRAFTS")
+        // A scope the policy does not list, such as full Gmail access, is still refused.
+        shouldThrow<IllegalStateException> { registry.requireSetting(compose.copy(scopes = "https://mail.google.com/")) }
+    }
     "an ungoverned setting exposes no service and no origin" {
         val setting = OAuthRegisteredAuthSetting(name = "free", scopes = "anything")
         ConnectionPolicyRegistry().serviceScopes(setting) shouldBe emptyMap()

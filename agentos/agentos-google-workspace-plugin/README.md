@@ -1,6 +1,7 @@
 # AgentOS Google Workspace plugin
 
-Curated, default-deny, read-only Drive, Calendar and Gmail tools.
+Curated, default-deny Drive, Calendar and Gmail tools: read-only, plus two opt-in writes (a Gmail draft, never sent;
+a Calendar event inviting only allowed domains).
 
 See [governance documentation](../docs/google-workspace-governance.md) for the exact policy,
 capability limits, native OAuth configuration, bypass caveats and deployment steps.

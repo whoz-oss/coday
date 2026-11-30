@@ -12,20 +12,27 @@ class GoogleWorkspacePlugin : Plugin() {
     override fun stop() { GoogleNetwork.stop() }
 }
 
+/** The only two methods the plugin knows. A POST exists for the two write routes only (see [GoogleHttpTransport]). */
+enum class GoogleMethod { GET, POST }
+
 /**
- * A curated GET only; no caller-controlled origin, headers, method or body.
+ * A curated request; no caller-controlled origin, headers, method or body: the plugin builds every one of them.
  *
  * [content] marks a request for the content of a file (export, `alt=media`): any content type is accepted and the
  * body may be as large as [maxBytes]. A metadata request accepts JSON only, capped at [METADATA_MAX_BYTES].
+ * [jsonBody] is the JSON the plugin serialized for a [GoogleMethod.POST], never text given by an agent as such.
  */
 data class GoogleRequest(
     val path: String,
     val query: Map<String, String> = emptyMap(),
     val content: Boolean = false,
     val maxBytes: Long = METADATA_MAX_BYTES,
+    val method: GoogleMethod = GoogleMethod.GET,
+    val jsonBody: String? = null,
 ) {
     companion object {
         const val METADATA_MAX_BYTES = 262144L
+        const val MAX_REQUEST_BODY_BYTES = 262144
     }
 }
 
@@ -36,7 +43,7 @@ class GoogleResponse(val status: Int, val contentType: String, val body: ByteArr
     /** The body decoded with the charset of the content type, UTF-8 when it names none. */
     val text: String get() = String(body, GoogleContent.charsetOf(contentType))
 }
-fun interface GoogleTransport { fun get(request: GoogleRequest, token: String): GoogleResponse }
+fun interface GoogleTransport { fun send(request: GoogleRequest, token: String): GoogleResponse }
 /**
  * [field] is a schema path built from constant keys and indexes only, [reason] a constant sentence: neither is
  * ever built from a configuration value.
@@ -59,13 +66,23 @@ internal fun requireGoverned(condition: Boolean, code: String = "POLICY_DENIED",
 }
 
 /**
- * The services of Google Workspace this plugin knows how to call. The OAuth scopes each one needs are not known
- * here: they are server configuration, keyed by the name of the service, and handed over by the host.
+ * The services of Google Workspace this plugin knows how to call, each with the OAuth scope its code needs at
+ * minimum ([requiredScopes]). The plugin declares them ([GoogleWorkspaceToolProvider.requiredServiceScopes]) but
+ * never grants them: which scopes exist on a platform is server configuration, handed over by the host for each call,
+ * and the host checks at startup that its policy and this declaration agree.
+ *
+ * The write services are services of their own, so that a read-only Auth Setting never receives them: the host
+ * offers a service only when the bound setting requests all of its scopes. [section] is the configuration section
+ * that enables it.
  */
-internal enum class GoogleService(val label: String) {
-    DRIVE("Drive"),
-    CALENDAR("Calendar"),
-    GMAIL("Gmail"),
+internal enum class GoogleService(val label: String, val section: String, val requiredScopes: Set<String>, val writes: Boolean = false) {
+    DRIVE("Drive", "drive", setOf("https://www.googleapis.com/auth/drive.readonly")),
+    CALENDAR("Calendar", "calendar", setOf("https://www.googleapis.com/auth/calendar.readonly")),
+    GMAIL("Gmail", "gmail", setOf("https://www.googleapis.com/auth/gmail.readonly")),
+    // drafts.create and users/me/profile.
+    GMAIL_DRAFTS("Gmail drafts", "gmailDrafts", setOf("https://www.googleapis.com/auth/gmail.compose"), writes = true),
+    // events.insert, and the event list of the primary calendar for the connected account check.
+    CALENDAR_WRITE("Calendar events", "calendarWrite", setOf("https://www.googleapis.com/auth/calendar.events"), writes = true),
 }
 
 @Extension
@@ -75,6 +92,9 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
 ) : ToolPlugin {
     override val integrationType = "GOOGLE_WORKSPACE"
     override val configSchema: JsonNode get() = GooglePolicy.schema
+
+    /** A declaration for the host's startup check, never a grant: the scopes a call may use still come from the host. */
+    override fun requiredServiceScopes(): Map<String, Set<String>> = GoogleService.entries.associate { it.name to it.requiredScopes }
     /**
      * Fail-closed, but never silent: an invalid configuration exposes no tool AND throws, so the host
      * reports the integration as failed to load (instructions notice + case warning) instead of
@@ -118,23 +138,33 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
             throw GoogleConfigRefused("POLICY_MISSING", "authSettingName", "the platform connection policy refuses the bound Auth Setting")
         }
         GoogleService.entries.firstOrNull { policy.enabled(it) && it.name !in services }?.let {
-            throw GoogleConfigRefused("SERVICE_UNAVAILABLE", "${it.name.lowercase()}.enabled",
+            throw GoogleConfigRefused("SERVICE_UNAVAILABLE", "${it.section}.enabled",
                 "the platform connection policy does not offer this service to the bound Auth Setting: check the scopes it requests")
         }
         if (origins.size != 1) throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
             "the platform connection policy must list exactly one resource origin for Google")
     }
 
-    override suspend fun describeNamespace(config: JsonNode?, configName: String?, context: ToolContext?): String? =
-        runCatching { GooglePolicy.parse(config) }.getOrNull()
-            ?.let { policy -> GoogleService.entries.filter { policy.enabled(it) } }
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { services ->
-                "Google Workspace (${services.joinToString(", ") { it.label }}): governed read-only access. Default deny: only what the " +
-                    "configuration allows is visible. Drive files of any type can be read; long or binary files are saved to the case " +
-                    "exchange when a download folder is configured. No writes, threads or arbitrary HTTP calls. Other integrations are " +
-                    "not governed by this plugin."
-            }
+    override suspend fun describeNamespace(config: JsonNode?, configName: String?, context: ToolContext?): String? {
+        val policy = runCatching { GooglePolicy.parse(config) }.getOrNull() ?: return null
+        val services = GoogleService.entries.filter { policy.enabled(it) }.takeIf { it.isNotEmpty() } ?: return null
+        val writes = services.filter { it.writes }
+        val access = if (writes.isEmpty()) "governed read-only access" else "governed access"
+        val writing = if (writes.isEmpty()) {
+            "No writes, threads or arbitrary HTTP calls."
+        } else {
+            "Writes are limited to " + writes.joinToString(" and ") {
+                when (it) {
+                    GoogleService.GMAIL_DRAFTS -> "creating Gmail drafts (never sent: a person sends them from Gmail)"
+                    else -> "creating Calendar events that invite only people of the allowed domains"
+                }
+            } + ". No update, delete, send or arbitrary HTTP call."
+        }
+        return "Google Workspace (${services.joinToString(", ") { it.label }}): $access. Default deny: only what the " +
+            "configuration allows is visible. " +
+            (if (policy.driveEnabled) "Drive files of any type can be read; long or binary files are saved to the case exchange when a download folder is configured. " else "") +
+            "$writing Other integrations are not governed by this plugin."
+    }
 }
 
 internal enum class GoogleOperation(val service: GoogleService, val suffix: String, val keys: Set<String>, val required: Set<String>) {
@@ -146,6 +176,9 @@ internal enum class GoogleOperation(val service: GoogleService, val suffix: Stri
     GMAIL_SEARCH(GoogleService.GMAIL, "gmail_search", setOf("query"), emptySet()),
     GMAIL_METADATA(GoogleService.GMAIL, "gmail_metadata", setOf("messageId"), setOf("messageId")),
     GMAIL_READ(GoogleService.GMAIL, "gmail_read", setOf("messageId"), setOf("messageId")),
+    GMAIL_DRAFT_CREATE(GoogleService.GMAIL_DRAFTS, "gmail_draft_create", setOf("to", "cc", "subject", "body"), setOf("to", "subject", "body")),
+    CALENDAR_EVENT_CREATE(GoogleService.CALENDAR_WRITE, "calendar_event_create",
+        setOf("calendarId", "summary", "description", "location", "start", "end", "timeZone", "attendees"), setOf("calendarId", "summary", "start", "end")),
 }
 
 internal class GoogleTool(
@@ -174,6 +207,19 @@ internal class GoogleTool(
                 } else {
                     "No download folder is configured: long text is truncated, and binary files (PDF, Office, images...) cannot be read."
                 }
+        GoogleOperation.GMAIL_DRAFT_CREATE ->
+            "Create a plain-text Gmail DRAFT in the mailbox of the connected account. It is NOT sent and cannot be sent by this tool: " +
+                "tell the user the draft is waiting in Gmail for them to review and send. to and cc are comma-separated email addresses " +
+                "(at most 50 in all); subject is one line; body is plain text. No Bcc, attachment, HTML or reply to a thread."
+        GoogleOperation.CALENDAR_EVENT_CREATE ->
+            "Create one Google Calendar event and invite people. calendarId: " +
+                (if (policy.writeMyCalendar) "'primary' for the connected user's own calendar" else "") +
+                (if (policy.writeMyCalendar && policy.writableCalendars.isNotEmpty()) ", or " else "") +
+                (if (policy.writableCalendars.isNotEmpty()) "the ID of an allowed shared calendar" else "") +
+                ". start and end: RFC3339 date-times with an offset (2026-05-04T10:00:00+02:00), or two dates (2026-05-04 and the day after) " +
+                "for an all-day event; at most 31 days. timeZone: optional IANA name (Europe/Paris). attendees: comma-separated email addresses " +
+                "(at most 100), each in one of these domains only: ${policy.attendeeDomains.sorted().joinToString(", ")}. " +
+                "Invitations are sent by Google. Guests cannot modify the event nor invite others. No update or delete."
         else -> "Governed read-only ${operation.suffix}. Returns only authorized objects. No pagination tokens or raw responses. Text reads are bounded; unsupported formats and writes are refused." +
             (if (operation.service == GoogleService.CALENDAR && policy.myCalendar) " Use calendarId 'primary' for the connected user's own calendar." else "")
     }
@@ -204,6 +250,9 @@ internal class GoogleTool(
         return Offered(live!!.first, live.second.single())
     }
 
+    /** The calendar alias `primary` is accepted as an ID only where the policy allows the user's own calendar. */
+    private fun myCalendarAllowed() = if (operation == GoogleOperation.CALENDAR_EVENT_CREATE) policy.writeMyCalendar else policy.myCalendar
+
     override suspend fun execute(input: JsonNode?, context: ToolContext): ToolExecutionResult = try {
         policy.validate()
         requireGoverned(policy.enabled(operation.service))
@@ -212,11 +261,13 @@ internal class GoogleTool(
         requireGoverned(args.fieldNames().asSequence().all { it in operation.keys }, "UNSUPPORTED")
         requireGoverned(operation.required.all { args.has(it) }, "INVALID_INPUT")
         args.properties().forEach { (k, v) ->
-            requireGoverned(v.isTextual && v.textValue().length in 1..maxLength(k) && v.textValue().none { it.isISOControl() }, "INVALID_INPUT")
+            // Only a free-text body may span lines; every other argument is one line, which is what keeps headers safe.
+            val allowed = if (k in MULTILINE_KEYS) MULTILINE_CONTROLS else emptySet()
+            requireGoverned(v.isTextual && v.textValue().length in 1..maxLength(k) && v.textValue().none { it.isISOControl() && it !in allowed }, "INVALID_INPUT")
         }
         args.properties().forEach { (k, v) ->
             // The one alias accepted as an ID: my calendar, and only when the policy allows it.
-            val mine = k == "calendarId" && policy.myCalendar && v.textValue() == GooglePolicy.MY_CALENDAR
+            val mine = k == "calendarId" && myCalendarAllowed() && v.textValue() == GooglePolicy.MY_CALENDAR
             if (k.endsWith("Id") && !mine) GooglePolicy.id(v.textValue())
         }
         requireGoverned(binding?.userId != null && context.userId == binding.userId && context.namespaceId == binding.namespaceId, "AUTH_MISSING")
@@ -231,12 +282,18 @@ internal class GoogleTool(
         requireGoverned(!grant.isNullOrBlank() && scopes.all { it in ceiling } && scopes.containsAll(offered.services.getValue(operation.service.name)), "AUTH_MISSING")
         val token = credential.data["accessToken"]
         requireGoverned(!token.isNullOrBlank() && token.length <= 8192 && token.all { it.code in 33..126 }, "AUTH_MISSING")
-        val reader = GoogleReader(policy, transport(offered.origin), token!!)
-        val output = reader.execute(operation, args).toString()
+        val upstream = transport(offered.origin)
+        val (node, audit) = if (operation.service.writes) {
+            GoogleWriter(policy, upstream, token!!).execute(operation, args).let { it.output to it.audit }
+        } else {
+            GoogleReader(policy, upstream, token!!).execute(operation, args) to emptyMap<String, Any?>()
+        }
+        val output = node.toString()
         requireGoverned(output.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
         // Never echo even accidentally returned credential material from a malicious upstream.
         requireGoverned(credential.data.values.filter { it.length >= 4 }.none { output.contains(it) }, "UPSTREAM_ERROR")
-        ToolExecutionResult.success(output)
+        // The audit facts of a write (created ID, invited domains) travel as metadata: the host records the ones it knows.
+        ToolExecutionResult.success(output, audit)
     } catch (e: Refusal) {
         ToolExecutionResult.error("Google Workspace request refused: ${e.code}" + (e.reason?.let { " ($it)" } ?: ""), e.code)
     } catch (_: Exception) {
@@ -245,7 +302,14 @@ internal class GoogleTool(
 
     companion object {
         private val mapper = jacksonObjectMapper()
-        private val SEARCH_KEYS = setOf("query", "fullText")
-        private fun maxLength(key: String) = if (key in SEARCH_KEYS) 256 else 254
+        private val MULTILINE_KEYS = setOf("body", "description")
+        private val MULTILINE_CONTROLS = setOf('\n', '\r', '\t')
+        private val LENGTHS = mapOf(
+            "query" to 256, "fullText" to 256,
+            "body" to GoogleWriter.MAX_BODY_CHARS, "description" to GoogleWriter.MAX_DESCRIPTION_CHARS,
+            "to" to 8192, "cc" to 8192, "attendees" to 16384,
+            "subject" to 900, "summary" to 1024, "location" to 1024,
+        )
+        private fun maxLength(key: String) = LENGTHS[key] ?: 254
     }
 }

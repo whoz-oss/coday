@@ -117,10 +117,17 @@ agentos:
         # The only place the Google scopes and origin are written: the plugin reads them from the host, per service.
         # A scope listed here is allowed; the Auth Setting bound to the integration can only narrow it, and a
         # service is offered to the agent only when the setting requests all of its scopes.
+        # The id keeps its historical name, but the policy now also allows two write services. An Auth Setting that
+        # requests only the read-only scopes never receives them, so a read-only integration stays read-only.
+        # GMAIL_DRAFTS needs gmail.compose, which also lets an application SEND mail at Google's side: the plugin has
+        # no send route, but bind an Auth Setting requesting it only to agents with no other network access (HTTP_API,
+        # MCP, BASH...), and use a separate Auth Setting from the read-only one.
         service-scopes:
           DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
           CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
           GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
+          GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose"]
+          CALENDAR_WRITE: ["https://www.googleapis.com/auth/calendar.events"]
         resource-origins:
           - "https://www.googleapis.com"
   usage:

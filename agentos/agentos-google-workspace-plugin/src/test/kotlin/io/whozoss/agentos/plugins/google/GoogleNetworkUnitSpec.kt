@@ -10,10 +10,13 @@ import okhttp3.Response
 import okhttp3.Protocol
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
+import okio.Buffer
 
 class GoogleNetworkUnitSpec : StringSpec({
     // The origin is a parameter of the transport (it comes from the platform connection policy), not a constant.
     val origin = "https://www.googleapis.com:443"
+    fun ok(chain: Interceptor.Chain, body: String = "{}", code: Int = 200) = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+        .code(code).message("OK").header("Content-Type", "application/json").body(body.toResponseBody("application/json".toMediaType())).build()
 
     "synthetic interceptor exercises fixed Google origin auth and no redirects" {
         val holder = HttpClientHolder(OutboundUrlPolicy())
@@ -24,10 +27,9 @@ class GoogleNetworkUnitSpec : StringSpec({
                 chain.request().url.port shouldBe 443
                 chain.request().method shouldBe "GET"
                 chain.request().header("Authorization") shouldBe "Bearer synthetic-token"
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                    .header("Content-Type", "application/json").body("{}".toResponseBody("application/json".toMediaType())).build()
+                ok(chain)
             }).build()
-            GoogleHttpTransport(client, origin).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token").text shouldBe "{}"
+            GoogleHttpTransport(client, origin).send(GoogleRequest("/drive/v3/files/good"), "synthetic-token").text shouldBe "{}"
             client.followRedirects shouldBe false
             client.followSslRedirects shouldBe false
             client.retryOnConnectionFailure shouldBe false
@@ -38,8 +40,55 @@ class GoogleNetworkUnitSpec : StringSpec({
         try {
             val client = holder.client.newBuilder().addInterceptor { error("Unexpected network attempt") }.build()
             listOf("/drive/v3/files/good/permissions", "/gmail/v1/users/me/settings", "/calendar/v3/calendars/team/acl", "/drive/v3/files/../secret", "https://evil.test").forEach {
-                shouldThrow<Refusal> { GoogleHttpTransport(client, origin).get(GoogleRequest(it), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+                shouldThrow<Refusal> { GoogleHttpTransport(client, origin).send(GoogleRequest(it), "synthetic-token") }.code shouldBe "UNSUPPORTED"
             }
+        } finally { holder.shutdown() }
+    }
+    "a POST reaches the two write routes only: never a send, an update, a delete or a read route" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { error("Unexpected network attempt") }.build()
+            val transport = GoogleHttpTransport(client, origin)
+            listOf(
+                "/gmail/v1/users/me/drafts/d1/send", "/gmail/v1/users/me/drafts/send", "/gmail/v1/users/me/messages/send",
+                "/gmail/v1/users/me/messages", "/gmail/v1/users/me/drafts/d1", "/calendar/v3/calendars/primary/events/e1",
+                "/calendar/v3/calendars/primary/events/import", "/calendar/v3/calendars/primary/events/quickAdd", "/drive/v3/files",
+                "/calendar/v3/calendars/../events",
+            ).forEach { path ->
+                shouldThrow<Refusal> { transport.send(GoogleRequest(path, method = GoogleMethod.POST, jsonBody = "{}"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            }
+            // A write route is not readable, and a write never goes without its body nor as a file download.
+            shouldThrow<Refusal> { transport.send(GoogleRequest("/gmail/v1/users/me/drafts"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            shouldThrow<Refusal> { transport.send(GoogleRequest("/gmail/v1/users/me/drafts", method = GoogleMethod.POST), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            shouldThrow<Refusal> { transport.send(GoogleRequest("/drive/v3/files/good", jsonBody = "{}"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            shouldThrow<Refusal> {
+                transport.send(GoogleRequest("/gmail/v1/users/me/drafts", content = true, method = GoogleMethod.POST, jsonBody = "{}"), "synthetic-token")
+            }.code shouldBe "UNSUPPORTED"
+            shouldThrow<Refusal> {
+                transport.send(GoogleRequest("/gmail/v1/users/me/drafts", method = GoogleMethod.POST, jsonBody = "x".repeat(GoogleRequest.MAX_REQUEST_BODY_BYTES + 1)), "synthetic-token")
+            }.code shouldBe "LIMIT_EXCEEDED"
+        } finally { holder.shutdown() }
+    }
+    "a write is sent once, as JSON, and a refusal of Google gives only its status" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            var calls = 0
+            val bodies = mutableListOf<String>()
+            val client = holder.client.newBuilder().addInterceptor(Interceptor { chain ->
+                calls++
+                chain.request().method shouldBe "POST"
+                chain.request().body!!.contentType().toString() shouldBe "application/json; charset=utf-8"
+                bodies.add(Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8())
+                if (calls == 1) ok(chain, """{"id":"d1"}""") else ok(chain, "SECRET", code = 503)
+            }).build()
+            val transport = GoogleHttpTransport(client, origin)
+            val draft = GoogleRequest("/gmail/v1/users/me/drafts", method = GoogleMethod.POST, jsonBody = """{"message":{"raw":"abc"}}""")
+            transport.send(draft, "synthetic-token").text shouldBe """{"id":"d1"}"""
+            val failed = transport.send(GoogleRequest("/calendar/v3/calendars/primary/events", method = GoogleMethod.POST, jsonBody = "{}"), "synthetic-token")
+            failed.status shouldBe 503
+            failed.body.size shouldBe 0
+            calls shouldBe 2
+            bodies shouldBe listOf("""{"message":{"raw":"abc"}}""", "{}")
         } finally { holder.shutdown() }
     }
     "transport talks to the origin it was given and to nothing else" {
@@ -48,10 +97,9 @@ class GoogleNetworkUnitSpec : StringSpec({
             var host: String? = null
             val client = holder.client.newBuilder().addInterceptor(Interceptor { chain ->
                 host = chain.request().url.host
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                    .header("Content-Type", "application/json").body("{}".toResponseBody("application/json".toMediaType())).build()
+                ok(chain)
             }).build()
-            GoogleHttpTransport(client, "https://oauth2.googleapis.com:443").get(GoogleRequest("/drive/v3/files/good"), "synthetic-token")
+            GoogleHttpTransport(client, "https://oauth2.googleapis.com:443").send(GoogleRequest("/drive/v3/files/good"), "synthetic-token")
             host shouldBe "oauth2.googleapis.com"
         } finally { holder.shutdown() }
     }
@@ -60,7 +108,7 @@ class GoogleNetworkUnitSpec : StringSpec({
         try {
             val client = holder.client.newBuilder().addInterceptor { error("Unexpected network attempt") }.build()
             listOf("http://www.googleapis.com", "https://www.googleapis.com/some/path", "https://user:pass@www.googleapis.com", "not a url", "").forEach {
-                shouldThrow<Refusal> { GoogleHttpTransport(client, it).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token") }.code shouldBe "UPSTREAM_ERROR"
+                shouldThrow<Refusal> { GoogleHttpTransport(client, it).send(GoogleRequest("/drive/v3/files/good"), "synthetic-token") }.code shouldBe "UPSTREAM_ERROR"
             }
         } finally { holder.shutdown() }
     }
@@ -71,7 +119,7 @@ class GoogleNetworkUnitSpec : StringSpec({
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body("x".repeat(262145).toResponseBody("text/plain".toMediaType())).build()
             }.build()
-            shouldThrow<Refusal> { GoogleHttpTransport(client, origin).get(GoogleRequest("/drive/v3/files/good"), "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
+            shouldThrow<Refusal> { GoogleHttpTransport(client, origin).send(GoogleRequest("/drive/v3/files/good"), "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
         } finally { holder.shutdown() }
     }
     "a content request accepts any type, keeps the bytes as they are and is capped at its own limit" {
@@ -86,10 +134,10 @@ class GoogleNetworkUnitSpec : StringSpec({
             }.build()
             val transport = GoogleHttpTransport(client, origin)
             val big = GoogleRequest("/drive/v3/files/good", mapOf("alt" to "media"), content = true, maxBytes = 1024)
-            transport.get(big, "synthetic-token").body.toList() shouldBe pdf.toList()
+            transport.send(big, "synthetic-token").body.toList() shouldBe pdf.toList()
             val small = big.copy(maxBytes = 3)
-            shouldThrow<Refusal> { transport.get(small, "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
-            transport.get(GoogleRequest("/drive/v3/files/good"), "synthetic-token")
+            shouldThrow<Refusal> { transport.send(small, "synthetic-token") }.code shouldBe "LIMIT_EXCEEDED"
+            transport.send(GoogleRequest("/drive/v3/files/good"), "synthetic-token")
             accepts shouldBe listOf("*/*", "*/*", "application/json")
         } finally { holder.shutdown() }
     }
