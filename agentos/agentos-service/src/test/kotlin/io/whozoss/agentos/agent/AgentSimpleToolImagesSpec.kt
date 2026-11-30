@@ -130,7 +130,7 @@ class AgentSimpleToolImagesSpec :
             val agent =
                 AgentSimple(
                     name = "test",
-                    chatClient = ChatClient.builder(tracked).build(),
+                    chatClient = tracked.chatClient(),
                     tools = listOf(tool),
                     llmProvider = "test",
                     llmModel = "test",
