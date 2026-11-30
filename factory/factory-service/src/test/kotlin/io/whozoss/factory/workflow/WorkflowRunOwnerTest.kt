@@ -183,21 +183,28 @@ class WorkflowRunOwnerTest {
             definition = mapOf("steps" to listOf(step("A", kind))),
         )
         every { precheck.isEnabled } returns true
+        every { repository.findStepStates(scope, namespace, workflowId) } returns emptyList()
+        every { repository.upsertStepState(scope, any()) } answers { secondArg() }
+        every { repository.updateInstance(scope, namespace, workflowId, any(), any()) } returns true
+        every { repository.findProjection(scope, namespace, workflowId) } returns null
+        every { repository.publishProjection(scope, any(), any()) } returns ProjectionPublishResult.Conflict("unused")
     }
 
     @Test
     fun `the pre-check acts as the run owner on every continuation, whoever triggers it`() {
         stubRunnable(owner = "owner-1")
         val acting = mutableListOf<String?>()
-        every { precheck.precheck(any(), any(), any(), any()) } answers {
+        // A non-refusal failure propagates unchanged (a refusal is now recorded as a durable step failure),
+        // which stops the run right after the pre-check.
+        every { precheck.precheck(any(), any(), any(), any(), any()) } answers {
             acting += thirdArg<String?>()
-            throw WorkspacePrecheckException(WorkspacePrecheckCodes.NAMESPACE_INACCESSIBLE, "stop here")
+            throw IllegalStateException("stop here")
         }
         val runner = runner()
 
         // An outbox drain, a human reply and a manual re-run all call the same entry point: none of them can
         // supply an identity, the instance's recorded owner is the only one.
-        repeat(3) { assertThatThrownBy { runner.runSession(scope, namespace, workflowId, Path.of("/repo")) }.isInstanceOf(WorkspacePrecheckException::class.java) }
+        repeat(3) { assertThatThrownBy { runner.runSession(scope, namespace, workflowId, Path.of("/repo")) }.isInstanceOf(IllegalStateException::class.java) }
 
         assertThat(acting).containsExactly("owner-1", "owner-1", "owner-1")
     }
@@ -206,11 +213,11 @@ class WorkflowRunOwnerTest {
     fun `the required agents of the definition are handed to the pre-check with the owner`() {
         stubRunnable(owner = "owner-1")
         val agents = slot<List<String>>()
-        every { precheck.precheck(any(), any(), "owner-1", capture(agents)) } throws
-            WorkspacePrecheckException(WorkspacePrecheckCodes.REQUIRED_AGENTS_MISSING, "stop here")
+        every { precheck.precheck(any(), any(), "owner-1", capture(agents), any()) } throws
+            IllegalStateException("stop here")
 
         assertThatThrownBy { runner().runSession(scope, namespace, workflowId, Path.of("/repo")) }
-            .isInstanceOf(WorkspacePrecheckException::class.java)
+            .isInstanceOf(IllegalStateException::class.java)
 
         assertThat(agents.captured).containsExactly("NameA")
     }
@@ -223,7 +230,7 @@ class WorkflowRunOwnerTest {
             .isInstanceOf(WorkflowException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", WorkflowErrorCodes.RUN_OWNER_UNKNOWN)
             .hasMessageContaining("Create the run again")
-        verify(exactly = 0) { precheck.precheck(any(), any(), any(), any()) }
+        verify(exactly = 0) { precheck.precheck(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -250,6 +257,6 @@ class WorkflowRunOwnerTest {
 
         assertThatThrownBy { runner().runSession(scope, namespace, workflowId, Path.of("/repo")) }
             .isInstanceOf(WorkflowException::class.java)
-        verify(exactly = 0) { precheck.precheck(any(), any(), any(), any()) }
+        verify(exactly = 0) { precheck.precheck(any(), any(), any(), any(), any()) }
     }
 }
