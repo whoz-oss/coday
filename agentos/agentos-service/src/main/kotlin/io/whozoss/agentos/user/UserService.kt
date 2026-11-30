@@ -36,6 +36,15 @@ interface UserService : EntityService<User, String> {
     fun findByExternalIds(externalIds: Set<String>): List<User>
 
     /**
+     * Non-removed users whose externalId, email, first name or last name contains [query], case-insensitive,
+     * at most [limit]. No permission logic here: the caller gates and filters the result.
+     */
+    fun search(
+        query: String,
+        limit: Int,
+    ): List<User>
+
+    /**
      * Resolve the user matching [externalId], auto-creating one on first access.
      *
      * @param externalId The IdP identifier (e.g. email from Cloudflare JWT, OS username).

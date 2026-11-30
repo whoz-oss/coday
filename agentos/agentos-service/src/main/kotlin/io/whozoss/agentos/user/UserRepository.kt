@@ -23,6 +23,15 @@ interface UserRepository : EntityRepository<User, String> {
     fun findByExternalIds(externalIds: Set<String>): List<User>
 
     /**
+     * Non-removed users whose externalId, email, first name or last name contains [query], case-insensitive.
+     * Ordered by email then externalId; at most [limit] users.
+     */
+    fun search(
+        query: String,
+        limit: Int,
+    ): List<User>
+
+    /**
      * Count the total number of non-removed users in the system.
      *
      * @return The number of active (non-removed) users

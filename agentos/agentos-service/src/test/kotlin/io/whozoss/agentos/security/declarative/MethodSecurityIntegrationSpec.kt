@@ -109,6 +109,14 @@ class MethodSecurityIntegrationSpec : StringSpec() {
                 .andExpect(status().isNotFound)
         }
 
+        "guest candidate search requires case WRITE and is hidden as 404 otherwise" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(get("/api/cases/$caseId/guest-candidates").param("query", "ja"))
+                .andExpect(status().isNotFound)
+        }
+
         "case discussion replay remains hidden from callers without READ" {
             val caseId = UUID.randomUUID()
             every { userService.getCurrentUser() } returns regularUser

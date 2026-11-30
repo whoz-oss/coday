@@ -66,6 +66,7 @@ model/auth-setting-dto.ts
 model/basic-auth-auth-setting.ts
 model/bearer-token-auth-setting.ts
 model/case-event.ts
+model/case-guest-candidate.ts
 model/case-guest-invite-request.ts
 model/case-model-request.ts
 model/case-reasoning-effort-request.ts

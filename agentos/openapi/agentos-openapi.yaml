@@ -1912,6 +1912,33 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - case-membership-controller
   /api/cases/{entityId}/guests:
     post:
       operationId: inviteGuestCaseMembership
@@ -5185,6 +5212,26 @@ components:
       - namespaceId
       - timestamp
       - type
+    CaseGuestCandidate:
+      type: object
+      properties:
+        email:
+          type: string
+        externalId:
+          type: string
+          description: "External id of the user: what `POST /api/cases/{id}/guests`\
+            \ takes."
+        firstname:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lastname:
+          type: string
+      required:
+      - email
+      - externalId
+      - id
     CaseGuestInviteRequest:
       type: object
       properties:
