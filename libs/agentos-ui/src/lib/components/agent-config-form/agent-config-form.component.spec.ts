@@ -335,60 +335,72 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
         }
       ).nameControl
 
-    it('refuses a name that is not CamelCase on create: not submitted', () => {
+    it('refuses a name with a space on create: not submitted', () => {
       component.ngOnInit()
-      nameControl().setValue('My Agent')
+      nameControl().setValue('My agent')
 
       internals().submit()
 
-      expect(nameControl().hasError('camelCaseName')).toBe(true)
+      expect(nameControl().hasError('agentName')).toBe(true)
       expect(controller.createAgentConfig).not.toHaveBeenCalled()
     })
 
-    it('creates the agent once the name is CamelCase', () => {
+    it('creates the agent once the name only uses A-Z, a-z, 0-9, - and _', () => {
       component.ngOnInit()
-      nameControl().setValue('MyAgent')
+      nameControl().setValue('My_Agent-01')
 
       internals().submit()
 
-      expect(controller.createAgentConfig.mock.calls[0][0].name).toBe('MyAgent')
+      expect(controller.createAgentConfig.mock.calls[0][0].name).toBe('My_Agent-01')
     })
 
     it('keeps a stored legacy name editable, and writes it back unchanged', () => {
       routeAgentConfigId = 'a-1'
-      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'agent' })))
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'Legacy Agent' })))
       component.ngOnInit()
 
       expect(nameControl().invalid).toBe(false)
       internals().submit()
 
-      expect(controller.updateAgentConfig.mock.calls[0][1].name).toBe('agent')
+      expect(controller.updateAgentConfig.mock.calls[0][1].name).toBe('Legacy Agent')
     })
 
-    it('refuses renaming a legacy agent to another name that is not CamelCase', () => {
+    it('refuses renaming a legacy agent to another name that breaks the rule', () => {
       routeAgentConfigId = 'a-1'
-      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'agent' })))
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'Legacy Agent' })))
       component.ngOnInit()
-      nameControl().setValue('agent2')
+      nameControl().setValue('agent 2')
 
       internals().submit()
 
-      expect(nameControl().hasError('camelCaseName')).toBe(true)
+      expect(nameControl().hasError('agentName')).toBe(true)
       expect(controller.updateAgentConfig).not.toHaveBeenCalled()
     })
 
     it('shows the rule as a hint and the error once the field is dirty', () => {
       fixture.detectChanges()
       const root = fixture.nativeElement as HTMLElement
-      expect(root.textContent).toContain('CamelCase: starts with an uppercase letter')
-      expect(root.textContent).not.toContain('The name must be CamelCase')
+      expect(root.textContent).toContain('Allowed characters: letters A-Z and a-z')
+      expect(root.textContent).not.toContain('Invalid name: use only letters')
 
       const input = root.querySelector<HTMLInputElement>('input#agent-config-name')!
-      input.value = 'My Agent'
+      input.value = 'agént'
       input.dispatchEvent(new Event('input'))
       fixture.detectChanges()
 
-      expect(root.textContent).toContain('The name must be CamelCase')
+      expect(root.textContent).toContain('Invalid name: use only letters')
+      expect(input.getAttribute('aria-describedby')).toBe('agent-config-name-hint agent-config-name-error')
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(root.querySelector('#agent-config-name-error')?.getAttribute('role')).toBe('alert')
+    })
+
+    it('disables the save button while the name is invalid', () => {
+      fixture.detectChanges()
+      internals().nameControl.setValue('agent!')
+      fixture.detectChanges()
+
+      const save = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button[type="submit"]')!
+      expect(save.disabled).toBe(true)
     })
   })
 
