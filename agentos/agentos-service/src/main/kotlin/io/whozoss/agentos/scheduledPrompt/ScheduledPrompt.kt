@@ -96,6 +96,11 @@ data class ScheduledPrompt(
     val recurrence: Recurrence,
     val planning: Planning,
     val enabled: Boolean = true,
+    /**
+     * Whether each run's case gets a Git worktree. False (default) creates an ordinary case whatever the
+     * namespace's automation is. True requires one: the run fails when none can be created.
+     */
+    val worktree: Boolean = false,
     /** Next scheduled run time (UTC). Calculated on create/update, recalculated on re-enable. */
     val nextRunAt: Instant,
     /** Last time this scheduled prompt was triggered. Null until first run. */

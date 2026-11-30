@@ -7460,6 +7460,8 @@ components:
           - string
           - "null"
           format: uuid
+        worktree:
+          type: boolean
       required:
       - agentConfigId
       - enabled
@@ -7468,6 +7470,7 @@ components:
       - promptContent
       - recurrence
       - removed
+      - worktree
     ScheduledPromptEffectiveRequest:
       type: object
       properties:

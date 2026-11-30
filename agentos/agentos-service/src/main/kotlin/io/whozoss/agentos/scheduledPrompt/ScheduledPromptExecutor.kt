@@ -97,7 +97,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ### Per-UserRun processing
  *
- * 1. Create a [Case] in the prompt's namespace.
+ * 1. Create a [Case] in the prompt's namespace, with a worktree only when [ScheduledPrompt.worktree] asks for one.
  * 2. Grant ADMIN on the Case to the target user via [PermissionService.grantPermission].
  * 3. Build an [Actor] with `role = USER`.
  * 4. Resolve the prompt content directly and inject `"@agentName <content>"` via
@@ -485,6 +485,7 @@ class ScheduledPromptExecutor(
             agentName = agentName,
             userExternalId = user.externalId,
             preferredLanguage = preferredLanguage,
+            worktree = scheduledPrompt.worktree,
         )
     }
 
@@ -507,6 +508,8 @@ class ScheduledPromptExecutor(
                     title = context.caseTitle,
                     scheduledPromptId = context.scheduledPromptId,
                 ),
+                // Always explicit: null would leave it to the namespace's automation, which a schedule must not inherit.
+                worktree = context.worktree,
             )
         permissionService.grantPermission(
             userRun.userId.toString(),
@@ -539,6 +542,7 @@ class ScheduledPromptExecutor(
         val userExternalId: String,
         val preferredLanguage: String? = null,
         val sessionContext: Map<String, Any?>? = null,
+        val worktree: Boolean = false,
     ) {
         val message: String get() = "@$agentName $promptContent"
     }
