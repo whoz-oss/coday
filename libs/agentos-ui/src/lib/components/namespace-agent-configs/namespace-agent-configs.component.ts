@@ -7,7 +7,13 @@ import {
   AgentConfigExecutionModeEnum,
   ConfigFileKindEnum,
 } from '@whoz-oss/agentos-api-client'
-import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
+import {
+  ButtonDirective,
+  CheckDirective,
+  SectionHeaderComponent,
+  TableDirective,
+  TagComponent,
+} from '@whoz-oss/design-system'
 import { BehaviorSubject, catchError, forkJoin, of, switchMap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
@@ -24,6 +30,7 @@ interface AgentConfigRow {
   selector: 'agentos-namespace-agent-configs',
   imports: [
     ButtonDirective,
+    CheckDirective,
     SectionHeaderComponent,
     TableDirective,
     TagComponent,
@@ -45,8 +52,13 @@ export class NamespaceAgentConfigsComponent {
   protected readonly isLoading = signal(true)
   protected readonly deletion = createRowDeletionState()
   protected readonly rows = signal<AgentConfigRow[]>([])
+  /** Key of the row whose enable/disable request is in flight, if any: every switch waits for it. */
+  private readonly togglingKey = signal<string | null>(null)
+  protected readonly toggleError = signal<string | null>(null)
   protected readonly rowFilter = createRowFilter(this.rows, (row) =>
-    [row.config.name, row.config.description, this.mode(row), row.scope].filter(Boolean).join(' ')
+    [row.config.name, row.config.description, this.mode(row), this.isEnabled(row) ? 'Enabled' : 'Disabled', row.scope]
+      .filter(Boolean)
+      .join(' ')
   )
   private readonly allConfigs$ = this.refresh$.pipe(
     switchMap(() => {
@@ -96,6 +108,44 @@ export class NamespaceAgentConfigsComponent {
     if (row.scope === 'platform' || !row.config.id) return
     void this.router.navigate(['/agentos', this.namespaceId, 'agent-configs', row.config.id, 'edit'])
   }
+  /**
+   * Enables or disables a namespace agent in place. The checkbox has already flipped natively when the change
+   * fires, so on failure it is put back by hand: its `checked` binding did not change and would not do it.
+   */
+  protected toggleEnabled(row: AgentConfigRow, input: HTMLInputElement): void {
+    const id = row.config.id
+    if (row.scope === 'platform' || !id || this.togglingKey() !== null) {
+      input.checked = this.isEnabled(row)
+      return
+    }
+    const wasEnabled = this.isEnabled(row)
+    this.toggleError.set(null)
+    this.togglingKey.set(row.key)
+    const request$ = wasEnabled ? this.controller.disableAgentConfig(id) : this.controller.enableAgentConfig(id)
+    request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (updated) => {
+        this.rows.update((rows) =>
+          rows.map((current) => (current.key === row.key ? { ...current, config: updated } : current))
+        )
+        input.checked = updated.enabled === true
+        this.togglingKey.set(null)
+      },
+      error: () => {
+        input.checked = wasEnabled
+        this.toggleError.set(`${wasEnabled ? 'Disabling' : 'Enabling'} "${row.config.name}" failed. Try again.`)
+        this.togglingKey.set(null)
+      },
+    })
+  }
+
+  protected isToggling(): boolean {
+    return this.togglingKey() !== null
+  }
+
+  protected isEnabled(row: AgentConfigRow): boolean {
+    return row.config.enabled === true
+  }
+
   protected confirmDelete(row: AgentConfigRow): void {
     if (row.scope === 'platform' || !row.config.id) return
     this.deletion.execute(row.key, {

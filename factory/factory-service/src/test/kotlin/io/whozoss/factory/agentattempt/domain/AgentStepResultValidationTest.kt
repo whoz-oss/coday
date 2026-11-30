@@ -140,6 +140,39 @@ class AgentStepResultValidationTest {
     }
 
     @Test
+    fun `accepts IN_PROGRESS with an optional bounded retryAfterSeconds`() {
+        val plain = json("""{"status":"IN_PROGRESS","summary":"CI running","claims":{"modifiedFiles":[]}}""")
+        assertThat(AgentStepResultValidation.validateBusiness(plain)).isTrue()
+        assertThat(AgentStepResultValidation.parseBusiness(plain).status).isEqualTo(AgentStepResultStatus.IN_PROGRESS)
+        assertThat(AgentStepResultValidation.parseBusiness(plain).retryAfterSeconds).isNull()
+        listOf(30, 60, 300).forEach { seconds ->
+            val node = json("""{"status":"IN_PROGRESS","summary":"x","claims":{"modifiedFiles":[]},"retryAfterSeconds":$seconds}""")
+            assertThat(AgentStepResultValidation.validateBusiness(node)).withFailMessage("$seconds").isTrue()
+            assertThat(AgentStepResultValidation.parseBusiness(node).retryAfterSeconds).isEqualTo(seconds)
+        }
+    }
+
+    @Test
+    fun `rejects an out of bounds or misplaced retryAfterSeconds`() {
+        listOf(0, 29, 301, -5).forEach { seconds ->
+            val node = json("""{"status":"IN_PROGRESS","summary":"x","claims":{"modifiedFiles":[]},"retryAfterSeconds":$seconds}""")
+            assertThat(AgentStepResultValidation.validateBusiness(node)).withFailMessage("$seconds").isFalse()
+        }
+        val fractional = json("""{"status":"IN_PROGRESS","summary":"x","claims":{"modifiedFiles":[]},"retryAfterSeconds":45.5}""")
+        assertThat(AgentStepResultValidation.validateBusiness(fractional)).isFalse()
+        listOf("PASS", "FAIL", "NEEDS_RESEARCH").forEach { status ->
+            val node = json("""{"status":"$status","summary":"x","claims":{"modifiedFiles":[]},"retryAfterSeconds":60}""")
+            assertThat(AgentStepResultValidation.violations(node).map { it.code }).contains("ONLY_WITH_IN_PROGRESS")
+        }
+    }
+
+    @Test
+    fun `rejects selectedRoutes with IN_PROGRESS`() {
+        val node = json("""{"status":"IN_PROGRESS","summary":"x","claims":{"modifiedFiles":[]},"selectedRoutes":["a"]}""")
+        assertThat(AgentStepResultValidation.validateBusiness(node)).isFalse()
+    }
+
+    @Test
     fun `rejects an invalid status`() {
         val node = json("""{"status":"MAYBE","summary":"ok","claims":{"modifiedFiles":[]}}""")
         assertThat(AgentStepResultValidation.validateBusiness(node)).isFalse()
@@ -249,7 +282,7 @@ class AgentStepResultValidationTest {
 
     @Test
     fun `accepts GitHub and generic Jira ticket identifiers`() {
-        listOf("#1234", "WZ-123", "ABC-123").forEach { ticket ->
+        listOf("#1234", "1234", "whoz-oss/coday#1234", "WZ-123", "ABC-123").forEach { ticket ->
             val node = json(
                 """{"status":"PASS","summary":"ok","claims":{"modifiedFiles":[],"deliveryAnalysis":{"changeType":"bugfix","ticket":"$ticket","title":"title"}}}""",
             )
@@ -263,9 +296,9 @@ class AgentStepResultValidationTest {
         val invalid = listOf(
             """{"changeType":"chore","ticket":"WZ-33157","title":"title"}""",
             """{"changeType":"bugfix","ticket":"#0","title":"title"}""",
+            """{"changeType":"bugfix","ticket":"0","title":"title"}""",
             """{"changeType":"bugfix","ticket":"ABC-0","title":"title"}""",
             """{"changeType":"bugfix","ticket":"abc-123","title":"title"}""",
-            """{"changeType":"bugfix","ticket":"1234","title":"title"}""",
             """{"changeType":"bugfix","ticket":"#123x","title":"title"}""",
             """{"changeType":"bugfix","ticket":33157,"title":"title"}""",
             """{"changeType":"bugfix","ticket":"WZ-33157","title":""}""",

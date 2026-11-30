@@ -72,7 +72,7 @@ class CreateWorkflowRunService(
                 workflowType,
                 title,
                 ticket = ticket,
-                controllerRequest = initialRequest?.let {
+                controllerRequest = (initialRequest ?: "").let {
                     ControllerRequestInput(
                         text = it,
                         namespaceId = namespaceId,
@@ -84,6 +84,7 @@ class CreateWorkflowRunService(
                 expectedAmendmentSeq = command.expectedAmendmentSeq,
                 definitionVersion = command.definitionVersion,
                 definitionHash = command.definitionHash,
+                caseTitleExplicit = !command.title.isNullOrBlank(),
             ),
             ControllerExecutionInput(
                 runtimeId = "factory-control-plane",

@@ -141,6 +141,8 @@
     // Reserve room for the headline and actions where possible; extra content can scroll the page.
     max-height: min(65vh, max(6.5rem, calc(100vh - 11.25rem)));
     overflow-y: auto;
+    // iOS Safari zooms the page when a field under 16px takes the focus.
+    @include ds.touch-input-font-size;
 
     &::placeholder {
       color: var(--color-neutral-500);
@@ -185,6 +187,14 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+
+    // Many controls: wrap rather than overflow on top of the textarea.
+    @media (max-width: 600px) {
+      flex-wrap: wrap;
+      flex: 1 1 0;
+      min-width: 0;
+      gap: 0.5rem;
+    }
   }
 
   // Mic + send, kept together on the right of the footer
@@ -228,11 +238,21 @@
     input {
       accent-color: var(--color-accent);
     }
-  }
 
-  &__hint {
-    font-size: 12px;
-    color: var(--color-neutral-500);
+    // Short label on mobile: the title carries the full sentence.
+    &-long {
+      @media (max-width: 600px) {
+        display: none;
+      }
+    }
+
+    &-short {
+      display: none;
+
+      @media (max-width: 600px) {
+        display: inline;
+      }
+    }
   }
 
   &__spacer {

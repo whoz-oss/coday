@@ -45,6 +45,35 @@ class CaseResourceBindingNodeSpec : StringSpec({
         node(stored).toDomain().settings shouldBe expected
     }
 
+    "settings stored by name round-trip, and a snapshot written before names existed reads with no name" {
+        val byName = expected.copy(serviceAuthSettingId = null, serviceAuthSettingName = "GITHUB_TOKEN")
+        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
+            settings = byName)
+        val roundTripped = CaseResourceBindingNode.fromDomain(binding).toDomain().settings!!
+        roundTripped shouldBe byName
+        roundTripped.serviceAuthSettingId shouldBe null
+
+        val legacy = """{"autoWorktreeForRootCases":true,"configId":"$configId","mainBranch":"develop",""" +
+            """"namespaceId":"$namespaceId","repositoryUrl":"https://forge.example/org/project.git",""" +
+            """"serviceAuthSettingId":"$serviceAuthSettingId","setupCommand":"pnpm install --ignore-scripts"}"""
+        node(legacy).toDomain().settings!!.let {
+            it.serviceAuthSettingName shouldBe null
+            it.serviceAuthSettingId shouldBe serviceAuthSettingId
+        }
+    }
+
+    "the family user is the creator of the binding, and null when absent or not a UUID" {
+        val creator = UUID.randomUUID()
+        fun binding(createdBy: String?) = CaseResourceBinding(
+            metadata = io.whozoss.agentos.sdk.entity.EntityMetadata(createdBy = createdBy),
+            rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
+        )
+        binding(creator.toString()).familyUserId shouldBe creator
+        binding(null).familyUserId shouldBe null
+        binding("").familyUserId shouldBe null
+        binding("not-a-uuid").familyUserId shouldBe null
+    }
+
     "a field this version does not know is ignored" {
         val stored = """{"configId":"$configId","namespaceId":"$namespaceId","repositoryUrl":"https://forge.example/org/project.git",""" +
             """"mainBranch":"develop","serviceAuthSettingId":"$serviceAuthSettingId","autoWorktreeForRootCases":true,""" +

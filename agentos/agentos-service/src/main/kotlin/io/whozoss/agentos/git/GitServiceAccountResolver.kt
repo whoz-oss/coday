@@ -6,25 +6,29 @@ import io.whozoss.agentos.authSetting.AuthSettingService
 import io.whozoss.agentos.authSetting.BasicAuthAuthSetting
 import io.whozoss.agentos.authSetting.BearerTokenAuthSetting
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.exception.ConfigNotFoundException
 import io.whozoss.agentos.git.core.GitCredentials
 import mu.KLogging
 import org.springframework.context.annotation.Lazy
 import org.springframework.stereotype.Component
+import java.util.UUID
 
 /**
- * Resolves the namespace service account used for every Git operation.
+ * Resolves the service account used for the namespace's Git operations.
  *
- * ## Why this is not the ordinary credential path
+ * The association names an Auth Setting, and that name follows the ordinary by-name resolution
+ * order, the one integrations use: user on this namespace > namespace > user > platform. The only
+ * Git-specific question is *for whom* it resolves. A family's operations act for the user who
+ * created its root case, so the identity stays the same whichever thread runs them. An operation
+ * with no user (the namespace clone, or a family created without one) only sees the shared layers,
+ * namespace > platform.
  *
- * The existing `CredentialProvider` is built per agent run and only when the run has an identified
- * user (`AgentServiceImpl` skips it otherwise), it resolves an auth setting **by name** through the
- * four-layer overlay, and a per-user credential row wins over the shared one. All three are wrong
- * here: provisioning runs in a background worker with no user at all, and the identity must not
- * change with whoever happened to open the case — a member with a homonymous personal auth setting
- * would otherwise silently become the Git identity.
+ * An association saved before names existed carries the UUID of a namespace-shared setting. It is
+ * still read as it always was, by id and refused unless shared by that namespace, until it is saved
+ * again by name.
  *
- * So this resolver reads the setting **by UUID**, checks it really is shared by the namespace that
- * asked, and never consults a per-user row.
+ * Only static secrets are read (bearer token, API key, basic auth): this resolver never consults a
+ * per-user `Credential` row.
  */
 @Component
 class GitServiceAccountResolver(
@@ -32,10 +36,14 @@ class GitServiceAccountResolver(
     @param:Lazy private val associations: GitRepositoryAssociationService? = null,
 ) {
     /**
+     * @param actingUserId the user the operation acts for, null when it acts for nobody.
      * @throws BadRequestException when the referenced auth setting is missing, out of scope, or of
      *   a kind that cannot authenticate an HTTPS Git remote.
      */
-    fun resolve(settings: GitRepositorySettings): GitCredentials.UsernamePassword {
+    fun resolve(
+        settings: GitRepositorySettings,
+        actingUserId: UUID?,
+    ): GitCredentials.UsernamePassword {
         // A case family's worktree keeps the base commit and settings captured when it was
         // provisioned, but authenticates with the namespace's current service account. Once the
         // association is removed, it falls back to the account captured in that snapshot.
@@ -43,16 +51,11 @@ class GitServiceAccountResolver(
         if (association != null && association.repositoryUrl != settings.repositoryUrl) {
             throw BadRequestException("The workspace repository no longer matches the namespace association")
         }
-        val authSettingId = association?.serviceAuthSettingId ?: settings.serviceAuthSettingId
+        val reference = association ?: settings
         val authSetting =
-            authSettingService.findById(authSettingId)
-                ?: throw BadRequestException(
-                    "The service account referenced by this namespace's Git association " +
-                        "($authSettingId) does not exist. A deleted or recreated auth setting " +
-                        "is not the same identity: re-associate the repository explicitly.",
-                )
-
-        assertSharedByNamespace(authSetting, settings)
+            reference.serviceAuthSettingName
+                ?.let { resolveByName(settings.namespaceId, it, actingUserId) }
+                ?: resolveById(reference, settings)
 
         return when (authSetting) {
             // Forges accept "any username + token as password" over HTTPS; the conventional
@@ -69,9 +72,55 @@ class GitServiceAccountResolver(
     }
 
     /**
-     * The setting must be the namespace's own shared one. A platform-level or user-scoped setting
-     * would let an identity from outside the namespace — or a member's personal one — act as its
-     * service account.
+     * The setting named [name], through the layers [actingUserId] sees: all four for a user, the
+     * shared ones (namespace, platform) for nobody. Every layer is legitimate here.
+     */
+    private fun resolveByName(
+        namespaceId: UUID,
+        name: String,
+        actingUserId: UUID?,
+    ): AuthSetting =
+        when (actingUserId) {
+            null ->
+                authSettingService.resolveSharedAuthSetting(namespaceId, name)
+                    ?: throw BadRequestException(
+                        "No shared auth setting named '$name' is defined " +
+                            "(layers searched for an operation without a user: namespace, platform)",
+                    )
+            else ->
+                try {
+                    authSettingService.resolveAuthSetting(namespaceId, actingUserId, name)
+                } catch (e: ConfigNotFoundException) {
+                    throw BadRequestException(
+                        "No auth setting named '$name' is defined for this namespace or its user " +
+                            "(layers searched: user on this namespace, namespace, user, platform)",
+                    )
+                }
+        }
+
+    /** The legacy reference: the setting of that UUID, which must be shared by the namespace. */
+    private fun resolveById(
+        reference: GitRepositorySettings,
+        settings: GitRepositorySettings,
+    ): AuthSetting {
+        val authSettingId =
+            reference.serviceAuthSettingId
+                ?: throw BadRequestException("The namespace's Git association references no auth setting")
+        val authSetting =
+            authSettingService.findById(authSettingId)
+                ?: throw BadRequestException(
+                    "The service account referenced by this namespace's Git association " +
+                        "($authSettingId) does not exist. A deleted or recreated auth setting " +
+                        "is not the same identity: re-associate the repository explicitly.",
+                )
+        assertSharedByNamespace(authSetting, settings)
+        return authSetting
+    }
+
+    /**
+     * A legacy reference by id must be the namespace's own shared setting. A platform-level or
+     * user-scoped setting would let an identity from outside the namespace, or a member's personal
+     * one, act as its service account.
      */
     private fun assertSharedByNamespace(
         authSetting: AuthSetting,

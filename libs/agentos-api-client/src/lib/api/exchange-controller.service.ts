@@ -22,6 +22,8 @@ import { ExchangeFileContent } from '../model/exchange-file-content'
 // @ts-ignore
 import { ExchangeFileEntry } from '../model/exchange-file-entry'
 // @ts-ignore
+import { ExchangeFileUpdateRequest } from '../model/exchange-file-update-request'
+// @ts-ignore
 import { ExchangeManifest } from '../model/exchange-manifest'
 
 // @ts-ignore
@@ -46,6 +48,7 @@ export class ExchangeControllerService extends BaseService {
    * @param path
    * @param page
    * @param size
+   * @param sort
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
@@ -54,6 +57,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -63,6 +67,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -72,6 +77,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -81,6 +87,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -93,6 +100,7 @@ export class ExchangeControllerService extends BaseService {
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>page, 'page')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>size, 'size')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>sort, 'sort')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -136,6 +144,7 @@ export class ExchangeControllerService extends BaseService {
    * @param path
    * @param page
    * @param size
+   * @param sort
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
@@ -144,6 +153,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -153,6 +163,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -162,6 +173,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -171,6 +183,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -183,6 +196,7 @@ export class ExchangeControllerService extends BaseService {
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>page, 'page')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>size, 'size')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>sort, 'sort')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -854,6 +868,182 @@ export class ExchangeControllerService extends BaseService {
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<ExchangeManifest>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param caseId
+   * @param exchangeFileUpdateRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public updateCaseFileContentExchange(
+    caseId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeFileContent>
+  public updateCaseFileContentExchange(
+    caseId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeFileContent>>
+  public updateCaseFileContentExchange(
+    caseId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeFileContent>>
+  public updateCaseFileContentExchange(
+    caseId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (caseId === null || caseId === undefined) {
+      throw new Error('Required parameter caseId was null or undefined when calling updateCaseFileContentExchange.')
+    }
+    if (exchangeFileUpdateRequest === null || exchangeFileUpdateRequest === undefined) {
+      throw new Error(
+        'Required parameter exchangeFileUpdateRequest was null or undefined when calling updateCaseFileContentExchange.'
+      )
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/${this.configuration.encodeParam({ name: 'caseId', value: caseId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/files/content`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeFileContent>('put', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeFileUpdateRequest,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param namespaceId
+   * @param exchangeFileUpdateRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public updateNamespaceFileContentExchange(
+    namespaceId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeFileContent>
+  public updateNamespaceFileContentExchange(
+    namespaceId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeFileContent>>
+  public updateNamespaceFileContentExchange(
+    namespaceId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeFileContent>>
+  public updateNamespaceFileContentExchange(
+    namespaceId: string,
+    exchangeFileUpdateRequest: ExchangeFileUpdateRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (namespaceId === null || namespaceId === undefined) {
+      throw new Error(
+        'Required parameter namespaceId was null or undefined when calling updateNamespaceFileContentExchange.'
+      )
+    }
+    if (exchangeFileUpdateRequest === null || exchangeFileUpdateRequest === undefined) {
+      throw new Error(
+        'Required parameter exchangeFileUpdateRequest was null or undefined when calling updateNamespaceFileContentExchange.'
+      )
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/files/content`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeFileContent>('put', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeFileUpdateRequest,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,

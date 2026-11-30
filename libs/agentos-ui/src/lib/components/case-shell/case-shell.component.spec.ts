@@ -2,7 +2,13 @@ import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { ElementRef, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
-import { Case, CaseRoleEnum, NamespaceControllerService, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
+import {
+  AdminCaseListing,
+  Case,
+  CaseRoleEnum,
+  NamespaceControllerService,
+  NamespaceListItemRoleEnum,
+} from '@whoz-oss/agentos-api-client'
 import { EMPTY, of, Subject, throwError } from 'rxjs'
 import { CaseShellComponent } from './case-shell.component'
 import { CaseStateService } from '../../services/case-state.service'
@@ -25,9 +31,11 @@ describe('CaseShellComponent', () => {
     deleteCase: jest.Mock
     setStarred: jest.Mock
     renameCase: jest.Mock
+    listMode: ReturnType<typeof signal<'mine' | 'all'>>
+    setListMode: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
-  let namespaceControllerMock: { listAllNamespace: jest.Mock }
+  let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
   let caseListUpdates$: Subject<string>
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
@@ -36,7 +44,22 @@ describe('CaseShellComponent', () => {
   function makeComponent(
     queryParams: Record<string, string> = {},
     cases: Case[] = [],
-    access: { isAdmin?: boolean; namespaceRole?: NamespaceListItemRoleEnum; namespacesError?: boolean } = {}
+    access: {
+      isAdmin?: boolean
+      namespaceRole?: NamespaceListItemRoleEnum
+      namespacesError?: boolean
+      adminCaseListingEffective?: AdminCaseListing
+      listMode?: 'mine' | 'all'
+      /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
+      namespaces?: Array<{
+        id: string
+        name: string
+        role: NamespaceListItemRoleEnum
+        adminCaseListingEffective?: AdminCaseListing
+        favorite?: boolean
+        personal?: boolean
+      }>
+    } = {}
   ): CaseShellComponent {
     queryParams$ = new Subject()
     routerMock = { navigate: jest.fn(), events: EMPTY }
@@ -48,6 +71,8 @@ describe('CaseShellComponent', () => {
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       setStarred: jest.fn().mockReturnValue(of(undefined)),
       renameCase: jest.fn().mockReturnValue(of(undefined)),
+      listMode: signal<'mine' | 'all'>(access.listMode ?? 'mine'),
+      setListMode: jest.fn(),
     }
     userStateMock = {
       currentUser: jest.fn().mockReturnValue(access.isAdmin ? { isAdmin: true } : null),
@@ -57,13 +82,25 @@ describe('CaseShellComponent', () => {
     connected$ = new Subject<void>()
     globalStreamMock = { caseListInvalidations$: caseListUpdates$, connected$ }
     namespaceControllerMock = {
-      listAllNamespace: jest
-        .fn()
-        .mockReturnValue(
-          access.namespacesError
-            ? throwError(() => new Error('502'))
-            : of(access.namespaceRole ? [{ id: NS_ID, name: 'Namespace', role: access.namespaceRole }] : [])
-        ),
+      listAllNamespace: jest.fn().mockReturnValue(
+        access.namespacesError
+          ? throwError(() => new Error('502'))
+          : of(
+              access.namespaces ??
+                (access.namespaceRole
+                  ? [
+                      {
+                        id: NS_ID,
+                        name: 'Namespace',
+                        role: access.namespaceRole,
+                        adminCaseListingEffective: access.adminCaseListingEffective,
+                      },
+                    ]
+                  : [])
+            )
+      ),
+      starNamespace: jest.fn().mockReturnValue(of(undefined)),
+      unstarNamespace: jest.fn().mockReturnValue(of(undefined)),
     }
     themeMock = {
       theme: jest.fn().mockReturnValue('light'),
@@ -182,6 +219,243 @@ describe('CaseShellComponent', () => {
     expect(component['canWriteActiveCase']()).toBe(true)
   })
 
+  describe('case list for admins (adminCaseListing)', () => {
+    const R = NamespaceListItemRoleEnum
+    const L = AdminCaseListing
+
+    describe('an administrator of the namespace', () => {
+      it.each([R.ADMIN, R.SUPER_ADMIN])('with OWN (%s): lists mine, no switch, nothing to force', (role) => {
+        const component = makeComponent({ ns: NS_ID }, [], { namespaceRole: role, adminCaseListingEffective: L.OWN })
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(component['effectiveListMode']()).toBe('mine')
+        expect(caseStateMock.setListMode).not.toHaveBeenCalled()
+      })
+
+      it.each([R.ADMIN, R.SUPER_ADMIN])('with SWITCH (%s): offers the switch and lets the user choose', (role) => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: role,
+          adminCaseListingEffective: L.SWITCH,
+        })
+
+        expect(component['canSwitchListMode']()).toBe(true)
+        expect(component['effectiveListMode']()).toBe('mine')
+        expect(caseStateMock.setListMode).not.toHaveBeenCalled()
+      })
+
+      it('with SWITCH keeps the choice of the user, mine or all', () => {
+        const all = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.ADMIN,
+          adminCaseListingEffective: L.SWITCH,
+          listMode: 'all',
+        })
+
+        expect(all['effectiveListMode']()).toBe('all')
+        expect(caseStateMock.setListMode).not.toHaveBeenCalled()
+      })
+
+      it.each([R.ADMIN, R.SUPER_ADMIN])('with ALL (%s): lists all, no switch', (role) => {
+        const component = makeComponent({ ns: NS_ID }, [], { namespaceRole: role, adminCaseListingEffective: L.ALL })
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(component['effectiveListMode']()).toBe('all')
+      })
+
+      it('with ALL forces the state to all', () => {
+        makeComponent({ ns: NS_ID }, [], { namespaceRole: R.ADMIN, adminCaseListingEffective: L.ALL })
+
+        expect(caseStateMock.setListMode).toHaveBeenCalledWith('all')
+      })
+
+      it('with OWN forces the state back to mine when it held all', () => {
+        makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.ADMIN,
+          adminCaseListingEffective: L.OWN,
+          listMode: 'all',
+        })
+
+        expect(caseStateMock.setListMode).toHaveBeenCalledWith('mine')
+      })
+
+      it('lists mine when the server sends no effective value', () => {
+        const component = makeComponent({ ns: NS_ID }, [], { namespaceRole: R.ADMIN })
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(component['effectiveListMode']()).toBe('mine')
+      })
+    })
+
+    describe('a member', () => {
+      it.each([L.OWN, L.SWITCH, L.ALL])('with %s: always mine, no switch, nothing forced', (listing) => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.MEMBER,
+          adminCaseListingEffective: listing,
+          listMode: 'all',
+        })
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(component['effectiveListMode']()).toBe('mine')
+      })
+
+      it('is brought back to mine when the state held all', () => {
+        makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.MEMBER,
+          adminCaseListingEffective: L.ALL,
+          listMode: 'all',
+        })
+
+        expect(caseStateMock.setListMode).toHaveBeenCalledWith('mine')
+      })
+
+      it('cannot reach all through the handler', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.MEMBER,
+          adminCaseListingEffective: L.SWITCH,
+        })
+
+        component['onListModeChanged']('all')
+
+        expect(caseStateMock.setListMode).not.toHaveBeenCalled()
+      })
+    })
+
+    it('is not offered to a platform admin who has no role in the namespace list', () => {
+      const component = makeComponent({ ns: NS_ID }, [], { isAdmin: true })
+
+      expect(component['canSwitchListMode']()).toBe(false)
+      expect(component['effectiveListMode']()).toBe('mine')
+    })
+
+    it('lists mine while the namespaces have not loaded', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const component = makeComponent({ ns: NS_ID }, [], { namespacesError: true })
+
+      expect(component['canSwitchListMode']()).toBe(false)
+      expect(component['effectiveListMode']()).toBe('mine')
+    })
+
+    describe('the handler of the switch', () => {
+      it('forwards a pick to the state service when the setting is SWITCH', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.ADMIN,
+          adminCaseListingEffective: L.SWITCH,
+        })
+
+        component['onListModeChanged']('all')
+        component['onListModeChanged']('mine')
+
+        expect(caseStateMock.setListMode).toHaveBeenNthCalledWith(1, 'all')
+        expect(caseStateMock.setListMode).toHaveBeenNthCalledWith(2, 'mine')
+      })
+
+      it.each([L.OWN, L.ALL])('ignores a pick when the setting is %s', (listing) => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaceRole: R.ADMIN,
+          adminCaseListingEffective: listing,
+        })
+        caseStateMock.setListMode.mockClear()
+
+        component['onListModeChanged']('mine')
+        component['onListModeChanged']('all')
+
+        expect(caseStateMock.setListMode).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('when the effective value changes', () => {
+      const namespaces = (listing: AdminCaseListing, role = R.ADMIN) => [
+        { id: NS_ID, name: 'Namespace', role, adminCaseListingEffective: listing },
+      ]
+
+      it('recomputes on a switch from one namespace to another with another value', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { ...namespaces(L.ALL)[0], id: 'ns-a', name: 'ns-a', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+            { ...namespaces(L.OWN)[0], id: 'ns-b', name: 'ns-b', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+          ],
+        })
+        expect(component['effectiveListMode']()).toBe('all')
+
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(component['effectiveListMode']()).toBe('mine')
+        expect(component['canSwitchListMode']()).toBe(false)
+      })
+
+      it('goes from SWITCH to OWN: the switch disappears and mine is forced', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { ...namespaces(L.SWITCH)[0], id: 'ns-a', name: 'ns-a', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+            { ...namespaces(L.OWN)[0], id: 'ns-b', name: 'ns-b', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+          ],
+        })
+        expect(component['canSwitchListMode']()).toBe(true)
+        caseStateMock.listMode.set('all')
+        TestBed.flushEffects()
+
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(caseStateMock.setListMode).toHaveBeenCalledWith('mine')
+      })
+
+      it('goes from SWITCH to ALL: the switch disappears and all is forced', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { ...namespaces(L.SWITCH)[0], id: 'ns-a', name: 'ns-a', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+            { ...namespaces(L.ALL)[0], id: 'ns-b', name: 'ns-b', role: NamespaceListItemRoleEnum.SUPER_ADMIN },
+          ],
+        })
+        expect(component['canSwitchListMode']()).toBe(true)
+
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(component['canSwitchListMode']()).toBe(false)
+        expect(caseStateMock.setListMode).toHaveBeenCalledWith('all')
+      })
+    })
+  })
+
+  describe('new case button state', () => {
+    it('is on the new case composer on the home of a namespace (no case, no parent case)', () => {
+      const component = makeComponent({ ns: NS_ID })
+
+      expect(component['isOnNewCaseComposer']()).toBe(true)
+    })
+
+    it('is not on the new case composer when a case is open', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' })
+
+      expect(component['isOnNewCaseComposer']()).toBe(false)
+    })
+
+    it('is not on the new case composer in the sub-case composer', () => {
+      const component = makeComponent({ ns: NS_ID, parentCase: 'root' })
+
+      expect(component['isOnNewCaseComposer']()).toBe(false)
+    })
+
+    it('follows the navigation between home, a case and a sub-case composer', () => {
+      const component = makeComponent({ ns: NS_ID })
+      expect(component['isOnNewCaseComposer']()).toBe(true)
+
+      queryParams$.next({ ns: NS_ID, case: 'c-1' })
+      TestBed.flushEffects()
+      expect(component['isOnNewCaseComposer']()).toBe(false)
+
+      queryParams$.next({ ns: NS_ID })
+      TestBed.flushEffects()
+      expect(component['isOnNewCaseComposer']()).toBe(true)
+
+      queryParams$.next({ ns: NS_ID, parentCase: 'root' })
+      TestBed.flushEffects()
+      expect(component['isOnNewCaseComposer']()).toBe(false)
+    })
+  })
+
   describe('theme', () => {
     // The mocked port is not a signal: the computed values below are read once, after the mock is set.
     it('is dark for a dark industry theme', () => {
@@ -295,6 +569,117 @@ describe('CaseShellComponent', () => {
 
       expect(errorSpy).toHaveBeenCalled()
       expect(alertSpy).toHaveBeenCalled()
+    })
+  })
+
+  describe('namespace star', () => {
+    const R = NamespaceListItemRoleEnum
+    const twoNamespaces = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: false },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+    ]
+    const favoriteOf = (component: CaseShellComponent, id: string): boolean | undefined =>
+      component['namespaces']().find((item) => item.id === id)?.favorite
+
+    it('stars at once and calls starNamespace', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+
+      expect(namespaceControllerMock.starNamespace).toHaveBeenCalledWith('ns-a')
+      expect(namespaceControllerMock.unstarNamespace).not.toHaveBeenCalled()
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+      expect(favoriteOf(component, 'ns-b')).toBe(true)
+    })
+
+    it('unstars and calls unstarNamespace', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+
+      component['onNamespaceStarToggled']({ id: 'ns-b', starred: false })
+
+      expect(namespaceControllerMock.unstarNamespace).toHaveBeenCalledWith('ns-b')
+      expect(namespaceControllerMock.starNamespace).not.toHaveBeenCalled()
+      expect(favoriteOf(component, 'ns-b')).toBe(false)
+    })
+
+    it('applies the star before the server answers', () => {
+      const answer$ = new Subject<void>()
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      namespaceControllerMock.starNamespace.mockReturnValue(answer$)
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+      answer$.complete()
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+    })
+
+    it.each([
+      { starred: true, id: 'ns-a', before: false },
+      { starred: false, id: 'ns-b', before: true },
+    ])('reverts and alerts when the server refuses (starred=$starred)', ({ starred, id, before }) => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      const failing = throwError(() => new Error('boom'))
+      namespaceControllerMock.starNamespace.mockReturnValue(failing)
+      namespaceControllerMock.unstarNamespace.mockReturnValue(failing)
+
+      component['onNamespaceStarToggled']({ id, starred })
+
+      expect(favoriteOf(component, id)).toBe(before)
+      expect(errorSpy).toHaveBeenCalled()
+      expect(alertSpy).toHaveBeenCalled()
+    })
+
+    it('keeps the selected namespace object when a star patches the list', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      const before = component['selectedNamespace']()
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+      TestBed.flushEffects()
+
+      expect(component['selectedNamespace']()).toBe(before)
+    })
+  })
+
+  describe('namespace opened when the URL has none', () => {
+    const R = NamespaceListItemRoleEnum
+    const list = [
+      { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+    ]
+
+    it('opens the personal namespace when there is one', () => {
+      makeComponent({}, [], { namespaces: list })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me' },
+        replaceUrl: true,
+      })
+    })
+
+    it('opens the first namespace by name, not the first the server sent, when there is no personal one', () => {
+      makeComponent({}, [], { namespaces: list.filter((item) => !item.personal) })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-a' },
+        replaceUrl: true,
+      })
+    })
+
+    it('falls back to the same default when the ns of the URL is unknown', () => {
+      const component = makeComponent({ ns: 'ns-gone' }, [], { namespaces: list })
+
+      expect(component['selectedNamespace']()?.id).toBe('ns-me')
+    })
+
+    it('keeps the namespace of the URL when it exists', () => {
+      const component = makeComponent({ ns: 'ns-z' }, [], { namespaces: list })
+
+      expect(component['selectedNamespace']()?.id).toBe('ns-z')
+      expect(routerMock.navigate).not.toHaveBeenCalled()
     })
   })
 

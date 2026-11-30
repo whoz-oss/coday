@@ -47,4 +47,12 @@ data class CaseResourceBinding(
     /** A family deleted before its workspace was ever prepared: nothing on disk depends on it. */
     val removedBeforePreparation: Boolean
         get() = status == CaseResourceStatus.REMOVED && baseSha == null && setup == SetupState.NOT_STARTED
+
+    /**
+     * The user the family's service-side Git operations act for: the creator of its root case, read
+     * from the audited `createdBy`. Null when the binding was created outside a user request
+     * (a scheduled prompt, an agent-started case), in which case only the shared auth setting layers apply.
+     */
+    val familyUserId: UUID?
+        get() = metadata.createdBy?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 }

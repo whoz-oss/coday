@@ -1,4 +1,11 @@
-<ds-drawer position="end" [(open)]="filesOpen" drawerWidth="400px" [mobileFullWidth]="true">
+<ds-drawer
+  position="end"
+  [(open)]="filesOpen"
+  [drawerWidth]="drawerWidth.width() + 'px'"
+  [mobileFullWidth]="true"
+  [resizable]="true"
+  (widthChange)="drawerWidth.setWidth($event)"
+>
   <div dsDrawerSide class="case-home__drawer-side">
     @if (filesOpen()) {
       <agentos-exchange-shell
@@ -86,7 +93,7 @@
           <textarea
             #composerInput
             class="case-home__input"
-            placeholder="Describe your task or ask a question…"
+            [placeholder]="placeholder()"
             rows="4"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
@@ -128,10 +135,17 @@
                     [disabled]="isCreating() || !!pendingCaseId()"
                     (change)="onWorktreeChange($event)"
                   />
-                  <span>Create a worktree</span>
+                  <span class="case-home__worktree-long">Create a worktree</span>
+                  <span class="case-home__worktree-short">Worktree</span>
                 </label>
               }
-              <span class="case-home__hint">{{ preferences.composerHint() }}</span>
+              <agentos-case-settings
+                [model]="modelName()"
+                [effort]="reasoningEffort()"
+                [disabled]="!canChangeSettings()"
+                (modelSelected)="onModelSelected($event)"
+                (effortSelected)="onEffortSelected($event)"
+              />
             </div>
             <!-- Mic (or cancel while recording) right next to the send button, on its left -->
             <div class="case-home__footer-right">

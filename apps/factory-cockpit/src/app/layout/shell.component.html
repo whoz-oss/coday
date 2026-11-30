@@ -1,7 +1,13 @@
 <mat-toolbar class="topbar">
+  @if (handset()) {
+    <button mat-icon-button type="button" class="menu-btn" aria-label="Open navigation" (click)="drawer.toggle()">
+      <mat-icon aria-hidden="true">menu</mat-icon>
+    </button>
+  }
+
   <a class="brand" routerLink="/workstreams" aria-label="WHOZ Factory, home">
     <img src="W.svg" alt="WHOZ" class="whoz-logo" aria-hidden="true" />
-    WHOZ Factory
+    <span class="brand-label">WHOZ Factory</span>
   </a>
 
   <nav class="crumbs" aria-label="Breadcrumb">
@@ -33,13 +39,15 @@
     >
   </div>
 
-  <mat-slide-toggle
-    class="destroyed-toggle"
-    [checked]="store.showDestroyed()"
-    (change)="store.showDestroyed.set($event.checked)"
-  >
-    Destroyed runs
-  </mat-slide-toggle>
+  @if (!handset()) {
+    <mat-slide-toggle
+      class="destroyed-toggle"
+      [checked]="store.showDestroyed()"
+      (change)="store.showDestroyed.set($event.checked)"
+    >
+      Destroyed runs
+    </mat-slide-toggle>
+  }
 
   <ds-theme-picker />
 
@@ -47,7 +55,13 @@
 </mat-toolbar>
 
 <mat-sidenav-container class="body">
-  <mat-sidenav mode="side" opened disableClose class="rail">
+  <mat-sidenav
+    #drawer
+    [mode]="handset() ? 'over' : 'side'"
+    [opened]="!handset()"
+    [disableClose]="!handset()"
+    class="rail"
+  >
     <nav aria-label="Main navigation" class="rail-nav">
       @for (item of nav; track item.link) {
         <a
@@ -56,12 +70,25 @@
           routerLinkActive="active"
           #rla="routerLinkActive"
           [attr.aria-current]="rla.isActive ? 'page' : null"
+          (click)="closeOnHandset(drawer)"
         >
           <span class="rail-icon"
             ><mat-icon aria-hidden="true">{{ item.icon }}</mat-icon></span
           >
           <span class="rail-label">{{ item.label }}</span>
         </a>
+      }
+
+      @if (handset()) {
+        <div class="rail-toggle">
+          <mat-slide-toggle
+            class="destroyed-toggle"
+            [checked]="store.showDestroyed()"
+            (change)="store.showDestroyed.set($event.checked)"
+          >
+            Destroyed runs
+          </mat-slide-toggle>
+        </div>
       }
     </nav>
   </mat-sidenav>

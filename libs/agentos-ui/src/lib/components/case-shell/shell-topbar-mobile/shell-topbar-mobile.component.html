@@ -58,43 +58,16 @@
         (keyup.escape)="nsMenuClosed.emit($event)"
       ></div>
       <div class="shell-topbar-mobile__ns-menu">
-        @for (ns of namespaces(); track ns.id) {
-          <button
-            class="shell-topbar-mobile__ns-item"
-            type="button"
-            [class.shell-topbar-mobile__ns-item--active]="ns.id === selectedNamespace()?.id"
-            (click)="namespaceSelected.emit(ns)"
-          >
-            <span class="shell-topbar-mobile__ns-item-mark">{{ ns.name.charAt(0).toUpperCase() }}</span>
-            <span class="shell-topbar-mobile__ns-item-name">{{ ns.name }}</span>
-            @if (ns.id === selectedNamespace()?.id) {
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="var(--color-accent)"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-            }
-          </button>
-        }
-        @if (canConfigureNamespace() && selectedNamespace()) {
-          <div class="shell-topbar-mobile__ns-separator" role="separator"></div>
-          <button
-            class="shell-topbar-mobile__ns-item shell-topbar-mobile__ns-item--config"
-            type="button"
-            (click)="configureNamespaceRequested.emit()"
-          >
-            <span class="material-icons shell-topbar-mobile__ns-config-icon" aria-hidden="true">settings</span>
-            <span class="shell-topbar-mobile__ns-item-name">Configure {{ selectedNamespace()?.name }}</span>
-          </button>
-        }
+        <agentos-namespace-menu
+          [namespaces]="namespaces()"
+          [selectedId]="selectedNamespace()?.id ?? null"
+          [selectedName]="selectedNamespace()?.name ?? null"
+          [canConfigure]="canConfigureNamespace()"
+          (namespaceSelected)="namespaceSelected.emit($event)"
+          (starToggled)="namespaceStarToggled.emit($event)"
+          (configureRequested)="configureNamespaceRequested.emit()"
+          (closeRequested)="closeMenu()"
+        />
       </div>
     }
   </div>
@@ -106,7 +79,8 @@
   <button
     class="btn btn-primary btn-icon shell-topbar-mobile__new-btn"
     type="button"
-    title="New case"
+    [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+    [disabled]="newCaseDisabled()"
     (click)="createRequested.emit()"
   >
     <svg

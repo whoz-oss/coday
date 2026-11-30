@@ -15,6 +15,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.slot
+import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
+import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
@@ -530,6 +532,77 @@ class AgentSimpleToolCallbackUnitSpec :
             imageUserMsg shouldNotBe null
             imageUserMsg!!.text shouldContain "Attached"
             imageUserMsg.media shouldHaveSize 1
+        }
+
+        "history replay stops at the user message of the turn of a context reset, tool exchange kept well-formed" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+
+            val promptSlot = slot<Prompt>()
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(capture(promptSlot)).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("response")
+
+            val agent =
+                AgentSimple(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    chatClient = mockChatClient,
+                    tools = emptyList(),
+                    instructions = "be helpful",
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+
+            val history =
+                listOf(
+                    userMessage(namespaceId, caseId, "turn one"),
+                    MessageEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        actor = Actor(agentId.toString(), "TestAgent", ActorRole.AGENT),
+                        content = listOf(MessageContent.Text("answer one")),
+                    ),
+                    userMessage(namespaceId, caseId, "turn two"),
+                    ToolRequestEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        toolRequestId = "compact-1",
+                        toolName = "CASE__CompactContext",
+                        args = """{"summary":"the gist"}""",
+                    ),
+                    ToolResponseEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        toolRequestId = "compact-1",
+                        toolName = "CASE__CompactContext",
+                        output = MessageContent.Text("Context compacted. Summary of the earlier conversation:\nthe gist"),
+                        toolMetadata = mapOf(CONTEXT_RESET_METADATA_KEY to ContextResetKind.COMPACT.name),
+                    ),
+                    userMessage(namespaceId, caseId, "turn three"),
+                )
+
+            agent.run(history).toList()
+
+            val messages = promptSlot.captured.instructions
+            // The system message stays first
+            messages[0].shouldBeInstanceOf<org.springframework.ai.chat.messages.SystemMessage>()
+            val texts = messages.map { it.text.orEmpty() }
+            texts.none { it.contains("turn one") || it.contains("answer one") } shouldBe true
+            texts[1] shouldContain "turn two"
+
+            // The tool call is followed by its response, which carries the summary
+            val callIndex =
+                messages.indexOfFirst {
+                    it is org.springframework.ai.chat.messages.AssistantMessage && it.toolCalls.isNotEmpty()
+                }
+            val toolResponse =
+                messages[callIndex + 1].shouldBeInstanceOf<org.springframework.ai.chat.messages.ToolResponseMessage>()
+            toolResponse.responses.single().id() shouldBe "compact-1"
+            toolResponse.responses.single().responseData() shouldContain "the gist"
+            texts.last() shouldContain "turn three"
         }
 
         "NonTransientAiException from LLM provider surfaces as ErrorEvent + AgentFinishedEvent, no generic error" {

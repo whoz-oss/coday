@@ -17,6 +17,7 @@ export interface PhaseSegment {
     | 'indeterminate'
     | 'running'
     | 'waiting_human'
+    | 'waiting_external'
     | 'pending'
     | 'skipped'
 }
@@ -37,16 +38,26 @@ export interface RunSummary {
    */
   waitingHuman?: boolean
   goal: string
-  costUsd: number
+  /** Run-wide real cost; null when analytics are unavailable. */
+  costUsd: number | null
   /**
-   * Number of cost-incurring units whose price is unknown. When > 0 the
-   * displayed `costUsd` is only a LOWER BOUND: it must never be shown as an
-   * exact figure. Absent/0 means the cost is considered complete.
+   * Number of cost-incurring units whose price is unknown. Null means the
+   * analytics service could not determine completeness, so cost is not exact.
    */
-  unknownCostCount?: number
+  unknownCostCount?: number | null
   durationSec: number
-  tokens: number
+  tokens: number | null
   phases: PhaseSegment[]
+  /**
+   * AgentOS case to open from the dashboard Conversation button: the controller case when Factory exposes one,
+   * else the run root case (case of the entry agent step attempt). Absent until the first agent step is dispatched.
+   */
+  mainCaseId?: string
+  /**
+   * Backend reason shown on the run card when a workspace pre-check refused the run (WZ-36423). Mapped from the
+   * `WORKSPACE_PRECHECK_FAILED` blocker of the detail; absent when the run was not refused.
+   */
+  failureReason?: string
 }
 
 /**
@@ -86,12 +97,12 @@ export interface FactoryRun {
    * declarative projections). An unparseable value is dropped at mapping time.
    */
   createdAt?: string
-  /** Real cost of the run (USD). */
-  costUsd: number
+  /** Real run cost (USD), null when analytics are unavailable. */
+  costUsd: number | null
   /** Total run duration in seconds. */
   durationSec: number
   /** Total tokens consumed by the run. */
-  tokens: number
+  tokens: number | null
   /** Phase-bar segments of the run. */
   phases: PhaseSegment[]
   /**
@@ -102,6 +113,11 @@ export interface FactoryRun {
    * (normal state when no agent step has executed yet).
    */
   controllerCaseId?: string
+  /**
+   * AgentOS case to open from the dashboard Conversation button: controller case when Factory exposes one, else the
+   * run root case (entry agent step attempt case). Absent until the first agent step is dispatched.
+   */
+  mainCaseId?: string
   finalCostUsd?: number // destroyed runs (only set when a real teardown exists)
   /** Full run summary (status, current phase, goal…). */
   run?: RunSummary
@@ -134,19 +150,20 @@ export interface RecentTask {
 export interface CostSummary {
   /** Number of active workflows (= number of derived sandbox cards). */
   active: number
-  /** Sum of the real workflow costs (`RunSummary.costUsd`). */
-  workflowsUsd: number
+  /** Sum of real workflow costs; null when any active run is unavailable. */
+  workflowsUsd: number | null
   /** Real total: currently equal to `workflowsUsd` (no other real source). */
-  totalUsd: number
+  totalUsd: number | null
   /** @deprecated no real source: was a mocked Archay orchestrator cost. */
   archayUsd?: number
   /** @deprecated no real source: was a mocked destroyed-sandbox total. */
   destroyedUsd?: number
   /**
    * Sum of the {@link RunSummary.unknownCostCount} of the active runs. When
-   * > 0 the aggregated `workflowsUsd`/`totalUsd` are lower bounds.
+   * > 0 the aggregated `workflowsUsd`/`totalUsd` are lower bounds; null means
+   * completeness cannot be established because analytics are unavailable.
    */
-  unknownCostCount?: number
+  unknownCostCount?: number | null
 }
 
 /* ───── Session ───── */
@@ -154,7 +171,7 @@ export interface CostSummary {
 export interface SessionStep {
   key: string
   tone: Tone
-  status: 'done' | 'running' | 'failed' | 'blocked' | 'waiting_human' | 'pending' | 'skipped'
+  status: 'done' | 'running' | 'failed' | 'blocked' | 'waiting_human' | 'waiting_external' | 'pending' | 'skipped'
   durationSec?: number
 }
 
@@ -163,6 +180,7 @@ export type TimelineStepStatus =
   | 'ready'
   | 'running'
   | 'waiting_human'
+  | 'waiting_external'
   | 'completed'
   | 'failed'
   | 'indeterminate'
@@ -195,6 +213,11 @@ export interface TimelineBlock {
   caseId?: string
   /** Failure code of the attempt, when it failed. */
   failureCode?: string
+  /** Backend execution identity, including code/human executions without an agent attempt. */
+  executionId?: string
+  executionNumber?: number
+  cycleNumber?: number
+  triggeringExecutionId?: string
   /** Authoritative active execution duration; independent from wall-clock geometry. */
   activeDurationSec?: number
   /** Authoritative human-wait duration; independent from wall-clock geometry. */
@@ -245,8 +268,10 @@ export interface RunEvent {
  * `GET /api/factory/workflows/:id/attempts`.
  */
 export interface AgentAttempt {
-  /** Frozen mandate dispatched for this exact attempt, absent when not available. */
+  /** Frozen mandate dispatched for this exact attempt, absent when not recorded. */
   effectiveMandate?: string
+  /** Model resolved by Factory for this exact attempt, when the backend records it. */
+  resolvedModel?: { provider: string; model: string }
   attemptId: string
   stepId: string
   attemptNumber: number
@@ -267,6 +292,34 @@ export interface AgentAttempt {
   waitingDurationMs?: number
   /** Start of the currently open waiting interval, absent/null while not waiting. */
   waitingSince?: string
+  correctionCycleId?: string
+  correctionCycleNumber?: number
+  triggeringExecutionId?: string
+}
+
+/** Historical execution supplied by the projection for every responsibility kind. */
+export interface StepExecution {
+  executionId: string
+  stepId: string
+  executionNumber: number
+  cycleNumber?: number
+  status: string
+  startedAt?: string
+  completedAt?: string
+  attemptId?: string
+  resultEvidenceId?: string
+  triggeringExecutionId?: string
+}
+
+export interface CorrectionCycle {
+  cycleId: string
+  cycleNumber: number
+  maxCycles: number
+  status: string
+  triggeringStepId: string
+  triggeringAttemptId?: string
+  triggeringExecutionId?: string
+  returnTargetStepId: string
 }
 
 /**
@@ -291,6 +344,8 @@ export interface BlockSelection {
   attemptId?: string
   /** AgentOS case id of the clicked attempt, when known. */
   caseId?: string
+  /** Exact non-agent or agent execution identity when projected by Factory. */
+  executionId?: string
 }
 
 /**
@@ -344,6 +399,8 @@ export interface PhaseDetail {
   caseId?: string
   /** Failure code of the current attempt, when it failed. */
   failureCode?: string
+  /** The attempts read failed; retained attempts may therefore be stale. */
+  attemptsLoadError?: string
   sections: PhaseSection[]
 }
 
@@ -398,6 +455,8 @@ export interface HumanInteraction {
   recipient?: string
   recipientRole?: string
   namespaceId?: string
+  /** Backend-pinned execution generation for outcome-managed checkpoints. */
+  executionId?: string
   createdAt?: string
 }
 
@@ -433,6 +492,19 @@ export type BlockerCode =
   | 'REAL_COST_PAUSED'
   | 'VERIFICATION_FAILED'
   | 'UNKNOWN_RUNTIME'
+  | 'AGENT_KILL_UNCONFIRMED'
+  | 'WORKSPACE_PRECHECK_FAILED'
+
+/**
+ * Outcome of the last Stop of a run, when it was refused, not confirmed or failed. A Stop that AgentOS refuses
+ * (`not_authorized`) or cannot be asked (`error`) changes nothing; `unconfirmed` means the run was sealed but the
+ * agents are not proven stopped yet, so the Stop can be retried.
+ */
+export interface StopFeedback {
+  workflowId: string
+  kind: 'not_authorized' | 'unconfirmed' | 'error'
+  message: string
+}
 
 /** One active blocker preventing a workflow from progressing unattended. */
 export interface WorkflowBlocker {
@@ -519,6 +591,11 @@ export interface SessionDetail {
    * Absent when the backend exposes no controller case.
    */
   controllerCaseId?: string
+  /**
+   * AgentOS case to open for this run: controller case when Factory exposes one, else the run root case (entry agent
+   * step attempt case). Absent until the first agent step is dispatched.
+   */
+  mainCaseId?: string
   status: RunStatus
   /** Authoritative execution state, kept separate from the coarse run status. */
   executionState: TimelineStepStatus
@@ -528,16 +605,19 @@ export interface SessionDetail {
   /** Canonical absolute origin used for every relative timeline coordinate. */
   timelineOriginAt?: string
   workflow: string
-  costUsd: number
-  /**
-   * Number of cost-incurring units whose price is unknown (see
-   * {@link RunSummary.unknownCostCount}). When > 0 `costUsd` is a lower bound.
-   */
-  unknownCostCount?: number
+  /** Run-wide real cost; null when analytics are unavailable. */
+  costUsd: number | null
+  /** Null means analytics cannot establish whether this cost is complete. */
+  unknownCostCount?: number | null
   durationSec: number
-  tokens: number
-  tokensRead: number
-  tokensWritten: number
+  /** Run-wide cumulative token total, undefined when not provided by realCost. */
+  tokens: number | null
+  /** Run-wide input tokens, undefined when not provided by realCost. */
+  tokensRead: number | null
+  /** Run-wide output tokens, undefined when not provided by realCost. */
+  tokensWritten: number | null
+  cacheReadTokens?: number | null
+  cacheWriteTokens?: number | null
   steps: SessionStep[]
   lanes: TimelineLane[]
   nowSec: number
@@ -556,6 +636,12 @@ export interface SessionDetail {
    * Absent when the backend exposes none (or when the enrichment failed).
    */
   attempts?: AgentAttempt[]
+  /** Attempts could not be refreshed. Existing attempts, if any, may be stale. */
+  attemptsLoadError?: string
+  /** Historical executions supplied by the projection, including code/human work. */
+  stepExecutions?: StepExecution[]
+  /** Current bounded correction cycle, when Factory exposes one. */
+  correction?: CorrectionCycle
   /**
    * Attempt id the cockpit may cancel right now, resolved from real state
    * (a `cancel_attempt` allowed action, else a running attempt). Absent when no
@@ -599,6 +685,8 @@ export interface SessionDetail {
 
   /** Attempt-specific phase details, keyed by durable attempt id. */
   phaseByAttemptId?: Map<string, PhaseDetail>
+  /** Execution-specific details for projected code/human/agent history. */
+  phaseByExecutionId?: Map<string, PhaseDetail>
 
   /**
    * Events filtered by stepId, pre-computed from evidence + interactions.
@@ -624,4 +712,6 @@ export interface SessionDetail {
    * attempt was unknown at map-build time).
    */
   eventsByAttemptId?: Map<string, RunEvent[]>
+  /** Exact execution-scoped events for projected code/human/agent executions. */
+  eventsByExecutionId?: Map<string, RunEvent[]>
 }

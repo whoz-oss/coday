@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -118,6 +119,11 @@ class AgentSimple(
      * Mirrors [AgentConfigProperties.maxAttachedImages] (default 20).
      */
     val maxAttachedImages: Int = 20,
+    /**
+     * Whether a provider HTTP error shown to the case carries the provider response body
+     * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
+     */
+    private val exposeProviderResponseBody: Boolean = true,
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -133,6 +139,16 @@ class AgentSimple(
 
             // Channel to collect tool events from callbacks
             val toolEventChannel = Channel<CaseEvent>(Channel.UNLIMITED)
+
+            // Size of the last message list sent to the provider, for the summary of a rejected request.
+            var sentMessageCount: Int? = null
+            fun requestSummary() =
+                ProviderRequestSummary(
+                    llmProvider = llmProvider,
+                    llmModel = llmModel,
+                    messageCount = sentMessageCount,
+                    toolNames = tools.map { it.name },
+                )
 
             try {
                 // Build the system message from systemPrompt + instructions (either or both may be null)
@@ -198,6 +214,7 @@ class AgentSimple(
 
                 while (true) {
                     val allMessages = listOfNotNull(effectiveSystemMessage) + convertEventsToMessages(events + runEvents)
+                    sentMessageCount = allMessages.size
 
                     logger.debug {
                         "[AgentSimple] agent=$name sending ${allMessages.size} messages to LLM $llmProvider/$llmModel with ${tools.size} tool(s)" +
@@ -275,7 +292,7 @@ class AgentSimple(
                 }
                 emitInterruptAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger)
             } catch (e: NonTransientAiException) {
-                emitProviderErrorAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger)
+                emitProviderErrorAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger, requestSummary())
             } catch (e: Exception) {
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is CostRunStopped }) {
                     // Tool-only rounds may still have events buffered when a cost stop arrives.
@@ -284,7 +301,15 @@ class AgentSimple(
                         emit(toolEvent)
                     }
                 }
-                handleGenericAgentException(this@AgentSimple, e, namespaceId, caseId, logger)
+                handleGenericAgentException(
+                    this@AgentSimple,
+                    e,
+                    namespaceId,
+                    caseId,
+                    logger,
+                    requestSummary(),
+                    exposeProviderResponseBody,
+                )
             }
         }
 
@@ -463,8 +488,13 @@ class AgentSimple(
      * the pattern used by AgentAdvancedContext. Budget management (newest-first) is governed
      * by [maxAttachedImages]. Tool responses whose images exceed the budget
      * receive a text marker instead.
+     *
+     * Only the events since the last context reset (ClearContext or CompactContext tool of the CASE integration)
+     * are converted, see [sinceContextReset]; the case log itself is untouched. A reset made during a run takes
+     * effect from the next run at the latest: Spring AI keeps its own message list for the streamed call in progress.
      */
-    internal fun convertEventsToMessages(events: List<CaseEvent>): List<Message> {
+    internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
+        val events = allEvents.sinceContextReset()
         val messages = mutableListOf<Message>()
         val toolCallsForCurrentMessage = mutableListOf<AssistantMessage.ToolCall>()
         val toolResponses = mutableMapOf<String, ToolResponseEvent>()
@@ -487,7 +517,7 @@ class AgentSimple(
 
         val lastUserMessageIndex =
             events.indexOfLast {
-                it is MessageEvent && it.actor.role == ActorRole.USER
+                it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn
             }
 
         // Second pass: build messages with tool calls

@@ -2,6 +2,7 @@ package io.whozoss.agentos.agentConfig
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -10,12 +11,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.testutil.yamlExportMapper
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.UserService
 import org.springframework.http.HttpHeaders
+import java.nio.file.Files
+import java.time.Duration
 import java.util.UUID
 
 /**
@@ -185,7 +190,8 @@ class AgentConfigControllerExportSpec : StringSpec({
         val body = controller.export(c.metadata.id).body!!
 
         body shouldContain "integrations:"
-        body shouldContain "NAMESPACE_FILE_EXCHANGE: null"
+        body.lines() shouldContain "  NAMESPACE_FILE_EXCHANGE:"
+        body shouldNotContain "null"
     }
 
     "export YAML preserves an empty-list integration value (explicit opt-out)" {
@@ -212,7 +218,8 @@ class AgentConfigControllerExportSpec : StringSpec({
 
         body shouldContain "JIRA:"
         body shouldContain "GetIssue"
-        body shouldContain "NAMESPACE_FILE_EXCHANGE: null"
+        body.lines() shouldContain "  NAMESPACE_FILE_EXCHANGE:"
+        body shouldNotContain "null"
         body shouldContain "CASE_FILE_EXCHANGE: []"
     }
 
@@ -403,6 +410,91 @@ class AgentConfigControllerExportSpec : StringSpec({
             else yaml shouldContain "delegationTimeoutSeconds: 3600"
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Readable output and exact round-trip (#1794)
+    // -------------------------------------------------------------------------
+
+    "export writes readable YAML: block scalars, plain strings and bare null keys" {
+        val c =
+            config(
+                name = "ExampleAgent",
+                description = "A specialist agent.\nHandles example tasks.",
+                instructions = "First paragraph.\n\n## Rules\n- Answer in French\n- Be brief",
+                integrations = linkedMapOf("FILES" to null, "PROJECT_SCRIPTS" to listOf("gradle")),
+            ).copy(skillSelectors = listOf("agent-brief"))
+        every { service.findById(c.metadata.id) } returns c
+
+        val body = controller.export(c.metadata.id).body!!
+
+        body shouldBe
+            """
+            name: ExampleAgent
+            description: |-
+              A specialist agent.
+              Handles example tasks.
+            instructions: |-
+              First paragraph.
+
+              ## Rules
+              - Answer in French
+              - Be brief
+            executionMode: ADVANCED
+            integrations:
+              FILES:
+              PROJECT_SCRIPTS:
+                - gradle
+            skillSelectors:
+              - agent-brief
+
+            """.trimIndent()
+    }
+
+    "exported YAML re-imported by the filesystem repository gives back every exported field" {
+        val source =
+            config(
+                name = "Round Trip",
+                description = "Handles: tricky # text\n  indented line\n\nwith \"quotes\", 'single' and back\\slash\n",
+                instructions =
+                    "Intro: see `x`\n\n```kotlin\nfun main() {\n    println(\"hi \\\\ there\")  # not a comment\n}\n```\n\n" +
+                        "- item: with colon\ntrailing space \nlast line\n\n",
+                modelName = "123",
+                integrations =
+                    linkedMapOf(
+                        "ALL_TOOLS" to null,
+                        "OPTED_OUT" to emptyList(),
+                        "RESTRICTED" to listOf("GetIssue", "true", "*star"),
+                    ),
+                subAgents = listOf("*Fixer", "Reviewer"),
+            ).copy(delegationTimeoutSeconds = 3600, skillSelectors = listOf("core/**", "2024-01-01"))
+        every { service.findById(source.metadata.id) } returns source
+
+        val body = controller.export(source.metadata.id).body!!
+
+        val root = Files.createTempDirectory("agent-export-roundtrip")
+        val agentsDir = Files.createDirectories(root.resolve("agents"))
+        Files.writeString(agentsDir.resolve("x.yaml"), body)
+        val delegate = mockk<AgentConfigRepository>()
+        every { delegate.findByParent(namespaceId, withDisabled = true) } returns emptyList()
+        val namespaceRepository = mockk<NamespaceRepository>()
+        every { namespaceRepository.findByIds(listOf(namespaceId)) } returns
+            listOf(Namespace(metadata = EntityMetadata(id = namespaceId), name = "ns", configPath = root.toString()))
+
+        val imported =
+            FilesystemAgentConfigRepository(delegate, namespaceRepository, ttl = Duration.ofMinutes(5))
+                .findByParent(namespaceId)
+                .single()
+
+        imported.name shouldBe source.name
+        imported.description shouldBe source.description
+        imported.instructions shouldBe source.instructions
+        imported.modelName shouldBe source.modelName
+        imported.integrations shouldBe source.integrations
+        imported.subAgents shouldBe source.subAgents
+        imported.delegationTimeoutSeconds shouldBe source.delegationTimeoutSeconds
+        imported.skillSelectors shouldBe source.skillSelectors
+    }
+
 
     "export writes the resolved execution mode, and omits the default SIMPLE" {
         val legacyAdvanced = config()

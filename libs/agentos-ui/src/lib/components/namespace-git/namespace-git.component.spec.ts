@@ -18,22 +18,27 @@ describe('NamespaceGitComponent loading and safe updates', () => {
     associated: true,
     repositoryUrl: 'https://forge.example/org/repo.git',
     mainBranch: 'trunk',
-    serviceAuthSettingId: 'shared-auth',
+    serviceAuthSettingName: 'GITHUB_TOKEN',
     autoWorktreeForRootCases: true,
     setupCommand: 'pnpm install --ignore-scripts',
     checkoutStatus: NamespaceGitCheckoutStatusEnum.READY,
   }
   let http: HttpTestingController
   let fixture: ComponentFixture<NamespaceGitComponent>
-  let authSettings: { loadNamespaceSettings: jest.Mock }
+  let authSettings: {
+    loadNamespaceSettings: jest.Mock
+    loadUserSettings: jest.Mock
+    loadPlatformSettings: jest.Mock
+  }
+
+  const token = (id: string, name: string): AuthSettingDto =>
+    ({ id, name, authType: 'BearerTokenAuthSetting' }) as AuthSettingDto
 
   beforeEach(() => {
     authSettings = {
-      loadNamespaceSettings: jest
-        .fn()
-        .mockReturnValue(
-          of([{ id: 'shared-auth', name: 'Git service', authType: 'BearerTokenAuthSetting' } as AuthSettingDto])
-        ),
+      loadNamespaceSettings: jest.fn().mockReturnValue(of([token('ns-token', 'GITHUB_TOKEN')])),
+      loadUserSettings: jest.fn().mockReturnValue(of([])),
+      loadPlatformSettings: jest.fn().mockReturnValue(of([token('platform-token', 'GITHUB_TOKEN')])),
     }
     TestBed.configureTestingModule({
       imports: [NamespaceGitComponent],
@@ -64,7 +69,7 @@ describe('NamespaceGitComponent loading and safe updates', () => {
 
   function enterMinimumFields(component: NamespaceGitComponent): void {
     component.repositoryUrl.set('https://forge.example/org/new.git')
-    component.serviceAuthSettingId.set('shared-auth')
+    component.serviceAuthSettingName.set('GITHUB_TOKEN')
     fixture.detectChanges()
   }
 
@@ -104,7 +109,7 @@ describe('NamespaceGitComponent loading and safe updates', () => {
     expect(save.request.body).toEqual({
       repositoryUrl: 'https://forge.example/org/corrected.git',
       mainBranch: 'trunk',
-      serviceAuthSettingId: 'shared-auth',
+      serviceAuthSettingName: 'GITHUB_TOKEN',
       autoWorktreeForRootCases: true,
       setupCommand: 'pnpm install --ignore-scripts',
     })
@@ -168,5 +173,88 @@ describe('NamespaceGitComponent loading and safe updates', () => {
     expect(component.canSave()).toBe(false)
     expect(fixture.nativeElement.textContent).toContain('Auth settings unavailable')
     expect(fixture.nativeElement.querySelector('#git-retry')).not.toBeNull()
+  })
+
+  it('lists each name once, labelled with the layers defining it, and drops kinds that cannot authenticate HTTPS', () => {
+    authSettings.loadUserSettings.mockImplementation((scope: string) =>
+      of(scope === 'global' ? [token('mine-token', 'MY_TOKEN')] : [])
+    )
+    authSettings.loadNamespaceSettings.mockReturnValue(
+      of([
+        token('ns-token', 'GITHUB_TOKEN'),
+        { id: 'oauth', name: 'OAUTH_APP', authType: 'OAuthRegisteredAuthSetting' } as AuthSettingDto,
+      ])
+    )
+    const component = create()
+    http.expectOne(url).flush({ associated: false, autoWorktreeForRootCases: false })
+
+    expect(component.authSettingOptions().map((option) => option.label)).toEqual([
+      'GITHUB_TOKEN (namespace, platform)',
+      'MY_TOKEN (mine)',
+    ])
+  })
+
+  it('survives a failing personal or platform layer', () => {
+    authSettings.loadUserSettings.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+    authSettings.loadPlatformSettings.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+    const component = create()
+    http.expectOne(url).flush({ associated: false, autoWorktreeForRootCases: false })
+
+    expect(component.isLoading()).toBe(false)
+    expect(component.authSettingOptions().map((option) => option.label)).toEqual(['GITHUB_TOKEN (namespace)'])
+  })
+
+  it('preselects the name of a legacy association saved by id, and saves it by name without the id', () => {
+    const component = create()
+    http.expectOne(url).flush({ ...configured, serviceAuthSettingName: undefined, serviceAuthSettingId: 'ns-token' })
+    fixture.detectChanges()
+
+    expect(component.serviceAuthSettingName()).toBe('GITHUB_TOKEN')
+    expect(component.legacyReferenceUnresolved()).toBe(false)
+    component.save()
+    const save = http.expectOne(url)
+    expect(save.request.method).toBe('PUT')
+    expect(save.request.body.serviceAuthSettingName).toBe('GITHUB_TOKEN')
+    expect(save.request.body.serviceAuthSettingId).toBeUndefined()
+    save.flush(configured)
+  })
+
+  it('asks for a new choice when a legacy id is not defined by any visible layer', () => {
+    const component = create()
+    http.expectOne(url).flush({ ...configured, serviceAuthSettingName: undefined, serviceAuthSettingId: 'unknown-id' })
+    fixture.detectChanges()
+
+    expect(component.serviceAuthSettingName()).toBe('')
+    expect(component.legacyReferenceUnresolved()).toBe(true)
+    expect(component.canSave()).toBe(false)
+    expect(fixture.nativeElement.textContent).toContain('not visible here')
+  })
+
+  it('keeps a saved name that no visible layer defines selectable, marked not found', () => {
+    authSettings.loadNamespaceSettings.mockReturnValue(of([]))
+    authSettings.loadPlatformSettings.mockReturnValue(of([]))
+    const component = create()
+    http.expectOne(url).flush(configured)
+
+    expect(component.authSettingOptions().map((option) => option.label)).toEqual(['GITHUB_TOKEN (not found)'])
+  })
+
+  it('warns when the selected name is defined only in personal layers', () => {
+    authSettings.loadNamespaceSettings.mockReturnValue(of([]))
+    authSettings.loadPlatformSettings.mockReturnValue(of([]))
+    authSettings.loadUserSettings.mockReturnValue(of([token('mine-token', 'GITHUB_TOKEN')]))
+    const component = create()
+    http.expectOne(url).flush(configured)
+    fixture.detectChanges()
+
+    expect(component.selectedNameIsPersonalOnly()).toBe(true)
+    expect(fixture.nativeElement.textContent).toContain('Defined only in your personal settings')
+  })
+
+  it('does not warn when the name is also defined in a shared layer', () => {
+    const component = create()
+    http.expectOne(url).flush(configured)
+
+    expect(component.selectedNameIsPersonalOnly()).toBe(false)
   })
 })

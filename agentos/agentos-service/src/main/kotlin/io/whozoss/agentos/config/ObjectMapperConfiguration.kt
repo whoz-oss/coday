@@ -3,7 +3,6 @@ package io.whozoss.agentos.config
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
-import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.springframework.beans.factory.annotation.Qualifier
@@ -74,9 +73,13 @@ class ObjectMapperConfiguration {
     /**
      * YAML mapper for exporting entities as downloadable YAML files.
      *
-     * Configured for clean, human-readable output:
-     * - No `---` document start marker ([YAMLGenerator.Feature.WRITE_DOC_START_MARKER] disabled)
-     * - Dates as ISO-8601 strings, not numeric arrays ([SerializationFeature.WRITE_DATES_AS_TIMESTAMPS] disabled, [JavaTimeModule] registered)
+     * Built by [yamlExportObjectMapper], configured for clean, human-readable output that re-imports
+     * to exactly the same values:
+     * - Multiline strings as literal block scalars, simple strings unquoted, strings that would read
+     *   back as another type (`true`, `123`, `2024-01-01`...) quoted
+     * - Null as a bare key (`FILES:`), distinct from an empty list (`FILES: []`) and an absent key
+     * - No `---` document start marker, no line folding, list items indented under their key
+     * - Dates as ISO-8601 strings, not numeric arrays
      * - No inclusion policy: the file models of [io.whozoss.agentos.configFile] filter fields
      *   explicitly via `buildMap`, so nulls and empty values are never handed
      *   to Jackson in the first place.
@@ -91,8 +94,5 @@ class ObjectMapperConfiguration {
      */
     @Bean
     @Qualifier("yamlExportMapper")
-    fun yamlExportMapper(): ObjectMapper =
-        ObjectMapper(YAMLFactory.builder().disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER).build())
-            .registerModule(JavaTimeModule())
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+    fun yamlExportMapper(): ObjectMapper = yamlExportObjectMapper()
 }

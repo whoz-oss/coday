@@ -29,7 +29,9 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     const changed = jest.fn()
     const folderOpened = jest.fn()
     const fileSelected = jest.fn()
-    fixture.componentInstance.namespaceFilterChanged.subscribe(changed)
+    fixture.componentInstance.filterChanged.subscribe(({ scope, query }) => {
+      if (scope === ExchangeFileEntryScopeEnum.NAMESPACE) changed(query)
+    })
     fixture.componentInstance.folderOpened.subscribe(folderOpened)
     fixture.componentInstance.fileSelected.subscribe(fileSelected)
     fixture.detectChanges()
@@ -52,7 +54,7 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     expect(input.getAttribute('aria-label')).toBeTruthy()
   })
 
-  it('does not offer the filter on an empty namespace', () => {
+  it('hides the filter on an empty namespace and shows it when the listing gains a file', () => {
     TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
     const fixture = TestBed.createComponent(ExchangeDrawerComponent)
     fixture.componentRef.setInput('namespaceStatus', 'ready')
@@ -60,6 +62,49 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     fixture.componentRef.setInput('caseStatus', 'ready')
     fixture.detectChanges()
     expect(fixture.nativeElement.querySelector('input[type="search"]')).toBeNull()
+    fixture.componentRef.setInput('namespaceFiles', [{ path: 'new.txt', name: 'new.txt', directory: false }])
+    fixture.detectChanges()
+    expect(
+      fixture.nativeElement.querySelector('input[aria-label="Filter namespace files by name or path"]')
+    ).not.toBeNull()
+    fixture.componentRef.setInput('namespaceFiles', [])
+    fixture.detectChanges()
+    expect(fixture.nativeElement.querySelector('input[type="search"]')).toBeNull()
+    fixture.destroy()
+  })
+
+  it('keeps an active namespace filter usable if the listing becomes empty, then hides it on clear', fakeAsync(() => {
+    const { fixture, el, changed, type } = setup()
+    document.body.appendChild(el)
+    fixture.componentRef.setInput('namespaceManifestStatus', 'ready')
+    fixture.componentRef.setInput('namespaceManifest', manifest)
+    type('guide')
+    fixture.componentRef.setInput('namespaceFiles', [])
+    fixture.componentRef.setInput('namespaceFolders', [])
+    fixture.componentRef.setInput('namespaceManifest', [])
+    fixture.detectChanges()
+    expect(el.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('guide')
+    expect(text(el)).toContain('No files match')
+    el.querySelector<HTMLButtonElement>('.exchange-drawer__filter-clear')!.click()
+    fixture.detectChanges()
+    expect(changed).toHaveBeenLastCalledWith('')
+    expect(el.querySelector('input[type="search"]')).toBeNull()
+    expect(document.activeElement).toBe(el.querySelector('.exchange-drawer__section-title'))
+    expect(text(el)).toContain('No namespace files')
+    fixture.destroy()
+    el.remove()
+  }))
+
+  it('shows the namespace filter for a folder or a breadcrumb even with no current files', () => {
+    const { fixture, el } = setup()
+    fixture.componentRef.setInput('namespaceFiles', [])
+    fixture.detectChanges()
+    expect(el.querySelector('input[type="search"]')).not.toBeNull()
+    fixture.componentRef.setInput('namespaceFolders', [])
+    fixture.componentRef.setInput('namespaceBreadcrumb', [{ label: 'docs', path: 'docs' }])
+    fixture.detectChanges()
+    expect(el.querySelector('input[type="search"]')).not.toBeNull()
+    fixture.destroy()
   })
 
   it('debounces the query, then hides the browse view behind a spinner until the manifest arrives', fakeAsync(() => {
@@ -140,11 +185,11 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     const { fixture, el, type } = setup()
     fixture.componentRef.setInput('namespaceManifestStatus', 'error')
     const retry = jest.fn()
-    fixture.componentInstance.namespaceFilterRetry.subscribe(retry)
+    fixture.componentInstance.filterRetry.subscribe(retry)
     type('x')
     expect(el.querySelector('[role="alert"]')?.textContent).toContain("Couldn't search namespace files")
     el.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-    expect(retry).toHaveBeenCalled()
+    expect(retry).toHaveBeenCalledWith(ExchangeFileEntryScopeEnum.NAMESPACE)
   }))
 
   it('hints when the matches were cut', fakeAsync(() => {
@@ -349,7 +394,7 @@ describe('ExchangeDrawerComponent referenced files', () => {
       { path: 'docs/api/spec.yaml', filename: 'spec.yaml', size: 1, lastModified: '2026-01-01T00:00:00Z', scope: NS },
     ])
     fixture.componentRef.setInput('namespaceManifestStatus', 'ready')
-    const input = el.querySelector<HTMLInputElement>('input[type="search"]')!
+    const input = el.querySelector<HTMLInputElement>('[data-track="ExchangeDrawer-namespaceFilterInput"]')!
     input.value = 'spec'
     input.dispatchEvent(new Event('input'))
     tick(150)
@@ -360,7 +405,7 @@ describe('ExchangeDrawerComponent referenced files', () => {
     expect(toggled).toHaveBeenCalledWith({ ref: { scope: NS, path: 'docs/api/spec.yaml' }, referenced: true })
     reference({ scope: NS, path: 'docs/api/spec.yaml' })
     expect(box('spec.yaml').checked).toBe(true)
-    el.querySelector<HTMLButtonElement>('.exchange-drawer__filter-clear')!.click()
+    el.querySelector<HTMLButtonElement>('[data-track="ExchangeDrawer-namespaceClearFilter"]')!.click()
     fixture.detectChanges()
     expect(bar()!.textContent).toContain('1 in message')
   }))
@@ -374,6 +419,129 @@ describe('ExchangeDrawerComponent referenced files', () => {
     fixture.componentRef.setInput('activeFile', null)
     fixture.detectChanges()
     expect(bar()!.textContent).toContain('1 in message')
+  })
+})
+
+describe('ExchangeDrawerComponent sort control', () => {
+  const CASE = ExchangeFileEntryScopeEnum.CASE
+  const NS = ExchangeFileEntryScopeEnum.NAMESPACE
+  const entry = (path: string) => ({ path, name: path.split('/').pop() as string, directory: false, size: 1 })
+
+  function setup() {
+    TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
+    const fixture = TestBed.createComponent(ExchangeDrawerComponent)
+    fixture.componentRef.setInput('caseStatus', 'ready')
+    fixture.componentRef.setInput('caseSectionVisible', true)
+    fixture.componentRef.setInput('caseFiles', [entry('b.txt'), entry('a.txt')])
+    fixture.componentRef.setInput('namespaceStatus', 'ready')
+    fixture.componentRef.setInput('namespaceSectionVisible', true)
+    fixture.componentRef.setInput('namespaceFiles', [entry('shared.md')])
+    const changed = jest.fn()
+    fixture.componentInstance.sortChanged.subscribe(changed)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const button = (scope: 'case' | 'namespace') =>
+      el.querySelector<HTMLElement>(`[data-track="ExchangeDrawer-${scope}Sort"]`)
+    return { fixture, el, changed, button }
+  }
+
+  it('offers the sort to switch to last modified, with the current order in its name', () => {
+    const { button, changed } = setup()
+
+    const control = button('case')!
+    expect(control.getAttribute('aria-label')).toBe('Sorted by name. Sort by last modified')
+    expect(control.textContent).toContain('sort_by_alpha')
+    control.click()
+
+    expect(changed).toHaveBeenCalledWith({ scope: CASE, sort: 'MODIFIED' })
+  })
+
+  it('shows the last modified order and switches back to the name', () => {
+    const { fixture, button, changed } = setup()
+    fixture.componentRef.setInput('namespaceSort', 'MODIFIED')
+    fixture.detectChanges()
+
+    const control = button('namespace')!
+    expect(control.getAttribute('aria-label')).toBe('Sorted by last modified. Sort by name')
+    expect(control.textContent).toContain('schedule')
+    control.click()
+
+    expect(changed).toHaveBeenCalledWith({ scope: NS, sort: 'NAME' })
+    // the case section was not touched
+    expect(button('case')!.getAttribute('aria-label')).toBe('Sorted by name. Sort by last modified')
+  })
+
+  it('is not offered on an empty section', () => {
+    const { fixture, button } = setup()
+    fixture.componentRef.setInput('caseFiles', [])
+    fixture.detectChanges()
+    expect(button('case')).toBeNull()
+  })
+
+  it.each([
+    ['case', 'Filter case files by name or path'],
+    ['namespace', 'Filter namespace files by name or path'],
+  ] as const)(
+    'is hidden while a %s filter query is active',
+    fakeAsync((scope, label) => {
+      const { fixture, el, button } = setup()
+      expect(button(scope)).not.toBeNull()
+      const input = el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+      input.value = 'a'
+      input.dispatchEvent(new Event('input'))
+      tick(150)
+      fixture.detectChanges()
+      expect(button(scope)).toBeNull()
+      el.querySelector<HTMLButtonElement>(`[data-track="ExchangeDrawer-${scope}ClearFilter"]`)!.click()
+      fixture.detectChanges()
+      expect(button(scope)).not.toBeNull()
+    })
+  )
+
+  describe('Git-deleted rows of the case section', () => {
+    const gitChanges = [{ path: 'repo/gone.txt', status: 'DELETED' }]
+    const rowNames = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll('agentos-exchange-item .exchange-item__main')).map((row) =>
+        (row.textContent ?? '').trim()
+      )
+
+    function withDeleted(sort: 'NAME' | 'MODIFIED') {
+      const { fixture, el } = setup()
+      fixture.componentRef.setInput('caseSort', sort)
+      fixture.componentRef.setInput('caseBreadcrumb', [{ label: 'repo', path: 'repo' }])
+      fixture.componentRef.setInput('caseFiles', [entry('repo/z-recent.txt'), entry('repo/a-old.txt')])
+      // Git changes reach the drawer through the environment panel: drive the computed directly.
+      const drawer = fixture.componentInstance as unknown as { environment: { set: (v: unknown) => void } }
+      drawer.environment.set({
+        scope: { id: 'c-1' },
+        view: { equipped: true, status: 'READY', changes: { files: gitChanges } },
+      })
+      fixture.componentRef.setInput('caseId', 'c-1')
+      fixture.detectChanges()
+      return el
+    }
+
+    it('are placed after the listed rows, which keep the server order, by last modified', () => {
+      const el = withDeleted('MODIFIED')
+      const names = rowNames(el)
+      expect(names.findIndex((name) => name.includes('z-recent'))).toBeLessThan(
+        names.findIndex((name) => name.includes('a-old'))
+      )
+      expect(names.findIndex((name) => name.includes('a-old'))).toBeLessThan(
+        names.findIndex((name) => name.includes('gone'))
+      )
+    })
+
+    it('are sorted among the others by name', () => {
+      const el = withDeleted('NAME')
+      const names = rowNames(el)
+      expect(names.findIndex((name) => name.includes('a-old'))).toBeLessThan(
+        names.findIndex((name) => name.includes('gone'))
+      )
+      expect(names.findIndex((name) => name.includes('gone'))).toBeLessThan(
+        names.findIndex((name) => name.includes('z-recent'))
+      )
+    })
   })
 })
 

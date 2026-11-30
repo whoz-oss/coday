@@ -17,6 +17,7 @@ import { NamespaceRoleStateService } from '../../services/namespace-role-state.s
 import { injectConfigFile } from '../../services/config-files.service'
 import { ConfigFilePanelComponent } from '../config-file-status/config-file-panel.component'
 import { ConfigFileTagComponent } from '../config-file-status/config-file-tag.component'
+import { SCREAMING_CASE_NAME_HINT, screamingCaseNameValidator } from '../_shared/naming.validators'
 
 const VALID_SCOPES: ReadonlySet<IntegrationScope> = new Set(['platform', 'namespace', 'userOnNs', 'userGlobal'])
 
@@ -98,10 +99,22 @@ export class IntegrationFormComponent implements OnInit {
     { initialValue: this.isPlatformMode }
   )
 
+  /**
+   * Name loaded from the edited integration or from the `?template=` source. It stays valid even when it is not
+   * SCREAMING_UPPER_CASE: integrations are referenced by name (agents, overlay layers), so a rename would break them.
+   */
+  private grandfatheredName: string | null = null
+
+  protected readonly nameHint = SCREAMING_CASE_NAME_HINT
+
   protected readonly form = new FormGroup({
     name: new FormControl<string>('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.minLength(1)],
+      validators: [
+        Validators.required,
+        Validators.minLength(1),
+        screamingCaseNameValidator(() => this.grandfatheredName),
+      ],
     }),
     description: new FormControl<string | null>(null),
     type: new FormControl<string>('', {
@@ -376,6 +389,7 @@ export class IntegrationFormComponent implements OnInit {
   }
 
   private applyConfigToForm(config: IntegrationConfig): void {
+    this.grandfatheredName = config.name
     this.nameControl.setValue(config.name)
     this.descriptionControl.setValue(config.description ?? null)
     this.typeControl.setValue(config.integrationType)

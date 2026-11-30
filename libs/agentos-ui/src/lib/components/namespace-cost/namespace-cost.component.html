@@ -1,0 +1,69 @@
+<ds-page full>
+  <ds-section-header title="Cost" description="Estimated LLM costs across this namespace, in the platform currency." />
+  @if (report.configuration.state() === 'loading') {
+    <p class="settings-table__status" role="status">Loading usage settings…</p>
+  } @else if (report.configuration.state() === 'error') {
+    <ds-notice>Could not load usage settings. Please try again.</ds-notice>
+    <div>
+      <button dsButton type="button" (click)="report.configuration.retry()">Retry usage settings</button>
+    </div>
+  } @else if (report.configuration.state() === 'disabled') {
+    <p class="settings-table__status" role="status">Usage tracking is disabled.</p>
+  } @else {
+    <form class="ds-inline ds-inline--wrap ds-inline--end" (ngSubmit)="report.load()">
+      <ds-form-field label="From (UTC)" controlId="cost-from">
+        <input dsControl id="cost-from" type="date" name="from" [(ngModel)]="report.from" required />
+      </ds-form-field>
+      <ds-form-field label="To (UTC)" controlId="cost-to">
+        <input dsControl id="cost-to" type="date" name="to" [(ngModel)]="report.to" required />
+      </ds-form-field>
+      <button dsButton variant="primary" type="submit">Refresh</button>
+    </form>
+    @if (report.error(); as message) {
+      <ds-notice>{{ message }}</ds-notice>
+    }
+    @if (report.loading()) {
+      <p class="settings-table__status" role="status">Loading costs…</p>
+    } @else if (!report.error()) {
+      @for (
+        group of [
+          { title: 'By agent', rows: report.agents() },
+          { title: 'By model', rows: report.models() },
+        ];
+        track group.title
+      ) {
+        <h3 class="ds-micro">{{ group.title }}</h3>
+        @if (group.rows.length === 0) {
+          <p class="settings-table__status">No recorded cost for this period.</p>
+        } @else {
+          <div class="settings-table__wrap">
+            <table dsTable role="table" [attr.aria-label]="'Cost ' + group.title.toLowerCase()">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader">Name</th>
+                  <th role="columnheader">Estimated cost</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                @for (row of group.rows; track row.key) {
+                  <tr role="row">
+                    <td role="cell" data-label="Name" data-title class="settings-table__name">{{ row.key }}</td>
+                    <td role="cell" data-label="Estimated cost">
+                      {{ row.aggregate.cost | agentosCost: row.aggregate.unknownCostCount }}
+                      @if (row.aggregate.unknownCostCount > 0) {
+                        <p class="ds-hint">{{ row.aggregate.unknownCostCount }} record(s) with unknown cost</p>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+      <p class="ds-hint">
+        Unpriced usage is kept separate from known costs. Active agent runs appear here after they finish.
+      </p>
+    }
+  }
+</ds-page>

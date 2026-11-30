@@ -6,6 +6,7 @@ import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientResponseException
 
 /** Thrown by [AgentOsExecutionAdapter.startTurn] when the case is not quiescent. */
 class AgentOsCaseBusyException(caseId: String, status: String) : RuntimeException(
@@ -44,6 +45,7 @@ class DefaultAgentOsExecutionAdapter(
     private val sseClientFactory: (baseUrl: String) -> AgentOsSseClient = { AgentOsSseClient(it) },
     private val checkpointStore: HighWaterMarkStore = HighWaterMarkStore(),
     private val registry: ActiveCaseRegistry = ActiveCaseRegistry(),
+    private val modelObserver: AttemptModelObserver? = null,
 ) : AgentOsExecutionAdapter {
 
     private val logger = KotlinLogging.logger {}
@@ -56,6 +58,9 @@ class DefaultAgentOsExecutionAdapter(
     /** caseId → caller-initiated interruption reason (intent for verdict mapping). */
     private val interruptReasons = ConcurrentHashMap<String, String>()
 
+    /** Cases whose local observation a user Stop abandoned (see [abandonObservation]). */
+    private val abandonedObservations: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     private data class ExecutionRecord(
         val caseId: String,
         val namespaceId: String?,
@@ -66,6 +71,7 @@ class DefaultAgentOsExecutionAdapter(
         val runtimeId: String? = null,
         val environmentRef: String? = null,
         val environmentRevision: Int? = null,
+        val scope: io.whozoss.factory.persistence.TenantScope? = null,
     ) {
         fun toBinding(attemptId: String): TrustedCaseBinding = TrustedCaseBinding(
             caseId = caseId,
@@ -78,7 +84,24 @@ class DefaultAgentOsExecutionAdapter(
             environmentRef = environmentRef,
             environmentRevision = environmentRevision,
             externalUserId = externalUserId,
+            scope = scope,
         )
+    }
+
+    /** Tenant of a turn: its own, else the one recorded when the attempt's case was bound. */
+    private fun scopeOf(turn: TurnToken): io.whozoss.factory.persistence.TenantScope? =
+        turn.scope ?: executions[turn.attemptId]?.scope
+
+    private fun namespaceOf(turn: TurnToken): String? = executions[turn.attemptId]?.namespaceId
+
+    private fun observeModel(turn: TurnToken, events: List<CaseEventView>) {
+        val scope = scopeOf(turn) ?: return
+        modelObserver?.observe(scope, namespaceOf(turn), turn.caseId, turn.attemptId, events)
+    }
+
+    private fun modelBaseline(turn: TurnToken): HighWaterMark? {
+        val scope = scopeOf(turn) ?: return null
+        return modelObserver?.baseline(scope, namespaceOf(turn), turn.caseId, turn.attemptId)
     }
 
     // ---- AgentRuntimeAdapter contract (binding/token based) ----
@@ -96,8 +119,7 @@ class DefaultAgentOsExecutionAdapter(
         adoptRemoteCaseIfCompatible(binding)?.let { return it }
         val body = LinkedHashMap<String, Any?>()
         body["namespaceId"] = binding.namespaceId
-        body["title"] = binding.title?.takeIf { it.isNotBlank() }
-            ?: "Factory session $workflowId · step $stepId"
+        binding.title?.takeIf { it.isNotBlank() }?.let { body["title"] = it }
         body["id"] = binding.caseId
         if (!binding.parentCaseId.isNullOrBlank()) body["parentCaseId"] = binding.parentCaseId
         val spec = client.post()
@@ -128,6 +150,7 @@ class DefaultAgentOsExecutionAdapter(
             runtimeId = binding.runtimeId,
             environmentRef = binding.environmentRef,
             environmentRevision = binding.environmentRevision,
+            scope = binding.scope,
         )
         val raced = executions.putIfAbsent(binding.attemptId, record)
         val effective = raced ?: record
@@ -176,6 +199,7 @@ class DefaultAgentOsExecutionAdapter(
             runtimeId = binding.runtimeId,
             environmentRef = binding.environmentRef,
             environmentRevision = binding.environmentRevision,
+            scope = binding.scope,
         )
         executions[binding.attemptId] = record
         registry.register(record.toBinding(binding.attemptId))
@@ -209,8 +233,14 @@ class DefaultAgentOsExecutionAdapter(
             throw AgentOsCaseBusyException(caseId, lastStatus)
         }
         val baseline = EventCheckpoint.baselineOf(durable)
+        // Tenant-scoped and durable BEFORE dispatch: without a scope (legacy entry point) no attribution is kept.
+        binding.scope?.let { scope ->
+            modelObserver?.captureBaseline(scope, binding.namespaceId, caseId, binding.attemptId, baseline)
+        }
         checkpointStore.setBaseline(caseId, binding.attemptId, baseline)
         registry.markBaseline(caseId, baseline)
+        // A new turn starts a new observation: an abandonment requested for a previous turn of this case must not carry over.
+        abandonedObservations.remove(caseId)
         val spec = client.post()
             .uri("/api/cases/$caseId/messages")
             .contentType(MediaType.APPLICATION_JSON)
@@ -218,7 +248,7 @@ class DefaultAgentOsExecutionAdapter(
         if (!binding.externalUserId.isNullOrBlank()) spec.header("X-External-User-Id", binding.externalUserId)
         spec.retrieve().toBodilessEntity()
         registry.markState(caseId, ActiveCaseState.RUNNING)
-        return TurnToken(caseId, binding.attemptId, baseline)
+        return TurnToken(caseId, binding.attemptId, baseline, binding.scope)
     }
 
     override fun observeTurn(
@@ -229,7 +259,8 @@ class DefaultAgentOsExecutionAdapter(
     ): AgentOsExecutionVerdict {
         val caseId = turn.caseId
         val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == caseId }
-        val baseline = checkpointStore.baseline(caseId, turn.attemptId) ?: turn.baseline
+        val baseline = checkpointStore.baseline(caseId, turn.attemptId)
+            ?: modelBaseline(turn) ?: turn.baseline
         val checkpoint = checkpointStore.checkpointWithBaseline(caseId, turn.attemptId, baseline)
         val verdict = sseClientFactory(baseUrl).observe(
             caseId = caseId,
@@ -238,6 +269,8 @@ class DefaultAgentOsExecutionAdapter(
             checkpoint = checkpoint,
             context = contextFor(caseId),
             reconcile = { reconcileSnapshot(caseId, record?.externalUserId, baseline.takeIf { it.isPositioned() }) },
+            abandoned = { abandonedObservations.contains(caseId) },
+            onEvent = { event -> observeModel(turn, listOf(event)) },
             onIntermediateVerdict = onIntermediateVerdict,
             onAnswerObserved = onAnswerObserved,
         )
@@ -255,6 +288,7 @@ class DefaultAgentOsExecutionAdapter(
         val caseId = turn.caseId
         val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == caseId }
         val baseline = checkpointStore.baseline(caseId, turn.attemptId)
+            ?: modelBaseline(turn)
             ?: turn.baseline.takeIf { it.isPositioned() }
             ?: checkpointStore.latestBaseline(caseId)
         val result = try {
@@ -269,6 +303,7 @@ class DefaultAgentOsExecutionAdapter(
                 mapOf("caseId" to caseId, "cause" to (e.message ?: e.javaClass.simpleName)),
             )
         }
+        observeModel(turn, result.events)
         return result.verdict ?: AgentOsExecutionVerdict.Indeterminate(
             VerdictDeriver.NOT_QUIESCENT,
             mapOf(
@@ -287,8 +322,10 @@ class DefaultAgentOsExecutionAdapter(
         onAnswerObserved: (CaseEventView) -> Unit,
     ): AgentOsObservationResult {
         val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved)
-        val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId) ?: turn.baseline
+        val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
+            ?: modelBaseline(turn) ?: turn.baseline
         val events = persistedEvents(turn.caseId)
+        observeModel(turn, events)
         val derived = VerdictDeriver.deriveWithProof(events, contextFor(turn.caseId), turn.attemptId, baseline)
         return AgentOsObservationResult(verdict, derived.runtimeProof)
     }
@@ -296,9 +333,11 @@ class DefaultAgentOsExecutionAdapter(
     override fun reconcileResult(turn: TurnToken): AgentOsObservationResult {
         val verdict = reconcile(turn)
         val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
+            ?: modelBaseline(turn)
             ?: turn.baseline.takeIf { it.isPositioned() }
             ?: checkpointStore.latestBaseline(turn.caseId)
         val events = runCatching { persistedEvents(turn.caseId) }.getOrDefault(emptyList())
+        observeModel(turn, events)
         val derived = VerdictDeriver.deriveWithProof(events, contextFor(turn.caseId), turn.attemptId, baseline)
         return AgentOsObservationResult(verdict, derived.runtimeProof)
     }
@@ -310,12 +349,32 @@ class DefaultAgentOsExecutionAdapter(
     }
 
     override fun interrupt(caseId: String, reason: String) {
-        interruptReasons[caseId] = reason
-        postKill(caseId)
+        interrupt(caseId, reason, null)
     }
 
+    override fun interrupt(caseId: String, reason: String, externalUserId: String?): KillResult {
+        interruptReasons[caseId] = reason
+        val result = postKill(caseId, externalUserId)
+        // A refused kill proves nothing about the case: the intent must not turn a later, unrelated KILLED into an Interrupted.
+        if (result == KillResult.REFUSED) interruptReasons.remove(caseId)
+        return result
+    }
+
+    override fun abandonObservation(caseId: String) {
+        abandonedObservations.add(caseId)
+    }
+
+    override fun caseStatus(caseId: String, externalUserId: String?): String? =
+        try {
+            getRemoteCase(caseId, externalUserId)?.get("status") as? String
+        } catch (e: Exception) {
+            logger.warn { "AgentOS status read of case $caseId failed (${describeFailure(e)})" }
+            logger.debug(e) { "AgentOS status read of case $caseId failed" }
+            null
+        }
+
     override fun kill(caseId: String) {
-        postKill(caseId)
+        postKill(caseId, null)
         registry.markState(caseId, ActiveCaseState.TERMINATED)
     }
 
@@ -415,14 +474,35 @@ class DefaultAgentOsExecutionAdapter(
         spec.retrieve().toBodilessEntity()
     }
 
-    /** Best-effort kill — mirrors `HttpAgentOsProxyClient.killQuietly`: never throws. */
-    private fun postKill(caseId: String) {
-        try {
-            client.post().uri("/api/cases/$caseId/kill").retrieve().toBodilessEntity()
-        } catch (_: Exception) {
-            // ignored: the caller decides the verdict; the kill is best-effort
+    /**
+     * Best-effort kill — never throws. AgentOS authorizes the kill (`Case` `DELETE`), so a caller
+     * that acts for a user passes that user as [externalUserId], and only that explicit value is
+     * sent as `X-External-User-Id`: there is deliberately no fallback to the identity recorded when
+     * the case was bound, so the escalation and shutdown kills ([interrupt] without identity and
+     * [kill]) keep their current, unauthenticated request.
+     *
+     * @return [KillResult.ACKNOWLEDGED] when AgentOS accepted the kill (2xx), [KillResult.REFUSED] when it answered
+     *   401/403, [KillResult.UNREACHABLE] for any other failure. A failure is logged at WARN with the case id and the
+     *   HTTP status only (no stack trace: it would flood the logs on a down runtime); the stack trace is at DEBUG.
+     */
+    private fun postKill(caseId: String, externalUserId: String?): KillResult {
+        return try {
+            val spec = client.post().uri("/api/cases/$caseId/kill")
+            externalUserId?.takeIf { it.isNotBlank() }?.let { spec.header("X-External-User-Id", it) }
+            spec.retrieve().toBodilessEntity()
+            KillResult.ACKNOWLEDGED
+        } catch (e: Exception) {
+            val status = (e as? RestClientResponseException)?.statusCode?.value()
+            logger.warn { "AgentOS kill of case $caseId failed (${describeFailure(e)})" }
+            logger.debug(e) { "AgentOS kill of case $caseId failed" }
+            if (status == 401 || status == 403) KillResult.REFUSED else KillResult.UNREACHABLE
         }
     }
+
+    /** Short, stack-free description of a failed AgentOS call: the HTTP status, else the exception type. */
+    private fun describeFailure(error: Exception): String =
+        (error as? RestClientResponseException)?.statusCode?.value()?.let { "status=$it" }
+            ?: "error=${error.javaClass.simpleName}"
 
     /**
      * REST catch-up against `GET /api/case-events/by-parentId/{caseId}`: the

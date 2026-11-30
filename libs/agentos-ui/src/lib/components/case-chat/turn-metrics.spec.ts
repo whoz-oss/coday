@@ -1,5 +1,5 @@
 import { CaseEvent, LlmUsage } from '@whoz-oss/agentos-api-client'
-import { buildTurnMetrics, formatTurnDuration, MAX_TURN_DURATION_MS } from './turn-metrics'
+import { buildTurnMetrics, formatTurnDuration, latestContextUsage, MAX_TURN_DURATION_MS } from './turn-metrics'
 
 function usage(overrides: Partial<LlmUsage> = {}): LlmUsage {
   return {
@@ -155,6 +155,58 @@ describe('buildTurnMetrics', () => {
 
     expect(metrics.get('f-1')!.durationMs).toBe(1000)
     expect(metrics.get('f-2')!.durationMs).toBeUndefined()
+  })
+})
+
+describe('latestContextUsage', () => {
+  it('is null without events', () => {
+    expect(latestContextUsage([])).toBeNull()
+  })
+
+  it('is null when no turn carries a context size', () => {
+    expect(latestContextUsage([finished('f-1', '2026-11-03T10:00:01.000Z', { llmUsage: usage() })])).toBeNull()
+  })
+
+  it('is null when the figure has no window, rather than an empty gauge', () => {
+    const events = [finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 42_000 })]
+
+    expect(latestContextUsage(events)).toBeNull()
+  })
+
+  it('is null when the window is not positive', () => {
+    const events = [finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 42_000, contextWindow: 0 })]
+
+    expect(latestContextUsage(events)).toBeNull()
+  })
+
+  it('reads the used tokens, the window and the ratio of the turn', () => {
+    const events = [finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 42_000, contextWindow: 200_000 })]
+
+    expect(latestContextUsage(events)).toEqual({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+  })
+
+  it('takes the latest turn that reports it', () => {
+    const events = [
+      finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 10_000, contextWindow: 200_000 }),
+      finished('f-2', '2026-11-03T10:01:01.000Z', { contextTokens: 50_000, contextWindow: 200_000 }),
+    ]
+
+    expect(latestContextUsage(events)?.usedTokens).toBe(50_000)
+  })
+
+  it('keeps the previous figure when the last finished event carries none (a failed run)', () => {
+    const events = [
+      finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 10_000, contextWindow: 200_000 }),
+      finished('f-2', '2026-11-03T10:01:01.000Z'),
+    ]
+
+    expect(latestContextUsage(events)?.usedTokens).toBe(10_000)
+  })
+
+  it('clamps the ratio to 1 when the context outgrew its window', () => {
+    const events = [finished('f-1', '2026-11-03T10:00:01.000Z', { contextTokens: 250_000, contextWindow: 200_000 })]
+
+    expect(latestContextUsage(events)).toEqual({ usedTokens: 250_000, windowTokens: 200_000, ratio: 1 })
   })
 })
 

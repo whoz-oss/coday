@@ -72,18 +72,55 @@ class GitRepositorySettingsFactorySpec :
             shouldThrow<BadRequestException> { factory.fromConfig(config(validParameters(), namespace = null)) }
         }
 
-        "the auth setting must be a UUID, never a name" {
+        "the auth setting id must be a UUID, and the error points to the name" {
             val parameters =
                 validParameters().also {
                     it[GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID] = "git-service-account"
                 }
             val error = shouldThrow<BadRequestException> { factory.fromConfig(config(parameters)) }
             error.message!! shouldContain "UUID"
+            error.message!! shouldContain GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME
         }
 
-        "a missing auth setting is refused" {
+        "a name alone sets the name and no id" {
+            val parameters =
+                validParameters().also {
+                    it.remove(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID)
+                    it[GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME] = "  GITHUB_TOKEN "
+                }
+            val settings = factory.fromConfig(config(parameters))
+            settings.serviceAuthSettingName shouldBe "GITHUB_TOKEN"
+            settings.serviceAuthSettingId shouldBe null
+        }
+
+        "the name wins over a legacy id left in the same row" {
+            val parameters = validParameters().also { it[GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME] = "GITHUB_TOKEN" }
+            val settings = factory.fromConfig(config(parameters))
+            settings.serviceAuthSettingName shouldBe "GITHUB_TOKEN"
+            settings.serviceAuthSettingId shouldBe null
+        }
+
+        "a legacy id alone is kept, without a name" {
+            val settings = factory.fromConfig(config(validParameters()))
+            settings.serviceAuthSettingId shouldBe authSettingId
+            settings.serviceAuthSettingName shouldBe null
+        }
+
+        "a name with control characters or over 255 characters is refused" {
+            listOf("GITHUB\nTOKEN", "x".repeat(GitRepositorySettingsFactory.MAX_AUTH_SETTING_NAME_LENGTH + 1)).forEach { name ->
+                val parameters =
+                    validParameters().also {
+                        it.remove(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID)
+                        it[GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME] = name
+                    }
+                shouldThrow<BadRequestException> { factory.fromConfig(config(parameters)) }
+            }
+        }
+
+        "a missing auth setting is refused, naming the required parameter" {
             val parameters = validParameters().also { it.remove(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID) }
-            shouldThrow<BadRequestException> { factory.fromConfig(config(parameters)) }
+            val error = shouldThrow<BadRequestException> { factory.fromConfig(config(parameters)) }
+            error.message!! shouldContain "serviceAuthSettingName"
         }
 
         "an invalid repository URL is refused" {

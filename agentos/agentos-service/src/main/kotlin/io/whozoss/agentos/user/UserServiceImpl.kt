@@ -50,6 +50,11 @@ class UserServiceImpl(
 
     override fun findByExternalIds(externalIds: Set<String>): List<User> = userRepository.findByExternalIds(externalIds)
 
+    override fun search(
+        query: String,
+        limit: Int,
+    ): List<User> = userRepository.search(query, limit)
+
     override fun resolveOrCreateByExternalId(externalId: String): User =
         findByExternalId(externalId) ?: bootstrapLock.withLock {
             // Double-check after acquiring lock to prevent TOCTOU race condition

@@ -72,6 +72,18 @@ interface AuthSettingService :
     ): AuthSetting
 
     /**
+     * The same fold as [resolveAuthSetting], restricted to the platform and namespace-shared layers,
+     * for operations that act for no user (a background worker, a namespace clone).
+     *
+     * Returns null when neither layer defines [name]: unlike [resolveAuthSetting] it cannot raise
+     * [io.whozoss.agentos.exception.ConfigNotFoundException], whose `userId` is not nullable.
+     */
+    fun resolveSharedAuthSetting(
+        namespaceId: UUID,
+        name: String,
+    ): AuthSetting?
+
+    /**
      * Scope-aware filtered listing used by the AuthSettingController.
      *
      * Dispatches the query based on the resolved namespace/user filter combination:

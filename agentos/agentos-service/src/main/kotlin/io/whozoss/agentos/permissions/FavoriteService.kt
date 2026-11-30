@@ -16,13 +16,16 @@ interface FavoriteService {
      * Sets or clears the favorite flag for the entity on behalf of the user.
      *
      * Requires the user to hold a direct `[:ADMIN]` or `[:MEMBER]` relation on the
-     * entity — favoriting is not allowed via transitive (namespace-level) access only.
+     * entity for a case — favoriting is not allowed via transitive (namespace-level) access only.
+     * A namespace only needs to exist: its caller is authorized by `@PreAuthorize` (READ), which also
+     * covers a super-admin who holds no direct edge.
      *
-     * @return true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
+     * @return for a case, true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
      *   (the favorite flag was set or cleared as requested); false if they have no direct
-     *   permission edge (no-op). Callers may reject the request on false.
+     *   permission edge (no-op). For a namespace, true if the user and the active namespace exist,
+     *   false otherwise (no-op). Callers may reject the request on false.
      *   Note: for `favorite=false`, returns true even when the entity was not previously
-     *   favorited — the guard only checks for the permission edge.
+     *   favorited — the guard only checks for the permission edge (or the nodes).
      */
     fun setFavorite(userId: String, entityType: EntityType, entityId: String, favorite: Boolean): Boolean
 
@@ -33,4 +36,11 @@ interface FavoriteService {
      * round-trip; used to enrich list responses with role and favorite metadata.
      */
     fun listDirectRelations(userId: String, entityType: EntityType): Map<String, DirectRelation>
+
+    /**
+     * Ids of the entities of [entityType] the user starred. Empty when there is none or when the type is
+     * unsupported. For cases it is the favorited subset of [listDirectRelations]; for namespaces it is read
+     * from the user's `[:WATCHES]` edges, with no direct permission relation required.
+     */
+    fun listFavoriteIds(userId: String, entityType: EntityType): Set<String>
 }

@@ -1,32 +1,25 @@
 import { DecimalPipe } from '@angular/common'
 import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
-import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core'
-import {
-  RunCostControllerService,
-  RunCostDto,
-  PausedCostDto,
-  UsageAggregate,
-  UsageRecordControllerService,
-} from '@whoz-oss/agentos-api-client'
-import { CaseStateService } from '../../services/case-state.service'
-import { UsageConfigurationService } from '../../services/usage-configuration.service'
-import {
-  catchError,
-  distinct,
-  EMPTY,
-  exhaustMap,
-  filter,
-  forkJoin,
-  map,
-  merge,
-  Observable,
-  of,
-  Subscription,
-  switchMap,
-  timer,
-} from 'rxjs'
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
+import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
+import { ContextUsage } from '../case-chat/turn-metrics'
 
+/** Ratio of the context window from which the gauge turns to a warning, then to an error. */
+const CONTEXT_WARNING_RATIO = 0.7
+const CONTEXT_CRITICAL_RATIO = 0.9
+/** Radius of the gauge ring in its 18 x 18 viewBox, and the length of its circumference. */
+const GAUGE_RADIUS = 7
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS
+
+/**
+ * Read-only usage strip of the case: the figures of the run and of the conversation. It holds no decision: when the
+ * run reaches its cost threshold the strip says so, and the decision is asked in the composer (agentos-cost-pause-card).
+ * The state, and its polling, belong to the chat that provides {@link CaseRunCostStateService}.
+ *
+ * The strip also carries the context gauge: how full the context window of the model is after the latest turn. The chat
+ * derives it from the events and passes it in; without it (unknown figures) no gauge is drawn.
+ */
 @Component({
   selector: 'agentos-case-usage',
   imports: [DecimalPipe, CostPipe, TokenCountPipe],
@@ -35,111 +28,28 @@ import {
   styleUrl: './case-usage.component.scss',
 })
 export class CaseUsageComponent {
-  readonly caseId = input.required<string>()
-  readonly canWrite = input(false)
-  readonly running = input(false)
-  readonly configuration = inject(UsageConfigurationService)
-  private readonly costs = inject(RunCostControllerService)
-  private readonly usage = inject(UsageRecordControllerService)
-  private readonly caseState = inject(CaseStateService)
-  readonly run = signal<RunCostDto | null>(null)
-  readonly total = signal<UsageAggregate | null>(null)
-  readonly error = signal<string | null>(null)
-  readonly saving = signal(false)
+  private readonly runCost = inject(CaseRunCostStateService)
+  readonly configuration = this.runCost.configuration
+  readonly run = this.runCost.run
+  readonly total = this.runCost.total
+  readonly error = this.runCost.error
 
-  constructor() {
-    effect((cleanup) => {
-      // Reset only on navigation, independently of activity changes.
-      this.caseId()
-      this.run.set(null)
-      this.total.set(null)
-      this.error.set(null)
-      this.saving.set(false)
-      const actions = new Subscription()
-      this.actions = actions
-      cleanup(() => actions.unsubscribe())
-    })
+  /** Context of the latest turn that reported it, or null when unknown. */
+  readonly context = input<ContextUsage | null>(null)
 
-    effect((cleanup) => {
-      if (!this.configuration.enabled()) return
-      const caseId = this.caseId()
-      const running = this.running()
-      // A decision owns its refresh; cancel polling so older snapshots cannot restore the pause.
-      if (this.saving()) return
-      const answers = this.caseState.agentMessageEvent$.pipe(
-        filter((event) => event.caseId === caseId),
-        map((event) => event.id),
-        distinct(),
-        map(() => true)
-      )
-      // Only run-cost is polled. Aggregate history refreshes on mount, activity changes and answers.
-      const refresh = merge(of(true), answers, running ? timer(2000, 2000).pipe(map(() => false)) : EMPTY)
-        .pipe(exhaustMap((includeTotal) => this.loadUsage(caseId, includeTotal)))
-        .subscribe((usage) => this.applyUsage(caseId, usage))
-      cleanup(() => refresh.unsubscribe())
-    })
-  }
-
-  private actions = new Subscription()
-
-  private loadUsage(
-    caseId: string,
-    includeTotal: boolean
-  ): Observable<{ run: RunCostDto; total: UsageAggregate | undefined }> {
-    return forkJoin({
-      run: this.costs.getRunCost(caseId),
-      total: includeTotal ? this.usage.aggregateByCaseTreeUsageRecord(caseId) : of(undefined),
-    }).pipe(
-      catchError(() => {
-        this.error.set('Usage could not be refreshed. Displayed values may be out of date.')
-        return EMPTY
-      })
-    )
-  }
-
-  private applyUsage(caseId: string, usage: { run: RunCostDto; total: UsageAggregate | undefined }): void {
-    if (this.caseId() !== caseId || this.saving()) return
-    this.run.set(usage.run)
-    if (usage.total) this.total.set(usage.total)
-    this.error.set(null)
-  }
-
-  continue(limit: PausedCostDto): void {
-    if (!this.configuration.enabled() || !limit.canContinue || this.saving()) return
-    this.saving.set(true)
-    this.actions.add(
-      this.costs
-        .continueCostRunRunCost(limit.caseId, { expectedThreshold: limit.threshold })
-        .pipe(switchMap(() => this.costs.getRunCost(this.caseId())))
-        .subscribe({
-          next: (updated) => {
-            this.run.set(updated)
-            this.caseState.refreshCaseThreshold(limit.caseId)
-            this.saving.set(false)
-            this.error.set(null)
-          },
-          error: () => {
-            this.saving.set(false)
-            this.error.set('Could not continue. Refresh and check the threshold and your edit permission.')
-          },
-        })
-    )
-  }
-
-  stop(): void {
-    if (!this.configuration.enabled() || !this.canWrite() || this.saving()) return
-    this.saving.set(true)
-    this.actions.add(
-      this.costs.stopCostRunRunCost(this.caseId()).subscribe({
-        next: () => {
-          this.run.update((run) => (run ? { ...run, paused: false, pausedCases: [] } : null))
-          this.saving.set(false)
-        },
-        error: () => {
-          this.saving.set(false)
-          this.error.set('Could not stop the execution. Please try again.')
-        },
-      })
-    )
-  }
+  protected readonly circumference = GAUGE_CIRCUMFERENCE
+  protected readonly radius = GAUGE_RADIUS
+  protected readonly percent = computed(() => Math.round((this.context()?.ratio ?? 0) * 100))
+  protected readonly level = computed<'ok' | 'warning' | 'critical'>(() => {
+    const ratio = this.context()?.ratio ?? 0
+    return ratio >= CONTEXT_CRITICAL_RATIO ? 'critical' : ratio >= CONTEXT_WARNING_RATIO ? 'warning' : 'ok'
+  })
+  protected readonly dashOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - (this.context()?.ratio ?? 0)))
+  /** Exact counts, for the tooltip and the accessible name of the gauge. */
+  protected readonly contextLabel = computed(() => {
+    const context = this.context()
+    return context
+      ? `Context used: ${context.usedTokens.toLocaleString('en-US')} of ${context.windowTokens.toLocaleString('en-US')} tokens (${this.percent()}%)`
+      : ''
+  })
 }
