@@ -13,6 +13,10 @@ launch-templates:
   linux-large-js-jdk25:
     resource-class: docker_linux_amd64/large
     image: ubuntu22.04-node24.14-v1
+    # UTF-8 so Java/Gradle can write test report files whose names hold characters like "—" or "→".
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     init-steps:
       - name: Checkout
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
@@ -31,6 +35,12 @@ launch-templates:
         script: |
           echo "JAVA_HOME=$(mise where java)"
           "$(mise where java)/bin/java" -version
+      # agentos-service's WorkspaceProcessGuard runs `lsof`; its tests fail without it.
+      - name: Install lsof
+        script: |
+          sudo apt-get update
+          sudo apt-get install -y lsof
+          lsof -v
       - name: Restore Node Modules Cache
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml
         inputs:
