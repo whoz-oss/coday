@@ -1,12 +1,12 @@
 package io.whozoss.agentos.casePlugin
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -87,15 +87,18 @@ class ShareCaseTool(
         val entries = given.map { toEntry(it) ?: return invalidMember(it) }
         val caseId =
             when (val raw = input?.caseId?.takeIf { it.isNotBlank() }) {
-                null ->
+                null -> {
                     context.caseId
                         ?: return ToolExecutionResult.error(
                             "No caseId was given and the tool context has no current case.",
                             errorType = "MISSING_CASE_CONTEXT",
                         )
-                else ->
+                }
+
+                else -> {
                     runCatching { UUID.fromString(raw) }.getOrNull()
                         ?: return ToolExecutionResult.error("caseId must be a valid UUID.", errorType = "INVALID_INPUT")
+                }
             }
 
         return try {

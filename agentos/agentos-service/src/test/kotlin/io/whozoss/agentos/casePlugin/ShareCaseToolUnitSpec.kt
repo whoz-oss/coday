@@ -1,6 +1,5 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -14,6 +13,7 @@ import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -36,7 +36,8 @@ class ShareCaseToolUnitSpec :
             events: List<CaseEvent> = caseEvents(),
         ) = ToolContext(namespaceId = namespaceId, userId = user, userExternalId = "ext", caseEvents = events)
 
-        val alice = MemberItem(id = aliceId, externalId = "alice@example.com", email = "alice@example.com", role = "MEMBER")
+        val alice =
+            MemberItem(id = aliceId, externalId = "alice@example.com", email = "alice@example.com", role = "MEMBER")
 
         fun service(members: List<MemberItem> = listOf(alice)) = mockk<CaseSharingService> { every { share(any()) } returns members }
 
@@ -85,8 +86,16 @@ class ShareCaseToolUnitSpec :
             val sharing = service()
             val t = tool(sharing)
 
-            t.execute(ShareCaseTool.Input(members = listOf(member(externalId = null))), context()).errorType shouldBe "INVALID_INPUT"
-            t.execute(ShareCaseTool.Input(members = listOf(member(externalId = "  "))), context()).errorType shouldBe "INVALID_INPUT"
+            t
+                .execute(
+                    ShareCaseTool.Input(members = listOf(member(externalId = null))),
+                    context(),
+                ).errorType shouldBe "INVALID_INPUT"
+            t
+                .execute(
+                    ShareCaseTool.Input(members = listOf(member(externalId = "  "))),
+                    context(),
+                ).errorType shouldBe "INVALID_INPUT"
             verify(exactly = 0) { sharing.share(any()) }
         }
 
@@ -105,7 +114,10 @@ class ShareCaseToolUnitSpec :
 
         "a userId that is not a UUID is INVALID_INPUT" {
             val result =
-                tool().execute(ShareCaseTool.Input(members = listOf(member(externalId = null, userId = "nope"))), context())
+                tool().execute(
+                    ShareCaseTool.Input(members = listOf(member(externalId = null, userId = "nope"))),
+                    context(),
+                )
 
             result.errorType shouldBe "INVALID_INPUT"
         }
@@ -132,7 +144,8 @@ class ShareCaseToolUnitSpec :
         "without a caseId and without case events, it is MISSING_CASE_CONTEXT" {
             val sharing = service()
 
-            val result = tool(sharing).execute(ShareCaseTool.Input(members = listOf(member())), context(events = emptyList()))
+            val result =
+                tool(sharing).execute(ShareCaseTool.Input(members = listOf(member())), context(events = emptyList()))
 
             result.errorType shouldBe "MISSING_CASE_CONTEXT"
             verify(exactly = 0) { sharing.share(any()) }
@@ -220,8 +233,15 @@ class ShareCaseToolUnitSpec :
         // -------------------------------------------------------------------------
 
         "the output summarises the members, and the structured output is the array of MemberItem" {
-            val bob = MemberItem(id = UUID.randomUUID(), externalId = "bob@example.com", email = "bob@example.com", role = "ADMIN")
-            val result = tool(service(listOf(alice, bob))).execute(ShareCaseTool.Input(members = listOf(member())), context())
+            val bob =
+                MemberItem(
+                    id = UUID.randomUUID(),
+                    externalId = "bob@example.com",
+                    email = "bob@example.com",
+                    role = "ADMIN",
+                )
+            val result =
+                tool(service(listOf(alice, bob))).execute(ShareCaseTool.Input(members = listOf(member())), context())
 
             result.success shouldBe true
             result.output shouldContain currentCaseId.toString()
@@ -238,13 +258,14 @@ class ShareCaseToolUnitSpec :
             val schema = tool().outputSchema()!!
 
             schema["type"].asText() shouldBe "array"
-            schema["items"]["properties"].fieldNames().asSequence().toList() shouldBe
+            schema["items"]["properties"].propertyNames().toList() shouldBe
                 listOf("id", "externalId", "email", "firstname", "lastname", "role", "guest")
         }
 
         "every refusal reason reaches the LLM as its errorType, with the message of the service" {
             CaseShareRefusal.entries.forEach { reason ->
-                val sharing = mockk<CaseSharingService> { every { share(any()) } throws CaseShareRefusedException(reason, "No.") }
+                val sharing =
+                    mockk<CaseSharingService> { every { share(any()) } throws CaseShareRefusedException(reason, "No.") }
 
                 val result = tool(sharing).execute(ShareCaseTool.Input(members = listOf(member())), context())
 
@@ -256,7 +277,8 @@ class ShareCaseToolUnitSpec :
         }
 
         "a failure of the service is not caught by the tool: it is left to the agent layer" {
-            val sharing = mockk<CaseSharingService> { every { share(any()) } throws IllegalStateException("Neo4j unavailable") }
+            val sharing =
+                mockk<CaseSharingService> { every { share(any()) } throws IllegalStateException("Neo4j unavailable") }
 
             shouldThrow<IllegalStateException> {
                 tool(sharing).execute(ShareCaseTool.Input(members = listOf(member())), context())
@@ -270,9 +292,9 @@ class ShareCaseToolUnitSpec :
         "the input schema requires members, and declares caseId and the member fields" {
             val schema = mapper.readTree(tool().inputSchema)
 
-            schema["required"].map { it.asText() } shouldBe listOf("members")
-            schema["properties"].fieldNames().asSequence().toList() shouldBe listOf("caseId", "members")
-            schema["properties"]["members"]["items"]["properties"].fieldNames().asSequence().toList() shouldBe
+            schema["required"].map { it.asArray() }.toList() shouldBe listOf("members")
+            schema["properties"].propertyNames().toList() shouldBe listOf("caseId", "members")
+            schema["properties"]["members"]["items"]["properties"].propertyNames().toList() shouldBe
                 listOf("userId", "externalId", "role")
         }
 

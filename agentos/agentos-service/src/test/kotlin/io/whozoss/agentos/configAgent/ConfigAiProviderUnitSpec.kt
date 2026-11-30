@@ -1,8 +1,5 @@
 package io.whozoss.agentos.configAgent
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -14,13 +11,14 @@ import io.mockk.mockk
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.api.aiProvider.AiProviderDto
 import io.whozoss.agentos.sdk.api.configChange.ConfigKind
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.UUID
 
 /** What the config agent does with AI providers and AI models: secrets, plan order, immutable and server-resolved fields. */
 class ConfigAiProviderUnitSpec :
     StringSpec({
-        val mapper = jacksonObjectMapper().findAndRegisterModules()
+        val mapper = jacksonObjectMapper()
         val callerId = UUID.randomUUID()
         val namespaceId = UUID.randomUUID()
         val context =
@@ -44,7 +42,15 @@ class ConfigAiProviderUnitSpec :
                 name = "acme",
                 namespaceId = namespaceId,
                 userId = null,
-                dto = mapper.valueToTree(AiProviderDto(id = providerId, namespaceId = namespaceId, name = "acme", apiType = AiApiType.OpenAI)),
+                dto =
+                    mapper.valueToTree(
+                        AiProviderDto(
+                            id = providerId,
+                            namespaceId = namespaceId,
+                            name = "acme",
+                            apiType = AiApiType.OpenAI,
+                        ),
+                    ),
             )
         val agentId = UUID.randomUUID()
         val agent =
@@ -58,15 +64,20 @@ class ConfigAiProviderUnitSpec :
             )
         every { readService.find(ConfigKind.AI_PROVIDER, providerId, callerId, namespaceId) } returns provider
         every { readService.find(ConfigKind.AGENT, agentId, callerId, namespaceId) } returns agent
-        every { readService.masked(any()) } answers { ConfigSecretMasker.mask(firstArg<ConfigEntity>().kind, firstArg<ConfigEntity>().dto) }
+        every { readService.masked(any()) } answers {
+            ConfigSecretMasker.mask(
+                firstArg<ConfigEntity>().kind,
+                firstArg<ConfigEntity>().dto,
+            )
+        }
 
-        fun plan(json: String): PlanningResult = planner.plan(mapper.readValue<ProposeInput>(json), context)
+        fun plan(json: String): PlanningResult = planner.plan(mapper.readValue(json, ProposeInput::class.java), context)
 
         fun PlanningResult.errors(): List<String> = shouldBeInstanceOf<PlanningResult.Invalid>().errors
 
         "a provider read masks its apiKey and the credential headers, and only those" {
             val dto =
-                mapper.valueToTree<JsonNode>(
+                mapper.valueToTree<tools.jackson.databind.JsonNode>(
                     AiProviderDto(
                         name = "acme",
                         apiType = AiApiType.OpenAI,
@@ -87,12 +98,12 @@ class ConfigAiProviderUnitSpec :
         "a plan creating a provider and a model on it orders them before the agent update that uses the model" {
             val result =
                 plan(
-                    """
+                    $$"""
                     { "operations": [
-                        { "ref": "dev", "kind": "AGENT", "action": "UPDATE", "id": "$agentId",
+                        { "ref": "dev", "kind": "AGENT", "action": "UPDATE", "id": "$$agentId",
                           "changes": [ { "path": "/modelName", "value": "BIG" } ] },
                         { "ref": "model", "kind": "AI_MODEL", "action": "CREATE",
-                          "value": { "aiProviderId": { "${'$'}op": "prov" }, "apiModelName": "gpt-x", "alias": "BIG" } },
+                          "value": { "aiProviderId": { "$op": "prov" }, "apiModelName": "gpt-x", "alias": "BIG" } },
                         { "ref": "prov", "kind": "AI_PROVIDER", "action": "CREATE", "scope": { "namespaceId": "current" },
                           "value": { "name": "acme", "apiType": "OpenAI" },
                           "secrets": [ { "path": "/apiKey", "label": "Acme key" } ] } ] }
@@ -182,9 +193,10 @@ class ConfigAiProviderUnitSpec :
 
             errorsOf("""{ "apiModelName": "gpt-x" }""").single() shouldContain "needs 'value.aiProviderId'"
             errorsOf("""{ "apiModelName": "gpt-x", "aiProviderId": "$unknown" }""").single() shouldContain "no ai_provider with id $unknown"
-            errorsOf("""{ "apiModelName": "gpt-x", "aiProviderId": { "${'$'}op": "nope" } }""").single() shouldContain "unknown reference"
-            plan("""{ "operations": [ { "ref": "m", "kind": "AI_MODEL", "action": "CREATE", "value": { "apiModelName": "gpt-x", "aiProviderId": "$providerId" } } ] }""")
-                .shouldBeInstanceOf<PlanningResult.Planned>()
+            errorsOf($$"""{ "apiModelName": "gpt-x", "aiProviderId": { "$op": "nope" } }""").single() shouldContain "unknown reference"
+            plan(
+                """{ "operations": [ { "ref": "m", "kind": "AI_MODEL", "action": "CREATE", "value": { "apiModelName": "gpt-x", "aiProviderId": "$providerId" } } ] }""",
+            ).shouldBeInstanceOf<PlanningResult.Planned>()
         }
 
         "enabling, disabling or deploying a provider stays refused: those actions are for agents" {

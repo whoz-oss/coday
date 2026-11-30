@@ -93,7 +93,15 @@ class ConfigReadService(
         val candidates =
             buildList {
                 if (scope.includesPlatform) addAll(loadScope(kind, namespaceId = null, userId = null))
-                if (scope.includesNamespace && namespaceReadable) addAll(loadScope(kind, namespaceId = namespaceId, userId = null))
+                if (scope.includesNamespace && namespaceReadable) {
+                    addAll(
+                        loadScope(
+                            kind,
+                            namespaceId = namespaceId,
+                            userId = null,
+                        ),
+                    )
+                }
                 if (scope.includesMine) addAll(loadOwned(kind, callerId, namespaceId))
             }
         return candidates
@@ -167,7 +175,13 @@ class ConfigReadService(
         callerId: UUID,
         namespaceId: UUID,
     ): Boolean =
-        (entity.namespaceId == null || entity.namespaceId == namespaceId || canAdminister(callerId, entity.namespaceId)) &&
+        (
+            entity.namespaceId == null || entity.namespaceId == namespaceId ||
+                canAdminister(
+                    callerId,
+                    entity.namespaceId,
+                )
+        ) &&
             (entity.userId == null || entity.userId == callerId)
 
     /** The list endpoints' rule; a namespace is listed to whoever may read it, as `GET /api/namespaces` does. */
@@ -177,8 +191,18 @@ class ConfigReadService(
         namespaceId: UUID,
     ): Boolean =
         when {
-            entity.kind == ConfigKind.NAMESPACE -> canReadById(entity, callerId)
-            else -> entity.userId == callerId || entity.namespaceId == null || hasNamespaceRight(callerId, namespaceId, Action.READ)
+            entity.kind == ConfigKind.NAMESPACE -> {
+                canReadById(entity, callerId)
+            }
+
+            else -> {
+                entity.userId == callerId || entity.namespaceId == null ||
+                    hasNamespaceRight(
+                        callerId,
+                        namespaceId,
+                        Action.READ,
+                    )
+            }
         }
 
     /**
@@ -195,11 +219,26 @@ class ConfigReadService(
                 integrationConfigService.findById(entity.id)?.let { config ->
                     scopedAccessPolicy.canAccess(callerOf(callerId), EntityType.INTEGRATION_CONFIG, config, Action.READ)
                 } == true
-                }
-            ConfigKind.AI_MODEL -> canReadModel(entity, callerId)
-            else ->
-                permissionEvaluator.hasPermission(callerId.toString(), entityTypeOf(entity.kind), entity.id.toString(), Action.READ) ||
-                    (entity.kind == ConfigKind.SKILL && skillAuthorizationService.canRead(callerId.toString(), entity.id))
+            }
+
+            ConfigKind.AI_MODEL -> {
+                canReadModel(entity, callerId)
+            }
+
+            else -> {
+                permissionEvaluator.hasPermission(
+                    callerId.toString(),
+                    entityTypeOf(entity.kind),
+                    entity.id.toString(),
+                    Action.READ,
+                ) ||
+                    (
+                        entity.kind == ConfigKind.SKILL &&
+                            skillAuthorizationService.canRead(
+                                callerId.toString(),
+                                entity.id,
+                            )
+                    )
             }
         }
 
@@ -208,7 +247,8 @@ class ConfigReadService(
         entity: ConfigEntity,
         callerId: UUID,
     ): Boolean {
-        val provider = entity.aiProviderId?.let { aiProviderService.findById(it) }?.let(::fromAiProvider) ?: return false
+        val provider =
+            entity.aiProviderId?.let { aiProviderService.findById(it) }?.let(::fromAiProvider) ?: return false
         return canReadById(provider, callerId)
     }
 
@@ -231,15 +271,39 @@ class ConfigReadService(
         id: UUID,
     ): ConfigEntity? =
         when (kind) {
-            ConfigKind.AGENT -> agentConfigService.findById(id)?.let(::fromAgent)
-            ConfigKind.SKILL -> skillService.findById(id)?.let(::fromSkill)
-            ConfigKind.PROMPT -> promptService.findById(id)?.let(::fromPrompt)
-            ConfigKind.INTEGRATION -> integrationConfigService.findById(id)?.let(::fromIntegration)
-            ConfigKind.AUTH_SETTING -> authSettingService.findById(id)?.let(::fromAuthSetting)
-            ConfigKind.NAMESPACE -> namespaceService.findById(id)?.let(::fromNamespace)
-            ConfigKind.AI_PROVIDER -> aiProviderService.findById(id)?.let(::fromAiProvider)
-            ConfigKind.AI_MODEL ->
-                aiModelService.findById(id)?.let { model -> fromAiModel(model, aiProviderService.findById(model.aiProviderId)?.name) }
+            ConfigKind.AGENT -> {
+                agentConfigService.findById(id)?.let(::fromAgent)
+            }
+
+            ConfigKind.SKILL -> {
+                skillService.findById(id)?.let(::fromSkill)
+            }
+
+            ConfigKind.PROMPT -> {
+                promptService.findById(id)?.let(::fromPrompt)
+            }
+
+            ConfigKind.INTEGRATION -> {
+                integrationConfigService.findById(id)?.let(::fromIntegration)
+            }
+
+            ConfigKind.AUTH_SETTING -> {
+                authSettingService.findById(id)?.let(::fromAuthSetting)
+            }
+
+            ConfigKind.NAMESPACE -> {
+                namespaceService.findById(id)?.let(::fromNamespace)
+            }
+
+            ConfigKind.AI_PROVIDER -> {
+                aiProviderService.findById(id)?.let(::fromAiProvider)
+            }
+
+            ConfigKind.AI_MODEL -> {
+                aiModelService
+                    .findById(id)
+                    ?.let { model -> fromAiModel(model, aiProviderService.findById(model.aiProviderId)?.name) }
+            }
         }
 
     private fun loadScope(
@@ -272,18 +336,33 @@ class ConfigReadService(
                 }.map(::fromIntegration)
             }
 
-            ConfigKind.AUTH_SETTING ->
+            ConfigKind.AUTH_SETTING -> {
                 when {
                     namespaceId == null && userId == null -> authSettingService.findPlatformLevel()
                     userId == null -> authSettingService.findByNamespaceId(namespaceId!!).filter { it.userId == null }
                     else -> authSettingService.findByUserId(userId).filter { it.namespaceId == namespaceId }
                 }.map(::fromAuthSetting)
-            ConfigKind.NAMESPACE -> if (namespaceId == null && userId == null) namespaceService.findAll().map(::fromNamespace) else emptyList()
-            ConfigKind.AI_PROVIDER -> providersOf(namespaceId, userId).map(::fromAiProvider)
-            ConfigKind.AI_MODEL ->
+            }
+
+            ConfigKind.NAMESPACE -> {
+                if (namespaceId == null && userId == null) {
+                    namespaceService
+                        .findAll()
+                        .map(::fromNamespace)
+                } else {
+                    emptyList()
+                }
+            }
+
+            ConfigKind.AI_PROVIDER -> {
+                providersOf(namespaceId, userId).map(::fromAiProvider)
+            }
+
+            ConfigKind.AI_MODEL -> {
                 providersOf(namespaceId, userId).flatMap { provider ->
                     aiModelService.findByParent(provider.metadata.id).map { fromAiModel(it, provider.name) }
                 }
+            }
         }
 
     /** The providers of one layer: platform, namespace-shared, user x namespace or user-global. */

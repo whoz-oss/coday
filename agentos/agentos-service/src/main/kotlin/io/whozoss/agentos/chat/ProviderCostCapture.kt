@@ -1,6 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import mu.KLogging
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.HttpHeaders
@@ -10,6 +9,7 @@ import org.springframework.http.client.ClientHttpRequestInterceptor
 import org.springframework.http.client.ClientHttpResponse
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction
 import reactor.core.publisher.Mono
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream

@@ -1,16 +1,17 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 class ClearContextToolUnitSpec :
     StringSpec({
-        val context = ToolContext(namespaceId = UUID.randomUUID(), userId = null, userExternalId = null, caseEvents = emptyList())
+        val context =
+            ToolContext(namespaceId = UUID.randomUUID(), userId = null, userExternalId = null, caseEvents = emptyList())
         val mapper = jacksonObjectMapper()
 
         "is named ClearContext, prefixed by the integration config name when there is one" {

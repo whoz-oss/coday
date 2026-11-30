@@ -17,7 +17,19 @@ internal object ConfigSecretPolicy {
 
     /** Integration parameter keys a read shows in clear, compared in lower case: they only locate a service. */
     val NON_SECRET_PARAMETER_KEYS =
-        setOf("baseurl", "url", "specurl", "openapiurl", "serverurl", "endpoint", "apibaseurl", "mcpurl", "description", "title", "region")
+        setOf(
+            "baseurl",
+            "url",
+            "specurl",
+            "openapiurl",
+            "serverurl",
+            "endpoint",
+            "apibaseurl",
+            "mcpurl",
+            "description",
+            "title",
+            "region",
+        )
 
     /** Integration parameter keys that hold a credential, compared in lower case: a plan may not write them in clear. */
     private val SECRET_PARAMETER_KEYS =
@@ -48,7 +60,8 @@ internal object ConfigSecretPolicy {
     private const val AI_PROVIDER_HEADERS = "headers"
 
     /** Header names that carry a credential, compared in lower case. */
-    private val CREDENTIAL_HEADER_NAMES = setOf("authorization", "x-api-key", "api-key", "apikey", "token", "proxy-authorization")
+    private val CREDENTIAL_HEADER_NAMES =
+        setOf("authorization", "x-api-key", "api-key", "apikey", "token", "proxy-authorization")
 
     /** Whether an AI provider header named [name] looks like it holds a credential. */
     fun isCredentialHeader(name: String): Boolean =
@@ -62,11 +75,24 @@ internal object ConfigSecretPolicy {
         path: String,
     ): Boolean =
         when (kind) {
-            ConfigKind.AUTH_SETTING -> ConfigJson.segments(path).let { it.size == 1 && it.single() in AUTH_SETTING_SECRET_FIELDS }
-            ConfigKind.INTEGRATION -> ConfigJson.segments(path).let { it.size > 1 && it.first() == PARAMETERS }
-            ConfigKind.AI_PROVIDER ->
-                ConfigJson.segments(path).let { (it.size == 1 && it.single() == AI_PROVIDER_API_KEY) || (it.size == 2 && it.first() == AI_PROVIDER_HEADERS) }
-            else -> false
+            ConfigKind.AUTH_SETTING -> {
+                ConfigJson.segments(path).let { it.size == 1 && it.single() in AUTH_SETTING_SECRET_FIELDS }
+            }
+
+            ConfigKind.INTEGRATION -> {
+                ConfigJson.segments(path).let { it.size > 1 && it.first() == PARAMETERS }
+            }
+
+            ConfigKind.AI_PROVIDER -> {
+                ConfigJson.segments(path).let {
+                    (it.size == 1 && it.single() == AI_PROVIDER_API_KEY) ||
+                        (it.size == 2 && it.first() == AI_PROVIDER_HEADERS)
+                }
+            }
+
+            else -> {
+                false
+            }
         }
 
     fun secretFieldsHint(kind: ConfigKind): String =
@@ -105,7 +131,9 @@ internal object ConfigSecretPolicy {
         when (kind) {
             ConfigKind.AUTH_SETTING -> {
                 val fields = ConfigAuthSettingTypes.secretFieldsOf(authType) ?: AUTH_SETTING_SECRET_FIELDS
-                secretLeaves(node, path) { pointer -> ConfigJson.segments(pointer).let { it.size == 1 && it.single() in fields } }
+                secretLeaves(node, path) { pointer ->
+                    ConfigJson.segments(pointer).let { it.size == 1 && it.single() in fields }
+                }
             }
 
             ConfigKind.INTEGRATION -> {
@@ -115,15 +143,20 @@ internal object ConfigSecretPolicy {
                             it.last().lowercase() in SECRET_PARAMETER_KEYS
                     }
                 }
-                }
-            ConfigKind.AI_PROVIDER ->
+            }
+
+            ConfigKind.AI_PROVIDER -> {
                 secretLeaves(node, path) { pointer ->
                     ConfigJson.segments(pointer).let {
                         (it.size == 1 && it.single() == AI_PROVIDER_API_KEY) ||
                             (it.size == 2 && it.first() == AI_PROVIDER_HEADERS && isCredentialHeader(it.last()))
                     }
-                    }
-            else -> emptyList()
+                }
+            }
+
+            else -> {
+                emptyList()
+            }
         }
 
     fun clearTextSecretError(pointer: String): String =

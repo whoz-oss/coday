@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveAtLeastSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -18,7 +19,6 @@ import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
 import io.whozoss.agentos.sdk.caseEvent.ThinkingEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
-import io.kotest.matchers.nulls.shouldBeNull
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
 import kotlinx.coroutines.flow.toList
@@ -116,13 +116,19 @@ class AgentSimpleUnitSpec :
             val withoutEffort = makeAgent(UUID.randomUUID(), mockChatClient)
 
             val withEffortMessage =
-                withEffort.run(listOf(userMessage(namespaceId, caseId, "17*23?"))).toList()
-                    .filterIsInstance<MessageEvent>().single()
+                withEffort
+                    .run(listOf(userMessage(namespaceId, caseId, "17*23?")))
+                    .toList()
+                    .filterIsInstance<MessageEvent>()
+                    .single()
             withEffortMessage.reasoningEffort shouldBe ReasoningEffort.HIGH
             withEffortMessage.requestedReasoningEffort shouldBe ReasoningEffort.XHIGH
             val withoutEffortMessage =
-                withoutEffort.run(listOf(userMessage(namespaceId, caseId, "17*23?"))).toList()
-                    .filterIsInstance<MessageEvent>().single()
+                withoutEffort
+                    .run(listOf(userMessage(namespaceId, caseId, "17*23?")))
+                    .toList()
+                    .filterIsInstance<MessageEvent>()
+                    .single()
             withoutEffortMessage.reasoningEffort shouldBe null
             withoutEffortMessage.requestedReasoningEffort shouldBe null
         }
@@ -199,7 +205,11 @@ class AgentSimpleUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             every { mockChatClient.prompt(capture(capturedPrompt)).stream() } returns mockStreamSpec
-            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("Response considering ", "other agent's input")
+            every { mockStreamSpec.chatResponse() } returns
+                chatResponseFlux(
+                    "Response considering ",
+                    "other agent's input",
+                )
 
             val agent = makeAgent(agentId, mockChatClient)
 
@@ -243,7 +253,12 @@ class AgentSimpleUnitSpec :
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
             // LLM wraps its own answer in an agent tag
-            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("""<agent name="SimpleAgent">""", "Hello!", "</agent>")
+            every { mockStreamSpec.chatResponse() } returns
+                chatResponseFlux(
+                    """<agent name="SimpleAgent">""",
+                    "Hello!",
+                    "</agent>",
+                )
 
             val agent = makeAgent(agentId, mockChatClient, name = "SimpleAgent")
             val events = agent.run(listOf(userMessage(namespaceId, caseId, "Hi"))).toList()
@@ -332,13 +347,14 @@ class AgentSimpleUnitSpec :
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("ok")
 
             val agent = makeAgent(agentId, mockChatClient)
-            val msgWithContext = MessageEvent(
-                namespaceId = namespaceId,
-                caseId = caseId,
-                actor = Actor("user1", "User One", ActorRole.USER),
-                content = listOf(MessageContent.Text("help me")),
-                sessionContext = mapOf("pageType" to "project", "entityId" to "42"),
-            )
+            val msgWithContext =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("user1", "User One", ActorRole.USER),
+                    content = listOf(MessageContent.Text("help me")),
+                    sessionContext = mapOf("pageType" to "project", "entityId" to "42"),
+                )
 
             agent.run(listOf(msgWithContext)).toList()
 
@@ -353,9 +369,13 @@ class AgentSimpleUnitSpec :
             contextMsg.text shouldContain "</session-context>"
             // The context message must immediately precede the user message
             val contextIndex = promptMessages.indexOf(contextMsg)
-            val userMsgIndex = promptMessages.indexOfFirst {
-                it is UserMessage && it.text.orEmpty().contains("<user name=\"User One\">") && it.text.orEmpty().contains("help me")
-            }
+            val userMsgIndex =
+                promptMessages.indexOfFirst {
+                    it is UserMessage && it.text.orEmpty().contains("<user name=\"User One\">") &&
+                        it.text
+                            .orEmpty()
+                            .contains("help me")
+                }
             (contextIndex + 1) shouldBe userMsgIndex
         }
 
@@ -365,14 +385,23 @@ class AgentSimpleUnitSpec :
             val stream = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             every { client.prompt(capture(capturedPrompt)).stream() } returns stream
             every { stream.chatResponse() } returns chatResponseFlux("ok")
-            val invoking = MessageEvent(namespaceId = UUID.randomUUID(), caseId = UUID.randomUUID(),
-                actor = Actor("alice", "Alice", ActorRole.USER), content = listOf(MessageContent.Text("invoke")),
-                sessionContext = mapOf("entityId" to "alice-entity"))
-            val passive = invoking.copy(actor = Actor("bob", "Bob", ActorRole.USER),
-                content = listOf(MessageContent.Text("discussion")), startsAgentTurn = false,
-                sessionContext = mapOf("entityId" to "bob-entity"))
+            val invoking =
+                MessageEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = Actor("alice", "Alice", ActorRole.USER),
+                    content = listOf(MessageContent.Text("invoke")),
+                    sessionContext = mapOf("entityId" to "alice-entity"),
+                )
+            val passive =
+                invoking.copy(
+                    actor = Actor("bob", "Bob", ActorRole.USER),
+                    content = listOf(MessageContent.Text("discussion")),
+                    startsAgentTurn = false,
+                    sessionContext = mapOf("entityId" to "bob-entity"),
+                )
             makeAgent(UUID.randomUUID(), client).run(listOf(invoking, passive)).toList()
-            val text = capturedPrompt.captured.instructions.joinToString("\n") { it.text }
+            val text = capturedPrompt.captured.instructions.joinToString("\n") { it.text!! }
             text shouldContain "entityId: alice-entity"
             text.contains("entityId: bob-entity") shouldBe false
             text shouldContain "discussion"
@@ -392,32 +421,37 @@ class AgentSimpleUnitSpec :
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("ok")
 
             val agent = makeAgent(agentId, mockChatClient)
-            val firstMsg = MessageEvent(
-                namespaceId = namespaceId,
-                caseId = caseId,
-                actor = Actor("user1", "User One", ActorRole.USER),
-                content = listOf(MessageContent.Text("first")),
-                sessionContext = mapOf("pageType" to "dashboard"),
-            )
-            val agentReply = MessageEvent(
-                namespaceId = namespaceId,
-                caseId = caseId,
-                actor = Actor(agentId.toString(), "SimpleAgent", ActorRole.AGENT),
-                content = listOf(MessageContent.Text("got it")),
-            )
-            val secondMsg = MessageEvent(
-                namespaceId = namespaceId,
-                caseId = caseId,
-                actor = Actor("user1", "User One", ActorRole.USER),
-                content = listOf(MessageContent.Text("follow-up")),
-                sessionContext = null,
-            )
+            val firstMsg =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("user1", "User One", ActorRole.USER),
+                    content = listOf(MessageContent.Text("first")),
+                    sessionContext = mapOf("pageType" to "dashboard"),
+                )
+            val agentReply =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor(agentId.toString(), "SimpleAgent", ActorRole.AGENT),
+                    content = listOf(MessageContent.Text("got it")),
+                )
+            val secondMsg =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("user1", "User One", ActorRole.USER),
+                    content = listOf(MessageContent.Text("follow-up")),
+                    sessionContext = null,
+                )
 
             agent.run(listOf(firstMsg, agentReply, secondMsg)).toList()
 
             val promptMessages = capturedPrompt.captured.instructions
-            val contextMsg = promptMessages.filterIsInstance<UserMessage>()
-                .firstOrNull { it.text.orEmpty().contains("<session-context>") }
+            val contextMsg =
+                promptMessages
+                    .filterIsInstance<UserMessage>()
+                    .firstOrNull { it.text.orEmpty().contains("<session-context>") }
             // No context injection: the last user message has no sessionContext
             contextMsg.shouldBeNull()
         }
@@ -438,8 +472,10 @@ class AgentSimpleUnitSpec :
             agent.run(listOf(userMessage(namespaceId, caseId, "hello"))).toList()
 
             val promptMessages = capturedPrompt.captured.instructions
-            val contextMsg = promptMessages.filterIsInstance<UserMessage>()
-                .firstOrNull { it.text.orEmpty().contains("<session-context>") }
+            val contextMsg =
+                promptMessages
+                    .filterIsInstance<UserMessage>()
+                    .firstOrNull { it.text.orEmpty().contains("<session-context>") }
             contextMsg.shouldBeNull()
         }
 

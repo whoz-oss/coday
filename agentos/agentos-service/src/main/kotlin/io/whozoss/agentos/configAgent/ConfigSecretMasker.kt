@@ -31,16 +31,25 @@ internal object ConfigSecretMasker {
                 ConfigSecretPolicy.AUTH_SETTING_SECRET_FIELDS.forEach { field ->
                     if (copy.hasNonNull(field)) copy.put(field, ConfigJson.MASK)
                 }
-                }
+            }
+
             ConfigKind.AI_PROVIDER -> {
                 if (copy.hasNonNull("apiKey")) copy.put("apiKey", ConfigJson.MASK)
                 (copy.get("headers") as? ObjectNode)?.let { headers ->
                     headers.properties().toList().forEach { (name, value) ->
-                        if (value.isTextual && ConfigSecretPolicy.isCredentialHeader(name)) headers.put(name, ConfigJson.MASK)
+                        if (value.isTextual && ConfigSecretPolicy.isCredentialHeader(name)) {
+                            headers.put(
+                                name,
+                                ConfigJson.MASK,
+                            )
+                        }
                     }
                 }
             }
-            else -> Unit
+
+            else -> {
+                Unit
+            }
         }
         return copy
     }
@@ -57,7 +66,9 @@ internal object ConfigSecretMasker {
             }
 
             is ArrayNode -> {
-                JsonNodeFactory.instance.arrayNode().also { copy -> node.values().forEach { copy.add(maskParameters(it, parentKey)) } }
+                JsonNodeFactory.instance
+                    .arrayNode()
+                    .also { copy -> node.values().forEach { copy.add(maskParameters(it, parentKey)) } }
             }
 
             is StringNode -> {

@@ -15,8 +15,8 @@ import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserRepository
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
@@ -46,17 +46,23 @@ import java.util.UUID
 class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
 
-    @Autowired lateinit var mockMvc: MockMvc
+    @Autowired
+    lateinit var mockMvc: MockMvc
 
-    @Autowired lateinit var authSettingService: AuthSettingService
+    @Autowired
+    lateinit var authSettingService: AuthSettingService
 
-    @Autowired lateinit var namespaceService: NamespaceService
+    @Autowired
+    lateinit var namespaceService: NamespaceService
 
-    @Autowired lateinit var permissionService: PermissionService
+    @Autowired
+    lateinit var permissionService: PermissionService
 
-    @Autowired lateinit var userRepository: UserRepository
+    @Autowired
+    lateinit var userRepository: UserRepository
 
-    @MockkBean(relaxed = true) lateinit var userService: UserService
+    @MockkBean(relaxed = true)
+    lateinit var userService: UserService
 
     private lateinit var alice: User
     private lateinit var bob: User
@@ -92,10 +98,12 @@ class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
             grant(alice, PermissionRelation.MEMBER)
             val setting = createOAuth(namespaceId = namespace.id)
 
-            mockMvc.perform(get("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.id").value(setting.id.toString()))
-            mockMvc.perform(get("/api/auth-settings/${setting.id}/connection"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}/connection"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.connected").value(false))
         }
@@ -105,7 +113,8 @@ class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
             val setting = createApiKey(namespaceId = namespace.id)
 
             putApiKey(setting).andExpect(status().isNotFound)
-            mockMvc.perform(delete("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(delete("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isNotFound)
         }
 
@@ -116,16 +125,19 @@ class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
             putApiKey(setting)
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.description").value("updated"))
-            mockMvc.perform(delete("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(delete("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isNoContent)
         }
 
         "a user without any relation to the namespace gets 404 on a namespace-shared setting" {
             val setting = createOAuth(namespaceId = namespace.id)
 
-            mockMvc.perform(get("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isNotFound)
-            mockMvc.perform(get("/api/auth-settings/${setting.id}/connection"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}/connection"))
                 .andExpect(status().isNotFound)
         }
 
@@ -136,12 +148,15 @@ class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
         "any authenticated user reads a platform setting and its connection state, but cannot change it" {
             val setting = createOAuth(namespaceId = null)
 
-            mockMvc.perform(get("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isOk)
-            mockMvc.perform(get("/api/auth-settings/${setting.id}/connection"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}/connection"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.connected").value(false))
-            mockMvc.perform(delete("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(delete("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isNotFound)
         }
 
@@ -162,7 +177,8 @@ class AuthSettingControllerPermissionIntegrationSpec : StringSpec() {
             putApiKey(setting).andExpect(status().isOk)
 
             every { userService.getCurrentUser() } returns bob
-            mockMvc.perform(get("/api/auth-settings/${setting.id}"))
+            mockMvc
+                .perform(get("/api/auth-settings/${setting.id}"))
                 .andExpect(status().isNotFound)
         }
     }

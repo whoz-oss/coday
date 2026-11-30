@@ -1,11 +1,10 @@
 package io.whozoss.agentos.chat
 
+import com.openai.models.audio.AudioResponseFormat
 import org.springframework.ai.audio.transcription.TranscriptionModel
 import org.springframework.ai.openai.OpenAiAudioTranscriptionModel
 import org.springframework.ai.openai.OpenAiAudioTranscriptionOptions
-import org.springframework.ai.openai.api.OpenAiAudioApi
 import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
 
 /**
  * Builds Spring AI audio transcription models (OpenAI Whisper API, also served by vLLM).
@@ -16,11 +15,9 @@ import org.springframework.util.LinkedMultiValueMap
  * TODO: remove this specific implementation once the project is on Spring AI 2, which makes it unnecessary
  *  (review of PR #1578).
  */
+
 @Component
 class TranscriptionModelFactory {
-    /**
-     * @param language optional ISO-639-1 code (e.g. "fr"); null lets the model auto-detect the language.
-     */
     fun createTranscriptionModel(
         baseUrl: String?,
         apiKey: String?,
@@ -28,30 +25,24 @@ class TranscriptionModelFactory {
         language: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): TranscriptionModel {
-        val apiBuilder =
-            OpenAiAudioApi
-                .builder()
-                .baseUrl(baseUrl ?: OPENAI_DEFAULT_BASE_URL)
-                .apiKey(apiKey ?: "")
-        if (headers.isNotEmpty()) {
-            apiBuilder.headers(LinkedMultiValueMap<String, String>(headers.mapValues { (_, value) -> listOf(value) }))
-        }
-
         val optionsBuilder =
             OpenAiAudioTranscriptionOptions
                 .builder()
+                .baseUrl(baseUrl ?: OPENAI_DEFAULT_BASE_URL)
+                .apiKey(apiKey ?: "")
                 .model(modelName)
-                // JSON: Spring AI parses the `text` field itself. TEXT returns the raw body, which OpenAI-compatible
-                // routers (e.g. Requesty) may still answer as a JSON document.
-                .responseFormat(OpenAiAudioApi.TranscriptResponseFormat.JSON)
-        if (language != null) {
-            optionsBuilder.language(language)
-        }
+                .responseFormat(AudioResponseFormat.JSON)
+        if (language != null) optionsBuilder.language(language)
+        if (headers.isNotEmpty()) optionsBuilder.customHeaders(headers)
+// headers: use the builder's headers setter if there is one (customHeaders / headers)
 
-        return OpenAiAudioTranscriptionModel(apiBuilder.build(), optionsBuilder.build())
+        return OpenAiAudioTranscriptionModel
+            .builder()
+            .options(optionsBuilder.build())
+            .build()
     }
 
     companion object {
-        private const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com"
+        private const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
     }
 }

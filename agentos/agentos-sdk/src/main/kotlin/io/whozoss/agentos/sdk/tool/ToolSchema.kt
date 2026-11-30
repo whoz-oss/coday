@@ -1,8 +1,8 @@
 package io.whozoss.agentos.sdk.tool
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /**
  * Builds the hand-written JSON Schemas (draft 2020-12) of tool inputs with Jackson, so descriptions are escaped safely.
@@ -35,7 +35,7 @@ object ToolSchema {
         itemProperties: Map<String, JsonNode>,
     ): ObjectNode =
         typed(type = "array", description = description)
-            .also { it.set<JsonNode>("items", objectNode(required = itemRequired, properties = itemProperties)) }
+            .also { it.set("items", objectNode(required = itemRequired, properties = itemProperties)) }
 
     /** The complete input schema of a tool: an object with exactly the given [properties], no additional one. */
     fun schema(
@@ -44,7 +44,7 @@ object ToolSchema {
     ): String {
         val root = objectNode(required = required, properties = properties)
         val ordered = mapper.createObjectNode().put("\$schema", "https://json-schema.org/draft/2020-12/schema")
-        ordered.setAll<ObjectNode>(root)
+        ordered.setAll(root)
         return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(ordered)
     }
 
@@ -54,7 +54,7 @@ object ToolSchema {
     ): ObjectNode {
         val node = mapper.createObjectNode().put("type", "object")
         val props = node.putObject("properties")
-        properties.forEach { (name, schema) -> props.set<JsonNode>(name, schema) }
+        properties.forEach { (name, schema) -> props.set(name, schema) }
         if (required.isNotEmpty()) node.putArray("required").also { array -> required.forEach { array.add(it) } }
         node.put("additionalProperties", false)
         return node

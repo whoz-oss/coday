@@ -1,17 +1,18 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 class CompactContextToolUnitSpec :
     StringSpec({
-        val context = ToolContext(namespaceId = UUID.randomUUID(), userId = null, userExternalId = null, caseEvents = emptyList())
+        val context =
+            ToolContext(namespaceId = UUID.randomUUID(), userId = null, userExternalId = null, caseEvents = emptyList())
         val mapper = jacksonObjectMapper()
         val tool = CompactContextTool("CASE")
 
@@ -22,7 +23,12 @@ class CompactContextToolUnitSpec :
         }
 
         "a missing or blank summary is MISSING_INPUT, and is not a reset" {
-            listOf(null, CompactContextTool.Input(), CompactContextTool.Input(""), CompactContextTool.Input("  \n ")).forEach { input ->
+            listOf(
+                null,
+                CompactContextTool.Input(),
+                CompactContextTool.Input(""),
+                CompactContextTool.Input("  \n "),
+            ).forEach { input ->
                 val result = tool.execute(input, context)
 
                 result.success shouldBe false

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.git
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.git.core.GitRefNames
 import io.whozoss.agentos.git.core.GitRemoteUrlValidator
@@ -8,6 +7,7 @@ import io.whozoss.agentos.git.core.InvalidGitRemoteException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.util.trimmedTextOrNull
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -23,7 +23,10 @@ class GitRepositorySettingsFactory(
     /**
      * @throws BadRequestException when the row is not a usable namespace Git association.
      */
-    fun fromConfig(config: IntegrationConfig, validateRemote: Boolean = true): GitRepositorySettings {
+    fun fromConfig(
+        config: IntegrationConfig,
+        validateRemote: Boolean = true,
+    ): GitRepositorySettings {
         val namespaceId =
             config.namespaceId
                 ?: throw BadRequestException("A ${GitRepositoryIntegration.TYPE} configuration must be namespace-scoped")
@@ -60,7 +63,10 @@ class GitRepositorySettingsFactory(
         // The name wins over a legacy id left in the same row: saving by name drops the id.
         val serviceAuthSettingId =
             when (serviceAuthSettingName) {
-                null -> legacyServiceAuthSettingId(parameters)
+                null -> {
+                    legacyServiceAuthSettingId(parameters)
+                }
+
                 else -> {
                     validateAuthSettingName(serviceAuthSettingName)
                     null
