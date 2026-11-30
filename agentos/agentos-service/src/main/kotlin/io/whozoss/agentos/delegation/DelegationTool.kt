@@ -116,7 +116,6 @@ class DelegationTool(
                 All delegations run in parallel — pass multiple entries to fan out work concurrently. 
                 Sub-agents run autonomously; if one needs to ask a question, the question is returned so you can relay it or resolve it, then resume via subCaseId. 
                 A result with maxIterationsReached is partial: the sub-agent hit its iteration limit and summarized its progress; resume via subCaseId to let it continue. 
-                A result longer than $MAX_RESULT_CHARS characters is cut in the middle: resume via subCaseId to ask for the part you need. 
                 At most $MAX_PARALLEL_DELEGATIONS delegations per call.
                 Writing a task: the sub-agent does not see this conversation, so each task must stand alone. State the goal and why you need it, give the paths, names and constraints you already know, say whether you expect research only or changes, and what form the answer should take. Never hand over the understanding itself ("based on your findings, fix it"): read the result, work out what it means, then write the next task with the specifics. 
                 Several delegations at once suit independent reads and searches. A small question that takes a few reads is faster done yourself, and changes to the same files should go one delegation at a time. 
@@ -323,7 +322,7 @@ class DelegationTool(
                 finishErrorType = null
                 val lastRun = events.filterIsInstance<AgentFinishedEvent>().lastOrNull()
                 DelegationResult(agentName, subCaseId, delegationId, toolRequestId, true,
-                    result = capResult(extractLastAgentMessage(events), subCaseId), maxIterationsReached = lastRun?.maxIterationsReached)
+                    result = extractLastAgentMessage(events), maxIterationsReached = lastRun?.maxIterationsReached)
             }
         } catch (error: Exception) {
             outcome = SubCaseOutcome.ERROR
@@ -375,23 +374,6 @@ class DelegationTool(
             status
         }
 
-    /**
-     * Keeps what returns to the parent's context bounded: a sub-agent that writes a very long answer must not
-     * fill the context of the agent that delegated to save it. The head and the tail are kept, since reports
-     * put the conclusion at the end, and the full text stays in the sub-case, reachable through [subCaseId].
-     */
-    private fun capResult(
-        text: String,
-        subCaseId: UUID,
-    ): String {
-        if (text.length <= MAX_RESULT_CHARS) return text
-        val head = MAX_RESULT_CHARS * 3 / 4
-        val tail = MAX_RESULT_CHARS - head
-        return text.take(head) +
-            "\n\n[... ${text.length - MAX_RESULT_CHARS} characters cut; the full answer is in sub-case $subCaseId, " +
-            "resume it to ask for a part ...]\n\n" + text.takeLast(tail)
-    }
-
     private fun extractLastAgentMessage(events: List<CaseEvent>): String =
         events
             .filterIsInstance<MessageEvent>()
@@ -438,9 +420,6 @@ class DelegationTool(
     companion object : KLogging() {
         private val objectMapper = jacksonObjectMapper()
         private const val EVENT_LOAD_TIMEOUT_MS = 10_000L
-
-        /** Largest result returned to the parent per delegation; the rest is cut in the middle. */
-        internal const val MAX_RESULT_CHARS = 24_000
 
         /** Most delegations one call may fan out; the parent splits larger batches. */
         internal const val MAX_PARALLEL_DELEGATIONS = 10

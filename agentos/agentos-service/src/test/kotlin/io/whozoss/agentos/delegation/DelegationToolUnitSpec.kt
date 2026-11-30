@@ -174,28 +174,6 @@ class DelegationToolUnitSpec :
         }
 
         // -------------------------------------------------------------------------
-        // Result size
-        // -------------------------------------------------------------------------
-
-        "cuts a result longer than the limit in the middle and points to the sub-case" {
-            val launcher = mockk<SubCaseManager>()
-            every { launcher.isCostPaused(any()) } returns false
-            val long = "A".repeat(DelegationTool.MAX_RESULT_CHARS) + "MIDDLE" + "Z".repeat(DelegationTool.MAX_RESULT_CHARS)
-            val tool = makeTool(launcher, listOf(agentMessage(long)))
-            every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns idleRuntime()
-
-            val result = tool.execute(singleDelegation(), toolContext)
-
-            val text = jacksonObjectMapper().readTree(result.output)[0].get("result").asText()
-            text shouldContain "sub-case $subCaseId"
-            text shouldContain "characters cut"
-            text.startsWith("AAAA") shouldBe true
-            text.endsWith("ZZZZ") shouldBe true
-            text shouldNotContain "MIDDLE"
-            (text.length < DelegationTool.MAX_RESULT_CHARS + 300) shouldBe true
-        }
-
-        // -------------------------------------------------------------------------
         // Single delegation — nominal path
         // -------------------------------------------------------------------------
 
