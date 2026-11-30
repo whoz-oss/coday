@@ -12,6 +12,7 @@ import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
+import io.whozoss.factory.agentattempt.domain.StepQuestionLimits
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
@@ -133,9 +134,10 @@ class NeedsResearchRouterResumeTest {
         assertThat(envelope.path("briefHash").asText()).isEqualTo(CanonicalJsonHash.sha256(brief))
         assertThat(envelope.path("attemptNumber").asInt()).isEqualTo(2)
 
-        // The resumption context is valid JSON that round-trips the awkward text exactly.
+        // The resumption context is valid JSON. The engineer text is NOT duplicated in it: it lives in the audit
+        // evidence and in the brief (asserted above and below).
         val resumption = mapper.readTree(successor.resumptionContext)
-        assertThat(resumption.path("additionalContext").asText()).isEqualTo(context)
+        assertThat(resumption.has("additionalContext")).isFalse()
         assertThat(resumption.path("previousAttemptId").asText()).isEqualTo("att-1")
         assertThat(resumption.path("previousResultId").asText()).isEqualTo("result-1")
 
@@ -172,6 +174,50 @@ class NeedsResearchRouterResumeTest {
 
         val resumption = mapper.readTree(registered.captured.resumptionContext)
         assertThat(resumption.path("resumptionEvidenceId").asText()).isEqualTo("existing-evidence")
+    }
+
+    @Test
+    fun `a 4000 character multibyte context resumes the step and keeps the stored resumption context under the byte bound`() {
+        stubAll()
+        val context = "\u20ac".repeat(4000)
+
+        val successorId = router.resume(scope, namespace, workflowId, step, result, context, "alice")
+
+        assertThat(successorId).isEqualTo(CapabilityExecutionService.retryAttemptId(workflowId, "A", 2))
+        val successor = registered.captured
+        assertThat(successor.resumptionContext).isNotNull()
+        val storedContext = successor.resumptionContext!!
+        assertThat(storedContext.toByteArray(Charsets.UTF_8).size)
+            .isLessThanOrEqualTo(StepQuestionLimits.RESUMPTION_CONTEXT_BYTES)
+        // The full engineer text is still audited and still reaches the agent.
+        assertThat(persistedEvidence.single().facts["additionalContext"]).isEqualTo(context)
+        assertThat(successor.brief).contains(context)
+    }
+
+    @Test
+    fun `a 2000 character CJK summary with a 4000 character multibyte context stays under the byte bound`() {
+        stubAll()
+        val longSummary = "\u4e2d".repeat(2000)
+        val cjkResult = result.copy(summary = longSummary)
+        val context = "\u00e9".repeat(4000)
+
+        router.resume(scope, namespace, workflowId, step, cjkResult, context, "alice")
+
+        assertThat(registered.captured.resumptionContext).isNotNull()
+        val storedContext = registered.captured.resumptionContext!!
+        assertThat(storedContext.toByteArray(Charsets.UTF_8).size)
+            .isLessThanOrEqualTo(StepQuestionLimits.RESUMPTION_CONTEXT_BYTES)
+        assertThat(mapper.readTree(storedContext).path("summary").asText()).isNotEmpty()
+    }
+
+    @Test
+    fun `a resumption writes exactly one audit item and registers exactly one successor`() {
+        stubAll()
+
+        router.resume(scope, namespace, workflowId, step, result, "\u00e9".repeat(4000), "alice")
+
+        verify(exactly = 1) { evidence.append(scope, namespace, workflowId, any()) }
+        verify(exactly = 1) { attempts.registerRetry(scope, any(), any()) }
     }
 
     @Test
