@@ -39,12 +39,12 @@ class ChatClientProvider(
     private val usageConfig: UsageConfigProperties = UsageConfigProperties(),
 ) {
     fun getChatClient(
-      modelConfig: AiModel,
-      providerConfig: AiProvider,
-      caseId: String? = null,
-      accumulator: UsageAccumulator? = null,
-      maxToolRounds: Int? = null,
-      promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
+        modelConfig: AiModel,
+        providerConfig: AiProvider,
+        caseId: String? = null,
+        accumulator: UsageAccumulator? = null,
+        maxToolRounds: Int? = null,
+        promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
     ): ChatClient {
         val trackedAccumulator = accumulator?.takeIf { usageConfig.enabled }
         val providerCost = trackedAccumulator?.let { ProviderReportedCost() }
@@ -61,8 +61,8 @@ class ChatClientProvider(
                 promptCacheTtl = promptCacheTtl,
                 providerCost = providerCost,
             )
-        val trackedModel =
-            trackedAccumulator?.let {
+        return trackedAccumulator
+            ?.let {
                 UsageTrackingChatModel(
                     chatModel,
                     it,
@@ -70,9 +70,8 @@ class ChatClientProvider(
                     modelConfig,
                     maxToolRounds = maxToolRounds ?: limits.agentMaxIterations,
                     providerCost = providerCost,
-                )
-            } ?: chatModel
-        return ChatClient.builder(trackedModel).build()
+                ).chatClient()
+            } ?: ChatClient.builder(chatModel).build()
     }
 
     companion object {
