@@ -2055,6 +2055,92 @@ class AgentAdvancedSpec :
             seenEvents!!.filterIsInstance<MessageEvent>().any { it.actor.role == ActorRole.USER } shouldBe true
         }
 
+        // Regression #1876: the events a tool sees are filtered per integration, so on the first call of
+        // CASE__* there is none and the case id derived from them was null (MISSING_CASE_CONTEXT).
+        "a prefixed tool gets the running case id in its context even without a response of its integration" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            val received = java.util.concurrent.atomic.AtomicReference<ToolContext?>(null)
+            val probe =
+                object : StandardTool<Map<String, Any>> {
+                    override val name = "CASE__probe"
+                    override val description = "records its context"
+                    override val inputSchema = "{}"
+                    override val version = "1.0.0"
+                    override val paramType = null
+
+                    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = ConfirmationMode.NONE
+
+                    override suspend fun execute(
+                        input: Map<String, Any>?,
+                        context: ToolContext,
+                    ): ToolExecutionResult {
+                        received.set(context)
+                        return ToolExecutionResult.success("ok")
+                    }
+                }
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("done")
+            every { mockChatClient.prompt(any<Prompt>()).call().content() } returns "{}"
+
+            val mockGenerator = mockk<AgentIntentionGenerator>()
+            every { mockGenerator.generate(any(), any(), any(), any(), any(), any()) } returnsMany
+                listOf(
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "call the probe",
+                        toolName = "CASE__probe",
+                    ),
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "done",
+                        toolName = "Answer",
+                    ),
+                )
+            // A response of another integration only: it must stay filtered out of the tool's events.
+            val otherIntegrationResponse =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "other-1",
+                    toolName = "FILES__readFile",
+                    output = MessageContent.Text("content"),
+                )
+            val initialEvents = makeInitialEvents(namespaceId, caseId)
+            val agent =
+                AgentAdvanced(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    context =
+                        AgentAdvancedContext(
+                            chatClient = mockChatClient,
+                            tools = listOf(probe),
+                            instructions = null,
+                            agentId = agentId,
+                            confirmationManager = mockk(relaxed = true),
+                        ),
+                    intentionGenerator = mockGenerator,
+                    objectMapper = testObjectMapper,
+                    maxIterations = 5,
+                    caseEventsProvider = { initialEvents + otherIntegrationResponse },
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+            agent.run(initialEvents).toList()
+
+            val seen = received.get()
+            seen shouldNotBe null
+            seen!!.caseId shouldBe caseId
+            seen.caseEvents shouldHaveSize 0
+        }
+
         "AC7: reload session without user reply emits AgentFinished, no ConfirmationResolved, file untouched" {
             val tempDir = Files.createTempDirectory("agentadvanced-ac7-").also { it.toFile().deleteOnExit() }
             val target = tempDir.resolve("old.txt").also { it.writeText("data") }

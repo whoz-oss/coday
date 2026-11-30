@@ -59,5 +59,6 @@ data class AgentExecutionContext(
             userExternalId = userExternalId,
             caseEvents = caseEventsProvider(),
             agentName = agentName,
+            runCaseId = caseId,
         )
 }

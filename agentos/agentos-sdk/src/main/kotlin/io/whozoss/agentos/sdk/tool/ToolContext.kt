@@ -33,6 +33,8 @@ import java.util.UUID
  * @param authSettingName The name of the Auth Setting bound to the integration this tool belongs to. Set
  *   together with [credentialProvider], null when no provider is bound. Plugins may use it to label the
  *   credential (the BASH plugin names the environment variable carrying the secret after it).
+ * @param runCaseId The id of the case the tool runs in, set by the agent runtime, or null outside a live case
+ *   (tool-set resolution, a direct invocation through the API). Prefer reading [caseId].
  */
 data class ToolContext(
     val namespaceId: UUID,
@@ -43,14 +45,15 @@ data class ToolContext(
     val credentialProvider: CredentialProvider? = null,
     val toolRequestId: String? = null,
     val authSettingName: String? = null,
+    val runCaseId: UUID? = null,
 ) {
     /**
-     * The case the tool runs in: the case of the first of [caseEvents], or null when there are no events
-     * (tool-set resolution, a direct invocation through the API).
+     * The case the tool runs in: [runCaseId] when the runtime set it, otherwise the case of the first of
+     * [caseEvents], or null when neither is available (tool-set resolution, a direct invocation through the API).
      *
-     * [caseEvents] are events of the case the tool runs in, so any of them names it. It is derived, not a
-     * constructor parameter: it is not part of [copy] or [equals], and a plugin built against an earlier
-     * SDK is unaffected.
+     * The explicit id comes first because [caseEvents] are filtered per integration and can be empty on the first
+     * call of an integration in a case. The events remain a fallback for callers that pass the unfiltered events
+     * of the case without setting [runCaseId]. A plugin built against an earlier SDK is unaffected.
      */
-    val caseId: UUID? get() = caseEvents.firstOrNull()?.caseId
+    val caseId: UUID? get() = runCaseId ?: caseEvents.firstOrNull()?.caseId
 }

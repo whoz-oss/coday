@@ -735,6 +735,9 @@ class AgentSimple(
                         userExternalId = userExternalId,
                         caseEvents = filteredEvents,
                         toolRequestId = toolRequestId,
+                        // The events above are filtered per integration and may be empty on its first call:
+                        // the case id is passed explicitly so the tool always knows the case it runs in.
+                        runCaseId = caseId,
                     )
 
                 val executionResult: ToolExecutionResult

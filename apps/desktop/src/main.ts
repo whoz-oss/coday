@@ -13,6 +13,7 @@ import {
   resolveLaunchCommand,
   createLoadingWindow,
   createMainWindow,
+  mainWindowChrome,
   showErrorDialog,
   parseDeepLink,
   navigateToDeepLink,
@@ -33,7 +34,9 @@ const fs = require('fs') as typeof import('fs')
 // ---------------------------------------------------------------------------
 
 const PROTOCOL_NAME = 'coday'
-const CODAY_PORT = '3049'
+// Express port of the PROD block of the port scheme (same as `npx @whoz-oss/coday-web`), fixed so the window origin
+// and the OAuth redirect URI never move.
+const CODAY_PORT = '3000'
 
 const STORAGE_FILE = join(app.getPath('userData'), 'preferences.json')
 const LOG_FILE = join(app.getPath('userData'), 'coday-desktop.log')
@@ -60,11 +63,53 @@ initLogger(app, 'coday-desktop.log')
 // ---------------------------------------------------------------------------
 
 /**
- * Setup native macOS application menu.
+ * Setup the native application menu: the full macOS menu on darwin, a minimal one elsewhere
+ * (the macOS-only roles such as services/hide/front have no meaning on Windows).
  * AI provider keys are entered in the web wizard, so there is no Preferences entry.
  */
 function setupApplicationMenu(): void {
-  const template = [
+  const isMac = process.platform === 'darwin'
+  const editMenu = {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo', label: 'Undo' },
+      { role: 'redo', label: 'Redo' },
+      { type: 'separator' },
+      { role: 'cut', label: 'Cut' },
+      { role: 'copy', label: 'Copy' },
+      { role: 'paste', label: 'Paste' },
+      { role: 'selectAll', label: 'Select All' },
+    ],
+  }
+  const viewMenu = {
+    label: 'View',
+    submenu: [
+      { role: 'reload', label: 'Reload' },
+      { role: 'toggleDevTools', label: 'Toggle Developer Tools' },
+    ],
+  }
+  const template = isMac
+    ? macMenuTemplate(editMenu, viewMenu)
+    : [
+        { label: 'File', submenu: [{ role: 'quit', label: 'Exit' }] },
+        editMenu,
+        viewMenu,
+        {
+          label: 'Window',
+          submenu: [
+            { role: 'minimize', label: 'Minimize' },
+            { role: 'close', label: 'Close' },
+          ],
+        },
+      ]
+
+  const menu = Menu.buildFromTemplate(template as any)
+  Menu.setApplicationMenu(menu)
+  log('INFO', 'Application menu setup complete')
+}
+
+function macMenuTemplate(editMenu: object, viewMenu: object): object[] {
+  return [
     {
       label: 'Coday',
       submenu: [
@@ -79,25 +124,8 @@ function setupApplicationMenu(): void {
         { role: 'quit', label: 'Quit Coday' },
       ],
     },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo', label: 'Undo' },
-        { role: 'redo', label: 'Redo' },
-        { type: 'separator' },
-        { role: 'cut', label: 'Cut' },
-        { role: 'copy', label: 'Copy' },
-        { role: 'paste', label: 'Paste' },
-        { role: 'selectAll', label: 'Select All' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload', label: 'Reload' },
-        { role: 'toggleDevTools', label: 'Toggle Developer Tools' },
-      ],
-    },
+    editMenu,
+    viewMenu,
     {
       label: 'Window',
       submenu: [
@@ -108,10 +136,6 @@ function setupApplicationMenu(): void {
       ],
     },
   ]
-
-  const menu = Menu.buildFromTemplate(template as any)
-  Menu.setApplicationMenu(menu)
-  log('INFO', 'Application menu setup complete')
 }
 
 // ---------------------------------------------------------------------------
@@ -157,6 +181,8 @@ function createWindow(): void {
   const iconPath = join(__dirname, 'icon.png')
   const preloadPath = join(__dirname, 'preload.js')
   const desktopCss = fs.readFileSync(join(__dirname, 'desktop.css'), 'utf8')
+  const chrome = mainWindowChrome(process.platform, true)
+  const bodyClasses = chrome.bodyClasses.map((c) => JSON.stringify(c)).join(', ')
 
   mainWindow = createMainWindow(
     {
@@ -166,11 +192,21 @@ function createWindow(): void {
       iconPath,
       preloadPath,
       title: 'Coday',
+      frameless: true,
       onWindowCreated: (win) => {
+        const setFullScreenClass = (on: boolean): void => {
+          void win.webContents.executeJavaScript(
+            `document.body.classList.${on ? 'add' : 'remove'}('desktop-fullscreen')`
+          )
+        }
         win.webContents.on('did-finish-load', () => {
-          void win.webContents.executeJavaScript(`document.body.classList.add('desktop');`)
+          void win.webContents.executeJavaScript(`document.body.classList.add(${bodyClasses})`)
+          if (win.isFullScreen()) setFullScreenClass(true)
           void win.webContents.insertCSS(desktopCss)
         })
+        // No traffic lights in full screen: the stylesheet drops the reserved inset
+        win.on('enter-full-screen', () => setFullScreenClass(true))
+        win.on('leave-full-screen', () => setFullScreenClass(false))
       },
     },
     () => {
@@ -204,6 +240,7 @@ async function initialize(): Promise<void> {
 
   try {
     log('INFO', 'Initializing Coday...')
+    const isWindows = process.platform === 'win32'
 
     // Setup storage handlers (once)
     if (!storageHandlersRegistered) {
@@ -218,7 +255,9 @@ async function initialize(): Promise<void> {
     const nodePath = findExecutable('node')
     if (!nodePath) {
       const error: any = new Error(
-        'Node.js not found. Please install Node.js 22 or later from https://nodejs.org/ or use a package manager like Homebrew.'
+        isWindows
+          ? 'Node.js not found. Please install Node.js 22 or later from https://nodejs.org/ or with: winget install OpenJS.NodeJS.LTS'
+          : 'Node.js not found. Please install Node.js 22 or later from https://nodejs.org/ or use a package manager like Homebrew.'
       )
       error.userFacing = true
       throw error
@@ -231,7 +270,9 @@ async function initialize(): Promise<void> {
     const launch = resolveLaunchCommand({ pnpmPath, npxPath, spec: resolveCodayWebSpec(app) })
     if (!launch) {
       const error: any = new Error(
-        'pnpm (or npx) not found. Please reinstall Coday Desktop, or install pnpm with: npm i -g pnpm@10'
+        isWindows
+          ? 'pnpm (or npx) not found. Please install pnpm with: npm i -g pnpm@10'
+          : 'pnpm (or npx) not found. Please reinstall Coday Desktop, or install pnpm with: npm i -g pnpm@10'
       )
       error.userFacing = true
       throw error

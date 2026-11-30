@@ -252,6 +252,22 @@ family the worktree is `repo/` underneath (see [git-workspaces.md](git-workspace
 `/repo` above. A token whose meaning changed with `agentos.git.workspaces.enabled` would be
 implicit in a way nothing else here is.
 
+An integration that must also work in a case **without** a worktree, where `repo/` does not exist,
+roots itself at the exchange and enters the checkout only when it is there, in its command:
+
+```yaml
+# BASH, usable with and without a worktree (the namespace's GITHUB integration does this)
+workingDirectory: "{{CASE_EXCHANGE}}"
+tools:
+  - command: "if [ -d repo ]; then cd repo; fi; gh PARAMETERS"
+```
+
+`{{CASE_EXCHANGE}}/repo` as the working directory makes every command fail before it starts in such
+a case, since `ProcessBuilder.directory` refuses a missing directory and only the exchange root itself
+is created on resolution. That is the right answer for tools that are meaningless without a checkout
+(git, the build, the file tools on the repository), not for one whose operations mostly go through a
+remote API.
+
 Substitution is textual and positional, so a token also works mid-string (`cd
 {{CASE_EXCHANGE}}/repo && pnpm test`) and inside nested objects and arrays. Resolution is skipped
 entirely when no integration config of the namespace carries a token, since resolving the case one

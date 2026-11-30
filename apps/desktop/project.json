@@ -72,14 +72,10 @@
       "executor": "nx:run-commands",
       "options": {
         "commands": [
-          "rm -rf apps/desktop/dist apps/desktop/release",
-          "mkdir -p apps/desktop/dist",
+          "node apps/desktop/scripts/prepare-dist.mjs clean",
           "nx run desktop:build",
           "nx run desktop:build-preload",
-          "cp apps/desktop/src/loader.html apps/desktop/dist/loader.html",
-          "cp apps/desktop/src/setup.html apps/desktop/dist/setup.html",
-          "cp apps/desktop/src/preferences.html apps/desktop/dist/preferences.html",
-          "cp apps/desktop/assets/icon.png apps/desktop/dist/icon.png",
+          "node apps/desktop/scripts/prepare-dist.mjs copy",
           "echo Desktop app built successfully"
         ],
         "parallel": false
@@ -109,6 +105,16 @@
       "options": {
         "commands": [
           "electron-builder --publish never"
+        ],
+        "cwd": "{projectRoot}"
+      }
+    },
+    "package-win": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build-all"],
+      "options": {
+        "commands": [
+          "electron-builder --win --x64 --publish never"
         ],
         "cwd": "{projectRoot}"
       }
