@@ -457,6 +457,12 @@ export const AGENTOS_ROUTES: Route[] = [
                     (m) => m.NamespaceUsageComponent
                   ),
               },
+              {
+                path: 'cost',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/namespace-cost/namespace-cost.component').then((m) => m.NamespaceCostComponent),
+              },
               // --- Scheduled Prompts ---
               {
                 path: 'scheduled-prompts/new',
