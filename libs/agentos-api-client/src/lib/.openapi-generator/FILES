@@ -15,9 +15,11 @@ api/case-membership-controller.service.ts
 api/case-side-question-controller.service.ts
 api/case-workspace-controller.service.ts
 api/config-change-controller.service.ts
+api/cumulative-usage-controller.service.ts
 api/effective-configuration-controller.service.ts
 api/exchange-controller.service.ts
 api/feedback-controller.service.ts
+api/filesystem-cache-controller.service.ts
 api/git-workspaces-configuration-controller.service.ts
 api/integration-config-controller.service.ts
 api/integration-type-controller.service.ts
@@ -44,6 +46,7 @@ git_push.sh
 index.ts
 model/actor.ts
 model/add-message-request.ts
+model/admin-case-listing.ts
 model/agent-config-defaults-dto.ts
 model/agent-config-search-request.ts
 model/agent-config.ts
@@ -63,6 +66,8 @@ model/auth-setting-dto.ts
 model/basic-auth-auth-setting.ts
 model/bearer-token-auth-setting.ts
 model/case-event.ts
+model/case-guest-candidate.ts
+model/case-guest-invite-request.ts
 model/case-model-request.ts
 model/case-reasoning-effort-request.ts
 model/case-status-event.ts
@@ -80,6 +85,7 @@ model/config-secret-input-dto.ts
 model/configuration-entry.ts
 model/confirmation-resolved-event.ts
 model/continue-cost-request.ts
+model/cumulative-usage-dto.ts
 model/enrichment-phase-trace.ts
 model/entity-metadata.ts
 model/error-event.ts
@@ -91,10 +97,12 @@ model/exchange-environment.ts
 model/exchange-file-content.ts
 model/exchange-file-diff.ts
 model/exchange-file-entry.ts
+model/exchange-file-update-request.ts
 model/exchange-git-changes.ts
 model/exchange-manifest.ts
 model/feedback-input.ts
 model/feedback.ts
+model/filesystem-cache-clear-result.ts
 model/get-by-ids-case-event-rest200-response-inner.ts
 model/get-by-ids-request.ts
 model/git-workspace-summary.ts
@@ -132,6 +140,7 @@ model/plugin-info.ts
 model/plugin-upload-response.ts
 model/prompt-batch-translate-request.ts
 model/prompt-batch-translation.ts
+model/prompt-cache-ttl.ts
 model/prompt-effective-request.ts
 model/prompt-parameter.ts
 model/prompt-search-request.ts

@@ -4,6 +4,7 @@
  */
 
 import {
+  AgentAttempt,
   AgentQuestion,
   CorrectionCycle,
   FactoryRun,
@@ -80,6 +81,55 @@ export function controllerCaseIdOf(snapshot: unknown): string | undefined {
   return getString(controller, 'caseId')
 }
 
+function hasCaseId(attempt: AgentAttempt): boolean {
+  return attempt.caseId.trim().length > 0
+}
+
+/**
+ * Resolve the main AgentOS case of a run, i.e. the one the dashboard Conversation button opens.
+ *
+ * 1. the controller case exposed by the snapshot (parent-Run fragments, runs created with an explicit case);
+ * 2. the case of the attempt of the entry agent step (the only agent step without `dependsOn`): Factory runs that
+ *    step in the run root case, which the snapshot does not expose;
+ * 3. the case of the earliest known attempt (by `createdAt`, unknown last, then `attemptNumber`).
+ *
+ * Returns `undefined` while no agent step has been dispatched.
+ */
+export function resolveMainCaseId(snapshot: unknown, attempts: AgentAttempt[] = []): string | undefined {
+  const controllerCaseId = controllerCaseIdOf(snapshot)
+  if (controllerCaseId?.trim()) return controllerCaseId
+
+  const withCase = attempts.filter(hasCaseId)
+  if (withCase.length === 0) return undefined
+
+  const obj = asObject(snapshot)
+  const projection = asObject(obj?.['projection']) ?? obj
+  const entryAgentStepIds = asArray(projection?.['steps']).flatMap((step): string[] => {
+    const stepObj = asObject(step)
+    const isAgent = getString(asObject(stepObj?.['responsibility']), 'kind') === 'agent'
+    const stepId = getString(stepObj, 'id')
+    return isAgent && stepId && asArray(stepObj?.['dependsOn']).length === 0 ? [stepId] : []
+  })
+  if (entryAgentStepIds.length === 1) {
+    const entryAttempt = withCase
+      .filter((attempt) => attempt.stepId === entryAgentStepIds[0])
+      .sort((left, right) => left.attemptNumber - right.attemptNumber)[0]
+    if (entryAttempt) return entryAttempt.caseId
+  }
+
+  const createdAtMs = (attempt: AgentAttempt): number => {
+    const parsed = Date.parse(attempt.createdAt ?? '')
+    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+  }
+  const earliest = [...withCase].sort((left, right) => {
+    const leftMs = createdAtMs(left)
+    const rightMs = createdAtMs(right)
+    if (leftMs !== rightMs) return leftMs < rightMs ? -1 : 1
+    return left.attemptNumber - right.attemptNumber
+  })[0]
+  return earliest?.caseId
+}
+
 // ---------------------------------------------------------------------------
 // Session steps (phase list)
 // ---------------------------------------------------------------------------
@@ -101,13 +151,15 @@ function mapStepsToSessionSteps(steps: unknown[], blockedStepIds: ReadonlySet<st
           ? 'skipped'
           : state === 'waiting_human'
             ? 'waiting_human'
-            : state === 'running'
-              ? 'running'
-              : state === 'failed'
-                ? 'failed'
-                : state === 'pending' || state === 'ready'
-                  ? 'pending'
-                  : 'done',
+            : state === 'waiting_external'
+              ? 'waiting_external'
+              : state === 'running'
+                ? 'running'
+                : state === 'failed'
+                  ? 'failed'
+                  : state === 'pending' || state === 'ready'
+                    ? 'pending'
+                    : 'done',
     }
     const duration = stepDurationSec(obj)
     if (duration !== null) result.durationSec = Math.round(duration)
@@ -156,6 +208,7 @@ export function mapProjectionToSessionDetail(
 
   const id = getString(snapshot, 'workflowId') ?? getString(projection, 'workflowId') ?? 'unknown'
   const controllerCaseId = controllerCaseIdOf(snapshot)
+  const mainCaseId = resolveMainCaseId(snapshot, mappedAttempts)
   const projectedStatus = mapWorkflowStateToRunStatus(getString(projection, 'status'), steps)
   const derivedStatus = mapWorkflowStateToRunStatus(undefined, steps)
   const latestAttemptByStep = new Map<string, import('../models').AgentAttempt>()
@@ -182,6 +235,8 @@ export function mapProjectionToSessionDetail(
   const outcomeManaged = stepExecutions.length > 0
   const stepsForceFailedStatus = derivedStatus === 'failed' && (!outcomeManaged || projectedStatus === 'failed')
   const isActivelyRunning = stepStates.includes('running') || hasRunningAttempt
+  // A step polling an external condition (CI checks, agent IN_PROGRESS) is active, not failed and not waiting for a human.
+  const waitingExternal = !isActivelyRunning && stepStates.includes('waiting_external')
   const waitingHuman =
     !isActivelyRunning &&
     (correction?.status === 'waiting_human' ||
@@ -190,17 +245,23 @@ export function mapProjectionToSessionDetail(
       latestAttempts.some((attempt) => attempt.status === 'waiting_human') ||
       (agentQuestions ?? []).some((q) => !q.answered))
   const status: RunStatus =
-    isActivelyRunning || waitingHuman ? 'running' : stepsForceFailedStatus ? 'failed' : projectedStatus
+    isActivelyRunning || waitingHuman || waitingExternal
+      ? 'running'
+      : stepsForceFailedStatus
+        ? 'failed'
+        : projectedStatus
   const activelyRunning = isActivelyRunning
   const executionState: import('../models').TimelineStepStatus = waitingHuman
     ? 'waiting_human'
-    : activelyRunning
-      ? 'running'
-      : status === 'succeeded'
-        ? 'completed'
-        : status === 'failed'
-          ? 'failed'
-          : 'pending'
+    : waitingExternal
+      ? 'waiting_external'
+      : activelyRunning
+        ? 'running'
+        : status === 'succeeded'
+          ? 'completed'
+          : status === 'failed'
+            ? 'failed'
+            : 'pending'
 
   const enrichedSnapshot = { ...snapshot, projection: { ...projection, steps } }
   const timelineOriginMs = resolveTimelineOriginMs(enrichedSnapshot, timing, mappedAttempts, stepExecutions)
@@ -400,6 +461,7 @@ export function mapProjectionToSessionDetail(
     ...(activeAttemptId !== undefined ? { activeAttemptId } : {}),
     ...(activeAttemptRevision !== undefined ? { activeAttemptRevision } : {}),
     ...(controllerCaseId !== undefined ? { controllerCaseId } : {}),
+    ...(mainCaseId !== undefined ? { mainCaseId } : {}),
     eventsByStepId,
     eventsByAttemptId,
     eventsByExecutionId,
@@ -525,11 +587,13 @@ function mergeCodeEvidenceIntoSteps(steps: unknown[], evidenceItems: unknown[]):
     const evidenceStatus =
       recordedStatus === 'running'
         ? 'running'
-        : recordedStatus === 'needs_research'
-          ? 'waiting_human'
-          : getNumber(facts, 'exitCode') === 0 && facts['timedOut'] !== true
-            ? 'completed'
-            : 'failed'
+        : recordedStatus === 'waiting_external'
+          ? 'waiting_external'
+          : recordedStatus === 'needs_research'
+            ? 'waiting_human'
+            : getNumber(facts, 'exitCode') === 0 && facts['timedOut'] !== true
+              ? 'completed'
+              : 'failed'
     return {
       ...step,
       ...(durationMs !== undefined ? { durationMs } : {}),
@@ -583,6 +647,8 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
   if (branch) factoryRun.branch = branch
   const controllerCaseId = controllerCaseIdOf(snapshot)
   if (controllerCaseId) factoryRun.controllerCaseId = controllerCaseId
+  const mainCaseId = resolveMainCaseId(snapshot)
+  if (mainCaseId) factoryRun.mainCaseId = mainCaseId
   const rawCreatedAt = getString(obj, 'createdAt')
   if (rawCreatedAt && isValidIsoDate(rawCreatedAt)) factoryRun.createdAt = rawCreatedAt
   return factoryRun
@@ -614,18 +680,24 @@ export function mapSessionDetailToRunSummary(snapshot: unknown, detail: SessionD
   summary.costUsd = detail.costUsd
   summary.unknownCostCount = detail.unknownCostCount
   summary.waitingHuman = detail.executionState === 'waiting_human'
+  if (detail.mainCaseId) summary.mainCaseId = detail.mainCaseId
+  // The pre-check refusal reason is derived here from the authoritative blocker, never in a component (WZ-36423).
+  const precheckRefusal = (detail.blockers ?? []).find((blocker) => blocker.code === 'WORKSPACE_PRECHECK_FAILED')
+  if (precheckRefusal) summary.failureReason = precheckRefusal.label
   summary.cardState =
     detail.executionState === 'waiting_human'
       ? 'waiting_human'
       : detail.status === 'failed'
         ? 'failed'
-        : blockedStepIds.size > 0
-          ? 'blocked'
-          : detail.activelyRunning
-            ? 'running'
-            : detail.status === 'succeeded'
-              ? 'succeeded'
-              : 'pending'
+        : detail.executionState === 'waiting_external'
+          ? 'running'
+          : blockedStepIds.size > 0
+            ? 'blocked'
+            : detail.activelyRunning
+              ? 'running'
+              : detail.status === 'succeeded'
+                ? 'succeeded'
+                : 'pending'
   summary.phases = detail.steps.map((step) => ({
     key: step.key,
     ratio: detail.durationSec > 0 ? (step.durationSec ?? 0) / detail.durationSec : 1 / Math.max(detail.steps.length, 1),

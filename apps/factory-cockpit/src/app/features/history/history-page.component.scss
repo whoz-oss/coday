@@ -42,7 +42,8 @@ h1 {
 
 /* Table */
 .table-wrap {
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 table {
   width: 100%;
@@ -201,4 +202,36 @@ sf-phase-bar {
 }
 .bar-row.active .bar-val {
   color: var(--color-accent-700);
+}
+
+@media (max-width: 760px) {
+  .page-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  h1 {
+    font-size: 22px;
+  }
+  .filters {
+    flex-wrap: wrap;
+  }
+  .search,
+  .project {
+    width: 100%;
+  }
+  .bar-row {
+    grid-template-columns: minmax(0, 1fr) 64px;
+    gap: 4px 10px;
+  }
+  .bar-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .costs {
+    padding: 16px;
+  }
+  .table-foot {
+    flex-wrap: wrap;
+    padding-left: 12px;
+  }
 }

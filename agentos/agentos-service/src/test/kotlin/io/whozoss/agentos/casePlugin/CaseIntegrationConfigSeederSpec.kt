@@ -154,5 +154,8 @@ class CaseIntegrationConfigSeederSpec :
             "${name}__ReadCase" shouldBe ReadCaseTool.buildToolName(name)
             "${name}__FreeCaseStarter" shouldBe FreeCaseStarterTool.buildToolName(name)
             "${name}__FreeCaseStarterForUser" shouldBe FreeCaseStarterForUserTool.buildToolName(name)
+            "${name}__ShareCase" shouldBe ShareCaseTool.buildToolName(name)
+            "${name}__ClearContext" shouldBe ClearContextTool.buildToolName(name)
+            "${name}__CompactContext" shouldBe CompactContextTool.buildToolName(name)
         }
     })

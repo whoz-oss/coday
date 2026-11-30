@@ -15,6 +15,7 @@ import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowBlockerCodes
+import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
@@ -151,20 +152,33 @@ class WorkflowActionsServiceTest {
 
     @Test
     fun `retry targets root failure and not blocked descendants`() {
+        val agent = mapOf("kind" to "agent", "name" to "builder")
         stubBaseline(
             revision = 4,
             steps = listOf(
-                mapOf("id" to "frontend-build", "status" to "failed"),
-                mapOf("id" to "frontend-tests", "status" to "blocked", "dependsOn" to listOf("frontend-build")),
-                mapOf("id" to "a11y-audit", "status" to "blocked", "dependsOn" to listOf("frontend-tests")),
+                mapOf("id" to "frontend-build", "status" to "failed", "responsibility" to agent),
+                mapOf("id" to "frontend-tests", "status" to "blocked", "dependsOn" to listOf("frontend-build"), "responsibility" to agent),
+                mapOf("id" to "a11y-audit", "status" to "blocked", "dependsOn" to listOf("frontend-tests"), "responsibility" to agent),
+            ),
+            // The retry command compares the INSTANCE revision (6 here), not the projection row revision (4).
+            instance = WorkflowInstanceRecord(
+                namespaceId = namespace, workflowId = workflowId, revision = 6, status = "active",
+                creationCommandHash = null, instance = mapOf("status" to "failed"), projection = emptyMap(),
+            ),
+            workflowAttempts = listOf(
+                DurableAgentAttempt(
+                    attemptId = "attempt-build", caseId = "case-build", namespaceId = namespace, workflowId = workflowId,
+                    stepId = "frontend-build", attemptNumber = 1, agentName = "builder", status = AgentAttemptStatus.FAILED,
+                ),
             ),
         )
+        every { proxy.getRunCost("case-build", reader) } returns null
 
         val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
 
         val retry = result.allowedActions.single { it.type == WorkflowActionTypes.RETRY }
         assertThat(retry.stepId).isEqualTo("frontend-build")
-        assertThat(retry.expectedRevision).isEqualTo(4)
+        assertThat(retry.expectedRevision).isEqualTo(6)
         assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.RETRY && it.stepId != "frontend-build" }).isTrue()
         assertThat(result.blockers.filter { it.code == WorkflowBlockerCodes.STEP_BLOCKED }.map { it.stepId })
             .containsExactlyInAnyOrder("frontend-tests", "a11y-audit")
@@ -203,6 +217,70 @@ class WorkflowActionsServiceTest {
         assertThat(result.blockers.map { it.code })
             .contains(WorkflowBlockerCodes.ATTEMPT_FAILED, WorkflowBlockerCodes.UNKNOWN_RUNTIME)
     }
+
+    @Test
+    fun `a workspace pre-check refusal yields a blocker with its message, remedy and code`() {
+        stubBaseline(
+            steps = listOf(mapOf("id" to "review", "status" to "failed")),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId) } returns listOf(
+            precheckEvidence(
+                facts = mapOf(
+                    "code" to "REQUIRED_AGENTS_MISSING",
+                    "message" to "Required agent(s) reviewer are not available.",
+                    "remedy" to "Publish/enable the required agents.",
+                ),
+            ),
+        )
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        val blocker = result.blockers.single { it.code == WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED }
+        assertThat(blocker.stepId).isNull()
+        assertThat(blocker.details).isEqualTo("REQUIRED_AGENTS_MISSING")
+        assertThat(blocker.message).isEqualTo(
+            "Required agent(s) reviewer are not available. Remedy: Publish/enable the required agents.",
+        )
+    }
+
+    @Test
+    fun `no workspace pre-check blocker without the refusal evidence`() {
+        stubBaseline(steps = listOf(mapOf("id" to "review", "status" to "failed")))
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        assertThat(result.blockers.none { it.code == WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED }).isTrue()
+    }
+
+    @Test
+    fun `no workspace pre-check blocker once the run is completed`() {
+        stubBaseline(
+            instance = WorkflowInstanceRecord(
+                namespaceId = namespace, workflowId = workflowId, revision = 2, status = "active",
+                creationCommandHash = null, instance = mapOf("status" to "completed"), projection = emptyMap(),
+            ),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId) } returns listOf(
+            precheckEvidence(facts = mapOf("code" to "REQUIRED_AGENTS_MISSING", "message" to "x")),
+        )
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        assertThat(result.blockers.none { it.code == WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED }).isTrue()
+    }
+
+    private fun precheckEvidence(facts: Map<String, Any?>) = WorkflowEvidenceItem(
+        evidenceId = "ev-precheck",
+        namespaceId = namespace,
+        workflowId = workflowId,
+        stepId = null,
+        kind = "workspace-precheck",
+        outcome = "failed",
+        source = mapOf("kind" to "factory-session-sequencer"),
+        facts = facts,
+        idempotencyKey = null,
+        createdAt = null,
+    )
 
     private fun outcomeManagedInstance() = WorkflowInstanceRecord(
         namespaceId = namespace,
@@ -268,6 +346,35 @@ class WorkflowActionsServiceTest {
         val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
 
         assertThat(result.blockers.any { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED && it.stepId == "code-review" }).isTrue()
+    }
+
+    @Test
+    fun `a waiting_external step and its AGENT_IN_PROGRESS attempt are history while polling and yield no blocker`() {
+        stubBaseline(
+            steps = listOf(mapOf("id" to "code-review", "status" to "waiting_external", "executionId" to "exec-2")),
+            workflowAttempts = listOf(
+                attempt("case-p", AgentAttemptStatus.INDETERMINATE).copy(stepId = "code-review", failureCode = "AGENT_IN_PROGRESS"),
+            ),
+            instance = outcomeManagedInstance(),
+        )
+        every { proxy.getRunCost(any(), reader) } returns null
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        assertThat(result.blockers).isEmpty()
+        assertThat(result.allowedActions).isEmpty()
+    }
+
+    @Test
+    fun `an indeterminate attempt of another kind still blocks as an unknown runtime`() {
+        stubBaseline(
+            workflowAttempts = listOf(attempt("case-q", AgentAttemptStatus.INDETERMINATE).copy(failureCode = "AGENT_INDETERMINATE")),
+        )
+        every { proxy.getRunCost(any(), reader) } returns null
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        assertThat(result.blockers.map { it.code }).contains(WorkflowBlockerCodes.UNKNOWN_RUNTIME)
     }
 
     @Test

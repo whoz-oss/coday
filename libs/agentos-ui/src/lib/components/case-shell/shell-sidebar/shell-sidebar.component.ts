@@ -15,6 +15,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
 import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
+import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 
 /**
  * ShellSidebarComponent — desktop sidebar.
@@ -34,7 +35,14 @@ import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
  */
 @Component({
   selector: 'agentos-shell-sidebar',
-  imports: [CaseDrawerComponent, ShellUserMenuComponent, BlueprintDirective, AvatarComponent, SegmentedComponent],
+  imports: [
+    CaseDrawerComponent,
+    ShellUserMenuComponent,
+    BlueprintDirective,
+    AvatarComponent,
+    SegmentedComponent,
+    NamespaceMenuComponent,
+  ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -155,6 +163,8 @@ export class ShellSidebarComponent {
   /** Whether the compact Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   readonly canSwitchListMode = input(false)
   readonly listMode = input<CaseListMode>('mine')
+  /** Disables the New case buttons: the shell already shows the new case composer. */
+  readonly newCaseDisabled = input(false)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -177,6 +187,7 @@ export class ShellSidebarComponent {
   readonly listModeChanged = output<CaseListMode>()
   readonly homeClicked = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
+  readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
   readonly nsMenuToggled = output<void>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

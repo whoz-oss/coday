@@ -66,23 +66,33 @@
       <ds-form-field
         label="Service account"
         controlId="git-auth"
-        hint="Shared by the namespace. Every Git operation uses this identity, never the identity of whoever opened the case."
+        hint="An auth setting, resolved by name like integrations: user on this namespace > namespace > user > platform, for the user who created the case. The namespace clone and cases started without a user use namespace > platform."
       >
         <select
           dsControl
           id="git-auth"
-          [ngModel]="serviceAuthSettingId()"
-          (ngModelChange)="serviceAuthSettingId.set($event)"
-          name="serviceAuthSettingId"
+          [ngModel]="serviceAuthSettingName()"
+          (ngModelChange)="serviceAuthSettingName.set($event)"
+          name="serviceAuthSettingName"
         >
           <option value="">Select an auth setting&hellip;</option>
-          @for (setting of eligibleAuthSettings(); track setting.id) {
-            <option [value]="setting.id">{{ setting.name }} ({{ authTypeLabel(setting.authType) }})</option>
+          @for (option of authSettingOptions(); track option.value) {
+            <option [value]="option.value">{{ option.label }}</option>
           }
         </select>
-        @if (eligibleAuthSettings().length === 0) {
+        @if (authSettingOptions().length === 0) {
           <p class="ds-hint ds-hint--warning">
-            No usable auth setting in this namespace. Create a BEARER_TOKEN one first.
+            No usable auth setting (token, basic auth or API key) is visible. Create one first.
+          </p>
+        }
+        @if (legacyReferenceUnresolved()) {
+          <p class="ds-hint ds-hint--warning">
+            This association references an auth setting by id that is not visible here: choose one to save it by name.
+          </p>
+        }
+        @if (selectedNameIsPersonalOnly()) {
+          <p class="ds-hint ds-hint--warning">
+            Defined only in your personal settings: the namespace clone and other members' cases will not find it.
           </p>
         }
       </ds-form-field>

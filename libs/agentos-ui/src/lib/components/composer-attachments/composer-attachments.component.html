@@ -9,6 +9,8 @@
             [scope]="reference.scope"
             [removable]="true"
             [disabled]="disabled()"
+            [openable]="referencesOpenable()"
+            (opened)="referenceOpened.emit(reference)"
             (removed)="referenceRemoved.emit(reference)"
           />
         }

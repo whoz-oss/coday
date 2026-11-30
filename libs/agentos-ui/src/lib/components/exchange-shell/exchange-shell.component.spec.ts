@@ -87,12 +87,30 @@ describe('ExchangeShellComponent filters', () => {
     const { fixture, state, api } = setup()
     const clear = jest.spyOn(state, 'clear')
     const host = fixture.nativeElement as HTMLElement
-    expect(api.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0)
-    expect(api.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0)
+    expect(api.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0, undefined, 'NAME')
+    expect(api.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0, undefined, 'NAME')
     expect(host.querySelector('[data-track="ExchangeDrawer-caseSection"]')).not.toBeNull()
     expect(host.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
     fixture.destroy()
     expect(clear).toHaveBeenCalledTimes(1)
+  })
+
+  it('relays the sort of the drawer to the state, which reloads the listing in that order', () => {
+    const { fixture, state, api } = setup()
+    api.browseCaseFilesExchange.mockReturnValue(
+      of({ ...listing, totalEntries: 1, entries: [{ path: 'a.txt', name: 'a.txt', directory: false }] })
+    )
+    state.refreshCase()
+    fixture.detectChanges()
+    const setSort = jest.spyOn(state, 'setSort')
+
+    fixture.debugElement
+      .query(By.directive(ExchangeDrawerComponent))
+      .componentInstance.sortChanged.emit({ scope: CASE, sort: 'MODIFIED' })
+
+    expect(setSort).toHaveBeenCalledWith(CASE, 'MODIFIED')
+    expect(api.browseCaseFilesExchange).toHaveBeenLastCalledWith('c-1', '', 0, undefined, 'MODIFIED')
+    fixture.destroy()
   })
 
   it('clears its case state once when leaving the case route', () => {
@@ -1654,6 +1672,112 @@ describe('ExchangeShellComponent editing', () => {
 
       expect(shell['selectedContent']()).toBe('hello')
       expect(shell['contentStatus']()).toBe('ready')
+    })
+  })
+
+  describe('open request from the host', () => {
+    const deep = { scope: CASE, path: 'deep/new.md' }
+
+    it('opens a file that is not in the listing, ready to edit on a writable scope', () => {
+      const { fixture, shell, api } = setup()
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+
+      expect(api.getCaseFileContentExchange).toHaveBeenCalledWith('c-1', 'deep/new.md')
+      expect(shell['selectedFile']()).toEqual(deep)
+      expect(shell['canViewSelected']()).toBe(true)
+      expect(shell['canEditSelected']()).toBe(true)
+    })
+
+    it('opens an unlisted namespace image or PDF by its name too', () => {
+      const { fixture, shell, state } = setup()
+      const getBlob = jest.spyOn(state, 'getBlob').mockReturnValue(of(new Blob(['%PDF'], { type: 'application/pdf' })))
+      const created = URL.createObjectURL
+      URL.createObjectURL = jest.fn().mockReturnValue('blob:x')
+      URL.revokeObjectURL = jest.fn()
+
+      fixture.componentRef.setInput('openRequest', { ref: { scope: NAMESPACE, path: 'docs/a.pdf' }, seq: 1 })
+      fixture.detectChanges()
+
+      expect(getBlob).toHaveBeenCalledWith(NAMESPACE, 'docs/a.pdf')
+      expect(shell['canViewSelected']()).toBe(true)
+      URL.createObjectURL = created
+    })
+
+    it('handles a request once: the same seq set again does not reload', () => {
+      const { fixture, shell, api } = setup()
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+      shell['onViewerClosed']()
+      api.getCaseFileContentExchange.mockClear()
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+
+      expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
+      expect(shell['selectedFile']()).toBeNull()
+    })
+
+    it('does not reload the file that is already open, whatever the seq', () => {
+      const { fixture, api } = setup()
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+      api.getCaseFileContentExchange.mockClear()
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 2 })
+      fixture.detectChanges()
+
+      expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
+    })
+
+    it('opens a file again with a new seq once it was closed', () => {
+      const { fixture, shell, api } = setup()
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+      shell['onViewerClosed']()
+      api.getCaseFileContentExchange.mockClear()
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 2 })
+      fixture.detectChanges()
+
+      expect(api.getCaseFileContentExchange).toHaveBeenCalledWith('c-1', 'deep/new.md')
+      expect(shell['selectedFile']()).toEqual(deep)
+    })
+
+    it('refuses to leave a file with unsaved edits, and says why', () => {
+      const { fixture, shell } = setup()
+      shell['onFileSelected'](ref)
+      shell['onDirtyChanged'](true)
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+
+      expect(shell['selectedFile']()).toEqual(ref)
+      expect(shell['actionError']()).toBe('Save or discard your changes before opening another file.')
+    })
+
+    it('selects nothing on a forbidden scope', () => {
+      const { fixture, shell, api, state } = setup()
+      api.browseCaseFilesExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+      state.refreshCase()
+      fixture.detectChanges()
+      api.getCaseFileContentExchange.mockClear()
+
+      fixture.componentRef.setInput('openRequest', { ref: deep, seq: 1 })
+      fixture.detectChanges()
+
+      expect(shell['selectedFile']()).toBeNull()
+      expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
+    })
+
+    it('keeps the list click rule: an unlisted case file is not viewable', () => {
+      const { shell, api } = setup()
+
+      shell['onFileSelected'](deep)
+
+      expect(shell['canViewSelected']()).toBe(false)
+      expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
     })
   })
 

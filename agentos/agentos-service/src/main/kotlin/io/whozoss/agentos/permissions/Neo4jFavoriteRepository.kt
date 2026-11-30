@@ -1,14 +1,15 @@
 package io.whozoss.agentos.permissions
 
 import io.whozoss.agentos.caseFlow.CaseNodeNeo4jRepository
+import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
 import mu.KLogging
 import java.time.ZonedDateTime
 
 /**
  * Neo4j implementation of [FavoriteRepository].
  *
- * Delegates to [CaseNodeNeo4jRepository] which owns all Cypher queries
- * for the `[:WATCHES]` relationship on Case nodes.
+ * Delegates to [CaseNodeNeo4jRepository] and [NamespaceNodeNeo4jRepository], which own all Cypher queries
+ * for the `[:WATCHES]` relationship on Case and Namespace nodes.
  *
  * The legacy `[:STARRED]` plain edge has been replaced by the
  * `[:WATCHES]` relationship-with-properties, which consolidates
@@ -17,6 +18,7 @@ import java.time.ZonedDateTime
  */
 class Neo4jFavoriteRepository(
     private val caseNodeNeo4jRepository: CaseNodeNeo4jRepository,
+    private val namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
 ) : FavoriteRepository {
     companion object : KLogging()
 
@@ -43,6 +45,13 @@ class Neo4jFavoriteRepository(
                                 caseId = entityId,
                             ) > 0
                         }
+                    }
+                }
+
+                EntityType.NAMESPACE -> {
+                    when (favorite) {
+                        true -> namespaceNodeNeo4jRepository.mergeFavorite(userId = userId, namespaceId = entityId) > 0
+                        false -> namespaceNodeNeo4jRepository.clearFavorite(userId = userId, namespaceId = entityId) > 0
                     }
                 }
 
@@ -89,5 +98,25 @@ class Neo4jFavoriteRepository(
         } catch (e: Exception) {
             logger.error(e) { "Error listing direct relations for user=$userId, type=$entityType" }
             emptyMap()
+        }
+
+    override fun listFavoriteIds(
+        userId: String,
+        entityType: EntityType,
+    ): Set<String> =
+        try {
+            when (entityType) {
+                EntityType.NAMESPACE -> namespaceNodeNeo4jRepository.findFavoriteIds(userId).toSet()
+
+                EntityType.CASE -> listDirectRelations(userId, entityType).filterValues { it.favorite }.keys
+
+                else -> {
+                    logger.warn { "listFavoriteIds not supported for entityType=$entityType" }
+                    emptySet()
+                }
+            }
+        } catch (e: Exception) {
+            logger.error(e) { "Error listing favorite ids for user=$userId, type=$entityType" }
+            emptySet()
         }
 }

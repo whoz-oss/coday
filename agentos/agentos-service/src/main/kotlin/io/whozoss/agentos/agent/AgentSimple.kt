@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -487,8 +488,13 @@ class AgentSimple(
      * the pattern used by AgentAdvancedContext. Budget management (newest-first) is governed
      * by [maxAttachedImages]. Tool responses whose images exceed the budget
      * receive a text marker instead.
+     *
+     * Only the events since the last context reset (ClearContext or CompactContext tool of the CASE integration)
+     * are converted, see [sinceContextReset]; the case log itself is untouched. A reset made during a run takes
+     * effect from the next run at the latest: Spring AI keeps its own message list for the streamed call in progress.
      */
-    internal fun convertEventsToMessages(events: List<CaseEvent>): List<Message> {
+    internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
+        val events = allEvents.sinceContextReset()
         val messages = mutableListOf<Message>()
         val toolCallsForCurrentMessage = mutableListOf<AssistantMessage.ToolCall>()
         val toolResponses = mutableMapOf<String, ToolResponseEvent>()
@@ -511,7 +517,7 @@ class AgentSimple(
 
         val lastUserMessageIndex =
             events.indexOfLast {
-                it is MessageEvent && it.actor.role == ActorRole.USER
+                it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn
             }
 
         // Second pass: build messages with tool calls

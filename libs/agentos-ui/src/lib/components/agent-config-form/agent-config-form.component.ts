@@ -50,6 +50,7 @@ import {
   namedSubAgentKeys,
 } from '../../services/sub-agent-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
+import { AGENT_NAME_HINT, agentNameValidator } from '../_shared/naming.validators'
 import { CONFIG_AGENT_TYPE, isConfigAgentExposed } from './config-agent-exposure'
 import { buildModelOptions, ModelOptions } from './model-options'
 
@@ -212,10 +213,18 @@ export class AgentConfigFormComponent implements OnInit {
   /** True when editing/creating a platform-level config (namespaceId IS NULL). */
   protected readonly isPlatformMode = !this.namespaceId
 
+  /**
+   * Name of the edited agent as stored. It stays valid even when it breaks the naming rule, so a legacy agent can be
+   * edited without a rename that would break the `subAgents` selectors naming it.
+   */
+  private grandfatheredName: string | null = null
+
+  protected readonly nameHint = AGENT_NAME_HINT
+
   protected readonly form = new FormGroup({
     name: new FormControl<string>('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.minLength(1)],
+      validators: [Validators.required, Validators.minLength(1), agentNameValidator(() => this.grandfatheredName)],
     }),
     description: new FormControl<string | null>(null),
     modelName: new FormControl<string | null>(null, {
@@ -572,6 +581,7 @@ export class AgentConfigFormComponent implements OnInit {
         }) => {
           this.existingConfig = config
           this.applyModelCatalogue(models, config.modelName ?? null)
+          this.grandfatheredName = config.name
           this.nameControl.setValue(config.name)
           this.descriptionControl.setValue(config.description ?? null)
           this.modelNameControl.setValue(config.modelName ?? null)

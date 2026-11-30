@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core'
 import {
+  CaseGuestCandidate,
   CaseMembershipControllerService,
   MemberItem,
   NamespaceMembershipControllerService,
@@ -27,7 +28,11 @@ export interface CaseMemberUpdateEntry {
  *
  * `listNamespaceMembers()` is the invitation candidate pool for every caller, super-admins included:
  * the members of the case's namespace (Namespace READ), the only users the backend lets a case admin
- * invite.
+ * invite through `updateMembers()`.
+ *
+ * `inviteGuest()` is the separate, explicit path for somebody outside the namespace: a MEMBER-only guest, who can read
+ * the case and chat with its people but not address an agent. The backend refuses it without the acknowledgement of
+ * the risk, which this facade always sends: the confirmation is the caller's (the Share dialog asks for it first).
  */
 @Injectable({ providedIn: 'root' })
 export class CaseMemberStateService {
@@ -58,5 +63,23 @@ export class CaseMemberStateService {
       ...(e.role !== undefined ? { role: e.role } : {}),
     }))
     return this.membership.updateMembersCaseMembership(caseId, payload)
+  }
+
+  /**
+   * Invites a user who may hold no role on the namespace, as a guest (MEMBER only), identified by their external id
+   * (usually their email). They must already exist. Returns the refreshed member list. Only to be called once the
+   * user has confirmed the warning about what a guest can see.
+   */
+  inviteGuest(caseId: string, externalId: string): Observable<MemberItem[]> {
+    return this.membership.inviteGuestCaseMembership(caseId, { externalId, acknowledgedNamespaceRisk: true })
+  }
+
+  /**
+   * Searches the users of the whole platform who could be invited to the case as guests (Case WRITE only): the server
+   * leaves out the caller, the people already on the case, the members of its namespace and the super-admins, needs at
+   * least 2 characters and returns at most 20 users, with their id, external id, email and names only.
+   */
+  searchGuestCandidates(caseId: string, query: string): Observable<CaseGuestCandidate[]> {
+    return this.membership.searchGuestCandidatesCaseMembership(caseId, query)
   }
 }

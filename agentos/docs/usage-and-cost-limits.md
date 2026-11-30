@@ -54,7 +54,7 @@ for a model with no `pricing`, and AgentSimple's tool-round limit applies as wel
 
 ## Runtime behavior
 
-When the platform switch is enabled, every provider request made through an agent's chat client is measured, including compression, structured responses and AgentSimple tool rounds. Anthropic and OpenAI-compatible native metadata provide separate cache counters. Missing prices or unsupported native metadata keep cost unknown; available tokens are still retained. The UI reports a known lower bound alongside unknown usage, never a complete zero estimate.
+When the platform switch is enabled, every provider request made through an agent's chat client is measured, including compression, structured responses and AgentSimple tool rounds. Anthropic and OpenAI-compatible native metadata provide separate cache counters. When a provider of type `OpenAI` (such as the Requesty gateway) reports the request's cost in its response (`usage.cost`, streaming included), that figure is stored instead of the estimate computed from `AiModel.pricing`; otherwise the estimate applies. Missing prices or unsupported native metadata keep cost unknown; available tokens are still retained. The UI reports a known lower bound alongside unknown usage, never a complete zero estimate.
 
 A run's cost window begins at the latest human message in its case. Subsequent agent selections and redirects share that window. Child usage also contributes to ancestor windows, so delegating work cannot evade the parent threshold. A delegated sub-case has no threshold of its own unless one was set on it, so the top-level case's threshold covers the whole delegation tree: a run pauses on that case only, and one Continue there doubles the threshold for the whole tree. Sub-cases created before this rule keep the threshold copied at their creation.
 
@@ -71,7 +71,7 @@ When usage tracking is enabled and no threshold applies to a run or its ancestor
 ## Monitoring and persistence
 
 - Each conversation displays the current run's known cost, threshold, live tokens, recorded conversation totals, and pending confirmations (including delegated work).
-- Namespace **Usage and costs** displays persisted totals by agent and model over an inclusive UTC date range. The existing namespace-admin permission governs these aggregates.
+- Namespace **Usage** (tokens) and **Cost** (estimated costs) pages under Monitoring display persisted totals by agent and model over an inclusive UTC date range. Both still require the existing namespace-admin permission.
 - An `AgentFinishedEvent` carries the invocation's accumulated usage. Analytical records are written when the invocation finishes, including partial usage on interruption or provider failure. Priced and unpriced calls are grouped separately so unknown usage does not erase known costs. Namespace reports include completed writes; active usage is visible in the conversation panel.
 - Reloading the browser can reconnect to the same live pause. A service restart loses in-flight execution and uncommitted live usage; it does not resume a suspended provider call. The next execution rebuilds its cost window from persisted records. Deployments with multiple service instances must route a case and its run-cost controls to the instance owning its runtime, as for the existing execution controls.
 

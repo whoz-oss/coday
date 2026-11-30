@@ -8,12 +8,13 @@
 >
   <div dsDrawerSide class="case-chat__drawer-side">
     @if (drawerPanel() === 'members') {
-      <agentos-case-members [caseId]="caseId" [namespaceId]="namespaceId" (closeRequested)="exchangeOpen.set(false)" />
+      <agentos-case-members [caseId]="caseId" [namespaceId]="namespaceId" (closeRequested)="onMembersPanelClosed()" />
     } @else {
       <agentos-exchange-shell
         [active]="exchangeOpen()"
-        [selectable]="true"
+        [selectable]="!isGuest()"
         [referenced]="referencedFiles()"
+        [openRequest]="fileOpenRequest()"
         (referenceToggled)="onReferenceToggled($event)"
         (closeRequested)="exchangeOpen.set(false)"
         (selectionActionRequested)="onSelectionAction($event)"
@@ -71,12 +72,33 @@
             [class.case-chat__header-badge--killed]="caseStatus() === CaseStatusEnum.KILLED"
             >{{ caseStatus().toLowerCase() }}</span
           >
+          @if (conversationMode(); as mode) {
+            <span
+              class="case-chat__header-mode"
+              [class.case-chat__header-mode--team]="mode === 'team'"
+              [title]="conversationModeHint()"
+            >
+              <span class="material-icons" aria-hidden="true">{{ mode === 'team' ? 'groups' : 'person' }}</span>
+              {{ mode === 'team' ? 'Team' : 'Solo' }}
+            </span>
+          }
           @if (activeCase()?.runCostThreshold !== null && activeCase()?.runCostThreshold !== undefined) {
             <span class="case-chat__header-cost-threshold" title="Run cost threshold">
               max {{ activeCase()!.runCostThreshold }}
             </span>
           }
         </div>
+
+        <!-- Who else has this shared case open right now: first of the icons, like a document editor's -->
+        @if (presentPeople().length > 0) {
+          <ul class="case-chat__presence" [attr.aria-label]="presenceTitle()" [title]="presenceTitle()">
+            @for (person of presentPeople(); track person.id) {
+              <li class="case-chat__presence-person" [style.--presence-hue]="person.hue" [title]="person.label">
+                <ds-avatar [src]="memberAvatars().get(person.id.toLowerCase()) ?? null" [initials]="person.initials" />
+              </li>
+            }
+          </ul>
+        }
 
         <!-- Exchange toggle -->
         <div class="case-chat__header-exchange">
@@ -92,8 +114,10 @@
           }
         </div>
 
-        <!-- Share case -->
-        <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        <!-- Share case: a guest cannot share, the case is not theirs to manage -->
+        @if (!isGuest()) {
+          <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        }
 
         <!-- Separator -->
         <span class="case-chat__header-sep"></span>
@@ -109,8 +133,10 @@
             [class.case-chat__header-star--active]="activeCase()?.favorite"
             (action)="starToggled.emit({ id: caseId, starred: !activeCase()?.favorite })"
           />
-          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation -->
-          <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
+          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation. A guest has none. -->
+          @if (!isGuest()) {
+            <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
+          }
         } @else {
           <!-- Confirmation inline -->
           <span class="case-chat__header-confirm">
@@ -137,7 +163,7 @@
       }
     </header>
     @if (caseId) {
-      <agentos-case-usage />
+      <agentos-case-usage [context]="contextUsage()" />
     }
 
     <div
@@ -165,17 +191,32 @@
               @if (item.kind === 'message') {
                 <div
                   class="case-chat__turn"
-                  [class.case-chat__turn--user]="item.event.actor.role === 'USER'"
-                  [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT'"
+                  [class.case-chat__turn--user]="item.event.actor.role === 'USER' && !isTeammate(item.event.actor)"
+                  [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT' || isTeammate(item.event.actor)"
+                  [class.case-chat__turn--teammate]="isTeammate(item.event.actor)"
+                  [class.case-chat__turn--ai]="item.event.actor.role === 'AGENT'"
+                  [class.case-chat__turn--team]="isTeamMessage(item.event)"
+                  [style.--teammate-hue]="authorHue(item.event.actor)"
                   [class.case-chat__turn--pending]="item.pending"
                 >
                   @if (item.isFirstInGroup) {
-                    <span class="case-chat__role-label">
-                      {{ actorLabel(item.event.actor) }}
-                      @if (agentModelAttribution(item.event); as modelAttribution) {
-                        <span class="case-chat__role-model">({{ modelAttribution }})</span>
-                      }
-                    </span>
+                    @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
+                      <ng-container
+                        *ngTemplateOutlet="
+                          teammateAuthor;
+                          context: { $implicit: item.event.actor, label: actorLabel(item.event.actor) }
+                        "
+                      />
+                    } @else if (item.event.actor.role === 'AGENT') {
+                      <ng-container
+                        *ngTemplateOutlet="
+                          agentAuthor;
+                          context: { label: actorLabel(item.event.actor), model: agentModelAttribution(item.event) }
+                        "
+                      />
+                    } @else {
+                      <span class="case-chat__role-label">{{ actorLabel(item.event.actor) }}</span>
+                    }
                   }
                   @if (showTechnical() && item.event.sessionContext) {
                     <div class="case-chat__session-context">
@@ -200,7 +241,7 @@
                         @if (audioOf(item.event); as audio) {
                           <!-- A voice message: the player, then its transcript like a normal user bubble. -->
                           <!-- The transcript is spoken text, not markdown: shown as plain text so a leading space or an
-                             indented line can never turn into a code block or shift the text. -->
+                               indented line can never turn into a code block or shift the text. -->
                           <div class="case-chat__bubble case-chat__bubble--audio" dsBlueprint>
                             <agentos-audio-message [caseId]="caseId" [audio]="audio" />
                             <p class="case-chat__transcript">{{ messageText(item).trim() }}</p>
@@ -214,7 +255,23 @@
                             }
                             <div class="case-chat__bubble-files">
                               @for (file of item.files; track file.scope + ':' + file.path) {
-                                <agentos-file-chip [name]="file.name" [path]="file.path" [scope]="file.scope" />
+                                @if (isImage(file)) {
+                                  <agentos-message-image
+                                    [caseId]="caseId"
+                                    [namespaceId]="namespaceId"
+                                    [scope]="file.scope"
+                                    [path]="file.path"
+                                    [name]="file.name"
+                                  />
+                                } @else {
+                                  <agentos-file-chip
+                                    [name]="file.name"
+                                    [path]="file.path"
+                                    [scope]="file.scope"
+                                    [openable]="true"
+                                    (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                  />
+                                }
                               }
                             </div>
                           </div>
@@ -233,14 +290,14 @@
                           class="case-chat__message-time"
                           [attr.datetime]="item.event.timestamp"
                           [title]="formatMessageTimestampTitle(item.event.timestamp)"
-                          >{{ formatMessageTime(item.event.timestamp) }}</time
-                        >
+                          >{{ formatMessageTime(item.event.timestamp) }}
+                        </time>
                       }
                     }
                   </div>
                   <!-- Under the bubble, always visible: copy for every message, reload and the pencil for the user's own,
                        rewind for any user message while the case can be rewound. -->
-                  @if (!isEditingMessage(item.event)) {
+                  @if (!isEditingMessage(item.event) && hasMessageActions(item.event)) {
                     <agentos-message-actions
                       class="case-chat__message-actions"
                       [text]="messageText(item)"
@@ -285,8 +342,8 @@
                   }
                 </div>
               } @else if (item.kind === 'streaming') {
-                <div class="case-chat__turn case-chat__turn--agent case-chat__turn--streaming">
-                  <span class="case-chat__role-label">{{ agentDisplayName() }}</span>
+                <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai case-chat__turn--streaming">
+                  <ng-container *ngTemplateOutlet="agentAuthor; context: { label: agentDisplayName(), model: null }" />
                   <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="streamingHtml()"></div>
                 </div>
               } @else if (item.kind === 'notice') {
@@ -304,6 +361,7 @@
                   }
                   @if (
                     item.eventId === continuableStopId() &&
+                    !isGuest() &&
                     !isRunning() &&
                     !composerClosed() &&
                     !attachments.isUploading()
@@ -322,8 +380,8 @@
                         class="case-chat__log-time"
                         [attr.datetime]="logTimestamp"
                         [title]="formatMessageTimestampTitle(logTimestamp)"
-                        >{{ formatMessageDateTime(logTimestamp) }}</time
-                      >
+                        >{{ formatMessageDateTime(logTimestamp) }}
+                      </time>
                     }
                   </summary>
                   @if (item.item.detail) {
@@ -338,8 +396,10 @@
                   oauthPendingQuestion()?.id === item.event.id
                 ) {
                   <!-- The question is an agent turn (left), with its answer controls attached under the bubble. -->
-                  <div class="case-chat__turn case-chat__turn--agent">
-                    <span class="case-chat__role-label">{{ item.event.agentName || 'Agent' }}</span>
+                  <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai">
+                    <ng-container
+                      *ngTemplateOutlet="agentAuthor; context: { label: item.event.agentName || 'Agent', model: null }"
+                    />
                     <div class="case-chat__bubble-wrapper">
                       <div class="case-chat__bubble case-chat__bubble--plain" [id]="questionElementId(item.event)">
                         {{ item.event.question }}
@@ -348,8 +408,8 @@
                         class="case-chat__message-time"
                         [attr.datetime]="item.event.timestamp"
                         [title]="formatMessageTimestampTitle(item.event.timestamp)"
-                        >{{ formatMessageTime(item.event.timestamp) }}</time
-                      >
+                        >{{ formatMessageTime(item.event.timestamp) }}
+                      </time>
                     </div>
                     <agentos-message-actions class="case-chat__message-actions" [text]="item.event.question" />
                     @if (!item.answer) {
@@ -358,13 +418,13 @@
                           <agentos-config-change-card
                             [caseId]="caseId"
                             [questionId]="item.event.id"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                           />
                         } @else {
                           <agentos-question-panel
                             variant="inline"
                             [questionEvent]="item.event"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                             (answered)="onQuestionAnswered(item.event, $event)"
                             (cancelled)="onQuestionCancelled()"
                           />
@@ -374,18 +434,35 @@
                   </div>
                   @if (item.answer; as answer) {
                     <!-- The answer is a user turn (right), like any other user message. -->
-                    <div class="case-chat__turn case-chat__turn--user">
-                      <span class="case-chat__role-label">{{ answerLabel(answer) }}</span>
+                    <div
+                      class="case-chat__turn"
+                      [class.case-chat__turn--user]="!isTeammate(answer.actor)"
+                      [class.case-chat__turn--agent]="isTeammate(answer.actor)"
+                      [class.case-chat__turn--teammate]="isTeammate(answer.actor)"
+                      [style.--teammate-hue]="authorHue(answer.actor)"
+                    >
+                      @if (isTeammate(answer.actor)) {
+                        <ng-container
+                          *ngTemplateOutlet="
+                            teammateAuthor;
+                            context: { $implicit: answer.actor, label: answerLabel(answer) }
+                          "
+                        />
+                      } @else {
+                        <span class="case-chat__role-label">{{ answerLabel(answer) }}</span>
+                      }
                       <div class="case-chat__bubble-wrapper">
                         <div class="case-chat__bubble case-chat__bubble--plain">{{ answer.answer }}</div>
                         <time
                           class="case-chat__message-time"
                           [attr.datetime]="answer.timestamp"
                           [title]="formatMessageTimestampTitle(answer.timestamp)"
-                          >{{ formatMessageTime(answer.timestamp) }}</time
-                        >
+                          >{{ formatMessageTime(answer.timestamp) }}
+                        </time>
                       </div>
-                      <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                      @if (!isTeammate(answer.actor)) {
+                        <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                      }
                     </div>
                   }
                 }
@@ -427,6 +504,10 @@
                       isToolGroupExpanded(item.groupId) ? '▼' : '▶'
                     }}</span>
                   </button>
+
+                  @if (writtenFilesOfCalls(item.calls); as writtenFiles) {
+                    <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: writtenFiles }" />
+                  }
 
                   @if (isToolGroupExpanded(item.groupId)) {
                     <div class="case-chat__tool-group-calls">
@@ -498,11 +579,13 @@
                user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
           <agentos-cost-pause-card />
         } @else {
-          @if (autocomplete.atSuggestions().length > 0) {
+          @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
             <div class="case-chat__autocomplete">
               <agentos-agent-autocomplete
                 [agents]="autocomplete.atSuggestions()"
+                [members]="autocomplete.memberSuggestions()"
                 (selected)="onAgentSelected($event)"
+                (memberSelected)="onMemberMentioned($event)"
                 (dismissed)="closeAtAutocomplete()"
               />
             </div>
@@ -533,20 +616,30 @@
             [disabled]="attachments.isUploading()"
             [references]="referencedFiles()"
             (removed)="attachments.remove($event)"
+            [referencesOpenable]="true"
             (referenceRemoved)="removeReference($event)"
+            (referenceOpened)="openExchangeFile($event)"
             (filesSelected)="attachments.addFiles($event)"
           />
           <textarea
             #composerInput
             class="case-chat__input"
-            [placeholder]="isRunning() ? 'Agent is working — use /btw to ask a side question' : 'Reply…'"
+            [placeholder]="
+              isGuest()
+                ? 'Message the people of this case. As a guest, you cannot address agents.'
+                : teamChat()
+                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
+                  : isRunning()
+                    ? 'Agent is working — use /btw to ask a side question'
+                    : 'Reply…'
+            "
             rows="3"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
             [disabled]="composerClosed() || attachments.isUploading()"
             (input)="onInput($event)"
             (keydown)="onKeydown($event)"
-            (paste)="canStageFiles() && attachments.onPaste($event)"
+            (paste)="onComposerPaste($event)"
           ></textarea>
           <agentos-voice-recorder
             [state]="voice.state()"
@@ -574,35 +667,49 @@
                 (effortSelected)="onEffortSelected($event)"
               />
             }
-            <span class="case-chat__actions-hint">{{ preferences.composerHint() }}</span>
-
-            <!-- Right next to the send button, on its left -->
-            @if (voice.isRecording()) {
-              <ds-icon-button icon="close" variant="default" title="Cancel recording" (action)="cancelRecording()" />
-            } @else if (voiceCapability.available()) {
-              <ds-icon-button
-                icon="mic"
-                variant="default"
-                title="Record a voice message"
-                [disabled]="!canRecord"
-                (action)="startRecording()"
-              />
+            <span class="case-chat__actions-hint"></span>
+            @if (teamChat() && addressedAgent() && isRunning()) {
+              <div class="case-chat__notice-bar" role="status">
+                <span>Wait for the agent to finish before calling another one.</span>
+              </div>
             }
-
-            @if (isRunning()) {
-              <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
-            } @else {
-              <ds-icon-button
-                icon="send"
-                variant="primary"
-                [title]="voice.isRecording() ? 'Send voice message' : preferences.composerHint()"
-                [disabled]="!canSendNow"
-                (action)="onSendClick()"
-              />
+            @if (sendError()) {
+              <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
             }
+            <agentos-voice-recorder
+              [state]="voice.state()"
+              [elapsedMs]="voice.elapsedMs()"
+              [error]="voice.error()"
+              [sendKey]="sendKeyLabel"
+              (keyPressed)="onRecordingKeydown($event)"
+            />
+            <div class="case-chat__actions">
+              <!-- Right next to the send button, on its left -->
+              @if (voiceCapability.available() && !isGuest()) {
+                <ds-icon-button
+                  icon="mic"
+                  variant="default"
+                  title="Record a voice message"
+                  [disabled]="!canRecord"
+                  (action)="startRecording()"
+                />
+              }
+
+              @if (isRunning() && !isGuest()) {
+                <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
+              }
+              @if (!isRunning() || teamChat()) {
+                <ds-icon-button
+                  icon="send"
+                  variant="primary"
+                  [title]="voice.isRecording() ? 'Send voice message' : preferences.composerHint()"
+                  [disabled]="!canSendNow"
+                  (action)="onSendClick()"
+                />
+              }
+            </div>
           </div>
         }
-
         @if (isTerminal()) {
           <div class="case-chat__notice-bar">
             <span class="case-chat__notice-label"
@@ -622,6 +729,62 @@
     </div>
   </div>
 </ds-drawer>
+
+<!-- Who wrote a human turn of a shared case: their avatar (the colour of the header's) and their name. -->
+<ng-template #teammateAuthor let-actor let-label="label">
+  <span class="case-chat__teammate-author">
+    <span class="case-chat__teammate-avatar">
+      <ds-avatar [src]="teammateAvatar(actor)" [initials]="authorInitials(actor)" />
+    </span>
+    <span class="case-chat__teammate-name">{{ label }}</span>
+    @if (isGuestAuthor(actor)) {
+      <span class="case-chat__guest-tag">(Guest)</span>
+      <span
+        class="material-icons case-chat__guest-info"
+        role="img"
+        tabindex="0"
+        [title]="guestInfo"
+        [attr.aria-label]="guestInfo"
+        >info_outline</span
+      >
+    }
+  </span>
+</ng-template>
+
+<!-- Who wrote an agent's turn: a robot avatar, to tell it at a glance from a person's, and its name. -->
+<ng-template #agentAuthor let-label="label" let-model="model">
+  <span class="case-chat__agent-author">
+    <span class="case-chat__agent-avatar" aria-hidden="true">
+      <span class="material-icons">smart_toy</span>
+    </span>
+    <span class="case-chat__role-label">
+      {{ label }}
+      @if (model) {
+        <span class="case-chat__role-model">({{ model }})</span>
+      }
+    </span>
+  </span>
+</ng-template>
+
+<!-- The Open buttons of the exchange files a tool call, or a group of them, wrote. -->
+<ng-template #openFilesRow let-files>
+  @if (files.length > 0) {
+    <div class="case-chat__tool-call-files">
+      @for (file of files; track file.scope + ':' + file.path) {
+        <button
+          type="button"
+          class="case-chat__tool-call-open"
+          [title]="openFileTitle(file)"
+          [attr.aria-label]="openFileTitle(file)"
+          (click)="openExchangeFile(file)"
+        >
+          <span class="material-icons" aria-hidden="true">open_in_new</span>
+          <span class="case-chat__tool-call-open-name">{{ fileLabel(file) }}</span>
+        </button>
+      }
+    </div>
+  }
+</ng-template>
 
 <!-- One tool call: standalone in the timeline, or inside an expanded group. -->
 <ng-template #toolCallCard let-call>
@@ -663,11 +826,15 @@
           class="case-chat__tool-call-time"
           [attr.datetime]="call.timestamp"
           [title]="formatMessageTimestampTitle(call.timestamp)"
-          >{{ formatMessageTime(call.timestamp) }}</time
-        >
+          >{{ formatMessageTime(call.timestamp) }}
+        </time>
       }
       <span class="case-chat__tool-call-chevron">{{ isToolCallExpanded(call.requestId) ? '▼' : '▶' }}</span>
     </button>
+
+    @if (call.writtenFiles?.length) {
+      <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: call.writtenFiles }" />
+    }
 
     @if (isToolCallExpanded(call.requestId)) {
       <div class="case-chat__tool-call-output">

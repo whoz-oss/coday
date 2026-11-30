@@ -42,11 +42,13 @@ import {
   RecentTask,
   RunSummary,
   SessionDetail,
+  StopFeedback,
   UNASSIGNED_NAMESPACE_ID,
   WorkstreamView,
 } from './models'
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
+import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -120,12 +122,13 @@ export class FactoryStore implements OnDestroy {
     null
   )
   readonly resumingResearchStepId = signal<string | null>(null)
-  readonly researchResumptionFeedback = signal<{
-    stepId: string
-    kind: 'conflict' | 'collision' | 'error'
-    message: string
-  } | null>(null)
+  readonly researchResumptionFeedback = signal<StepFeedback | null>(null)
   private readonly researchResumptionKeys = new Map<string, { payload: string; key: string }>()
+  /** Last Stop that was refused, not confirmed or failed, shown on the run it targets; cleared by the next Stop. */
+  readonly stopFeedback = signal<StopFeedback | null>(null)
+  readonly retryingStepId = signal<string | null>(null)
+  readonly retryFeedback = signal<StepFeedback | null>(null)
+  private readonly retryKeys = new Map<string, { payload: string; key: string }>()
 
   /** @deprecated Use {@link runs}. Kept as an alias for compatibility. */
   readonly sandboxes = computed(() => this.runs())
@@ -1037,17 +1040,53 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
-  /** Open a retry for a blocked step, then re-fetch the authoritative state. */
-  retry(
+  /**
+   * Retry a FAILED agent step as a new attempt of the same run and case, for an explicitly authorized
+   * `retry` action. The operator text is optional (0 to 4000 characters). A stable idempotency key is kept
+   * for the same workflow/step/revision/context payload so a transport-ambiguous resend replays the original
+   * command; a changed payload receives a fresh key.
+   */
+  retryFailedStep(
     workflowId: string,
-    payload: { stepId: string; expectedRevision?: number; reasonCode?: string },
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
     namespaceId?: string
   ): void {
+    if (this.retryingStepId()) return
     const ns = namespaceId ?? this.namespaceFor(workflowId)
-    if (!ns) return
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const fingerprint = JSON.stringify({
+      namespaceId: ns,
+      expectedRevision: payload.expectedRevision,
+      additionalContext,
+    })
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.retryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.retryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
     this.api
-      .openRetry(workflowId, payload, ns)
-      .subscribe({ next: () => this.refreshAfterAction(workflowId), error: () => undefined })
+      .retryFailedStep(
+        workflowId,
+        payload.stepId,
+        { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext },
+        idempotencyKey
+      )
+      .subscribe({
+        next: () => {
+          this.retryingStepId.set(null)
+          this.retryKeys.delete(target)
+          this.refreshAfterAction(workflowId)
+        },
+        error: (error: FactoryApiError) => {
+          this.retryingStepId.set(null)
+          this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'retry'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
+        },
+      })
   }
 
   /**
@@ -1093,18 +1132,8 @@ export class FactoryStore implements OnDestroy {
         },
         error: (error: FactoryApiError) => {
           this.resumingResearchStepId.set(null)
-          const conflict = error.status === 409
-          const collision = conflict && /idempot/i.test(`${error.code} ${error.message}`)
-          this.researchResumptionFeedback.set({
-            stepId: payload.stepId,
-            kind: collision ? 'collision' : conflict ? 'conflict' : 'error',
-            message: collision
-              ? 'The submission key already exists with different content. The resumption was not resent.'
-              : conflict
-                ? 'The workflow has changed. Allowed actions have been refreshed; review the new state.'
-                : error.message,
-          })
-          if (conflict) this.refreshAfterAction(workflowId)
+          this.researchResumptionFeedback.set(stepCommandFeedback(payload.stepId, error, 'resumption'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
   }
@@ -1118,9 +1147,24 @@ export class FactoryStore implements OnDestroy {
   ): void {
     const ns = namespaceId ?? this.namespaceFor(workflowId)
     if (!ns) return
+    this.stopFeedback.set(null)
     this.api.cancelAttempt(workflowId, attemptId, payload, ns).subscribe({
-      next: () => this.refreshAfterAction(workflowId),
-      error: () => undefined,
+      next: (response) => {
+        // The run is sealed, but the agents are only known to be stopped once AgentOS proved the kill.
+        if (response?.killProven === false) {
+          this.stopFeedback.set({
+            workflowId,
+            kind: 'unconfirmed',
+            message: 'Stop requested but the agents are not confirmed stopped. Retry stop.',
+          })
+        }
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.stopFeedback.set({ workflowId, ...stopErrorFeedback(error) })
+        // A stale revision or an already finished attempt: the allowed state moved, show the current one.
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
     })
   }
 
@@ -1234,6 +1278,7 @@ export class FactoryStore implements OnDestroy {
 
 /** Attach an enriched card summary to a run; a destroyed run stays destroyed. */
 function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
+  const mainCaseId = summary.mainCaseId ?? run.mainCaseId
   return {
     ...run,
     status:
@@ -1253,6 +1298,7 @@ function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
     durationSec: summary.durationSec,
     tokens: summary.tokens,
     phases: summary.phases,
+    ...(mainCaseId ? { mainCaseId } : {}),
   }
 }
 
@@ -1316,6 +1362,24 @@ interface EnrichmentPartial {
   actions?: GetActionsResponse
   agentQuestions?: AgentQuestion[]
   agentQuestionsError?: SessionDetail['agentQuestionsError']
+}
+
+/** What a user is told when a Stop failed; the codes are the ones of the cancel route. */
+function stopErrorFeedback(error: FactoryApiError): Pick<StopFeedback, 'kind' | 'message'> {
+  switch (error.code) {
+    case 'STOP_NOT_AUTHORIZED':
+      return { kind: 'not_authorized', message: 'You are not allowed to stop this run.' }
+    case 'STOP_RUNTIME_UNAVAILABLE':
+      return { kind: 'error', message: 'AgentOS is unreachable; the run was not stopped.' }
+    default:
+      return { kind: 'error', message: error.message }
+  }
+}
+
+function generateRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
+  return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function generateResearchResumptionKey(): string {

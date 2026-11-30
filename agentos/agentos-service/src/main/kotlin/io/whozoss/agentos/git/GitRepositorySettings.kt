@@ -8,7 +8,7 @@ import java.util.UUID
  * configuration row.
  *
  * This is the only shape the provisioning code reads. It deliberately carries no secret: the
- * service account secret is resolved from [serviceAuthSettingId] at the moment it is needed, so
+ * service account secret is resolved from [serviceAuthSettingName] at the moment it is needed, so
  * it never enters a snapshot, a log line or a persisted binding.
  *
  * A copy is frozen as JSON on each equipped family's binding. A field added later therefore needs a
@@ -21,8 +21,11 @@ data class GitRepositorySettings(
     val namespaceId: UUID,
     val repositoryUrl: String,
     val mainBranch: String,
-    /** UUID — never the name — of the namespace-shared AuthSetting used for every Git operation. */
-    val serviceAuthSettingId: UUID,
+    /**
+     * Legacy reference: UUID of the namespace-shared AuthSetting used for every Git operation.
+     * Null once the association names its setting ([serviceAuthSettingName]).
+     */
+    val serviceAuthSettingId: UUID?,
     /**
      * Whether a new root case is equipped with its own detached worktree.
      *
@@ -32,4 +35,10 @@ data class GitRepositorySettings(
     val autoWorktreeForRootCases: Boolean,
     /** Optional setup command executed inside a new worktree before it is marked ready. */
     val setupCommand: String?,
+    /**
+     * Name of the AuthSetting used for every Git operation, resolved like an integration's
+     * `authSettingName`. Exactly one of this and [serviceAuthSettingId] is set, and the name wins
+     * when both are. Snapshots frozen before this field existed carry only the id and read unchanged.
+     */
+    val serviceAuthSettingName: String? = null,
 )

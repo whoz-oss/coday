@@ -15,6 +15,7 @@ import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.api.case.CaseApi
 import io.whozoss.agentos.sdk.api.case.CaseDto
 import io.whozoss.agentos.sdk.api.case.CaseModelRequest
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
@@ -346,13 +347,25 @@ class CaseController(
         return if (caller.id == user.id) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
     }
 
+    /**
+     * POST /api/cases/{caseId}/messages — add a user message.
+     *
+     * `HUMAN` (team discussion, no agent runs) needs Case READ, so that a case MEMBER, a guest included, can chat
+     * with the people of the case. Every other body (legacy, `AGENT`, answer to a question, re-run) can start an
+     * agent turn and needs Case WRITE: refused with 403, and not hidden as a 404 since the caller can read the case.
+     */
     @PostMapping("/{caseId}/messages")
-    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     override fun addMessage(
         @PathVariable caseId: UUID,
         @RequestBody request: AddMessageRequest,
     ) {
         val user = userService.getCurrentUser()
+        if (request.mode != CaseMessageMode.HUMAN &&
+            !permissionService.hasPermission(user.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE)
+        ) {
+            throw AccessDeniedException("Only a case admin can address an agent")
+        }
         logger.info { "Adding message to case: $caseId" }
         val displayName =
             listOfNotNull(user.firstname, user.lastname)
@@ -360,12 +373,14 @@ class CaseController(
                 .ifBlank { user.metadata.id.toString() }
         val userActor = Actor(id = user.metadata.id.toString(), displayName = displayName, role = ActorRole.USER)
         caseService.addMessage(
-            caseId = caseId,
             actor = userActor,
-            content = listOf(MessageContent.Text(request.content)),
+            agentName = request.agentName,
             answerToEventId = request.answerToEventId,
-            sessionContext = request.sessionContext,
+            caseId = caseId,
+            content = listOf(MessageContent.Text(request.content)),
+            mode = request.mode,
             rerunOf = request.rerunOf,
+            sessionContext = request.sessionContext,
         )
         logger.info { "Message added to case: $caseId" }
     }

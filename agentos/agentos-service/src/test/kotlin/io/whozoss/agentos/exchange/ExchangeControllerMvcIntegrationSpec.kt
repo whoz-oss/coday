@@ -105,7 +105,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
-            every { exchangeStorageService.listDirectory(any(), "docs", 0, 500) } returns
+            every { exchangeStorageService.listDirectory(any(), "docs", 0, 500, ExchangeDirectorySort.NAME) } returns
                 (listOf(ExchangeDirectoryEntry(path = "docs/report.txt", name = "report.txt", directory = false)) to 700)
 
             mockMvc.perform(get("/api/cases/$caseId/files/directory").param("path", "docs").param("page", "-5").param("size", "99999"))
@@ -116,7 +116,43 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.pageSize").value(500))
                 .andExpect(jsonPath("$.hasMore").value(true))
                 .andExpect(jsonPath("$.capability").value("READ"))
-            verify { exchangeStorageService.listDirectory(any(), "docs", 0, 500) }
+            verify { exchangeStorageService.listDirectory(any(), "docs", 0, 500, ExchangeDirectorySort.NAME) }
+        }
+
+        "GET case directory passes the requested sort to the storage" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.listDirectory(any(), "", 0, 200, ExchangeDirectorySort.MODIFIED) } returns
+                (emptyList<ExchangeDirectoryEntry>() to 0)
+
+            mockMvc.perform(get("/api/cases/$caseId/files/directory").param("sort", "MODIFIED"))
+                .andExpect(status().isOk)
+            verify { exchangeStorageService.listDirectory(any(), "", 0, 200, ExchangeDirectorySort.MODIFIED) }
+        }
+
+        "GET namespace directory passes the requested sort to the storage, and defaults to NAME" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.listDirectory(any(), "", 0, 200, any()) } returns
+                (emptyList<ExchangeDirectoryEntry>() to 0)
+
+            mockMvc.perform(get("/api/namespaces/$namespaceId/files/directory").param("sort", "MODIFIED"))
+                .andExpect(status().isOk)
+            mockMvc.perform(get("/api/namespaces/$namespaceId/files/directory"))
+                .andExpect(status().isOk)
+            verify(exactly = 1) { exchangeStorageService.listDirectory(any(), "", 0, 200, ExchangeDirectorySort.MODIFIED) }
+            verify(exactly = 1) { exchangeStorageService.listDirectory(any(), "", 0, 200, ExchangeDirectorySort.NAME) }
+        }
+
+        "GET case directory rejects an unknown sort with 400" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+
+            mockMvc.perform(get("/api/cases/$caseId/files/directory").param("sort", "bogus"))
+                .andExpect(status().isBadRequest)
         }
 
         "GET namespace directory returns no content when READ is denied" {
@@ -131,7 +167,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val caseId = UUID.randomUUID()
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
-            every { exchangeStorageService.listDirectory(any(), "vanished", 0, 200) } throws NoSuchFileException("vanished")
+            every { exchangeStorageService.listDirectory(any(), "vanished", 0, 200, any()) } throws NoSuchFileException("vanished")
             mockMvc.perform(get("/api/cases/$caseId/files/directory").param("path", "vanished"))
                 .andExpect(status().isNotFound)
         }
@@ -140,7 +176,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             val caseId = UUID.randomUUID()
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
-            every { exchangeStorageService.listDirectory(any(), "docs", 0, 200) } throws IOException("/srv/private/exchange/docs")
+            every { exchangeStorageService.listDirectory(any(), "docs", 0, 200, any()) } throws IOException("/srv/private/exchange/docs")
             val result = mockMvc.perform(get("/api/cases/$caseId/files/directory").param("path", "docs"))
                 .andExpect(status().isBadRequest)
                 .andReturn()

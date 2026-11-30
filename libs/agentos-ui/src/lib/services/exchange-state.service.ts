@@ -43,6 +43,36 @@ import { CaseWorkspaceService } from './case-workspace.service'
 /** Scope of an exchange (matches the generated `ExchangeFileEntryScopeEnum`). */
 export type ExchangeScope = ExchangeFileEntryScopeEnum
 
+/** Order of the entries of a browsed directory: by name (default), or most recently modified first. */
+export type ExchangeSortOrder = 'NAME' | 'MODIFIED'
+
+/** localStorage key of the chosen order per scope, kept across sessions. */
+export const EXCHANGE_SORT_KEY = 'agentos.exchange.sort'
+
+function isSortOrder(value: unknown): value is ExchangeSortOrder {
+  return value === 'NAME' || value === 'MODIFIED'
+}
+
+/** Chosen order of a scope as stored; any missing or invalid value gives the default, `NAME`. */
+function readStoredSort(scope: ExchangeScope): ExchangeSortOrder {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXCHANGE_SORT_KEY) ?? '{}') as Record<string, unknown> | null
+    const value = stored?.[scope]
+    return isSortOrder(value) ? value : 'NAME'
+  } catch {
+    return 'NAME'
+  }
+}
+
+function writeStoredSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXCHANGE_SORT_KEY) ?? '{}') as Record<string, unknown> | null
+    localStorage.setItem(EXCHANGE_SORT_KEY, JSON.stringify({ ...(stored ?? {}), [scope]: sort }))
+  } catch {
+    // localStorage may be unavailable (e.g. private mode); the order still applies for the session.
+  }
+}
+
 /** Per-scope load status — drives the fail-closed gating (forbidden ≠ error ≠ ready). */
 export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden' | 'error'
 
@@ -50,6 +80,12 @@ export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden
 export interface ExchangeFileRef {
   scope: ExchangeScope
   path: string
+}
+
+/** A request from outside the drawer (the chat) to show a file. [seq] makes two clicks on the same file distinct. */
+export interface ExchangeOpenRequest {
+  ref: ExchangeFileRef
+  seq: number
 }
 
 /** Save progress of the file being edited in the viewer. `conflict`: the file changed since it was opened. */
@@ -170,6 +206,11 @@ export class ExchangeStateService {
   readonly caseLoadingMore = signal(false)
   readonly namespaceLoadingMore = signal(false)
 
+  private readonly _caseSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.CASE))
+  private readonly _namespaceSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.NAMESPACE))
+  /** Order of the case / namespace listings, applied by the server before paging. */
+  readonly caseSort = this._caseSort.asReadonly()
+  readonly namespaceSort = this._namespaceSort.asReadonly()
   private caseManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   private namespaceManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   // A scan remains occupied until the server responds, even when its UI subscriber leaves.
@@ -252,10 +293,12 @@ export class ExchangeStateService {
     const lastPage = isCase ? this.casePage : this.namespacePage
     const loading = isCase ? this.caseLoadingMore : this.namespaceLoadingMore
     loading.set(lastPage > 0)
+    // Read once per load, so every page of this load uses the same order.
+    const sort = isCase ? this._caseSort() : this._namespaceSort()
     const browse = (directory: string, page: number) =>
       isCase
-        ? this.controller.browseCaseFilesExchange(id, directory, page)
-        : this.controller.browseNamespaceFilesExchange(id, directory, page)
+        ? this.controller.browseCaseFilesExchange(id, directory, page, undefined, sort)
+        : this.controller.browseNamespaceFilesExchange(id, directory, page, undefined, sort)
     return browse(path, 0).pipe(
       expand((listing, index) => (listing.hasMore && index < lastPage ? browse(path, index + 1) : EMPTY)),
       scan(
@@ -296,8 +339,8 @@ export class ExchangeStateService {
     return loader().pipe(
       map((listing) => ({
         status: 'ready' as const,
-        // The server already orders directories first, then names: preserve it rather than
-        // re-sorting by date, which would interleave folders and files.
+        // The server already orders directories first, then by the requested order: preserve it
+        // rather than re-sorting here, which would break the paging.
         entries: listing.entries ?? [],
         path: listing.path ?? '',
         totalEntries: listing.totalEntries ?? 0,
@@ -472,6 +515,25 @@ export class ExchangeStateService {
     this.namespaceRefresh$.next()
   }
 
+  /**
+   * Change the order of a scope's listing. The directory being browsed is reloaded from its first page, in the
+   * new order; the recursive manifest does not depend on the order, so it is kept.
+   */
+  setSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const current = isCase ? this._caseSort : this._namespaceSort
+    if (current() === sort) return
+    current.set(sort)
+    writeStoredSort(scope, sort)
+    if (isCase) {
+      this.casePage = 0
+      this.caseRefresh$.next()
+    } else {
+      this.namespacePage = 0
+      this.namespaceRefresh$.next()
+    }
+  }
+
   /** Refresh both scope manifests (user-driven actions, init). */
   refreshManifest(): void {
     this.casePage = 0
@@ -638,6 +700,16 @@ export class ExchangeStateService {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const id = isCase ? this.caseId : this.namespaceId
     if (!id) return throwError(() => new Error('No active scope for blob request'))
+    return this.downloadStream(scope, id, path)
+  }
+
+  /**
+   * Binary content of a file of the case or namespace [id], whatever scope the state is on at that moment.
+   *
+   * For what the chat shows next to a message (a thumbnail): it must keep working while the drawer is closed or on
+   * another panel, when the state may not point at this case.
+   */
+  getBlobIn(scope: ExchangeScope, id: string, path: string): Observable<Blob> {
     return this.downloadStream(scope, id, path)
   }
 

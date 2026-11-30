@@ -16,12 +16,26 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-fieldset legend="Agent">
-        <ds-form-field label="Name" controlId="agent-config-name" required>
+        <ds-form-field
+          label="Name"
+          controlId="agent-config-name"
+          required
+          [hint]="nameHint"
+          hintId="agent-config-name-hint"
+          errorId="agent-config-name-error"
+          [error]="
+            nameControl.hasError('agentName') && (nameControl.dirty || nameControl.touched)
+              ? 'Invalid name: use only letters (A-Z, a-z), digits (0-9), hyphen (-) and underscore (_).'
+              : null
+          "
+        >
           <input
             dsControl
             id="agent-config-name"
             type="text"
-            placeholder="e.g. Support agent"
+            placeholder="e.g. Support-agent"
+            aria-describedby="agent-config-name-hint agent-config-name-error"
+            [attr.aria-invalid]="nameControl.invalid"
             [formControl]="nameControl"
             autocomplete="off"
           />
@@ -85,10 +99,7 @@
           }
         </ds-form-field>
 
-        <div
-          class="agent-config-instructions"
-          [class.agent-config-instructions--fullscreen]="instructionsFullscreen()"
-        >
+        <div class="agent-config-instructions" [class.agent-config-instructions--fullscreen]="instructionsFullscreen()">
           <!-- Escape is bound on the focusable children, not on this wrapper: a div is not focusable. -->
           <div class="agent-config-instructions__toolbar">
             <button
