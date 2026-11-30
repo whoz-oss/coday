@@ -14,6 +14,7 @@ import io.whozoss.factory.oracle.registry.OracleDefinitionRegistry
 import io.whozoss.factory.oracle.service.OracleExecutionService
 import io.whozoss.factory.oracle.service.OracleRunCommand
 import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.verification.redaction.SecretRedaction
 import io.whozoss.factory.workflow.domain.CanonicalHash
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.ResponsibilityKind
@@ -28,6 +29,7 @@ import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
+import io.whozoss.factory.workflow.config.ExternalPollingProperties
 import io.whozoss.factory.workflow.domain.nowIso
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
@@ -35,9 +37,11 @@ import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import io.whozoss.factory.workspace.RunWorktreeResolver
+import io.whozoss.factory.workspace.WorkspacePrecheckException
 import io.whozoss.factory.workspace.WorkspacePrecheckService
 import io.whozoss.factory.run.service.RunService
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -76,6 +80,10 @@ private class SessionProgress {
     val completedAt = HashMap<String, String>()
     val waitingQuestions = HashMap<String, Map<String, Any?>>()
     val routing = HashMap<String, Map<String, Any?>>()
+    val executions = HashMap<String, Map<String, Any?>>()
+
+    /** Poll state of a step parked in `waiting_external` (scoped to its current execution). */
+    val polls = HashMap<String, Map<String, Any?>>()
 
     /** Persisted payload of a step state: timings plus bounded intermediate question. */
     fun payload(stepId: String): Map<String, Any?> = buildMap {
@@ -83,6 +91,8 @@ private class SessionProgress {
         completedAt[stepId]?.let { put("completedAt", it) }
         waitingQuestions[stepId]?.let { put("waitingQuestion", it) }
         routing[stepId]?.let { putAll(it) }
+        executions[stepId]?.let { put("execution", it) }
+        polls[stepId]?.let { put("poll", it) }
     }
 
     companion object {
@@ -90,6 +100,12 @@ private class SessionProgress {
         fun fromStates(states: Map<String, WorkflowStepStateRecord>): SessionProgress {
             val progress = SessionProgress()
             for ((stepId, state) in states) {
+                (state.payload["execution"] as? Map<*, *>)?.let { execution ->
+                    progress.executions[stepId] = execution.entries.associate { it.key.toString() to it.value }
+                }
+                (state.payload["poll"] as? Map<*, *>)?.let { poll ->
+                    progress.polls[stepId] = poll.entries.associate { it.key.toString() to it.value }
+                }
                 val route = state.payload.filterKeys { it in setOf("routeDecision", "executed", "activation") }
                 if (route.isNotEmpty()) progress.routing[stepId] = route
                 (state.payload["startedAt"] as? String)?.let { progress.startedAt[stepId] = it }
@@ -186,7 +202,8 @@ class SessionRunService(
     /**
      * Optional read-only workspace pre-check (Lot F). When present it runs BEFORE
      * the run's root case is created, refusing a run whose namespace/Git/workstream
-     * prerequisites are missing with an actionable error (never a repair). Pure
+     * prerequisites are missing with an actionable error (never a repair). A refusal
+     * is recorded durably and fails the ready steps instead of propagating. Pure
      * unit tests may omit it.
      */
     private val workspacePrecheckService: WorkspacePrecheckService? = null,
@@ -200,6 +217,12 @@ class SessionRunService(
     @param:Lazy
     @param:Autowired(required = false)
     private val runService: RunService? = null,
+    private val outboxDrainService: io.whozoss.factory.agentattempt.service.OutboxDrainService? = null,
+    private val outcomeTransitionService: OutcomeTransitionService? = null,
+    /** Polling policy of the steps parked in `waiting_external`. */
+    private val pollingProperties: ExternalPollingProperties = ExternalPollingProperties(),
+    /** Clock of every poll timestamp; injectable so the 30-minute window is testable. */
+    private val clock: Clock = Clock.systemUTC(),
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -214,7 +237,13 @@ class SessionRunService(
         return template.execute { block() }!!
     }
 
-    /** Runs (or resumes) the session DAG to a terminal state or to a human suspension. */
+    /**
+     * Runs (or resumes) the session DAG to a terminal state or to a human suspension.
+     * Call after caller transaction cleanup or from an independent execution context:
+     * NOT_SUPPORTED does not guarantee safe SDN resource restoration when invoked
+     * under an active caller transaction, including inline from afterCommit.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     fun runSession(
         scope: TenantScope,
         namespaceId: String,
@@ -222,7 +251,15 @@ class SessionRunService(
         repoRoot: Path,
         ticket: String? = null,
     ): SessionRunResult = withWorkflowLock(scope, namespaceId, workflowId) {
-        runSessionLocked(scope, namespaceId, workflowId, repoRoot, ticket)
+        try {
+            runSessionLocked(scope, namespaceId, workflowId, repoRoot, ticket)
+        } catch (transient: io.whozoss.factory.workspace.TransientWorkspaceAdoptionException) {
+            // Covers synchronous human resumptions after caller transaction cleanup,
+            // independent-context continuations after commit, and the worker.
+            // A claimed/pending continuation is left untouched; only its fenced owner defers it.
+            outboxDrainService?.adoptionDeferred(scope, namespaceId, workflowId, repoRoot, ticket)
+            throw transient
+        }
     }
 
     /**
@@ -271,44 +308,83 @@ class SessionRunService(
         if (steps.isEmpty()) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The session has no steps.")
         }
-        // Lot F read-only pre-check: BEFORE the run's root case is created, refuse
-        // a run whose namespace/workstream/agents prerequisites are missing.
-        // Git worktree association is required only for Forge/plugin-governed runs
-        // (`execution.plugin == "forge"`, parent `runId`, or a `code` step); a
-        // classical agent/human workflow run can execute in a namespace without a
-        // Git repository association.
-        val requiresGitWorkspace = requiresGitWorkspace(instance, steps)
-        val callerExternalUserId = instanceActorId(instance)
-        workspacePrecheckService?.precheck(
-            scope = scope,
-            namespaceId = namespaceId,
-            callerExternalUserId = callerExternalUserId,
-            requiredAgents = steps
-                .filter { it.responsibility.kind == ResponsibilityKind.AGENT }
-                .mapNotNull { it.responsibility.name },
-            requireGitWorkspace = requiresGitWorkspace,
-        )
+        check(steps.none { it.outcomeTransitions != null } || outcomeTransitionService != null) { "OUTCOME_ROUTER_UNAVAILABLE" }
+        outcomeTransitionService?.initialize(scope, namespaceId, workflowId, steps)
         val statuses = loadProgress(scope, namespaceId, workflowId, steps)
-        // RUNNING steps retain the terminal-only fence; waiting steps can also resume an answered turn/successor.
-        for (step in steps.filter { it.responsibility.kind == ResponsibilityKind.AGENT }) {
-            val currentStatus = statuses.statuses[step.id]
-            val canReplayOrResume = (currentStatus == WorkflowStatuses.RUNNING &&
-                capabilityExecutionService.hasFinalizedAttempt(scope, namespaceId, workflowId, step.id)) ||
-                (currentStatus == WorkflowStatuses.WAITING_HUMAN &&
-                    capabilityExecutionService.canResumeWaitingAgentStep(scope, namespaceId, workflowId, step.id))
-            if (canReplayOrResume) setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.READY, statuses)
+        // A user Stop is final for the run, and it is recognised BEFORE the workspace pre-check: a run
+        // already stuck by a Stop must be sealed `cancelled` even when its workspace prerequisites would
+        // now fail, and sealing never dispatches anything.
+        sealUserCancelledSteps(scope, namespaceId, workflowId, steps, statuses, expectedRevision)
+        // Any cancelled step state ends the run. The only producer of such a state is the user Stop
+        // (`recordStepCancellation`), so this is in practice a user-Stop rule.
+        var precheckRefused = false
+        val runCancelled = statuses.statuses.values.any { it == WorkflowStatuses.CANCELLED }
+        if (runCancelled) {
+            // Block the dependents of the cancelled step. No pre-check, no replay prelude, no dispatch.
+            reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
+            applyEvaluation(scope, namespaceId, workflowId, steps, statuses)
+        } else {
+            // Lot F read-only pre-check: BEFORE the run's root case is created, refuse
+            // a run whose namespace/workstream/agents prerequisites are missing.
+            // Git worktree association is required only for Forge/plugin-governed runs
+            // (`execution.plugin == "forge"`, parent `runId`, or a `code` step); a
+            // classical agent/human workflow run can execute in a namespace without a
+            // Git repository association.
+            val requiresGitWorkspace = requiresGitWorkspace(instance, steps)
+            val callerExternalUserId = instanceActorId(instance)
+            try {
+                workspacePrecheckService?.precheck(
+                    scope = scope,
+                    namespaceId = namespaceId,
+                    callerExternalUserId = callerExternalUserId,
+                    requiredAgents = steps
+                        .filter { it.responsibility.kind == ResponsibilityKind.AGENT }
+                        .mapNotNull { it.responsibility.name },
+                    requireGitWorkspace = requiresGitWorkspace,
+                )
+            } catch (refused: WorkspacePrecheckException) {
+                // A refusal is a durable business outcome, not a crash: the reason is recorded and the ready
+                // steps fail, so the continuation completes instead of dying in the outbox (WZ-36423).
+                failOnWorkspacePrecheck(scope, namespaceId, workflowId, steps, statuses, refused, expectedRevision)
+                precheckRefused = true
+            }
+            if (!precheckRefused) {
+                // RUNNING steps retain the terminal-only fence; waiting steps can also resume an answered turn/successor.
+                for (step in steps.filter { it.responsibility.kind == ResponsibilityKind.AGENT }) {
+                    val currentStatus = statuses.statuses[step.id]
+                    val canReplayOrResume = (currentStatus == WorkflowStatuses.RUNNING &&
+                        capabilityExecutionService.hasFinalizedAttempt(scope, namespaceId, workflowId, step.id)) ||
+                        (currentStatus == WorkflowStatuses.WAITING_HUMAN &&
+                            capabilityExecutionService.canResumeWaitingAgentStep(scope, namespaceId, workflowId, step.id))
+                    if (canReplayOrResume) setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.READY, statuses)
+                }
+            }
         }
         var suspended = false
         // Lot F: the repo root every `code` step runs against. It starts as the
         // caller-provided root and is re-bound to the run's validated worktree
         // before the first code step (once the root case exists).
         var effectiveRepoRoot = repoRoot
-        val guard = steps.size * 4 + 8
+        val guard = steps.size * (if (steps.any { it.outcomeTransitions != null }) 48 else 4) + 8
         var iterations = 0
         run {
+            // A cancelled or pre-check refused run: nothing is dispatched or resumed afterwards.
+            if (runCancelled || precheckRefused) return@run
             while (iterations++ < guard) {
+                outcomeTransitionService?.advance(scope, namespaceId, workflowId, steps, effectiveRepoRoot.toString(), effectiveTicket)
+                val correction = repository.findInstance(scope, namespaceId, workflowId)?.projection?.get("correction") as? Map<*, *>
+                if (correction?.get("status") == "waiting_human") {
+                    suspended = true
+                    return@run
+                }
                 reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
                 applyEvaluation(scope, namespaceId, workflowId, steps, statuses)
+                // A step whose 30-minute polling window elapsed fails now; it needs no execution, so it is
+                // handled even while another branch waits for a human.
+                if (failExpiredExternalWaits(scope, namespaceId, workflowId, steps, statuses, expectedRevision())) continue
+                // A user Stop ends the run: dependents were just blocked, and no other step
+                // (independent branch, later continuation) is ever dispatched afterwards.
+                if (statuses.statuses.values.any { it == WorkflowStatuses.CANCELLED }) return@run
                 if (statuses.statuses.values.any { it == WorkflowStatuses.WAITING_HUMAN }) {
                     if (!resolveWaitingHuman(scope, namespaceId, workflowId, steps, statuses, expectedRevision())) {
                         suspended = true
@@ -317,21 +393,71 @@ class SessionRunService(
                     continue
                 }
                 val readyId = SessionSequencer.readySteps(steps, statuses.statuses).firstOrNull()
+                    ?: dueExternalWait(steps, statuses)
                     ?: steps.firstOrNull { step ->
                         statuses.statuses[step.id] == WorkflowStatuses.NEEDS_RESEARCH &&
                             capabilityExecutionService.hasAcceptedFinalResult(scope, namespaceId, workflowId, step.id)
                     }?.id
                     ?: return@run
                 val step = steps.first { it.id == readyId }
+                if (step.responsibility.kind == ResponsibilityKind.AGENT && steps.any { it.responsibility.kind == ResponsibilityKind.CODE }) {
+                    try {
+                        // Durable READY state remains replayable if the process dies here, before
+                        // claimStep. There is no RUNNING-without-attempt provisioning window.
+                        capabilityExecutionService.prepareAgentWorkspace(scope, namespaceId, workflowId, step)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw interrupted
+                    } catch (transient: io.whozoss.factory.workspace.TransientWorkspaceAdoptionException) {
+                        // Leave READY; the outbox owns bounded durable resumption, not an agent retry.
+                        evidenceRepository.append(scope, namespaceId, workflowId, WorkflowEvidenceItem(
+                            evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId,
+                            workflowId = workflowId, stepId = step.id, kind = "workspace-adoption",
+                            outcome = "deferred", source = mapOf("kind" to "factory-session-sequencer"),
+                            facts = mapOf("code" to "WORKSPACE_ADOPTION_DEFERRED", "executed" to false,
+                                "message" to "Workspace adoption temporarily unavailable; intent retained for bounded durable continuation."),
+                            idempotencyKey = "workspace-adoption-deferred:$workflowId:${step.id}", createdAt = null,
+                        ))
+                        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId))
+                        throw transient
+                    } catch (error: Exception) {
+                        if (claimStep(scope, namespaceId, workflowId, step.id, statuses)) {
+                            recordStepFailure(scope, namespaceId, workflowId, step, error, expectedRevision(), statuses)
+                        }
+                        continue
+                    }
+                }
                 // Lot F: bind a `code` step's repoRoot to the run's worktree
-                // explicitly. Resolved once, right before the step executes
+                // explicitly. Resolved for each ready code step, right before it executes
                 // (after the entry agent step created the root case) and never
                 // inside a transaction; the waiter either proves the exact
                 // worktree or throws — it never silently uses another directory.
+                var workspaceFacts: Map<String, Any?> = emptyMap()
                 if (step.responsibility.kind == ResponsibilityKind.CODE) {
-                    val worktreeOwnerId = parentRunId(instance) ?: workflowId
                     val resolvedRoot = try {
-                        runWorktreeResolver?.resolve(scope, worktreeOwnerId, effectiveRepoRoot) ?: effectiveRepoRoot
+                        // The entry agent may have reserved rootCaseId since this session began.
+                        val currentInstance = activeInstance(scope, namespaceId, workflowId)
+                        val worktreeOwnerId = parentRunId(currentInstance) ?: workflowId
+                        val binding = runWorktreeResolver?.resolveBinding(
+                            scope, worktreeOwnerId, repoRoot,
+                            namespaceId = namespaceId,
+                            requireBranch = step.responsibility.name != io.whozoss.factory.capability.PREPARE_WORK_BRANCH,
+                            expectedCaseId = currentInstance.rootCaseId,
+                            branchExpectation = { environmentId ->
+                                // Only Factory control-plane preparation is an expectation, not
+                                // provisioning-time branch observations or agent result prose.
+                                // Owner/current fragment only: prior fragments are not searched.
+                                // Without such a proof the resolver requires an attached branch.
+                                (evidenceRepository.list(scope, namespaceId, worktreeOwnerId) +
+                                    if (worktreeOwnerId != workflowId) evidenceRepository.list(scope, namespaceId, workflowId) else emptyList())
+                                    .lastOrNull { it.kind == "branch-preparation" && it.outcome == "pass" &&
+                                        it.source?.get("kind") == "factory-control-plane" &&
+                                        environmentId != null && it.facts["environmentId"] == environmentId }
+                                    ?.facts?.get("branch") as? String
+                            },
+                        )
+                        workspaceFacts = binding?.facts().orEmpty()
+                        binding?.root ?: effectiveRepoRoot
                     } catch (error: Exception) {
                         // Root resolution is part of the code step, not runner infrastructure.
                         // Claim first so the failure has one authoritative owner, then persist the
@@ -357,6 +483,7 @@ class SessionRunService(
                     effectiveTicket,
                     expectedRevision(),
                     workflowType,
+                    workspaceFacts,
                 )?.let { terminal ->
                     if (terminal == WorkflowStatuses.WAITING_HUMAN) {
                         suspended = true
@@ -365,8 +492,10 @@ class SessionRunService(
                 }
             }
         }
-        val sessionStatus = if (suspended) WorkflowStatuses.WAITING_HUMAN else SessionSequencer.terminalStatus(steps, statuses.statuses)
+        val evaluatedStatus = SessionSequencer.terminalStatus(steps, statuses.statuses)
+        val sessionStatus = if (suspended) WorkflowStatuses.WAITING_HUMAN else evaluatedStatus
         val committedRevision = persistProjection(scope, namespaceId, workflowId, steps, statuses, sessionStatus, effectiveTicket)
+        scheduleNextPoll(scope, namespaceId, workflowId, steps, statuses, effectiveRepoRoot, effectiveTicket)
         sseHub.publish(
             scope,
             namespaceId,
@@ -387,6 +516,35 @@ class SessionRunService(
             sessionRunService = this,
         )
         return sessionResult
+    }
+
+    /**
+     * Seals as `cancelled` every agent step whose latest attempt was cancelled by a user (Stop).
+     *
+     * Only a step a live attempt holds (`running` or `waiting_human`) is sealed, and only for the
+     * attempt bound to its current execution ([CapabilityExecutionService.userCancelledAttemptId]):
+     * a step that was re-armed (`ready`) or that runs a newer execution is never re-sealed by the
+     * cancellation of a previous attempt. This runs at the start of every pass, so it costs nothing
+     * when no step is held by a live attempt, and loads the attempts of the workflow once otherwise.
+     */
+    private fun sealUserCancelledSteps(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        steps: List<WorkflowStepDefinition>,
+        statuses: SessionProgress,
+        expectedRevision: () -> Int,
+    ) {
+        val held = steps.filter {
+            it.responsibility.kind == ResponsibilityKind.AGENT && statuses.statuses[it.id] in USER_CANCELLABLE_STATUSES
+        }
+        if (held.isEmpty()) return
+        val attempts = capabilityExecutionService.attemptsOf(scope, namespaceId, workflowId)
+        for (step in held) {
+            val attemptId = capabilityExecutionService
+                .userCancelledAttemptId(scope, namespaceId, workflowId, step.id, attempts) ?: continue
+            recordStepCancellation(scope, namespaceId, workflowId, step, attemptId, expectedRevision(), statuses)
+        }
     }
 
     /** The parent Run id carried by a fragment workflow instance, or null for standalone workflows. */
@@ -413,6 +571,92 @@ class SessionRunService(
         return steps.any { it.responsibility.kind == ResponsibilityKind.CODE }
     }
 
+    /**
+     * Durable outcome of a refused workspace pre-check (WZ-36423): ONE workflow-level `workspace-precheck`
+     * evidence carrying the pre-check code, message and details, then every `ready` step fails with a
+     * `session-step` FAILED evidence (never an `executed` or `verification` fact: nothing ran), and the
+     * dependants are blocked by the regular evaluation. The evidence is idempotent, so a replayed continuation
+     * appends nothing new. Each write is best effort so a persistence error never masks the refusal itself.
+     */
+    private fun failOnWorkspacePrecheck(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        steps: List<WorkflowStepDefinition>,
+        statuses: SessionProgress,
+        refused: WorkspacePrecheckException,
+        expectedRevision: () -> Int,
+    ) {
+        val code = refused.errorCode
+        val message = refused.message ?: code
+        logger.warn { "Workspace pre-check refused workflow '$workflowId': $code: $message" }
+        runCatching {
+            newTransaction {
+                evidenceRepository.append(
+                    scope,
+                    namespaceId,
+                    workflowId,
+                    WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(),
+                        namespaceId = namespaceId,
+                        workflowId = workflowId,
+                        stepId = null,
+                        kind = "workspace-precheck",
+                        outcome = "failed",
+                        source = mapOf("kind" to "factory-session-sequencer"),
+                        facts = precheckFacts(refused),
+                        idempotencyKey = "workspace-precheck-failed:$workflowId:${CanonicalHash.sha256Hex("$code|$message")}",
+                        createdAt = null,
+                    ),
+                )
+            }
+        }.onFailure { recoveryError ->
+            logger.error(recoveryError) { "Workspace pre-check evidence of workflow '$workflowId' could not be persisted." }
+        }
+        for (step in steps.filter { statuses.statuses[it.id] == WorkflowStatuses.READY }) {
+            runCatching {
+                newTransaction {
+                    evidenceRepository.append(
+                        scope,
+                        namespaceId,
+                        workflowId,
+                        WorkflowEvidenceItem(
+                            evidenceId = UUID.randomUUID().toString(),
+                            namespaceId = namespaceId,
+                            workflowId = workflowId,
+                            stepId = step.id,
+                            kind = "session-step",
+                            outcome = WorkflowStatuses.FAILED,
+                            source = mapOf("kind" to "factory-session-sequencer"),
+                            facts = mapOf(
+                                "stepId" to step.id,
+                                "status" to WorkflowStatuses.FAILED,
+                                "code" to code,
+                                "message" to message,
+                            ),
+                            idempotencyKey = null,
+                            createdAt = null,
+                        ),
+                    )
+                    transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision())
+                    setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
+                }
+            }.onFailure { recoveryError ->
+                logger.error(recoveryError) { "Failure recovery of step '${step.id}' of workflow '$workflowId' could not be persisted." }
+                // Keep the fail-closed in-memory classification even if the recovery write itself failed.
+                statuses.statuses[step.id] = WorkflowStatuses.FAILED
+                statuses.completedAt.putIfAbsent(step.id, nowIso())
+            }
+        }
+        applyEvaluation(scope, namespaceId, workflowId, steps, statuses)
+    }
+
+    /** The pre-check code, message and every detail (missingAgents, availableAgents, remedy...) as evidence facts. */
+    private fun precheckFacts(refused: WorkspacePrecheckException): Map<String, Any?> {
+        val details = (refused.details as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
+        return details + mapOf("code" to refused.errorCode, "message" to (refused.message ?: refused.errorCode))
+    }
+
     /** The ticket carried by a persisted instance (top-level or in its relations). */
     private fun instanceTicket(instance: WorkflowInstanceRecord): String? {
         (instance.instance["ticket"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
@@ -422,8 +666,6 @@ class SessionRunService(
 
     /** The authenticated actor identity persisted on the workflow instance. */
     private fun instanceActorId(instance: WorkflowInstanceRecord): String? {
-        val controllerExecution = instance.instance["controllerExecution"] as? Map<*, *>
-        (controllerExecution?.get("actorId") as? String)?.takeIf { it.isNotBlank() }?.let { return it }
         val controllerRequest = instance.instance["controllerRequest"] as? Map<*, *>
         return (controllerRequest?.get("actorId") as? String)?.takeIf { it.isNotBlank() }
     }
@@ -483,6 +725,8 @@ class SessionRunService(
         progress.completedAt.putAll(restored.completedAt)
         progress.waitingQuestions.putAll(restored.waitingQuestions)
         progress.routing.putAll(restored.routing)
+        progress.executions.putAll(restored.executions)
+        progress.polls.putAll(restored.polls)
         return progress
     }
 
@@ -497,6 +741,19 @@ class SessionRunService(
         for (step in steps) {
             val state = durable[step.id] ?: continue
             progress.statuses[step.id] = state.status
+            val execution = (state.payload["execution"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+            if (progress.executions[step.id]?.get("executionId") != execution?.get("executionId")) {
+                progress.startedAt.remove(step.id)
+                progress.completedAt.remove(step.id)
+                progress.routing.remove(step.id)
+                progress.waitingQuestions.remove(step.id)
+                progress.polls.remove(step.id)
+            }
+            if (execution != null) progress.executions[step.id] = execution
+            // A poll window belongs to ONE step execution: a poll of another execution is never reused.
+            (state.payload["poll"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+                ?.takeIf { it["executionId"] == execution?.get("executionId") }
+                ?.let { progress.polls[step.id] = it } ?: progress.polls.remove(step.id)
             val route = state.payload.filterKeys { it in setOf("routeDecision", "executed", "activation") }
             if (route.isNotEmpty()) progress.routing[step.id] = route
             (state.payload["startedAt"] as? String)?.let { progress.startedAt[step.id] = it }
@@ -589,6 +846,8 @@ class SessionRunService(
                 "session-step-blocked:$workflowId:$stepId:$rootStepId", null,
             ),
         )
+        outcomeTransitionService?.record(scope, namespaceId, workflowId, stepId,
+            progress.executions[stepId]?.get("executionId") as? String, WorkflowStatuses.BLOCKED)
         persistProgressProjection(scope, namespaceId, workflowId, progress)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId))
     }
@@ -605,16 +864,27 @@ class SessionRunService(
         ticket: String?,
         expectedRevision: Int,
         workflowType: String?,
+        workspaceFacts: Map<String, Any?> = emptyMap(),
     ): String? {
         // Atomic claim: only the run that transitions the step `ready -> running`
         // owns its external execution. A concurrent or stale run gets `false` and
         // leaves the step alone. The claim is a short, isolated write.
         if (!claimStep(scope, namespaceId, workflowId, step.id, statuses)) return null
+        val executionId = statuses.executions[step.id]?.get("executionId") as? String
+        outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId, WorkflowStatuses.RUNNING)
+        reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
         val execution = try {
             capabilityExecutionService.resolveAndRecord(scope, namespaceId, workflowId, step, repoRoot, ticket) { update ->
                 projectAgentObservation(scope, namespaceId, workflowId, step.id, statuses, update)
             }
         } catch (fenced: AttemptLeaseFencingException) {
+            val cancelledAttemptId = capabilityExecutionService.userCancelledAttemptId(scope, namespaceId, workflowId, step.id)
+            if (cancelledAttemptId != null) {
+                // The cancel command rotated the lease owner: this is the user's Stop, not a
+                // hand-off. The sequencer is the only writer of the step status, so seal it here.
+                recordStepCancellation(scope, namespaceId, workflowId, step, cancelledAttemptId, expectedRevision, statuses)
+                return WorkflowStatuses.CANCELLED
+            }
             // Another claimant became authoritative while this run was observing
             // AgentOS. Fencing is a hand-off, not a business failure: the loser
             // must stop without publishing FAILED or blocking dependants. The
@@ -637,6 +907,19 @@ class SessionRunService(
             // workflow step.
             return null
         }
+        // External polling: a pending CI or an agent IN_PROGRESS parks the step (non-terminal, no worker held,
+        // no correction budget consumed) or, once its window elapsed, fails it with POLL_TIMEOUT_EXCEEDED.
+        if (execution.outcome is CapabilityOutcome.ExternalPending || execution.outcome is CapabilityOutcome.AgentInProgress) {
+            return try {
+                parkExternalWait(scope, namespaceId, workflowId, step, execution, statuses, executionId, expectedRevision, repoRoot, ticket)
+            } catch (schedulingFailure: ExternalWaitSchedulingException) {
+                // The park and its wake commit together: nothing was parked, so fail loud (technical failure,
+                // no return, no budget) instead of leaving a step that nobody will ever wake.
+                reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
+                recordStepFailure(scope, namespaceId, workflowId, step, schedulingFailure, expectedRevision, statuses)
+                WorkflowStatuses.FAILED
+            }
+        }
         var terminal = classify(execution.outcome)
         // Lot E: an authoritative NEEDS_RESEARCH verdict BLOCKS the step (its
         // dependants are not launched) but NEVER seals the run as FAILED. The
@@ -647,6 +930,8 @@ class SessionRunService(
             transition(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, expectedRevision)
             val resultingStatus = if (reArmed) WorkflowStatuses.READY else WorkflowStatuses.NEEDS_RESEARCH
             setStatus(scope, namespaceId, workflowId, step.id, resultingStatus, statuses)
+            outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId,
+                WorkflowStatuses.NEEDS_RESEARCH, execution.attemptId, execution.evidenceId)
             recordStepEvidence(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, execution, statuses)
             return resultingStatus
         }
@@ -675,9 +960,19 @@ class SessionRunService(
                 return WorkflowStatuses.FAILED
             }
         }
-        transition(scope, namespaceId, workflowId, step, terminal, expectedRevision, oracleEvidenceIds)
-        setStatus(scope, namespaceId, workflowId, step.id, terminal, statuses)
-        recordStepEvidence(scope, namespaceId, workflowId, step, terminal, execution, statuses)
+        if (executionId != null) {
+            val durableExecution = repository.findStepStates(scope, namespaceId, workflowId).single { it.stepId == step.id }
+                .payload["execution"] as? Map<*, *>
+            check(durableExecution?.get("executionId") == executionId) { "EXECUTION_GENERATION_FENCED" }
+        }
+        val finalizeStep = {
+            setStatus(scope, namespaceId, workflowId, step.id, terminal, statuses)
+            outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId, terminal, execution.attemptId, execution.evidenceId)
+            transition(scope, namespaceId, workflowId, step, terminal, expectedRevision, oracleEvidenceIds)
+            recordStepEvidence(scope, namespaceId, workflowId, step, terminal, execution, statuses, workspaceFacts)
+        }
+        // Opted-in ledger + terminal state/evidence commit together. Preserve legacy transaction behavior.
+        if (executionId != null) newTransaction { finalizeStep() } else finalizeStep()
         return terminal
     }
 
@@ -707,6 +1002,8 @@ class SessionRunService(
                 progress.statuses[route.target] = status
                 progress.routing[route.target] = mapOf("executed" to false, "activation" to if (active) "selected" else "not_selected")
                 repository.upsertStepState(scope, WorkflowStepStateRecord(namespaceId, workflowId, route.target, 1, status, progress.payload(route.target)))
+                if (!active) outcomeTransitionService?.record(scope, namespaceId, workflowId, route.target,
+                    progress.executions[route.target]?.get("executionId") as? String, WorkflowStatuses.SKIPPED)
             }
             progress.statuses[step.id] = WorkflowStatuses.COMPLETED
             progress.completedAt[step.id] = nowIso()
@@ -751,7 +1048,9 @@ class SessionRunService(
                         stepId = stepId,
                         oracleId = definition.id,
                         namespaceId = namespaceId,
-                        idempotencyKey = "dag-oracle:$workflowId:$stepId:${definition.id}",
+                        idempotencyKey = "dag-oracle:$workflowId:$stepId:${definition.id}" +
+                            ((repository.findStepStates(scope, namespaceId, workflowId).firstOrNull { it.stepId == stepId }
+                                ?.payload?.get("execution") as? Map<*, *>)?.get("executionId")?.let { ":$it" } ?: ""),
                     ),
                 )
             }.getOrElse { error ->
@@ -782,7 +1081,196 @@ class SessionRunService(
         is CapabilityOutcome.AgentFailed -> WorkflowStatuses.FAILED
         is CapabilityOutcome.AgentDeferred -> WorkflowStatuses.FAILED
         is CapabilityOutcome.AgentNeedsResearch -> WorkflowStatuses.NEEDS_RESEARCH
+        is CapabilityOutcome.AgentCancelled -> WorkflowStatuses.CANCELLED
         is CapabilityOutcome.HumanCheckpointRequired -> WorkflowStatuses.WAITING_HUMAN
+        is CapabilityOutcome.CiChecksCompleted -> if (outcome.passed) WorkflowStatuses.COMPLETED else WorkflowStatuses.FAILED
+        is CapabilityOutcome.ExternalPending -> WorkflowStatuses.WAITING_EXTERNAL
+        is CapabilityOutcome.AgentInProgress -> WorkflowStatuses.WAITING_EXTERNAL
+    }
+
+    /**
+     * Parks a step whose external condition is still pending in `waiting_external`, or fails it with
+     * `POLL_TIMEOUT_EXCEEDED` when its polling window (counted from the first poll of THIS execution) elapsed.
+     * Nothing here records a FAILED result of the capability: a poll never consumes `maxCycles`.
+     */
+    private fun parkExternalWait(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+        execution: CapabilityExecution,
+        statuses: SessionProgress,
+        executionId: String?,
+        expectedRevision: Int,
+        repoRoot: Path,
+        ticket: String?,
+    ): String {
+        val now = clock.instant()
+        val (source, reason, requestedInterval, attemptId) = when (val outcome = execution.outcome) {
+            is CapabilityOutcome.ExternalPending ->
+                PendingWait(outcome.source, outcome.reason, outcome.retryAfterSeconds, execution.attemptId)
+            is CapabilityOutcome.AgentInProgress ->
+                PendingWait("agent", outcome.summary, outcome.retryAfterSeconds, outcome.attemptId ?: execution.attemptId)
+            else -> error("Not a pending outcome")
+        }
+        val previous = statuses.polls[step.id]
+        val firstPollStartedAt = (previous?.get("firstPollStartedAt") as? String)?.let(Instant::parse) ?: now
+        val deadline = firstPollStartedAt.plusSeconds(pollingProperties.effectiveMaxWaitSeconds.toLong())
+        val pollCount = ((previous?.get("pollCount") as? Number)?.toInt() ?: 0) + 1
+        val interval = pollingProperties.clampInterval(requestedInterval)
+        if (!now.isBefore(deadline)) {
+            recordPollTimeout(
+                scope, namespaceId, workflowId, step, statuses, expectedRevision,
+                pollCount = pollCount, firstPollStartedAt = firstPollStartedAt, deadline = deadline, lastReason = reason,
+            )
+            return WorkflowStatuses.FAILED
+        }
+        // The next poll never lands after the deadline: the timeout is enforced at the deadline itself.
+        val nextPollAt = minOf(now.plusSeconds(interval.toLong()), deadline)
+        val poll = linkedMapOf<String, Any?>(
+            "executionId" to executionId,
+            "source" to source,
+            "firstPollStartedAt" to firstPollStartedAt.toString(),
+            "lastPollAt" to now.toString(),
+            "nextPollAt" to nextPollAt.toString(),
+            "deadlineAt" to deadline.toString(),
+            "pollCount" to pollCount,
+            "intervalSeconds" to interval,
+            "reason" to reason.take(MAX_POLL_REASON_CHARS),
+            "attemptId" to attemptId,
+        ).filterValues { it != null }
+        val park = {
+            statuses.polls[step.id] = poll
+            setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.WAITING_EXTERNAL, statuses)
+            outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId,
+                WorkflowStatuses.WAITING_EXTERNAL, execution.attemptId, execution.evidenceId)
+            transition(scope, namespaceId, workflowId, step, WorkflowStatuses.WAITING_EXTERNAL, expectedRevision)
+            recordStepEvidence(scope, namespaceId, workflowId, step, WorkflowStatuses.WAITING_EXTERNAL, execution, statuses, mapOf("poll" to poll))
+            // Same transaction as the park: the step is `waiting_external` if and only if a delayed wake exists.
+            outboxDrainService?.scheduleWakeInCurrentTransaction(scope, namespaceId, workflowId, repoRoot, ticket, nextPollAt)
+            Unit
+        }
+        try {
+            newTransaction { park() }
+        } catch (error: Exception) {
+            // The in-memory view was ahead of the rolled back store.
+            statuses.polls.remove(step.id)
+            throw ExternalWaitSchedulingException(error)
+        }
+        return WorkflowStatuses.WAITING_EXTERNAL
+    }
+
+    /** The park of a polling step could not be committed together with its wake: nothing was parked. */
+    private class ExternalWaitSchedulingException(cause: Throwable) :
+        RuntimeException("EXTERNAL_WAIT_SCHEDULING_FAILED: ${cause.message ?: cause.javaClass.simpleName}", cause)
+
+    private data class PendingWait(val source: String, val reason: String, val retryAfterSeconds: Int?, val attemptId: String?)
+
+    /** The first parked step whose next poll is due (a parked step without poll state is polled at once). */
+    private fun dueExternalWait(steps: List<WorkflowStepDefinition>, statuses: SessionProgress): String? {
+        val now = clock.instant()
+        return steps.firstOrNull { step ->
+            statuses.statuses[step.id] == WorkflowStatuses.WAITING_EXTERNAL &&
+                (statuses.polls[step.id]?.get("nextPollAt") as? String)?.let { !Instant.parse(it).isAfter(now) } != false
+        }?.id
+    }
+
+    /** Fails every parked step whose polling window elapsed; true when at least one step was failed. */
+    private fun failExpiredExternalWaits(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        steps: List<WorkflowStepDefinition>,
+        statuses: SessionProgress,
+        expectedRevision: Int,
+    ): Boolean {
+        val now = clock.instant()
+        var failed = false
+        for (step in steps) {
+            if (statuses.statuses[step.id] != WorkflowStatuses.WAITING_EXTERNAL) continue
+            val poll = statuses.polls[step.id] ?: continue
+            val deadline = (poll["deadlineAt"] as? String)?.let(Instant::parse) ?: continue
+            if (now.isBefore(deadline)) continue
+            recordPollTimeout(
+                scope, namespaceId, workflowId, step, statuses, expectedRevision,
+                pollCount = (poll["pollCount"] as? Number)?.toInt() ?: 0,
+                firstPollStartedAt = (poll["firstPollStartedAt"] as? String)?.let(Instant::parse),
+                deadline = deadline, lastReason = poll["reason"] as? String,
+            )
+            failed = true
+        }
+        return failed
+    }
+
+    /**
+     * Terminal technical failure of a step that polled for its whole window. It is evidenced as a `session-step`
+     * FAILED with the explicit code `POLL_TIMEOUT_EXCEEDED`; no CI verdict or accepted agent FAIL backs it, so the
+     * outcome router can never take a `return` on it and no correction budget is consumed.
+     */
+    private fun recordPollTimeout(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+        statuses: SessionProgress,
+        expectedRevision: Int,
+        pollCount: Int,
+        firstPollStartedAt: Instant?,
+        deadline: Instant,
+        lastReason: String?,
+    ) {
+        val executionId = statuses.executions[step.id]?.get("executionId") as? String
+        val write = {
+            evidenceRepository.append(
+                scope, namespaceId, workflowId,
+                WorkflowEvidenceItem(
+                    evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
+                    stepId = step.id, kind = "session-step", outcome = WorkflowStatuses.FAILED,
+                    source = mapOf("kind" to "factory-session-sequencer"),
+                    facts = mapOf(
+                        "stepId" to step.id,
+                        "status" to WorkflowStatuses.FAILED,
+                        "code" to POLL_TIMEOUT_EXCEEDED,
+                        "executed" to true,
+                        "pollCount" to pollCount,
+                        "firstPollStartedAt" to firstPollStartedAt?.toString(),
+                        "deadlineAt" to deadline.toString(),
+                        "lastReason" to lastReason,
+                        "executionId" to executionId,
+                        "message" to "The external condition was still pending after ${pollingProperties.effectiveMaxWaitSeconds} seconds.",
+                    ).filterValues { it != null },
+                    idempotencyKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}",
+                    createdAt = null,
+                ),
+            )
+            transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision)
+            setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
+        }
+        runCatching { newTransaction { write() } }.onFailure { error ->
+            logger.error(error) { "Poll timeout of step '${step.id}' of workflow '$workflowId' could not be persisted" }
+            statuses.statuses[step.id] = WorkflowStatuses.FAILED
+            statuses.completedAt.putIfAbsent(step.id, nowIso())
+        }
+    }
+
+    /** Requests the delayed wake that re-polls the earliest parked step, without holding a worker slot meanwhile. */
+    private fun scheduleNextPoll(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        steps: List<WorkflowStepDefinition>,
+        statuses: SessionProgress,
+        repoRoot: Path,
+        ticket: String?,
+    ) {
+        val drain = outboxDrainService ?: return
+        val next = steps.filter { statuses.statuses[it.id] == WorkflowStatuses.WAITING_EXTERNAL }
+            .mapNotNull { (statuses.polls[it.id]?.get("nextPollAt") as? String)?.let(Instant::parse) }
+            .minOrNull() ?: return
+        runCatching { drain.scheduleWake(scope, namespaceId, workflowId, repoRoot, ticket, next) }
+            // The park already requested this wake atomically; a failure here only loses the idempotent
+            // re-assertion, but it is still loud because the sweeper is then the only safety net.
+            .onFailure { logger.error(it) { "The next external poll of workflow '$workflowId' could not be re-asserted" } }
     }
 
     /**
@@ -830,7 +1318,9 @@ class SessionRunService(
         var allResolved = true
         for (step in steps) {
             if (statuses.statuses[step.id] != WorkflowStatuses.WAITING_HUMAN) continue
-            val interaction = interactions.filter { it.stepId == step.id }.maxByOrNull { it.revision }
+            val executionId = statuses.executions[step.id]?.get("executionId")
+            val interaction = interactions.filter { it.stepId == step.id &&
+                (executionId == null || it.payload["executionId"] == executionId) }.maxByOrNull { it.revision }
             // A human answer resumes agent execution; it never approves the agent's result.
             if (step.responsibility.kind == ResponsibilityKind.AGENT) {
                 if (capabilityExecutionService.canResumeWaitingAgentStep(scope, namespaceId, workflowId, step.id)) {
@@ -853,6 +1343,7 @@ class SessionRunService(
             transition(scope, namespaceId, workflowId, step, terminal, expectedRevision)
             setStatus(scope, namespaceId, workflowId, step.id, terminal, statuses)
             recordHumanResolutionEvidence(scope, namespaceId, workflowId, step, terminal, interaction)
+            outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId as? String, terminal)
         }
         return allResolved
     }
@@ -885,7 +1376,17 @@ class SessionRunService(
                 progress.startedAt.putIfAbsent(stepId, now)
                 progress.completedAt.putIfAbsent(stepId, now)
                 progress.waitingQuestions.remove(stepId)
+                // A settled step no longer polls: its poll window belonged to the execution that just ended.
+                progress.polls.remove(stepId)
             }
+        }
+        // Preserve ledger metadata written since the last in-memory projection (attempt binding,
+        // terminal evidence and timestamps); never overwrite it with a stale payload copy.
+        val durableExecution = repository.findStepStates(scope, namespaceId, workflowId)
+            .firstOrNull { it.stepId == stepId }?.payload?.get("execution") as? Map<*, *>
+        if (progress.executions.containsKey(stepId)) {
+            check(durableExecution?.get("executionId") == progress.executions[stepId]?.get("executionId")) { "EXECUTION_GENERATION_FENCED" }
+            progress.executions[stepId] = durableExecution!!.entries.associate { it.key.toString() to it.value }
         }
         repository.upsertStepState(
             scope,
@@ -898,11 +1399,13 @@ class SessionRunService(
                 payload = progress.payload(stepId),
             ),
         )
+        outcomeTransitionService?.record(scope, namespaceId, workflowId, stepId,
+            progress.executions[stepId]?.get("executionId") as? String, status)
         // Persist and announce every meaningful step transition. The cockpit
         // treats SSE as an invalidation hint and reloads this authoritative
         // projection; it never infers progress from elapsed time or silence.
         persistProgressProjection(scope, namespaceId, workflowId, progress)
-        sseHub.publish(namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId))
     }
 
     /**
@@ -919,12 +1422,20 @@ class SessionRunService(
         progress: SessionProgress,
     ): Boolean {
         val startedAt = progress.startedAt[stepId] ?: nowIso()
-        val claimed = repository.claimStep(
+        val expectedExecution = progress.executions[stepId]?.get("executionId")
+        val current = if (expectedExecution != null) repository.findStepStates(scope, namespaceId, workflowId).single { it.stepId == stepId } else null
+        val claimPayload = progress.payload(stepId) + mapOf("startedAt" to startedAt) +
+            (if (progress.routing.containsKey(stepId)) mapOf("executed" to true) else emptyMap())
+        val claimed = if (current != null) {
+            check((current.payload["execution"] as? Map<*, *>)?.get("executionId") == expectedExecution) { "EXECUTION_GENERATION_FENCED" }
+            current.status in setOf(WorkflowStatuses.READY, WorkflowStatuses.PENDING, WorkflowStatuses.NEEDS_RESEARCH, WorkflowStatuses.WAITING_EXTERNAL) &&
+                repository.updateStepStatus(scope, namespaceId, workflowId, stepId, current.revision, WorkflowStatuses.RUNNING, claimPayload)
+        } else repository.claimStep(
             scope,
             namespaceId,
             workflowId,
             stepId,
-            fromStatuses = listOf(WorkflowStatuses.READY, WorkflowStatuses.PENDING, WorkflowStatuses.NEEDS_RESEARCH),
+            fromStatuses = listOf(WorkflowStatuses.READY, WorkflowStatuses.PENDING, WorkflowStatuses.NEEDS_RESEARCH, WorkflowStatuses.WAITING_EXTERNAL),
             payload = progress.payload(stepId) + mapOf("startedAt" to startedAt) +
                 (if (progress.routing.containsKey(stepId)) mapOf("executed" to true) else emptyMap()),
         )
@@ -954,6 +1465,13 @@ class SessionRunService(
         progress: SessionProgress,
         update: AgentObservationUpdate,
     ) {
+        val executionId = progress.executions[stepId]?.get("executionId") as? String
+        if (executionId != null) {
+            val durable = repository.findStepStates(scope, namespaceId, workflowId).single { it.stepId == stepId }
+                .payload["execution"] as? Map<*, *>
+            check(durable?.get("executionId") == executionId) { "EXECUTION_GENERATION_FENCED" }
+            progress.executions[stepId] = durable!!.entries.associate { it.key.toString() to it.value }
+        }
         when (update.status) {
             WorkflowStatuses.WAITING_HUMAN -> {
                 progress.statuses[stepId] = WorkflowStatuses.WAITING_HUMAN
@@ -976,6 +1494,7 @@ class SessionRunService(
             scope,
             WorkflowStepStateRecord(namespaceId, workflowId, stepId, 1, progress.statuses.getValue(stepId), progress.payload(stepId)),
         )
+        outcomeTransitionService?.record(scope, namespaceId, workflowId, stepId, executionId, update.status)
         persistProgressProjection(scope, namespaceId, workflowId, progress)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId))
     }
@@ -1011,6 +1530,59 @@ class SessionRunService(
             // Keep the fail-closed in-memory classification even if the recovery
             // write itself could not be persisted.
             statuses.statuses[step.id] = WorkflowStatuses.FAILED
+            statuses.completedAt.putIfAbsent(step.id, nowIso())
+        }
+    }
+
+    /**
+     * Seals a step whose attempt [attemptId] was cancelled by a user (Stop): `session-step`
+     * evidence (`cancelled`, code `USER_CANCELLED`, bound to that attempt), the CANCELLED transition
+     * and the step status, in ONE fresh short transaction. Same fallback shape as [recordStepFailure].
+     */
+    private fun recordStepCancellation(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+        attemptId: String,
+        expectedRevision: Int,
+        statuses: SessionProgress,
+    ) {
+        logger.info { "Step '${step.id}' of workflow '$workflowId' was cancelled by the user; sealing it as cancelled" }
+        runCatching {
+            newTransaction {
+                evidenceRepository.append(
+                    scope,
+                    namespaceId,
+                    workflowId,
+                    WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(),
+                        namespaceId = namespaceId,
+                        workflowId = workflowId,
+                        stepId = step.id,
+                        kind = "session-step",
+                        outcome = WorkflowStatuses.CANCELLED,
+                        source = mapOf("kind" to "factory-session-sequencer"),
+                        facts = mapOf(
+                            "stepId" to step.id,
+                            "status" to WorkflowStatuses.CANCELLED,
+                            "code" to CapabilityExecutionService.USER_CANCELLED,
+                            "attemptId" to attemptId,
+                            "executionId" to statuses.executions[step.id]?.get("executionId"),
+                        ).filterValues { it != null },
+                        idempotencyKey = "session-step-cancelled:$workflowId:${step.id}:$attemptId",
+                        createdAt = null,
+                    ),
+                )
+                transition(scope, namespaceId, workflowId, step, WorkflowStatuses.CANCELLED, expectedRevision)
+                setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.CANCELLED, statuses)
+            }
+        }.onFailure { recoveryError ->
+            logger.error(recoveryError) {
+                "Cancellation of step '${step.id}' of workflow '$workflowId' could not be persisted"
+            }
+            // Keep the fail-closed in-memory classification: a user Stop is never silently lost.
+            statuses.statuses[step.id] = WorkflowStatuses.CANCELLED
             statuses.completedAt.putIfAbsent(step.id, nowIso())
         }
     }
@@ -1064,7 +1636,9 @@ class SessionRunService(
                 kind = "session-step",
                 outcome = WorkflowStatuses.RUNNING,
                 source = mapOf("kind" to "factory-session-sequencer", "clock" to "factory"),
-                facts = mapOf("stepId" to stepId, "status" to WorkflowStatuses.RUNNING, "startedAt" to startedAt),
+                facts = mapOf("stepId" to stepId, "status" to WorkflowStatuses.RUNNING, "startedAt" to startedAt) +
+                    ((repository.findStepStates(scope, namespaceId, workflowId).firstOrNull { it.stepId == stepId }
+                        ?.payload?.get("execution") as? Map<*, *>)?.get("executionId")?.let { mapOf("executionId" to it) } ?: emptyMap()),
                 idempotencyKey = "session-step-running:$workflowId:$stepId:$startedAt",
                 createdAt = null,
             ),
@@ -1079,6 +1653,7 @@ class SessionRunService(
         status: String,
         execution: CapabilityExecution,
         progress: SessionProgress,
+        workspaceFacts: Map<String, Any?> = emptyMap(),
     ) {
         val startedAt = progress.startedAt[step.id]
         val completedAt = progress.completedAt[step.id]
@@ -1101,12 +1676,14 @@ class SessionRunService(
                 facts = mapOf(
                     "stepId" to step.id,
                     "status" to status,
+                    "executionId" to progress.executions[step.id]?.get("executionId"),
                     "attemptId" to execution.attemptId,
                     "evidenceId" to execution.evidenceId,
                     "startedAt" to startedAt,
                     "completedAt" to completedAt,
                     "durationMs" to elapsedMs(startedAt, completedAt),
-                ).filterValues { it != null } + codeVerificationFacts(execution.outcome),
+                ).filterValues { it != null } + codeVerificationFacts(execution.outcome) +
+                    workspaceFacts.filterKeys { it != "observedHead" },
                 idempotencyKey = null,
                 createdAt = null,
             ),
@@ -1145,7 +1722,8 @@ class SessionRunService(
                             "executed" to false,
                             "code" to "CODE_WORKTREE_RESOLUTION_FAILED",
                             "message" to safeDiagnostic(error),
-                            "cwd" to "target-repository-root",
+                            "cwd" to repoRoot.toAbsolutePath().normalize().toString(),
+                            "workspaceProvenance" to "resolution-failed",
                         ),
                         idempotencyKey = null,
                         createdAt = null,
@@ -1163,10 +1741,7 @@ class SessionRunService(
 
     private fun safeDiagnostic(error: Exception): String {
         val raw = error.message ?: error.javaClass.simpleName
-        return raw
-            .replace(Regex("(?i)\\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY))\\s*=\\s*[^\\s]+"), "$1=<redacted>")
-            .replace(Regex("(?i)\\b(bearer)\\s+[^\\s]+"), "$1 <redacted>")
-            .take(4_096)
+        return SecretRedaction.redact(raw).take(4_096)
     }
 
     private fun recordFailureEvidence(
@@ -1191,8 +1766,8 @@ class SessionRunService(
                 facts = mapOf(
                     "stepId" to step.id,
                     "status" to WorkflowStatuses.FAILED,
-                    "code" to "STEP_EXECUTION_ERROR",
-                    "message" to (error.message ?: error.toString()),
+                    "code" to if (error is ExternalWaitSchedulingException) "EXTERNAL_WAIT_SCHEDULING_FAILED" else "STEP_EXECUTION_ERROR",
+                    "message" to SecretRedaction.redact(error.message ?: error.toString()).take(4_096),
                 ),
                 idempotencyKey = null,
                 createdAt = null,
@@ -1220,7 +1795,8 @@ class SessionRunService(
                 kind = "human-decision",
                 outcome = if (status == WorkflowStatuses.COMPLETED) "pass" else "fail",
                 source = mapOf("kind" to "factory-human", "interactionId" to interaction.interactionId),
-                facts = mapOf("stepId" to step.id, "status" to status, "interactionId" to interaction.interactionId),
+                facts = mapOf("stepId" to step.id, "status" to status, "interactionId" to interaction.interactionId,
+                    "executionId" to interaction.payload["executionId"]),
                 idempotencyKey = "human:$workflowId:${interaction.interactionId}",
                 createdAt = null,
             ),
@@ -1241,15 +1817,23 @@ class SessionRunService(
             val stepId = step["id"] as? String ?: return@mapNotNull step
             val status = progress.statuses[stepId] ?: return@mapNotNull step
             step["status"] = status
+            progress.executions[stepId]?.get("executionId")?.let { step["executionId"] = it }
             progress.routing[stepId]?.let { step.putAll(it) }
-            progress.startedAt[stepId]?.let { step["startedAt"] = it }
-            progress.completedAt[stepId]?.let { step["completedAt"] = it }
-            elapsedMs(progress.startedAt[stepId], progress.completedAt[stepId])?.let { step["durationMs"] = it }
+            progress.startedAt[stepId]?.let { step["startedAt"] = it } ?: step.remove("startedAt")
+            progress.completedAt[stepId]?.let { step["completedAt"] = it } ?: step.remove("completedAt")
+            elapsedMs(progress.startedAt[stepId], progress.completedAt[stepId])?.let { step["durationMs"] = it } ?: step.remove("durationMs")
             progress.waitingQuestions[stepId]?.let { step["waitingQuestion"] = it } ?: step.remove("waitingQuestion")
+            progress.polls[stepId]?.let { step["poll"] = it } ?: step.remove("poll")
             step
         } ?: return
         projection["steps"] = projectedSteps
         projection["status"] = when {
+            (projection["correction"] as? Map<*, *>)?.get("status") == "waiting_human" -> WorkflowStatuses.WAITING_HUMAN
+            // A user Stop seals the run as cancelled once nothing is running any more.
+            progress.statuses.values.any { it == WorkflowStatuses.CANCELLED } &&
+                progress.statuses.values.none { it == WorkflowStatuses.RUNNING } -> WorkflowStatuses.CANCELLED
+            // A configured failure is evaluated by the durable router before the run can be sealed.
+            progress.executions.isNotEmpty() && progress.statuses.values.any { it == WorkflowStatuses.FAILED } -> WorkflowStatuses.RUNNING
             progress.statuses.values.any { it == WorkflowStatuses.NEEDS_RESEARCH } &&
                 progress.statuses.values.none {
                     it == WorkflowStatuses.FAILED || it == WorkflowStatuses.CANCELLED ||
@@ -1257,6 +1841,8 @@ class SessionRunService(
                 } -> WorkflowStatuses.NEEDS_RESEARCH
             progress.statuses.values.any { it == WorkflowStatuses.FAILED } -> WorkflowStatuses.FAILED
             progress.statuses.values.any { it == WorkflowStatuses.WAITING_HUMAN } -> WorkflowStatuses.WAITING_HUMAN
+            progress.statuses.values.any { it == WorkflowStatuses.WAITING_EXTERNAL } &&
+                progress.statuses.values.none { it == WorkflowStatuses.RUNNING } -> WorkflowStatuses.WAITING_EXTERNAL
             progress.statuses.values.any { it == WorkflowStatuses.RUNNING } -> WorkflowStatuses.RUNNING
             progress.statuses.values.all { it == WorkflowStatuses.COMPLETED || it == WorkflowStatuses.SKIPPED } -> WorkflowStatuses.COMPLETED
             progress.statuses.values.any { it == WorkflowStatuses.BLOCKED } -> WorkflowStatuses.FAILED
@@ -1314,6 +1900,11 @@ class SessionRunService(
         nextInstance["updatedAt"] = nowIso()
         val projection = instance.projection.toMutableMap()
         projection["status"] = sessionStatus
+        if (sessionStatus == WorkflowStatuses.COMPLETED) {
+            (projection["correction"] as? Map<*, *>)?.let { correction ->
+                projection["correction"] = correction.entries.associate { it.key.toString() to it.value } + ("status" to "completed")
+            }
+        }
         // Persist the ticket so a later resume (which only carries the workflowId)
         // and the branch-naming context keep reaching it.
         if (ticket != null) {
@@ -1338,6 +1929,8 @@ class SessionRunService(
                 "completedAt" to completedAt,
                 "durationMs" to elapsedMs(startedAt, completedAt),
                 "waitingQuestion" to progress.waitingQuestions[step.id],
+                "poll" to progress.polls[step.id],
+                "executionId" to progress.executions[step.id]?.get("executionId"),
             ).apply {
                 step.contract?.let { putAll(it.toJson()) }
                 putAll(step.routingJson())
@@ -1422,5 +2015,19 @@ class SessionRunService(
          * the same ready step.
          */
         val runLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+        /** Failure code of a step that polled an external condition for its whole window. */
+        const val POLL_TIMEOUT_EXCEEDED = "POLL_TIMEOUT_EXCEEDED"
+        const val MAX_POLL_REASON_CHARS = 1_000
+
+        /**
+         * Step statuses a live attempt holds, and that a user cancellation of that attempt seals as
+         * `cancelled`. `READY` is deliberately absent: a re-armed step waits for a NEW attempt and is
+         * never re-sealed by the cancellation of a previous one.
+         */
+        val USER_CANCELLABLE_STATUSES = setOf(
+            WorkflowStatuses.RUNNING,
+            WorkflowStatuses.WAITING_HUMAN,
+        )
     }
 }

@@ -308,6 +308,43 @@ class AgentOsSseClientTest {
     }
 
     @Test
+    fun `an abandoned observation returns an interrupted user-cancelled verdict within a second while the stream is idle`() {
+        server.enqueue(
+            FakeAgentOsSseServer.Script(
+                frames = (1..200).map { FakeAgentOsSseServer.heartbeat(delayAfterMs = 25) },
+            ),
+        )
+        val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
+        val result = arrayOfNulls<AgentOsExecutionVerdict>(1)
+        val observer = Thread {
+            result[0] = client(stallTimeoutMs = 60_000).observe(
+                caseId = "case-1",
+                timeoutMs = 60_000,
+                abandoned = { abandoned.get() },
+            )
+        }
+        observer.start()
+        Thread.sleep(100)
+
+        val abandonedAt = System.nanoTime()
+        abandoned.set(true)
+        observer.join(5_000)
+
+        assertThat(observer.isAlive).isFalse()
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - abandonedAt)).isLessThan(java.time.Duration.ofMillis(1_500))
+        assertThat(result[0]).isInstanceOf(AgentOsExecutionVerdict.Interrupted::class.java)
+        assertThat((result[0] as AgentOsExecutionVerdict.Interrupted).reason).isEqualTo(AgentOsSseClient.OBSERVATION_ABANDONED)
+    }
+
+    @Test
+    fun `an observation abandoned from the start never opens the stream`() {
+        val verdict = client().observe(caseId = "case-1", timeoutMs = 5_000, abandoned = { true })
+
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Interrupted::class.java)
+        assertThat(server.connectionCount.get()).isZero()
+    }
+
+    @Test
     fun `an exhausted reconnection budget is Indeterminate - never a verdict by silence`() {
         // no script enqueued: every connection closes immediately without data
         val verdict = client(maxReconnects = 2).observe(caseId = "case-1", timeoutMs = 5_000)
@@ -384,6 +421,47 @@ class AgentOsSseClientTest {
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
         assertThat(counts.keys).doesNotContain("t1", "t2", "t3")
         assertThat(checkpoint.mark.lastEventId).isEqualTo("e2")
+    }
+
+    @Test
+    fun `active events slide the observation deadline and reset the reconnect counter`() {
+        val fakeClock = java.util.concurrent.atomic.AtomicLong(1_000L)
+        // First connection: emits RUNNING + transient events that each advance the clock by 200ms
+        // (total 600ms > 500ms initial timeout, but each step is <= 200ms < 500ms sliding window),
+        // then drops.
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING"),
+            FakeAgentOsSseServer.transientEvent("t1", "case-1", "ThinkingEvent"),
+            FakeAgentOsSseServer.transientEvent("t2", "case-1", "TextChunkEvent"),
+        )
+        // Second connection: replays e1 and completes with m1 + e2.
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING"),
+            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "completed after active work", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:06Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val deterministicClient = AgentOsSseClient(
+            baseUrl = server.baseUrl,
+            backoffBaseMs = 5,
+            backoffMaxMs = 20,
+            maxReconnects = 1,
+            stallTimeoutMs = 500,
+            now = { fakeClock.get() },
+            sleep = { delay -> fakeClock.addAndGet(delay) },
+        )
+
+        val verdict = deterministicClient.observe(
+            caseId = "case-1",
+            timeoutMs = 500,
+            onEvent = { fakeClock.addAndGet(300L) },
+        )
+
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.AGENT_NO_STRUCTURED_RESULT)
+        assertThat(verdict.evidence["summary"]).isEqualTo("completed after active work")
     }
 
     @Test

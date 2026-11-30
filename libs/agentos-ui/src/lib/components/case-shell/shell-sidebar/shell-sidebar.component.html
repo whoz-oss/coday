@@ -43,38 +43,16 @@
 
             @if (nsMenuOpen()) {
               <div class="shell-sidebar__ns-menu">
-                @for (ns of namespaces(); track ns.id) {
-                  <button
-                    class="shell-sidebar__ns-item"
-                    [class.shell-sidebar__ns-item--active]="ns.id === selectedNamespace()?.id"
-                    (click)="namespaceSelected.emit(ns)"
-                  >
-                    <span class="shell-sidebar__ns-item-mark">{{ nsInitial(ns.name) }}</span>
-                    <span class="shell-sidebar__ns-item-name">{{ ns.name }}</span>
-                    @if (ns.id === selectedNamespace()?.id) {
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path
-                          d="M20 6L9 17l-5-5"
-                          stroke="var(--color-accent)"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    }
-                  </button>
-                }
-                @if (canConfigureNamespace() && selectedNamespace()) {
-                  <div class="shell-sidebar__ns-menu-separator" role="separator"></div>
-                  <button
-                    class="shell-sidebar__ns-item shell-sidebar__ns-item--config"
-                    type="button"
-                    (click)="configureNamespaceRequested.emit()"
-                  >
-                    <span class="material-icons shell-sidebar__ns-config-icon" aria-hidden="true">settings</span>
-                    <span class="shell-sidebar__ns-item-name">Configure {{ selectedNamespace()?.name }}</span>
-                  </button>
-                }
+                <agentos-namespace-menu
+                  [namespaces]="namespaces()"
+                  [selectedId]="selectedNamespace()?.id ?? null"
+                  [selectedName]="selectedNamespace()?.name ?? null"
+                  [canConfigure]="canConfigureNamespace()"
+                  (namespaceSelected)="namespaceSelected.emit($event)"
+                  (starToggled)="namespaceStarToggled.emit($event)"
+                  (configureRequested)="configureNamespaceRequested.emit()"
+                  (closeRequested)="nsMenuToggled.emit()"
+                />
               </div>
             }
           </div>
@@ -97,7 +75,8 @@
         <button
           type="button"
           class="btn btn-primary shell-sidebar__new-case-btn"
-          title="New case"
+          [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+          [disabled]="newCaseDisabled()"
           dsBlueprint
           (click)="createRequested.emit()"
         >
@@ -119,6 +98,16 @@
     </div>
 
     <!-- Case list -->
+    @if (canSwitchListMode()) {
+      <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
+        <ds-segmented
+          [label]="listModeHint"
+          [options]="listModeOptions"
+          [value]="listMode()"
+          (valueChange)="listModeChanged.emit($event)"
+        />
+      </div>
+    }
     <div class="shell-sidebar__cases-scroll">
       <agentos-case-drawer
         [cases]="cases()"
@@ -228,38 +217,16 @@
           [style.top.px]="compactNsMenuTop()"
           [style.left.px]="compactNsMenuLeft()"
         >
-          @for (ns of namespaces(); track ns.id) {
-            <button
-              class="shell-sidebar__ns-item"
-              [class.shell-sidebar__ns-item--active]="ns.id === selectedNamespace()?.id"
-              (click)="onCompactNsSelected(ns)"
-            >
-              <span class="shell-sidebar__ns-item-mark">{{ nsInitial(ns.name) }}</span>
-              <span class="shell-sidebar__ns-item-name">{{ ns.name }}</span>
-              @if (ns.id === selectedNamespace()?.id) {
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M20 6L9 17l-5-5"
-                    stroke="var(--color-accent)"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              }
-            </button>
-          }
-          @if (canConfigureNamespace() && selectedNamespace()) {
-            <div class="shell-sidebar__ns-menu-separator" role="separator"></div>
-            <button
-              class="shell-sidebar__ns-item shell-sidebar__ns-item--config"
-              type="button"
-              (click)="onCompactConfigureNamespace()"
-            >
-              <span class="material-icons shell-sidebar__ns-config-icon" aria-hidden="true">settings</span>
-              <span class="shell-sidebar__ns-item-name">Configure {{ selectedNamespace()?.name }}</span>
-            </button>
-          }
+          <agentos-namespace-menu
+            [namespaces]="namespaces()"
+            [selectedId]="selectedNamespace()?.id ?? null"
+            [selectedName]="selectedNamespace()?.name ?? null"
+            [canConfigure]="canConfigureNamespace()"
+            (namespaceSelected)="onCompactNsSelected($event)"
+            (starToggled)="namespaceStarToggled.emit($event)"
+            (configureRequested)="onCompactConfigureNamespace()"
+            (closeRequested)="closeCompactNsMenu()"
+          />
         </div>
       }
     }
@@ -268,7 +235,8 @@
     <button
       type="button"
       class="btn btn-primary btn-icon"
-      title="New case"
+      [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+      [disabled]="newCaseDisabled()"
       dsBlueprint
       (click)="createRequested.emit()"
     >

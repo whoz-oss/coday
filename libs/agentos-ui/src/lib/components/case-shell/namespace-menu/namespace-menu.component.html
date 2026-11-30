@@ -1,0 +1,61 @@
+<div class="namespace-menu__filter">
+  <input
+    #filterInput
+    class="input namespace-menu__filter-input"
+    type="search"
+    placeholder="Filter namespaces…"
+    aria-label="Filter namespaces"
+    [value]="query()"
+    (input)="query.set($any($event.target).value)"
+    (keyup.escape)="closeRequested.emit()"
+  />
+</div>
+
+@for (ns of entries(); track ns.id; let i = $index) {
+  @if (i === 1 && model().personal) {
+    <div class="namespace-menu__separator" role="separator"></div>
+  }
+  <div class="namespace-menu__row">
+    <button
+      class="namespace-menu__item"
+      type="button"
+      [class.namespace-menu__item--active]="ns.id === selectedId()"
+      (click)="namespaceSelected.emit(ns)"
+    >
+      <span class="namespace-menu__item-mark">{{ initial(ns.name) }}</span>
+      <span class="namespace-menu__item-name">{{ ns.name }}</span>
+      @if (ns.id === selectedId()) {
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M20 6L9 17l-5-5"
+            stroke="var(--color-accent)"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      }
+    </button>
+    <button
+      class="namespace-menu__star"
+      type="button"
+      [class.namespace-menu__star--on]="ns.favorite"
+      [attr.aria-pressed]="ns.favorite"
+      [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
+      [title]="ns.favorite ? 'Remove from favorites' : 'Add to favorites'"
+      (click)="onStarClick($event, ns)"
+    >
+      <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>
+    </button>
+  </div>
+} @empty {
+  <p class="namespace-menu__empty" role="status">No namespace matches</p>
+}
+
+@if (canConfigure() && selectedId()) {
+  <div class="namespace-menu__separator" role="separator"></div>
+  <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
+    <span class="material-icons namespace-menu__config-icon" aria-hidden="true">settings</span>
+    <span class="namespace-menu__item-name">Configure {{ selectedName() }}</span>
+  </button>
+}

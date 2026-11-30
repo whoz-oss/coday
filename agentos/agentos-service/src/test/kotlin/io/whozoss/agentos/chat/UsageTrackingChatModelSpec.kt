@@ -94,6 +94,27 @@ class UsageTrackingChatModelSpec :
             accumulator.total.estimatedCostUsd shouldBe 15.0
         }
 
+        "the context figures of the accumulator come from the last call and the model's context window" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            val windowed = model.copy(contextWindow = 200_000L)
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, windowed).call(Prompt("Hello"))
+            accumulator.lastContextTokens shouldBe 15L
+            accumulator.lastContextWindow shouldBe 200_000L
+        }
+
+        "a model without context window leaves the accumulator window unknown" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
+            accumulator.lastContextTokens shouldBe 15L
+            accumulator.lastContextWindow shouldBe null
+        }
+
         "tool rounds each account native usage and wait before executing the tool" {
             val toolsExecuted = AtomicInteger()
             val requests = AtomicInteger()

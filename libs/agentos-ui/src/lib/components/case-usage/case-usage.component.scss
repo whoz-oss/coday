@@ -81,6 +81,32 @@ summary {
 p {
   margin: 0.45rem 0;
 }
+/* The context gauge: a ring that fills clockwise from 12 o'clock, tinted as the window runs out. */
+.usage__gauge {
+  align-self: center;
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+}
+.usage__gauge-track,
+.usage__gauge-fill {
+  fill: none;
+  stroke-width: 2.5;
+}
+.usage__gauge-track {
+  stroke: var(--color-divider);
+}
+.usage__gauge-fill {
+  stroke: var(--color-text-secondary);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.3s;
+}
+.usage__gauge--warning .usage__gauge-fill {
+  stroke: var(--color-warning);
+}
+.usage__gauge--critical .usage__gauge-fill {
+  stroke: var(--color-error);
+}
+/* Only the settings-failure retry is a button here: the cost decision lives in the composer. */
 button {
   font: inherit;
   color: inherit;
@@ -90,10 +116,6 @@ button {
   padding: 0.5rem 0.75rem;
   margin: 0.3rem 0.5rem 0 0;
   cursor: pointer;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .usage--paused {
   border-left: 3px solid #c68a24;

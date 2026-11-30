@@ -20,6 +20,7 @@ export interface NamespaceGit {
   mainBranch?: string
   repositoryUrl?: string
   serviceAuthSettingId?: string
+  serviceAuthSettingName?: string
   setupCommand?: string
 }
 export enum NamespaceGitCheckoutStatusEnum {

@@ -20,10 +20,17 @@ import { deletedFilesInDirectory, indexGitChanges } from '../../services/exchang
 import { EnvironmentScope, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { ExchangeEnvironmentComponent } from '../exchange-environment/exchange-environment.component'
 import { ExchangeDirectoryEntry, ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
-import { ExchangePathSegment } from '../../services/exchange-state.service'
+import { ExchangePathSegment, ExchangeSortOrder } from '../../services/exchange-state.service'
+import {
+  ExchangeFileRef,
+  ExchangeSaveStatus,
+  ExchangeScope,
+  ExchangeScopeStatus,
+  ExchangeSelectionAction,
+} from '../../services/exchange-state.service'
 import { EmptyStateComponent, IconButtonComponent, SpinnerComponent } from '@whoz-oss/design-system'
-import { ExchangeFileRef, ExchangeScope, ExchangeScopeStatus } from '../../services/exchange-state.service'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
+import { ExchangeSelectionRequest } from '../../services/exchange-selection-request.service'
 import { ExchangeFileListComponent } from '../exchange-file-list/exchange-file-list.component'
 import { ExchangeFolderNavComponent } from '../exchange-folder-nav/exchange-folder-nav.component'
 import { ExchangeFileRow, ExchangeItemComponent } from '../exchange-item/exchange-item.component'
@@ -82,6 +89,7 @@ export class ExchangeDrawerComponent {
   readonly caseSectionVisible = input<boolean>(false)
   readonly canWriteCase = input<boolean>(false)
   readonly caseUploading = input<boolean>(false)
+  readonly caseSort = input<ExchangeSortOrder>('NAME')
 
   // ── Namespace scope ──────────────────────────────────────────────────────────
   readonly namespaceFiles = input<ExchangeDirectoryEntry[]>([])
@@ -93,6 +101,7 @@ export class ExchangeDrawerComponent {
   readonly namespaceSectionVisible = input<boolean>(false)
   readonly canWriteNamespace = input<boolean>(false)
   readonly namespaceUploading = input<boolean>(false)
+  readonly namespaceSort = input<ExchangeSortOrder>('NAME')
   readonly caseManifest = input<ExchangeFileEntry[] | null>(null)
   readonly namespaceManifest = input<ExchangeFileEntry[] | null>(null)
   readonly caseManifestStatus = input<ExchangeManifestStatus>('idle')
@@ -101,17 +110,37 @@ export class ExchangeDrawerComponent {
   // ── Current selection / viewer ────────────────────────────────────────────────
   readonly activeFile = input<ExchangeFileRef | null>(null)
   readonly selectedContent = input<string | null>(null)
-  readonly imageUrl = input<string | null>(null)
+  readonly blobUrl = input<string | null>(null)
+  readonly blob = input<Blob | null>(null)
   readonly selectable = input<boolean>(false)
   readonly referenced = input<ExchangeFileRef[]>([])
   readonly contentStatus = input<'loading' | 'ready' | 'error'>('loading')
   readonly canViewSelected = input<boolean>(true)
+  /** The selected file can be edited (writable scope, text format): relayed to the viewer. */
+  readonly canEditSelected = input<boolean>(false)
+  readonly saveStatus = input<ExchangeSaveStatus>('idle')
+  readonly saveError = input<string | null>(null)
+  /** Namespace of the case, for the agents the viewer's composer suggests on `@`. */
+  readonly namespaceId = input<string>('')
+  /** The agent request about the open file, if any. */
+  readonly request = input<ExchangeSelectionRequest | null>(null)
 
   readonly fileSelected = output<ExchangeFileRef>()
   readonly referenceToggled = output<ExchangeReferenceToggle>()
+  /** The viewer's edited text to write to the file. */
+  readonly saveRequested = output<{ ref: ExchangeFileRef; content: string }>()
+  readonly reloadRequested = output<void>()
+  /** The viewer's selection to run an agent on. */
+  readonly selectionActionRequested = output<ExchangeSelectionAction>()
+  /** The request about the open file was settled in the viewer. */
+  readonly requestCleared = output<string>()
+  /** Whether the viewer holds unsaved edits. */
+  readonly dirtyChanged = output<boolean>()
   /** A directory was opened, or a breadcrumb level was clicked. Empty path means the scope root. */
   readonly folderOpened = output<{ scope: ExchangeScope; path: string }>()
   readonly loadMoreRequested = output<ExchangeScope>()
+  /** The user switched the order of a section's listing. */
+  readonly sortChanged = output<{ scope: ExchangeScope; sort: ExchangeSortOrder }>()
   readonly uploadRequested = output<{ scope: ExchangeScope; files: File[] }>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
@@ -132,21 +161,37 @@ export class ExchangeDrawerComponent {
   protected readonly caseQuery = signal('')
   protected readonly namespaceQuery = signal('')
   /** Keep an active query accessible even if the current directory becomes empty. */
-  protected readonly showNamespaceFilter: Signal<boolean> = computed(() =>
-    !!this.namespaceInput() || !!this.namespaceQuery() || this.namespaceFiles().length > 0 ||
-    this.namespaceFolders().length > 0 || this.namespaceBreadcrumb().length > 0
+  protected readonly showNamespaceFilter: Signal<boolean> = computed(
+    () =>
+      !!this.namespaceInput() ||
+      !!this.namespaceQuery() ||
+      this.namespaceFiles().length > 0 ||
+      this.namespaceFolders().length > 0 ||
+      this.namespaceBreadcrumb().length > 0
   )
   protected readonly maxFilterMatches = MAX_FILTER_MATCHES
   protected readonly caseTree = computed(() => this.tree(this.caseManifest(), this.caseQuery(), true))
   protected readonly namespaceTree = computed(() => this.tree(this.namespaceManifest(), this.namespaceQuery(), false))
   private readonly caseReturnedToList: WritableSignal<boolean> = signal(false)
   private readonly namespaceReturnedToList: WritableSignal<boolean> = signal(false)
-  protected readonly caseAnnouncement: Signal<string> = computed(() => this.announcement({
-    scope: 'Case', query: this.caseQuery(), status: this.caseManifestStatus(), tree: this.caseTree(), returned: this.caseReturnedToList(),
-  }))
-  protected readonly namespaceAnnouncement: Signal<string> = computed(() => this.announcement({
-    scope: 'Namespace', query: this.namespaceQuery(), status: this.namespaceManifestStatus(), tree: this.namespaceTree(), returned: this.namespaceReturnedToList(),
-  }))
+  protected readonly caseAnnouncement: Signal<string> = computed(() =>
+    this.announcement({
+      scope: 'Case',
+      query: this.caseQuery(),
+      status: this.caseManifestStatus(),
+      tree: this.caseTree(),
+      returned: this.caseReturnedToList(),
+    })
+  )
+  protected readonly namespaceAnnouncement: Signal<string> = computed(() =>
+    this.announcement({
+      scope: 'Namespace',
+      query: this.namespaceQuery(),
+      status: this.namespaceManifestStatus(),
+      tree: this.namespaceTree(),
+      returned: this.namespaceReturnedToList(),
+    })
+  )
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.timers.forEach((timer) => clearTimeout(timer)))
@@ -182,8 +227,18 @@ export class ExchangeDrawerComponent {
   }
 
   /** Describes results without counting ancestor folders. */
-  private announcement({ scope, query, status, tree, returned }: {
-    scope: string; query: string; status: ExchangeManifestStatus; tree: FilteredFileTree; returned: boolean
+  private announcement({
+    scope,
+    query,
+    status,
+    tree,
+    returned,
+  }: {
+    scope: string
+    query: string
+    status: ExchangeManifestStatus
+    tree: FilteredFileTree
+    returned: boolean
   }): string {
     if (!query) return returned ? `${scope} files: back to file list.` : ''
     if (status === 'error') return '' // The visible error is already an alert.
@@ -202,7 +257,10 @@ export class ExchangeDrawerComponent {
       this.clearFilter(scope)
       return
     }
-    this.timers.set(scope, setTimeout(() => this.applyFilter(scope, value), 150))
+    this.timers.set(
+      scope,
+      setTimeout(() => this.applyFilter(scope, value), 150)
+    )
   }
 
   protected onFilterKeydown(scope: ExchangeScope, event: KeyboardEvent): void {
@@ -246,9 +304,12 @@ export class ExchangeDrawerComponent {
   /** Restore focus to the filter, or the section heading if it is not currently rendered. */
   private focusScope(scope: ExchangeScope): void {
     const section = this.host.nativeElement.querySelector<HTMLElement>(
-      scope === this.CASE ? '[data-track="ExchangeDrawer-caseSection"]' : '[data-track="ExchangeDrawer-namespaceSection"]'
+      scope === this.CASE
+        ? '[data-track="ExchangeDrawer-caseSection"]'
+        : '[data-track="ExchangeDrawer-namespaceSection"]'
     )
-    const target = section?.querySelector<HTMLElement>('input[type="search"]') ?? section?.querySelector<HTMLElement>('h3')
+    const target =
+      section?.querySelector<HTMLElement>('input[type="search"]') ?? section?.querySelector<HTMLElement>('h3')
     target?.focus()
   }
 
@@ -288,8 +349,12 @@ export class ExchangeDrawerComponent {
       gitStatus: file.status,
       missing: true,
     }))
-    // Keep the server's order unless deleted files have to be placed among the others.
-    return deleted.length ? [...rows, ...deleted].sort((a, b) => a.filename.localeCompare(b.filename)) : rows
+    // By name, the deleted files are placed among the others. By date they have none: the server's order
+    // is kept for the listed files and the deleted ones follow.
+    if (!deleted.length) return rows
+    return this.caseSort() === 'MODIFIED'
+      ? [...rows, ...deleted]
+      : [...rows, ...deleted].sort((a, b) => a.filename.localeCompare(b.filename))
   })
   protected openFileDiff(ref: ExchangeFileRef): void {
     if (ref.scope === this.CASE && ref.path.startsWith('repo/')) {
@@ -299,6 +364,20 @@ export class ExchangeDrawerComponent {
 
   protected onFolderOpen(scope: ExchangeScope, path: string): void {
     this.folderOpened.emit({ scope, path })
+  }
+
+  /** Icon of the sort button: the current order. */
+  protected sortIcon(sort: ExchangeSortOrder): string {
+    return sort === 'MODIFIED' ? 'schedule' : 'sort_by_alpha'
+  }
+
+  /** Accessible name of the sort button: the current order, then the action. */
+  protected sortTitle(sort: ExchangeSortOrder): string {
+    return sort === 'MODIFIED' ? 'Sorted by last modified. Sort by name' : 'Sorted by name. Sort by last modified'
+  }
+
+  protected toggleSort(scope: ExchangeScope, current: ExchangeSortOrder): void {
+    this.sortChanged.emit({ scope, sort: current === 'MODIFIED' ? 'NAME' : 'MODIFIED' })
   }
   protected readonly namespaceRows = computed(() => this.namespaceFiles().map(ExchangeItemComponent.toRow))
   protected readonly referencedCount = computed(() => this.referenced().length)
@@ -315,7 +394,11 @@ export class ExchangeDrawerComponent {
   }
 
   private referencedPathsOf(scope: ExchangeScope): ReadonlySet<string> {
-    return new Set(this.referenced().filter((ref) => ref.scope === scope).map((ref) => ref.path))
+    return new Set(
+      this.referenced()
+        .filter((ref) => ref.scope === scope)
+        .map((ref) => ref.path)
+    )
   }
 
   /** Scope and path of the row that opened the viewer, for focus restoration. */
@@ -332,17 +415,23 @@ export class ExchangeDrawerComponent {
     const ref = this.lastSelectedFile
     if (!ref) return
     // Restore focus only to the same scope and path once the list is re-rendered.
-    afterNextRender(() => {
-      if (this.activeFile() || this.lastSelectedFile !== ref) return
-      const rows = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-exchange-path][data-exchange-scope]')
-      for (const el of Array.from(rows)) {
-        if (el.getAttribute('data-exchange-path') === ref.path && el.getAttribute('data-exchange-scope') === ref.scope) {
-          el.focus()
-          return
+    afterNextRender(
+      () => {
+        if (this.activeFile() || this.lastSelectedFile !== ref) return
+        const rows = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-exchange-path][data-exchange-scope]')
+        for (const el of Array.from(rows)) {
+          if (
+            el.getAttribute('data-exchange-path') === ref.path &&
+            el.getAttribute('data-exchange-scope') === ref.scope
+          ) {
+            el.focus()
+            return
+          }
         }
-      }
-      this.focusScope(ref.scope)
-    }, { injector: this.injector })
+        this.focusScope(ref.scope)
+      },
+      { injector: this.injector }
+    )
   }
 
   /** Scope of the section whose upload button was last clicked (one hidden input is shared). */

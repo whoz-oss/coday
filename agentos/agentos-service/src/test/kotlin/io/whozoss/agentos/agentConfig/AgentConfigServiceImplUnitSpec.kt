@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.entity.EntityRepository
 import io.whozoss.agentos.entity.InMemoryEntityRepository
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.prompt.PromptRepository
 import io.whozoss.agentos.scheduledPrompt.InMemoryScheduledPromptRepository
@@ -192,6 +193,68 @@ class AgentConfigServiceImplUnitSpec :
             io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> {
                 svc.update(beta.copy(name = "alpha"))
             }
+        }
+
+        // -------------------------------------------------------------------------
+        // name rule — WZ-36434 (A-Z a-z 0-9 - _ only)
+        // -------------------------------------------------------------------------
+
+        "create refuses names with a space, a special character or an accent" {
+            val repo = repository()
+            val svc = service(repo)
+
+            for (invalid in listOf("my agent", "agent!", "agént")) {
+                shouldThrow<BadRequestException> {
+                    svc.create(config(invalid, nsId = namespaceId))
+                }
+            }
+            repo.findByParent(namespaceId) shouldHaveSize 0
+        }
+
+        "create accepts names made of A-Z a-z 0-9 - _" {
+            val svc = service()
+
+            svc.create(config("My_Agent-01", nsId = namespaceId)).name shouldBe "My_Agent-01"
+            svc.create(config("my-agent", nsId = namespaceId)).name shouldBe "my-agent"
+        }
+
+        "update refuses renaming a compliant agent to an invalid name and persists nothing" {
+            val repo = repository()
+            val svc = service(repo)
+            val saved = repo.save(config("Dev", nsId = namespaceId))
+
+            val thrown =
+                shouldThrow<BadRequestException> {
+                    svc.update(saved.copy(name = "bad name"))
+                }
+            thrown.message shouldBe AgentConfigNameRule.MESSAGE
+            repo.findById(saved.metadata.id)!!.name shouldBe "Dev"
+        }
+
+        "update keeps a legacy non-compliant name untouched when the name is not changed" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("Legacy Agent", nsId = namespaceId))
+
+            svc.update(legacy.copy(instructions = "updated")).instructions shouldBe "updated"
+        }
+
+        "update refuses renaming a legacy agent to another invalid name" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("Legacy Agent", nsId = namespaceId))
+
+            shouldThrow<BadRequestException> {
+                svc.update(legacy.copy(name = "still bad"))
+            }
+        }
+
+        "update accepts renaming a legacy agent to a compliant name" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("Legacy Agent", nsId = namespaceId))
+
+            svc.update(legacy.copy(name = "Fixed_Agent")).name shouldBe "Fixed_Agent"
         }
 
         // -------------------------------------------------------------------------

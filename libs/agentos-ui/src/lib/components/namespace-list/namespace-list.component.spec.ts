@@ -1,28 +1,45 @@
 import { TestBed } from '@angular/core/testing'
 import { Router } from '@angular/router'
-import { Namespace, NamespaceControllerService } from '@whoz-oss/agentos-api-client'
+import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { defer, from, of, throwError } from 'rxjs'
 import { NamespaceListComponent } from './namespace-list.component'
 
 type Internals = {
-  open: (ns: Namespace) => void
-  configure: (ns: Namespace) => void
+  open: (ns: NamespaceListItem) => void
+  configure: (ns: NamespaceListItem) => void
   openCreateForm: () => void
-  confirmDelete: (ns: Namespace) => void
+  confirmDelete: (ns: NamespaceListItem) => void
+  toggleStar: (ns: NamespaceListItem) => void
+  starError: () => string | null
+  namespaces: () => NamespaceListItem[]
   deletion: { request: (id: string) => void; error: () => string | null }
 }
 
-const platform = { id: 'ns-1', name: 'Platform', description: 'Main namespace', defaultAgentName: 'coday' } as Namespace
+const platform = {
+  id: 'ns-1',
+  name: 'Platform',
+  description: 'Main namespace',
+  defaultAgentName: 'coday',
+  favorite: false,
+  personal: false,
+} as NamespaceListItem
 
-async function render(options: { namespaces?: Namespace[]; deleteResult?: unknown } = {}) {
+async function render(
+  options: { namespaces?: NamespaceListItem[]; deleteResult?: unknown; starResult?: unknown } = {}
+) {
   const router = { navigate: jest.fn() }
   const deleteNamespace = jest.fn(() => options.deleteResult ?? of(undefined))
+  const starNamespace = jest.fn(() => options.starResult ?? of(undefined))
+  const unstarNamespace = jest.fn(() => options.starResult ?? of(undefined))
   const listAllNamespace = jest.fn(() => from(Promise.resolve(options.namespaces ?? [platform])))
   TestBed.configureTestingModule({
     imports: [NamespaceListComponent],
     providers: [
       { provide: Router, useValue: router },
-      { provide: NamespaceControllerService, useValue: { listAllNamespace, deleteNamespace } },
+      {
+        provide: NamespaceControllerService,
+        useValue: { listAllNamespace, deleteNamespace, starNamespace, unstarNamespace },
+      },
     ],
   })
   const fixture = TestBed.createComponent(NamespaceListComponent)
@@ -33,6 +50,8 @@ async function render(options: { namespaces?: Namespace[]; deleteResult?: unknow
     fixture,
     router,
     deleteNamespace,
+    starNamespace,
+    unstarNamespace,
     listAllNamespace,
     component: fixture.componentInstance as unknown as Internals,
   }
@@ -62,7 +81,7 @@ it('lists the namespaces in alphabetical order, whatever the order of the respon
       { id: 'c', name: 'ns 10' },
       { id: 'a', name: 'Alpha' },
       { id: 'd', name: 'ns 2' },
-    ] as Namespace[],
+    ] as NamespaceListItem[],
   })
   const names = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('tbody tr td:first-child')).map((cell) =>
     cell.textContent?.trim()
@@ -113,6 +132,82 @@ it('navigates to the create page from the New namespace button', async () => {
   fixture.nativeElement.querySelector('button.ds-button--primary').click()
 
   expect(router.navigate).toHaveBeenCalledWith(['/agentos/namespaces/new'])
+})
+
+describe('star', () => {
+  const starButton = (root: HTMLElement, label: string): HTMLButtonElement =>
+    root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+
+  it('stars a namespace at once and calls starNamespace', async () => {
+    const { fixture, starNamespace, unstarNamespace, component } = await render()
+
+    starButton(fixture.nativeElement, 'Star Platform').click()
+    fixture.detectChanges()
+
+    expect(starNamespace).toHaveBeenCalledWith('ns-1')
+    expect(unstarNamespace).not.toHaveBeenCalled()
+    expect(component.namespaces()[0].favorite).toBe(true)
+    expect(starButton(fixture.nativeElement, 'Unstar Platform').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('unstars a starred namespace and calls unstarNamespace', async () => {
+    const { fixture, starNamespace, unstarNamespace, component } = await render({
+      namespaces: [{ ...platform, favorite: true }],
+    })
+
+    starButton(fixture.nativeElement, 'Unstar Platform').click()
+    fixture.detectChanges()
+
+    expect(unstarNamespace).toHaveBeenCalledWith('ns-1')
+    expect(starNamespace).not.toHaveBeenCalled()
+    expect(component.namespaces()[0].favorite).toBe(false)
+  })
+
+  it('does not open the namespace when its star is clicked', async () => {
+    const { fixture, router } = await render()
+
+    starButton(fixture.nativeElement, 'Star Platform').click()
+
+    expect(router.navigate).not.toHaveBeenCalled()
+  })
+
+  it('only changes the star of the namespace it was clicked on', async () => {
+    const { fixture, component } = await render({
+      namespaces: [
+        { ...platform, id: 'a', name: 'Alpha' },
+        { ...platform, id: 'b', name: 'Bravo' },
+      ],
+    })
+
+    starButton(fixture.nativeElement, 'Star Bravo').click()
+
+    expect(component.namespaces().map((ns) => [ns.name, ns.favorite])).toEqual([
+      ['Alpha', false],
+      ['Bravo', true],
+    ])
+  })
+
+  it('puts the star back and shows the failure when the server refuses', async () => {
+    const { fixture, component } = await render({ starResult: throwError(() => ({ status: 403 })) })
+
+    starButton(fixture.nativeElement, 'Star Platform').click()
+    fixture.detectChanges()
+
+    expect(component.namespaces()[0].favorite).toBe(false)
+    expect(component.starError()).toBe('Updating the favorite of "Platform" failed. Try again.')
+    expect(fixture.nativeElement.querySelector('[role=alert]').textContent).toContain('Updating the favorite')
+  })
+
+  it('clears the failure message on the next attempt', async () => {
+    const { component, starNamespace } = await render({ starResult: throwError(() => ({ status: 500 })) })
+    component.toggleStar(platform)
+    expect(component.starError()).not.toBeNull()
+
+    starNamespace.mockReturnValue(of(undefined))
+    component.toggleStar(platform)
+
+    expect(component.starError()).toBeNull()
+  })
 })
 
 describe('deletion', () => {

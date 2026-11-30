@@ -12,19 +12,29 @@ class UsageAccumulator {
     private var priced = LlmUsage.ZERO
     private var unpriced = LlmUsage.ZERO
 
+    private var contextTokens: Long? = null
+    private var contextWindow: Long? = null
+
     @Volatile var failed = false
 
     /** Gate evaluated before each request. Completing it resumes the same request/context. */
     var beforeCall: () -> CompletableFuture<Void> = { CompletableFuture.completedFuture(null) }
 
     @Synchronized
-    fun record(usage: LlmUsage) {
+    fun record(
+        usage: LlmUsage,
+        contextWindow: Long? = null,
+    ) {
         if (usage.totalTokens == 0L && usage.inputTokens == 0L && usage.outputTokens == 0L &&
             usage.cacheReadTokens == 0L && usage.cacheWriteTokens == 0L &&
             (usage.estimatedCostUsd == null || usage.estimatedCostUsd == 0.0)
         ) {
             return
         }
+        contextTokens =
+            (usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens + usage.outputTokens)
+                .takeIf { it > 0 } ?: usage.totalTokens
+        this.contextWindow = contextWindow
         accumulated += usage
         calls++
         usage.estimatedCostUsd?.let {
@@ -38,6 +48,14 @@ class UsageAccumulator {
 
     @get:Synchronized
     val total: LlmUsage get() = accumulated
+
+    /** Context size of the last recorded LLM call (prompt incl. cache + its output); null before any call. */
+    @get:Synchronized
+    val lastContextTokens: Long? get() = contextTokens
+
+    /** Context window of the model that served the last recorded LLM call; null when unknown. */
+    @get:Synchronized
+    val lastContextWindow: Long? get() = contextWindow
 
     @get:Synchronized
     val hasData: Boolean get() = calls > 0
