@@ -9,11 +9,13 @@ import io.whozoss.factory.config.SessionProperties
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.web.AuthenticatedUser
 import io.whozoss.factory.web.FactoryCaller
+import io.whozoss.factory.workflow.web.requireNamespaceId
 import io.whozoss.factory.workflow.web.resolveWorkflowCaller
 import io.whozoss.factory.web.factoryError
 import io.whozoss.factory.workflow.domain.WorkflowBlockerDto
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowTicket
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
 import io.whozoss.factory.workflow.service.WorkflowService
@@ -241,15 +243,23 @@ class WorkstreamServiceController(
         @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): ResponseEntity<WorkflowDataEnvelope<Map<String, Any?>>> {
-        val caller = resolveCaller(user, namespaceId)
+        // Validate all request shape and key constraints before initialization can write.
+        val requestedNamespace = requireNamespaceId(namespaceId.trim().lowercase())
         val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         if (request.keys.any { it !in START_FIELDS }) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         for (field in listOf("title", "ticket", "initialRequest")) {
-            if (request[field] != null && request[field] !is String) {
+            if (request.containsKey(field) && request[field] !is String) {
                 throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "$field must be a string.")
             }
         }
-        val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
+        val definitionVersion = optionalPin(request, "definitionVersion")
+        val definitionHash = optionalPin(request, "definitionHash")
+        if ((definitionVersion == null) != (definitionHash == null) ||
+            (definitionVersion != null && (definitionVersion.length > 128 || !DEFINITION_VERSION_PATTERN.matches(definitionVersion) ||
+                definitionHash == null || !DEFINITION_HASH_PATTERN.matches(definitionHash)))
+        ) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "definitionVersion and a canonical definitionHash are required together.")
+        }
         val workflowType = (request["workflowType"] as? String)?.trim()
             ?.takeIf { ID_PATTERN.matches(it) }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "workflowType is invalid.")
@@ -258,11 +268,17 @@ class WorkstreamServiceController(
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "title must not exceed $MAX_TITLE characters.")
         }
         val ticket = (request["ticket"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        if (ticket != null && (ticket.length > MAX_TICKET_LENGTH || ticket.any { it.isISOControl() })) {
+        if (ticket != null && !TICKET_PATTERN.matches(ticket)) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "ticket is invalid.")
         }
         val key = idempotencyKey?.trim()?.takeIf { KEY_PATTERN.matches(it) }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+
+        // Reuse the race-safe initializer; existing entries (including governance
+        // and inactive status) are never reset. No other facade operation initializes.
+        val workstream = workstreamService.findOrInitializeForNamespace(user.organizationId, requestedNamespace)
+        val caller = ScopedCaller(TenantScope(user.organizationId, workstream.workstreamId), user.userId)
+        val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
         assertWorkflowTypeAllowed(caller.scope, workflowType)
 
         // The key is namespaced by the user, so two callers can never collide, and
@@ -280,8 +296,8 @@ class WorkstreamServiceController(
                 initialRequest = (request["initialRequest"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
                 parameters = ticket?.let { mapOf("ticket" to it) } ?: emptyMap(),
                 idempotencyKey = "svc:${caller.userId}:$key",
-                definitionVersion = optionalPin(request, "definitionVersion"),
-                definitionHash = optionalPin(request, "definitionHash"),
+                definitionVersion = definitionVersion,
+                definitionHash = definitionHash,
             ),
             repoRoot = sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() },
         )
@@ -399,11 +415,13 @@ class WorkstreamServiceController(
         const val DEFAULT_LIST_LIMIT = 50
         const val MAX_LIST_LIMIT = 200
         const val MAX_TITLE = 200
-        const val MAX_TICKET_LENGTH = 2048
 
         val ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
         val STEP_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
         val KEY_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
+        val TICKET_PATTERN = WorkflowTicket.WORKSTREAM_START_PATTERN
+        val DEFINITION_VERSION_PATTERN = Regex("""^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$""")
+        val DEFINITION_HASH_PATTERN = Regex("^[0-9a-f]{64}$")
         val REASON_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
         val START_FIELDS = setOf("workflowType", "title", "ticket", "initialRequest", "definitionVersion", "definitionHash")
         val RETRY_FIELDS = setOf("stepId", "expectedRevision", "reasonCode")

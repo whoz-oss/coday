@@ -258,6 +258,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             Triple(false, "WZ-35428", null), Triple(false, null, null),
             Triple(true, "WZ-35428", "Analyze login"), Triple(true, null, "Analyze login"),
             Triple(true, "WZ-35428", null), Triple(true, null, null),
+            Triple(false, "#1731", "Analyze login"), Triple(true, "#1731", null),
         )
         combinations.forEachIndexed { index, (explicit, ticket, instructions) ->
             val workflowId = isolatedWorkflowId("wf-naming-$index")

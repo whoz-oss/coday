@@ -143,18 +143,28 @@ describe('LaunchPageComponent namespace launch', () => {
 
   it.each([
     [{ ticket: 'ABC-1' }, { parameters: { ticket: 'ABC-1' } }],
+    [{ ticket: '#12' }, { parameters: { ticket: '#12' } }],
+    [{ ticket: 'owner/repo#12' }, { parameters: { ticket: 'owner/repo#12' } }],
     [{ title: 'A title' }, { title: 'A title' }],
     [{ initialRequest: 'First line\nSecond line' }, { initialRequest: 'First line\nSecond line' }],
     [{ title: '  ', ticket: '  ', initialRequest: '  ' }, {}],
-    [{ ticket: 'ABC-1', initialRequest: 'Request' }, { parameters: { ticket: 'ABC-1' }, initialRequest: 'Request' }],
-    [{ title: 'A title', ticket: 'ABC-1' }, { title: 'A title', parameters: { ticket: 'ABC-1' } }],
-    [{ title: 'A title', initialRequest: 'Request' }, { title: 'A title', initialRequest: 'Request' }],
+    [
+      { ticket: 'ABC-1', initialRequest: 'Request' },
+      { parameters: { ticket: 'ABC-1' }, initialRequest: 'Request' },
+    ],
+    [
+      { title: 'A title', ticket: 'ABC-1' },
+      { title: 'A title', parameters: { ticket: 'ABC-1' } },
+    ],
+    [
+      { title: 'A title', initialRequest: 'Request' },
+      { title: 'A title', initialRequest: 'Request' },
+    ],
   ])('submits optional inputs independently: %j', async (inputs, expected) => {
     const service = api()
     await setup(service)
     form().patchValue({ definitionKey: KEY, namespaceId: NS1, ...inputs })
     jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
-
     ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
 
     expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({

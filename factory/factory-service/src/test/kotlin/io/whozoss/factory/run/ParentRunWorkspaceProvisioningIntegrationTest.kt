@@ -177,6 +177,20 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     }
 
     @Test
+    fun `root title prefixes the explicit run title with a GitHub issue reference`() {
+        val proxy = mockk<AgentOsProxyClient>()
+        val command = RunStartCommand("github-run", "test", "Short title", ticket = "#1731")
+        val run = RunRecord("ns", command.runId, command.runType, "1", command.title, ticket = command.ticket, rootCaseId = java.util.UUID.randomUUID().toString())
+        every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+
+        ParentRunWorkspaceProvisioningService(runs, environments, intents, proxy, mapper, transactions)
+            .ensureReady(scope, run, command, null, "alice")
+
+        verify(exactly = 1) { proxy.ensureRunRootCase(run.rootCaseId!!, "ns", "#1731 Short title", "alice") }
+    }
+
+    @Test
     fun `root without an explicit title uses an instruction excerpt or AgentOS default`() {
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit

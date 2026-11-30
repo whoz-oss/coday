@@ -1,5 +1,7 @@
 package io.whozoss.factory.adapter.agentos
 
+import io.whozoss.factory.workflow.domain.WorkflowTicket
+
 /**
  * Trusted identities bound to an AgentOS case at the Factory boundary.
  *
@@ -52,9 +54,12 @@ data class TrustedCaseBinding(
 /** Formats a new step case from its durable attempt number. */
 fun stepCaseTitle(stepLabel: String, attemptNumber: Int): String = "$stepLabel #$attemptNumber"
 
-/** Formats only the information supplied at launch; AgentOS handles its own default naming. */
+/**
+ * Formats only the information supplied at launch; AgentOS handles its own default naming.
+ * The ticket reference is a Jira key or a GitHub issue reference (see [WorkflowTicket.displayReference]).
+ */
 fun rootCaseTitle(ticket: String?, explicitTitle: String?, instructions: String? = null): String? {
-    val key = ticket?.let { JIRA_KEY.find(it)?.value }
+    val key = WorkflowTicket.displayReference(ticket)
     val title = explicitTitle?.trim()?.takeIf { it.isNotEmpty() }
     val excerpt = if (title == null) instructions?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
         ?.let { if (it.length > 100) it.take(100).trimEnd() + "…" else it } else null
@@ -70,5 +75,3 @@ fun rootCaseTitle(instance: Map<String, Any?>): String? {
     val instructions = if (explicit == false) ((instance["controllerRequest"] as? Map<*, *>)?.get("text") as? String)?.takeIf { it.isNotBlank() } else null
     return if (explicit == null) title else rootCaseTitle(ticket, title.takeIf { explicit }, instructions)
 }
-
-private val JIRA_KEY = Regex("(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,15}-[0-9]{1,12}(?![A-Za-z0-9])")

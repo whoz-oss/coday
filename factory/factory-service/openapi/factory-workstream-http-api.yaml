@@ -92,7 +92,11 @@ paths:
                   type: string
                   maxLength: 64
                   pattern: '^(#[1-9][0-9]{0,11}|[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63})$'
-                  description: Optional Jira ticket key (e.g. ABC-123) or GitHub issue reference (e.g. #123, 123, owner/repo#123).
+                  description: Optional Jira ticket key (e.g. ABC-123) or GitHub issue reference (e.g. #123, 123, owner/repo#123). A Jira key or GitHub reference prefixes the case title.
+                initialRequest:
+                  type: string
+                  maxLength: 4000
+                  description: Optional instructions; used for the case title excerpt when no title is given.
       responses:
         '200': { description: Identical start replayed. }
         '201': { description: Run created, initializing an active namespace workstream if missing. }
