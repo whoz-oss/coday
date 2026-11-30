@@ -80,7 +80,7 @@ class ObjectMapperConfiguration {
      * - Null as a bare key (`FILES:`), distinct from an empty list (`FILES: []`) and an absent key
      * - No `---` document start marker, no line folding, list items indented under their key
      * - Dates as ISO-8601 strings, not numeric arrays
-     * - No inclusion policy: each controller's [toExportModel] filters fields
+     * - No inclusion policy: the file models of [io.whozoss.agentos.configFile] filter fields
      *   explicitly via `buildMap`, so nulls and empty values are never handed
      *   to Jackson in the first place.
      *
@@ -88,6 +88,9 @@ class ObjectMapperConfiguration {
      * - [io.whozoss.agentos.agentConfig.AgentConfigController]
      * - [io.whozoss.agentos.integrationConfig.IntegrationConfigController]
      * - [io.whozoss.agentos.prompt.PromptController]
+     *
+     * and by [io.whozoss.agentos.configFile.ConfigFileService], to compare a file with the database copy
+     * that masks it.
      */
     @Bean
     @Qualifier("yamlExportMapper")

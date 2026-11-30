@@ -20,6 +20,8 @@ export * from './case-workspace-controller.service'
 import { CaseWorkspaceControllerService } from './case-workspace-controller.service'
 export * from './config-change-controller.service'
 import { ConfigChangeControllerService } from './config-change-controller.service'
+export * from './config-file-controller.service'
+import { ConfigFileControllerService } from './config-file-controller.service'
 export * from './cumulative-usage-controller.service'
 import { CumulativeUsageControllerService } from './cumulative-usage-controller.service'
 export * from './effective-configuration-controller.service'
@@ -84,6 +86,7 @@ export const APIS = [
   CaseSideQuestionControllerService,
   CaseWorkspaceControllerService,
   ConfigChangeControllerService,
+  ConfigFileControllerService,
   CumulativeUsageControllerService,
   EffectiveConfigurationControllerService,
   ExchangeControllerService,

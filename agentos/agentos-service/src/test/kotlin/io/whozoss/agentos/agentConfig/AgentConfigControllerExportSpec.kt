@@ -15,6 +15,7 @@ import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.testutil.yamlExportMapper
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.UserService
 import org.springframework.http.HttpHeaders
@@ -438,6 +439,7 @@ class AgentConfigControllerExportSpec : StringSpec({
               ## Rules
               - Answer in French
               - Be brief
+            executionMode: ADVANCED
             integrations:
               FILES:
               PROJECT_SCRIPTS:
@@ -493,4 +495,15 @@ class AgentConfigControllerExportSpec : StringSpec({
         imported.skillSelectors shouldBe source.skillSelectors
     }
 
+
+    "export writes the resolved execution mode, and omits the default SIMPLE" {
+        val legacyAdvanced = config()
+        val loop = config().copy(executionMode = ExecutionMode.LOOP)
+        val simple = config().copy(advancedExecution = false)
+        listOf(legacyAdvanced, loop, simple).forEach { every { service.findById(it.metadata.id) } returns it }
+
+        controller.export(legacyAdvanced.metadata.id).body!! shouldContain Regex("executionMode: \"?ADVANCED")
+        controller.export(loop.metadata.id).body!! shouldContain Regex("executionMode: \"?LOOP")
+        controller.export(simple.metadata.id).body!! shouldNotContain "executionMode"
+    }
 })

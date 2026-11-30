@@ -55,7 +55,13 @@
 </mat-toolbar>
 
 <mat-sidenav-container class="body">
-  <mat-sidenav #drawer [mode]="handset() ? 'over' : 'side'" [opened]="!handset()" [disableClose]="!handset()" class="rail">
+  <mat-sidenav
+    #drawer
+    [mode]="handset() ? 'over' : 'side'"
+    [opened]="!handset()"
+    [disableClose]="!handset()"
+    class="rail"
+  >
     <nav aria-label="Main navigation" class="rail-nav">
       @for (item of nav; track item.link) {
         <a
