@@ -1,11 +1,12 @@
 import { log } from './logger'
 
 /**
- * Find node/npx executable using 'which' via a login shell, with fallback to
- * keg-only Homebrew versioned installs (e.g. node@24, node@22...).
+ * Find node/npx/pnpm executable using 'which' via a login shell, with fallback to
+ * keg-only Homebrew versioned installs (e.g. node@24, node@22...) for node/npx,
+ * and to the usual Homebrew bin directories for pnpm.
  * Returns the path string or null if not found.
  */
-export function findExecutable(executable: 'node' | 'npx'): string | null {
+export function findExecutable(executable: 'node' | 'npx' | 'pnpm'): string | null {
   const { execSync } = require('child_process') as typeof import('child_process')
   const { existsSync, readdirSync } = require('fs') as typeof import('fs')
 
@@ -20,6 +21,17 @@ export function findExecutable(executable: 'node' | 'npx'): string | null {
     } catch {
       // try next
     }
+  }
+
+  // pnpm is installed globally by the installer: look in the usual Homebrew bin directories
+  if (executable === 'pnpm') {
+    for (const candidate of ['/opt/homebrew/bin/pnpm', '/usr/local/bin/pnpm']) {
+      if (existsSync(candidate)) {
+        log('INFO', `${executable} found at known location: ${candidate}`)
+        return candidate
+      }
+    }
+    return null
   }
 
   // Fallback: scan Homebrew opt for keg-only versioned node installs (e.g. node@24)

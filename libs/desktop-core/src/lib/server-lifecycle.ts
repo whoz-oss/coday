@@ -3,40 +3,46 @@ import { log } from './logger'
 
 const { spawn } = require('child_process') as typeof import('child_process')
 
+/** Processes that already received the group SIGTERM (guards against double stop calls). */
+const stoppedProcesses = new WeakSet<ChildProcess>()
+
 export interface ServerConfig {
   /** Human-readable app name used in error messages */
   appName: string
   /** Fixed port to listen on */
   port: string
-  /** Resolved path to the npx binary */
-  npxPath: string
-  /** Arguments after npx itself (e.g. ['--yes', '@whoz-oss/coday-web', '--multi']) */
+  /** Resolved path to the launcher binary (pnpm or npx) */
+  command: string
+  /** Arguments after the launcher itself (e.g. ['dlx', '@whoz-oss/coday-web@1.2.3']) */
   serverArgs: string[]
-  /** Working directory for the npx process (use app.getPath('temp')) */
-  npxCwd: string
+  /** Working directory for the launcher process (use app.getPath('temp')) */
+  cwd: string
   /** Environment variables for the child process */
   env: NodeJS.ProcessEnv
 }
 
 /**
- * Spawn the Coday web server via npx.
+ * Spawn the Coday web server via pnpm dlx or npx.
+ * The process is started in its own process group so the whole tree (launcher, server,
+ * AgentOS and Factory JVMs) can be stopped together by {@link stopCodayServer}.
  * Resolves once the server prints its "Server is running on" line.
  * Rejects on process error, unexpected exit, or PORT_IN_USE.
  */
 export async function startCodayServer(
   config: ServerConfig
 ): Promise<{ serverUrl: string; serverProcess: ChildProcess }> {
-  const { appName, port, npxPath, serverArgs, npxCwd, env: baseEnv } = config
+  const { appName, port, command, serverArgs, cwd, env: baseEnv } = config
 
   const env = { ...baseEnv, PORT: port }
   log('INFO', `Starting ${appName} server on port ${port}...`)
-  log('INFO', 'Spawning:', npxPath, serverArgs.join(' '))
+  log('INFO', 'Spawning:', command, serverArgs.join(' '))
 
-  const serverProcess = spawn(npxPath, serverArgs, {
+  const serverProcess = spawn(command, serverArgs, {
     stdio: ['ignore', 'pipe', 'pipe'],
     env,
-    cwd: npxCwd,
+    cwd,
     shell: false,
+    detached: true,
   })
 
   return new Promise<{ serverUrl: string; serverProcess: ChildProcess }>((resolve, reject) => {
@@ -105,13 +111,33 @@ export async function startCodayServer(
 }
 
 /**
- * Kill the server process if it is running.
+ * Stop the server process and everything it started.
+ *
+ * `pnpm dlx` / `npx` start the real node server as a child, which itself spawns the AgentOS and
+ * Factory JVMs: killing only the direct child would orphan them. The server was spawned in its own
+ * process group, so SIGTERM is sent to the whole group (the server stops its JVMs on SIGTERM).
+ * No-op when the process is null or already stopped.
  */
 export function stopCodayServer(serverProcess: ChildProcess | null): void {
-  if (serverProcess) {
-    log('INFO', 'Stopping server...')
-    serverProcess.kill()
+  if (!serverProcess) return
+  if (serverProcess.exitCode !== null || serverProcess.killed || stoppedProcesses.has(serverProcess)) return
+
+  log('INFO', 'Stopping server...')
+  const pid = serverProcess.pid
+  if (pid !== undefined && process.platform !== 'win32') {
+    try {
+      process.kill(-pid, 'SIGTERM')
+      // A second call (before-quit + window-all-closed) must be a no-op
+      stoppedProcesses.add(serverProcess)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+        log('ERROR', 'Failed to stop server process group:', error)
+        serverProcess.kill()
+      }
+    }
+    return
   }
+  serverProcess.kill()
 }
 
 /**

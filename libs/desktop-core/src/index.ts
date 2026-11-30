@@ -17,6 +17,8 @@ export { setupEnv } from './lib/env-setup'
 export type { ServerConfig } from './lib/server-lifecycle'
 export { startCodayServer, stopCodayServer, isServerResponsive } from './lib/server-lifecycle'
 export { resolveCodayWebSpec } from './lib/coday-web-spec'
+export type { LaunchCommand, LaunchCommandInput } from './lib/launch-command'
+export { resolveLaunchCommand } from './lib/launch-command'
 
 // Window management
 export type { MainWindowConfig } from './lib/window-manager'
