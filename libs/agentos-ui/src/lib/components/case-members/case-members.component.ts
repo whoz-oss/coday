@@ -34,10 +34,13 @@ import {
   MemberRoleEntry,
   memberLabel,
 } from '../namespace-members/namespace-members.util'
+import { GuestCandidateAutocompleteDataSource } from './guest-candidate.data-source'
 
 /** A member currently in the list, with a display label and their (exclusive) role. */
 interface SelectedMember {
   userId: string
+  /** External id of the user: what the guest list excludes from the guest suggestions. */
+  externalId?: string
   label: string
   email?: string
   role: MemberItemRoleEnum
@@ -51,14 +54,16 @@ interface SelectedMember {
  * Rendered inside the right-side drawer of CaseChatComponent (alongside ExchangeShell).
  * Receives [caseId] as input; emits (closeRequested) when done or cancelled.
  *
- * Roles are EXCLUSIVE (ADMIN xor MEMBER xor absent), each row has a single role <select>.
- * Any case admin can add a member. The candidate pool is the members of the case's namespace
- * ([namespaceId]) for everyone, super-admins included, which is the boundary the backend enforces.
+ * The roster is shown in two lists. The Members (people of the case's namespace) are EXCLUSIVE (ADMIN xor MEMBER xor
+ * absent), each row has a single role <select>. Any case admin can add a member. The candidate pool is the members of
+ * the case's namespace ([namespaceId]) for everyone, super-admins included, which is the boundary the backend enforces.
  *
- * Somebody outside the namespace is invited apart, by email, as a guest: a MEMBER who can read the case and chat
- * with its people, but cannot address an agent nor see the namespace files. It goes through a confirmation that
+ * Somebody outside the namespace is a guest and is listed apart, in the Guests list, read-only as MEMBER and removable.
+ * A guest is invited by picking them in an autocomplete that searches every user of the platform (server side, only
+ * people who would be guests and are not on the case yet). A guest is a MEMBER who can read the case and chat with its
+ * people, but cannot address an agent nor see the namespace files. The invitation goes through a confirmation that
  * states what the guest will see, since anything the agents took from the namespace files into the case is visible
- * to them. A guest is listed with a badge and cannot be given the Admin role.
+ * to them. A guest cannot be given the Admin role.
  */
 @Component({
   selector: 'agentos-case-members',
@@ -91,6 +96,10 @@ export class CaseMembersComponent {
   protected readonly errorMessage = signal<string | null>(null)
 
   protected readonly selectedMembers = signal<SelectedMember[]>([])
+  /** The people of the namespace on the case: the Members list. */
+  protected readonly members = computed(() => this.selectedMembers().filter((m) => !m.guest))
+  /** The people outside the namespace on the case: the Guests list. */
+  protected readonly guests = computed(() => this.selectedMembers().filter((m) => m.guest))
   private originalMembers: MemberRoleEntry[] = []
 
   /** Candidate pool for the autocomplete — the members of the case's namespace. */
@@ -157,6 +166,7 @@ export class CaseMembersComponent {
     this.selectedMembers.set(
       members.map((m) => ({
         userId: m.id,
+        externalId: m.externalId,
         label: memberLabel(m),
         email: m.email,
         role: m.role,
@@ -169,55 +179,56 @@ export class CaseMembersComponent {
   // Guest invitation (somebody outside the namespace)
   // ---------------------------------------------------------------------------
 
-  /** What is typed in the guest email field. */
-  protected readonly guestEmail = signal('')
-  /** The guest invitation waits for the confirmation of the warning. */
+  /** Suggestions of the guest autocomplete: a server-side search over the users of the platform. */
+  protected readonly guestDataSource = new GuestCandidateAutocompleteDataSource(
+    (query) => this.memberState.searchGuestCandidates(this.caseId(), query),
+    () => new Set(this.guests().map((g) => g.externalId ?? ''))
+  )
+  /** The suggestion picked, whose invitation waits for the confirmation of the warning. */
+  protected readonly pendingGuest = signal<AutocompleteItem | null>(null)
   protected readonly confirmingGuest = signal(false)
   protected readonly isInvitingGuest = signal(false)
   /** Email of the guest just added, for the hint that offers the link of the case. */
   protected readonly invitedGuest = signal<string | null>(null)
 
-  protected readonly guestEmailTrimmed = computed(() => this.guestEmail().trim())
-  protected readonly canInviteGuest = computed(() => this.guestEmailTrimmed() !== '' && !this.isInvitingGuest())
-  protected readonly hasGuests = computed(() => this.selectedMembers().some((m) => m.guest))
+  protected readonly hasGuests = computed(() => this.guests().length > 0)
 
   /** What the admin is told before inviting, with the email in it. The risk is stated as the ticket words it. */
   protected readonly guestWarning = computed(
     () =>
-      `${this.guestEmailTrimmed()} is not a member of this namespace. As a guest, they will be able to read the ` +
-      'whole conversation of this case and its case files, and to post messages to the people of the case. They ' +
-      'will not see the namespace files and cannot address an agent. Be aware that anything the agents took from ' +
-      'the namespace files and wrote into this conversation or into the case files, before you share it or after, ' +
-      'will be visible to them.'
+      `${this.pendingGuest()?.description || this.pendingGuest()?.name || ''} is not a member of this namespace. As a ` +
+      'guest, they will be able to read the whole conversation of this case and its case files, and to post messages ' +
+      'to the people of the case. They will not see the namespace files and cannot address an agent. Be aware that ' +
+      'anything the agents took from the namespace files and wrote into this conversation or into the case files, ' +
+      'before you share it or after, will be visible to them.'
   )
 
-  protected onGuestEmailInput(event: Event): void {
-    this.guestEmail.set((event.target as HTMLInputElement).value)
-  }
-
-  protected askGuestConfirmation(): void {
-    if (!this.canInviteGuest()) return
+  protected onGuestPicked(item: AutocompleteItem): void {
+    if (this.isInvitingGuest()) return
+    this.pendingGuest.set(item)
     this.confirmingGuest.set(true)
   }
 
   protected cancelGuest(): void {
     this.confirmingGuest.set(false)
+    this.pendingGuest.set(null)
   }
 
   protected confirmGuest(): void {
-    const email = this.guestEmailTrimmed()
+    const picked = this.pendingGuest()
     this.confirmingGuest.set(false)
-    if (!email || this.isInvitingGuest()) return
+    this.pendingGuest.set(null)
+    if (!picked || this.isInvitingGuest()) return
+    const email = picked.description || picked.name
     this.isInvitingGuest.set(true)
     this.errorMessage.set(null)
     this.invitedGuest.set(null)
     this.memberState
-      .inviteGuest(this.caseId(), email)
+      .inviteGuest(this.caseId(), picked.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (members) => {
           this.mergeInvited(members)
-          this.guestEmail.set('')
           this.invitedGuest.set(email)
           this.isInvitingGuest.set(false)
         },
@@ -241,6 +252,7 @@ export class CaseMembersComponent {
       ...current,
       ...added.map((m) => ({
         userId: m.id,
+        externalId: m.externalId,
         label: memberLabel(m),
         email: m.email,
         role: m.role,

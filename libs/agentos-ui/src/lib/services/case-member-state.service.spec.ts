@@ -16,10 +16,13 @@ describe('CaseMemberStateService', () => {
     role: MemberItemRoleEnum.MEMBER,
     guest: true,
   }
-  let membership: { inviteGuestCaseMembership: jest.Mock }
+  let membership: { inviteGuestCaseMembership: jest.Mock; searchGuestCandidatesCaseMembership: jest.Mock }
 
   beforeEach(() => {
-    membership = { inviteGuestCaseMembership: jest.fn().mockReturnValue(of([guest])) }
+    membership = {
+      inviteGuestCaseMembership: jest.fn().mockReturnValue(of([guest])),
+      searchGuestCandidatesCaseMembership: jest.fn(),
+    }
     TestBed.configureTestingModule({
       providers: [
         { provide: CaseMembershipControllerService, useValue: membership },
@@ -40,5 +43,19 @@ describe('CaseMemberStateService', () => {
       externalId: 'jane@acme.com',
       acknowledgedNamespaceRisk: true,
     })
+  })
+
+  it('searches the guest candidates of a case with the typed query', (done) => {
+    const candidate = { id: 'u-1', externalId: 'jane@acme.com', email: 'jane@acme.com' }
+    membership.searchGuestCandidatesCaseMembership.mockReturnValue(of([candidate]))
+
+    TestBed.inject(CaseMemberStateService)
+      .searchGuestCandidates('case-1', 'jan')
+      .subscribe((candidates) => {
+        expect(candidates).toEqual([candidate])
+        done()
+      })
+
+    expect(membership.searchGuestCandidatesCaseMembership).toHaveBeenCalledWith('case-1', 'jan')
   })
 })

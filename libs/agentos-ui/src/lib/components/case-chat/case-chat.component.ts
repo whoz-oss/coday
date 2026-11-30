@@ -466,6 +466,21 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The people the case is shared with, as last read. */
   private readonly memberDirectory = signal<MemberItem[]>([])
 
+  /** Lowercase user ids of the guests of the case: members with no role on its namespace. */
+  private readonly guestIds = computed(
+    () =>
+      new Set(
+        this.memberDirectory()
+          .filter((member) => member.guest === true)
+          .map((member) => member.id.toLowerCase())
+      )
+  )
+
+  /** What the info icon next to the name of a guest says, as tooltip and accessible label. */
+  protected readonly guestInfo =
+    'Guest: not a member of this namespace. They can read this conversation and the case files, and post messages ' +
+    'to the people of the case. They cannot see the namespace files nor address an agent.'
+
   /**
    * Name of each person of the case by lowercase user id: their name, else their email. It names the senders whose
    * events carry no usable name, the service having fallen back to their id.
@@ -1151,6 +1166,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** Whether a turn is a teammate's: another human than the current user. Shown on the left, like an agent's. */
   protected isTeammate(actor: Actor): boolean {
     return isTeammateOf(actor, this.currentUserId())
+  }
+
+  /** Whether the author of a turn is a guest of the case (per the member list), whoever is looking. */
+  protected isGuestAuthor(actor: Actor): boolean {
+    return actor.role === 'USER' && !!actor.id && this.guestIds().has(actor.id.toLowerCase())
   }
 
   /** The colour of a teammate's turn: the one of their avatar in the header, from the same id. Null for anyone else. */
