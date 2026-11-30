@@ -7,17 +7,32 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.user.User
+import io.whozoss.agentos.user.UserService
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 /** The controller checks the question and hands it over: the answering is [CaseSideQuestionService]'s own spec. */
 class CaseSideQuestionControllerUnitSpec :
     StringSpec({
         val caseId = UUID.randomUUID()
+        val caller = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "u@example.com", email = "u@example.com")
+
+        fun controller(
+            service: CaseSideQuestionService,
+            guest: Boolean = false,
+        ): CaseSideQuestionController {
+            val userService = mockk<UserService> { every { getCurrentUser() } returns caller }
+            val policy = mockk<CaseGuestPolicy> { every { isGuest(caller.id, caseId) } returns guest }
+            return CaseSideQuestionController(service, policy, userService)
+        }
 
         "hands the trimmed question to the service and answers its answer" {
             val service = mockk<CaseSideQuestionService> { every { answer(caseId, "What is the plan?") } returns "The plan is X." }
 
-            val response = CaseSideQuestionController(service).askSideQuestion(caseId, SideQuestionRequest("  What is the plan?  "))
+            val response = controller(service).askSideQuestion(caseId, SideQuestionRequest("  What is the plan?  "))
 
             response shouldBe SideQuestionResponse(answer = "The plan is X.")
         }
@@ -27,7 +42,7 @@ class CaseSideQuestionControllerUnitSpec :
 
             listOf("", "   ", "\n\t").forEach { blank ->
                 shouldThrow<BadRequestException> {
-                    CaseSideQuestionController(service).askSideQuestion(caseId, SideQuestionRequest(blank))
+                    controller(service).askSideQuestion(caseId, SideQuestionRequest(blank))
                 }
             }
 
@@ -37,7 +52,7 @@ class CaseSideQuestionControllerUnitSpec :
         "accepts a question of exactly the maximum length, and refuses one character more" {
             val limit = CaseSideQuestionController.MAX_QUESTION_LENGTH
             val service = mockk<CaseSideQuestionService> { every { answer(any(), any()) } returns "ok" }
-            val controller = CaseSideQuestionController(service)
+            val controller = controller(service)
 
             controller.askSideQuestion(caseId, SideQuestionRequest("a".repeat(limit))).answer shouldBe "ok"
 
@@ -45,5 +60,17 @@ class CaseSideQuestionControllerUnitSpec :
                 controller.askSideQuestion(caseId, SideQuestionRequest("a".repeat(limit + 1)))
             }
             verify(exactly = 1) { service.answer(any(), any()) }
+        }
+
+        "refuses a guest of the case with a 403, without calling the service" {
+            val service = mockk<CaseSideQuestionService>()
+
+            val ex =
+                shouldThrow<ResponseStatusException> {
+                    controller(service, guest = true).askSideQuestion(caseId, SideQuestionRequest("What is the plan?"))
+                }
+
+            ex.statusCode shouldBe HttpStatus.FORBIDDEN
+            verify(exactly = 0) { service.answer(any(), any()) }
         }
     })

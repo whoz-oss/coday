@@ -1,6 +1,7 @@
 package io.whozoss.agentos.casePlugin
 
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.membership.findGuestAdmins
 import io.whozoss.agentos.membership.findInviteesOutsideNamespace
 import io.whozoss.agentos.membership.resolveMembers
 import io.whozoss.agentos.permissions.Action
@@ -33,6 +34,9 @@ import java.util.UUID
  * 5. Invitees must already hold a relation on the namespace, unless they hold one on the case already
  *    ([CaseShareRefusal.NOT_IN_NAMESPACE], the rule of #1630, shared with the REST endpoint through
  *    [findInviteesOutsideNamespace]). All or nothing.
+ * 6. A user who is a guest of the case (no relation on the namespace, not a super-admin) can only be MEMBER
+ *    ([CaseShareRefusal.GUEST_CANNOT_BE_ADMIN], shared with the REST endpoint through [findGuestAdmins]). The tool
+ *    never invites guests: that is the Share dialog's explicit, acknowledged path.
  *
  * It only grants or changes roles, never revokes.
  *
@@ -77,12 +81,27 @@ class CaseSharingService(
             )
         }
 
+        val guestAdmins = findGuestAdmins(request.callerNamespaceId, entries, permissionService, userService)
+        if (guestAdmins.isNotEmpty()) {
+            refuse(
+                CaseShareRefusal.GUEST_CANNOT_BE_ADMIN,
+                "A guest of the case (outside its namespace) can only be a MEMBER, not ADMIN: " +
+                    guestAdmins.joinToString { externalIdById[it] ?: it },
+            )
+        }
+
         permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries)
         logger.info {
             "[CaseSharing] case ${request.caseId} shared by user ${request.callerUserId}: " +
                 "${entries.size} entry(ies) applied"
         }
-        return resolveMembers(request.caseId, EntityType.CASE, permissionService, userService)
+        return resolveMembers(
+            request.caseId,
+            EntityType.CASE,
+            permissionService,
+            userService,
+            guestNamespaceId = request.callerNamespaceId,
+        )
     }
 
     /** Case WRITE first, then existence and namespace: all refused as one and the same NOT_FOUND. */
@@ -193,6 +212,9 @@ enum class CaseShareRefusal {
 
     /** Once the caller's own entry is dropped, nobody is left. */
     NOTHING_TO_SHARE,
+
+    /** ADMIN was asked for a guest of the case: someone with no relation on the namespace can only be MEMBER. */
+    GUEST_CANNOT_BE_ADMIN,
 }
 
 /**

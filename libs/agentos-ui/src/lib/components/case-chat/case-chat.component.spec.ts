@@ -512,6 +512,191 @@ describe('CaseChatComponent — submit with attachments', () => {
         warn.mockRestore()
       }
     })
+
+    /** A guest of the case: no role on its namespace, so they chat with the people of the case but address no agent. */
+    describe('as a guest of the case', () => {
+      const members = (guest: boolean): MemberItem[] => [
+        { id: 'u-0', externalId: 'me', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+        { id: 'u-1', externalId: 'alice', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ]
+
+      /** The chat of the current user (u-0), on a case shared with [members]. */
+      function guestChat(guest: boolean): ComponentRef<CaseChatComponent> {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(guest))
+        shareCase(ref, 2)
+        return ref
+      }
+
+      it('knows it is a guest from the member list, and nobody is taken for one before the members are known', () => {
+        expect(guestChat(true).instance['isGuest']()).toBe(true)
+        expect(guestChat(false).instance['isGuest']()).toBe(false)
+
+        const ref = makeComponent()
+        expect(ref.instance['isGuest']()).toBe(false)
+      })
+
+      it('posts an @agent text as a plain team message: HUMAN mode, and no agentName', async () => {
+        const ref = guestChat(true)
+        // Even if an agent had been picked in the composer before, a guest never calls it.
+        ref.instance['onAgentSelected']({ name: 'helper' } as import('@whoz-oss/agentos-api-client').AgentConfig)
+        ref.instance['inputValue'].set('@helper hi')
+
+        await ref.instance['submit']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+          content: '@helper hi',
+          userId: 'default-user',
+          mode: 'HUMAN',
+        })
+        expect(ref.instance['addressedAgent']()).toBeNull()
+        expect(ref.instance['isRunning']()).toBe(false)
+      })
+
+      it('sends a team message even when the case is not shared with anyone else', async () => {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(true))
+        ref.instance['inputValue'].set('hello')
+
+        await ref.instance['submit']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+          content: 'hello',
+          userId: 'default-user',
+          mode: 'HUMAN',
+        })
+      })
+
+      it('does not post a /btw question: it says why and keeps the text', async () => {
+        const ref = guestChat(true)
+        ref.instance['inputValue'].set('/btw x')
+
+        await ref.instance['submit']()
+
+        expect(http.post).not.toHaveBeenCalled()
+        expect(ref.instance['sendError']()).toBe('Side questions are not available to guests.')
+        expect(ref.instance['sideQuestions'].visible()).toBe(false)
+        expect(ref.instance['inputValue']()).toBe('/btw x')
+      })
+
+      it('can neither edit, rewind, continue nor record: those run an agent', async () => {
+        const ref = guestChat(true)
+        const mine = {
+          id: 'm-1',
+          type: 'MessageEvent',
+          actor: { id: 'u-0', role: ActorRoleEnum.USER, displayName: 'me' },
+          content: [],
+        } as unknown as CaseMessageEvent
+
+        expect(ref.instance['canEditMessage'](mine)).toBe(false)
+        expect(ref.instance['canRewindMessage'](mine)).toBe(false)
+        expect(ref.instance['canRecord']).toBe(false)
+        ref.instance['continueAfterLimit']()
+        expect(http.post).not.toHaveBeenCalled()
+      })
+
+      it('changes nothing for somebody who is not a guest', () => {
+        const ref = guestChat(false)
+        const mine = {
+          id: 'm-1',
+          type: 'MessageEvent',
+          actor: { id: 'u-0', role: ActorRoleEnum.USER, displayName: 'me' },
+          content: [],
+        } as unknown as CaseMessageEvent
+
+        expect(ref.instance['canEditMessage'](mine)).toBe(true)
+        expect(ref.instance['canRecord']).toBe(true)
+      })
+
+      describe('as rendered', () => {
+        let originalEventSource: typeof EventSource
+
+        beforeEach(() => {
+          originalEventSource = globalThis.EventSource
+          globalThis.EventSource = jest.fn(() =>
+            Object.assign(new EventTarget(), { close: jest.fn() })
+          ) as unknown as typeof EventSource
+        })
+
+        afterEach(() => {
+          globalThis.EventSource = originalEventSource
+        })
+
+        /** Renders the chat of [guest] with the stand-ins of the heavy children, the case running. */
+        function render(guest: boolean): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+          TestBed.overrideComponent(CaseChatComponent, {
+            remove: {
+              imports: [
+                DrawerComponent,
+                ExchangeShellComponent,
+                CaseUsageComponent,
+                KebabMenuComponent,
+                ConfirmDialogComponent,
+                ComposerAttachmentsComponent,
+                VoiceRecorderComponent,
+              ],
+            },
+            add: {
+              imports: [
+                StubDrawerComponent,
+                StubExchangeShellComponent,
+                StubCaseUsageComponent,
+                StubKebabMenuComponent,
+                StubConfirmDialogComponent,
+                StubComposerAttachmentsComponent,
+                StubVoiceRecorderComponent,
+              ],
+            },
+          })
+          const ref = guestChat(guest)
+          // ngOnInit reads the members again: the service must say the same.
+          memberState.listMembers.mockReturnValue(of(members(guest)))
+          ref.instance['isRunning'].set(true)
+          TestBed.inject(ApplicationRef).attachView(ref.hostView)
+          ref.changeDetectorRef.detectChanges()
+          return { ref, host: ref.location.nativeElement as HTMLElement }
+        }
+
+        const control = (host: HTMLElement, title: string): Element | null =>
+          host.querySelector(`ds-icon-button[title="${title}"]`)
+
+        it('hides the Share button, the Interrupt button and the overflow menu from a guest', () => {
+          const { ref, host } = render(true)
+          try {
+            expect(control(host, 'Share case')).toBeNull()
+            expect(control(host, 'Interrupt')).toBeNull()
+            expect(host.querySelector('ds-kebab-menu')).toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('says in the composer that a guest cannot address agents', () => {
+          const { ref, host } = render(true)
+          try {
+            const placeholder = host.querySelector('textarea')?.getAttribute('placeholder')
+            expect(placeholder).toBe('Message the people of this case. As a guest, you cannot address agents.')
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('still shows the Share and Interrupt buttons to somebody who is not a guest', () => {
+          const { ref, host } = render(false)
+          try {
+            expect(control(host, 'Share case')).not.toBeNull()
+            expect(control(host, 'Interrupt')).not.toBeNull()
+            expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+      })
+    })
   })
 
   it('reconnects on team mode changes without losing drafts, history or a running response', () => {
