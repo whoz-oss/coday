@@ -465,6 +465,7 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
             valid + ("workflowType" to 1), valid + ("workflowType" to null), valid + ("workflowType" to "bad/type"),
             valid + ("title" to 1), valid + ("title" to null), valid + ("title" to "x".repeat(201)),
             valid + ("ticket" to false), valid + ("ticket" to null), valid + ("ticket" to "invalid ticket"),
+            valid + ("initialRequest" to 42), valid + ("initialRequest" to null),
             valid + ("definitionVersion" to "1.0.0"), valid + ("definitionHash" to "a".repeat(64)),
             valid + mapOf("definitionVersion" to 1, "definitionHash" to "a".repeat(64)),
             valid + mapOf("definitionVersion" to " ", "definitionHash" to "a".repeat(64)),
@@ -506,6 +507,20 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(data(replay.body)["idempotent"]).isEqualTo(true)
         assertThat(data(replay.body)["workflowId"]).isEqualTo(data(first.body)["workflowId"])
+    }
+
+    @Test
+    fun `start without a title persists the initial request as the source of the case title`() {
+        registerDefinition()
+        val body = mapOf("workflowType" to "wf-svc", "ticket" to "#1731", "initialRequest" to "  Analyze login failures  ")
+
+        val response = post("$base/workflows", body, key = "start-initial-request")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = workflowRepository.findInstance(scope, namespace, data(response.body)["workflowId"] as String)!!.instance
+        assertThat((instance["controllerRequest"] as Map<*, *>)["text"]).isEqualTo("Analyze login failures")
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(instance["ticket"]).isEqualTo("#1731")
     }
 
     @Test

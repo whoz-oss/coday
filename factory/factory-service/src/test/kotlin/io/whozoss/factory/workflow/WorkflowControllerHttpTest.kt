@@ -348,6 +348,36 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `canonical workflow creation retains explicit title intent across idempotent retries`() {
+        registerDefinition()
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http")
+
+        val created = createRun(base, "title-intent")
+        val replay = createRun(base, "title-intent")
+        val differentIntent = createRun(base + ("title" to "Wf http"), "title-intent")
+
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat((data(created.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(differentIntent.statusCode).isEqualTo(HttpStatus.CONFLICT)
+
+        val explicit = createRun(base + ("title" to "Wf http"), "explicit-title-intent")
+        assertThat((data(explicit.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(true)
+    }
+
+    @Test
+    fun `canonical create rejects a different Jira reference on idempotent replay`() {
+        registerDefinition()
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http")
+        val created = createRun(base + ("parameters" to mapOf("ticket" to "WZ-1")), "ticket-identity")
+        val changed = createRun(base + ("parameters" to mapOf("ticket" to "WZ-2")), "ticket-identity")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(changed.statusCode).isEqualTo(HttpStatus.CONFLICT)
+    }
+
+    @Test
     fun `explicit versions coexist launch independently and keep active runs pinned on replay`() {
         registerDefinition()
         registerWorkstream()
@@ -580,6 +610,40 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `compatibility start rejects a blank or missing title`() {
+        registerWorkstream()
+        registerDefinition()
+        val execution = mapOf("namespaceId" to namespace, "runtimeId" to "agentos-primary", "kind" to "agentos", "agentId" to "runner")
+        listOf<Map<String, Any?>>(
+            emptyMap(),
+            mapOf("title" to ""),
+            mapOf("title" to "   "),
+        ).forEachIndexed { index, titlePart ->
+            val workflowId = "wf-no-title-$index"
+            val body = mapOf(
+                "workflow" to (mapOf("workflowId" to workflowId, "workflowType" to "wf-http") + titlePart),
+                "execution" to execution,
+                "controllerRequest" to "Implement the engineer request.",
+            )
+            val response = restTemplate.exchange("/api/factory/workflows/$workflowId/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
+            assertInvalidStart(response)
+        }
+    }
+
+    @Test
+    fun `compatibility start rejects a blank controller request for the cockpit execution`() {
+        registerWorkstream()
+        registerDefinition()
+        val body = mapOf(
+            "workflow" to mapOf("workflowId" to "wf-blank-request", "workflowType" to "wf-http", "title" to "T"),
+            "execution" to mapOf("namespaceId" to namespace, "runtimeId" to "factory-dashboard", "kind" to "agentos", "agentId" to "factory-agent"),
+            "controllerRequest" to "   ",
+        )
+        val response = restTemplate.exchange("/api/factory/workflows/wf-blank-request/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
+        assertInvalidStart(response)
+    }
+
+    @Test
     fun `start returns 201 with the created snapshot and detail returns existing`() {
         registerWorkstream()
         registerDefinition()
@@ -657,6 +721,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val payload = data(start.body)
         val instance = payload["instance"] as Map<String, Any?>
         assertThat(instance["ticket"]).isEqualTo("JIRA-7")
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(true)
         val relations = payload["relations"] as Map<String, Any?>
         assertThat(relations["ticket"]).isEqualTo("JIRA-7")
     }

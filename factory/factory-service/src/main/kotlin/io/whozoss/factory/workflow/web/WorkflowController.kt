@@ -313,6 +313,8 @@ class WorkflowController(
             workflowId = workflowId,
             workflowType = workflow["workflowType"] as String,
             title = workflow["title"] as String,
+            // The title is mandatory on this deprecated route, hence always explicit.
+            caseTitleExplicit = true,
             relations = relations,
             ticket = ticket,
             controllerRequest = (requestText ?: "").let {

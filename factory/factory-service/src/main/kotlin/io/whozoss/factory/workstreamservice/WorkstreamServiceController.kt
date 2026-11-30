@@ -247,7 +247,7 @@ class WorkstreamServiceController(
         val requestedNamespace = requireNamespaceId(namespaceId.trim().lowercase())
         val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         if (request.keys.any { it !in START_FIELDS }) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
-        for (field in listOf("title", "ticket")) {
+        for (field in listOf("title", "ticket", "initialRequest")) {
             if (request.containsKey(field) && request[field] !is String) {
                 throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "$field must be a string.")
             }
@@ -293,7 +293,7 @@ class WorkstreamServiceController(
             command = CreateWorkflowRunService.Command(
                 workflowType = workflowType,
                 title = title,
-                initialRequest = null,
+                initialRequest = (request["initialRequest"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
                 parameters = ticket?.let { mapOf("ticket" to it) } ?: emptyMap(),
                 idempotencyKey = "svc:${caller.userId}:$key",
                 definitionVersion = definitionVersion,
@@ -423,7 +423,7 @@ class WorkstreamServiceController(
         val DEFINITION_VERSION_PATTERN = Regex("""^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$""")
         val DEFINITION_HASH_PATTERN = Regex("^[0-9a-f]{64}$")
         val REASON_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
-        val START_FIELDS = setOf("workflowType", "title", "ticket", "definitionVersion", "definitionHash")
+        val START_FIELDS = setOf("workflowType", "title", "ticket", "initialRequest", "definitionVersion", "definitionHash")
         val RETRY_FIELDS = setOf("stepId", "expectedRevision", "reasonCode")
     }
 }
