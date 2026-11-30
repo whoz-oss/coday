@@ -133,8 +133,10 @@ class StubComposerAttachmentsComponent {
   readonly namespaceBadge = input(false)
   readonly limitError = input<string | null>(null)
   readonly disabled = input(false)
+  readonly referencesOpenable = input(false)
   readonly removed = output<string>()
   readonly referenceRemoved = output<unknown>()
+  readonly referenceOpened = output<unknown>()
   readonly filesSelected = output<File[]>()
   openPicker(): void {
     // Nothing to open in a test.
@@ -2821,6 +2823,107 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['isGuestAuthor']({ id: 'u-3', role: ActorRoleEnum.AGENT, displayName: 'Jane' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ id: 'u-2', role: ActorRoleEnum.USER, displayName: 'Bob' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ role: ActorRoleEnum.USER, displayName: 'Nobody' })).toBe(false)
+    })
+  })
+
+  describe('Open buttons of the files a message carries', () => {
+    const userText = [
+      'look',
+      '',
+      '[Files attached to the case exchange: report.pdf]',
+      '[Files referenced: namespace:docs/readme.md]',
+    ].join('\n')
+    const userMessageEvent = {
+      id: 'm-1',
+      type: 'MessageEvent',
+      caseId: 'c-1',
+      namespaceId: 'ns-1',
+      timestamp: '2026-01-01T00:00:00Z',
+      metadata: { id: '', created: '', modified: '', removed: false },
+      actor: { id: 'u-1', role: ActorRoleEnum.USER, displayName: 'You' },
+      content: [{ type: 'Text', content: userText }],
+    }
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function renderChat(): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const ref = makeComponent()
+      ref.instance['events'].set([userMessageEvent] as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const chipButtons = (host: HTMLElement): HTMLButtonElement[] =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('agentos-file-chip .file-chip__open'))
+
+    it('shows every file chip of a sent message as an open button', () => {
+      const { ref, host } = renderChat()
+      try {
+        expect(chipButtons(host).map((button) => button.getAttribute('aria-label'))).toEqual([
+          'Open case:report.pdf in the files panel',
+          'Open namespace:docs/readme.md in the files panel',
+        ])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the Files panel on the file of the chip clicked, with a new request each click', () => {
+      const { ref, host } = renderChat()
+      try {
+        ref.instance['openMembersPanel']()
+
+        chipButtons(host)[1]!.click()
+
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+        expect(ref.instance['drawerPanel']()).toBe('files')
+        const second = ref.instance['fileOpenRequest']()
+        expect(second?.ref).toEqual({ scope: ExchangeFileEntryScopeEnum.NAMESPACE, path: 'docs/readme.md' })
+
+        chipButtons(host)[0]!.click()
+
+        const first = ref.instance['fileOpenRequest']()
+        expect(first?.ref).toEqual({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'report.pdf' })
+        expect(first!.seq).toBeGreaterThan(second!.seq)
+      } finally {
+        ref.destroy()
+      }
     })
   })
 
