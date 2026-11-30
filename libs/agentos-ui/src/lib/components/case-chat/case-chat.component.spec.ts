@@ -177,6 +177,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   let aiModels: { listAvailable: jest.Mock }
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
+  /** Every chat created by [makeComponent], destroyed after each test. */
+  const created: ComponentRef<CaseChatComponent>[] = []
 
   /** The case is shared with [people] persons in all (the owner included), as the members endpoint would say. */
   function shareCase(ref: ComponentRef<CaseChatComponent>, people = 2): void {
@@ -185,7 +187,9 @@ describe('CaseChatComponent — submit with attachments', () => {
 
   function makeComponent(): ComponentRef<CaseChatComponent> {
     const environmentInjector = TestBed.inject(EnvironmentInjector)
-    return createComponent(CaseChatComponent, { environmentInjector })
+    const ref = createComponent(CaseChatComponent, { environmentInjector })
+    created.push(ref)
+    return ref
   }
 
   function attachments(ref: ComponentRef<CaseChatComponent>): ComposerAttachmentsService {
@@ -274,7 +278,12 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
-  afterEach(() => TestBed.resetTestingModule())
+  afterEach(() => {
+    // The `document:paste` host listener is registered when a component is created, rendered or not: a component left
+    // alive by a test would keep receiving the pastes of the next ones.
+    created.splice(0).forEach((ref) => ref.destroy())
+    TestBed.resetTestingModule()
+  })
 
   it('opts into live inactive-case SSE only for team discussion', () => {
     const original = globalThis.EventSource
@@ -2049,6 +2058,218 @@ describe('CaseChatComponent — submit with attachments', () => {
       a.instance['sideQuestions'].ask('c-1', 'q')
 
       expect(b.instance['sideQuestions'].visible()).toBe(false)
+    })
+  })
+
+  /**
+   * A paste is never cancelled because files cannot be staged (#1847). The composer is rendered, with the stand-ins of
+   * the heavy children: the defect was in the bindings of the template and of the host, not in the attachment service.
+   */
+  describe('paste in the composer (#1847)', () => {
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat, so that the (paste) binding of the textarea and the document:paste host listener are live. */
+    function render(): { ref: ComponentRef<CaseChatComponent>; textarea: HTMLTextAreaElement } {
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      const textarea = (ref.location.nativeElement as HTMLElement).querySelector<HTMLTextAreaElement>(
+        'textarea.case-chat__input'
+      )!
+      return { ref, textarea }
+    }
+
+    /** A paste event as the browser fires it: cancelable, bubbling, carrying [clipboard] when there is one. */
+    function pasteEvent(clipboard?: object): Event {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      if (clipboard) Object.defineProperty(event, 'clipboardData', { value: clipboard })
+      return event
+    }
+
+    const textClipboard = { items: [], types: ['text/plain'], files: [] }
+    const imageClipboard = (extraTypes: string[] = []) => ({
+      items: [
+        { kind: 'file', type: 'image/png', getAsFile: () => new File(['png'], 'image.png', { type: 'image/png' }) },
+      ],
+      types: ['Files', ...extraTypes],
+      files: [],
+    })
+
+    it('does not cancel a text paste in the textarea while the agent runs, so a /btw question can be pasted', () => {
+      const { ref, textarea } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a paste without clipboard data while the agent runs', () => {
+      const { ref, textarea } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        const event = pasteEvent()
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a text paste during an upload batch', () => {
+      const { ref, textarea } = render()
+      try {
+        attachments(ref).isUploading.set(true)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a text paste for a user who cannot write to the case exchange', () => {
+      const { ref, textarea } = render()
+      try {
+        exchangeState.canWriteCase.set(false)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel nor stage a paste anywhere else on the screen while the agent runs', () => {
+      const { ref } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        const text = pasteEvent(textClipboard)
+        const image = pasteEvent(imageClipboard())
+
+        document.body.dispatchEvent(text)
+        document.body.dispatchEvent(image)
+
+        expect(text.defaultPrevented).toBe(false)
+        expect(image.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still stages an image-only clipboard when files can be staged, and cancels the default paste', () => {
+      const { ref, textarea } = render()
+      try {
+        expect(ref.instance['canStageFiles']()).toBe(true)
+        const event = pasteEvent(imageClipboard())
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(attachments(ref).attachments()).toHaveLength(1)
+        expect(attachments(ref).attachments()[0]!.file.name).toMatch(/^pasted-image-/)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the text of a clipboard that carries an image and text, and attaches nothing', () => {
+      const { ref, textarea } = render()
+      try {
+        const event = pasteEvent(imageClipboard(['text/plain']))
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still stages an image pasted with nothing focused when files can be staged', () => {
+      const { ref } = render()
+      try {
+        const event = pasteEvent(imageClipboard())
+
+        document.body.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(attachments(ref).attachments()).toHaveLength(1)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('lets a pasted /btw question be asked while the agent runs', async () => {
+      const sideApi = { ask: jest.fn().mockReturnValue(new Subject()) }
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: sideApi })
+      const { ref } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        // What the browser does with an uncancelled paste: the text lands in the composer.
+        ref.instance['inputValue'].set('/btw pasted question')
+
+        await ref.instance['submit']()
+
+        expect(sideApi.ask).toHaveBeenCalledWith('c-1', 'pasted question')
+        expect(http.post).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
     })
   })
 

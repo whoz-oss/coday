@@ -639,7 +639,7 @@
             [disabled]="composerClosed() || attachments.isUploading()"
             (input)="onInput($event)"
             (keydown)="onKeydown($event)"
-            (paste)="canStageFiles() && attachments.onPaste($event)"
+            (paste)="onComposerPaste($event)"
           ></textarea>
           <agentos-voice-recorder
             [state]="voice.state()"
