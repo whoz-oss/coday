@@ -44,9 +44,12 @@ export class ComposerAttachmentsComponent {
   readonly limitError = input<string | null>(null)
   /** Disables the remove buttons while an upload batch is in flight. */
   readonly disabled = input(false)
+  /** The reference chips open their file on click (see [referenceOpened]). */
+  readonly referencesOpenable = input(false)
 
   readonly removed = output<string>()
   readonly referenceRemoved = output<ExchangeFileRef>()
+  readonly referenceOpened = output<ExchangeFileRef>()
   readonly filesSelected = output<File[]>()
 
   private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput')
