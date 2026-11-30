@@ -70,18 +70,6 @@ class SkillAuthorizationService(
     ): Boolean = canMutateFilesystemBacked(userId, id, Action.WRITE)
 
     /**
-     * True when [userId] may export the skill identified by [id] (`GET /api/skills/{id}/export`).
-     *
-     * Kept distinct from [canWrite] on purpose: the update fallback exists to surface an informative
-     * 400, and tightening the update path must not silently change who can export. Today both resolve
-     * to the same namespace WRITE check, so this is the single place to change export rights.
-     */
-    fun canExport(
-        userId: String,
-        id: UUID,
-    ): Boolean = canMutateFilesystemBacked(userId, id, Action.WRITE)
-
-    /**
      * True when [userId] may delete the FILESYSTEM-BACKED skill identified by [id].
      *
      * The `DELETE /api/skills/{id}` counterpart of [canWrite]; see its documentation.

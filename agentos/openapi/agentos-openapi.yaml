@@ -3944,9 +3944,9 @@ paths:
       - skill-controller
   /api/skills/{id}/export:
     get:
-      description: "Returns the skill as a downloadable YAML file with its name, description,\
-        \ body and resources. Requires WRITE on the skill, or on the owning namespace\
-        \ for a filesystem-backed skill."
+      description: "Returns the persisted skill as a downloadable YAML file with its\
+        \ name, description, body and resources. Requires WRITE on the skill; filesystem-backed\
+        \ skills are read-only and cannot be exported."
       operationId: exportSkill
       parameters:
       - in: path

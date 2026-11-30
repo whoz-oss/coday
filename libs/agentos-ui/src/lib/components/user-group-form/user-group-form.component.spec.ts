@@ -8,6 +8,9 @@ describe('UserGroupFormComponent agent sharing', () => {
   let fixture: ComponentFixture<UserGroupFormComponent>
   let groupId: string | null
   let existingAgentIds: string[]
+  /** The agents each block lists, in the order the API returns them. Read when the form loads. */
+  let platformAgents: Array<{ id: string; name: string }>
+  let namespaceAgents: Array<{ id: string; namespaceId: string; name: string }>
   let groups: {
     findByNamespaceIdUserGroup: jest.Mock
     getByIdUserGroup: jest.Mock
@@ -19,6 +22,8 @@ describe('UserGroupFormComponent agent sharing', () => {
   beforeEach(() => {
     groupId = null
     existingAgentIds = []
+    platformAgents = [{ id: 'platform-agent', name: 'Platform assistant' }]
+    namespaceAgents = [{ id: 'namespace-agent', namespaceId: 'ns-1', name: 'Namespace assistant' }]
     groups = {
       findByNamespaceIdUserGroup: jest.fn().mockReturnValue(
         of([
@@ -55,12 +60,8 @@ describe('UserGroupFormComponent agent sharing', () => {
         {
           provide: AgentConfigControllerService,
           useValue: {
-            listByParentAgentConfig: jest
-              .fn()
-              .mockReturnValue(of([{ id: 'namespace-agent', namespaceId: 'ns-1', name: 'Namespace assistant' }])),
-            listPlatformAgentsAgentConfig: jest
-              .fn()
-              .mockReturnValue(of([{ id: 'platform-agent', name: 'Platform assistant' }])),
+            listByParentAgentConfig: jest.fn().mockImplementation(() => of(namespaceAgents)),
+            listPlatformAgentsAgentConfig: jest.fn().mockImplementation(() => of(platformAgents)),
           },
         },
       ],
@@ -115,24 +116,53 @@ describe('UserGroupFormComponent agent sharing', () => {
 
   it('lists the agents already in the edited group first, and keeps that order while ticking', () => {
     groupId = 'presales'
-    existingAgentIds = ['namespace-agent']
-    render()
+    // Each block holds an added agent that sorts AFTER the others. The API order is neither the expected order nor
+    // plain A to Z, so only a real "added first, then A to Z" ordering produces the expected rows.
+    platformAgents = [
+      { id: 'p-alpha', name: 'Platform Alpha' },
+      { id: 'p-zeta', name: 'Platform Zeta' },
+    ]
+    namespaceAgents = [
+      { id: 'n-alpha', namespaceId: 'ns-1', name: 'Namespace Alpha' },
+      { id: 'n-charlie', namespaceId: 'ns-1', name: 'Namespace Charlie' },
+      { id: 'n-zeta', namespaceId: 'ns-1', name: 'Namespace Zeta' },
+    ]
+    existingAgentIds = ['p-zeta', 'n-zeta']
+    const checkboxes = render()
     const labelsOf = () =>
       Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('form label[dsCheck]')).map((label) =>
         label.textContent?.trim()
       )
+    const expectedOrder = ['Platform Zeta', 'Platform Alpha', 'Namespace Zeta', 'Namespace Alpha', 'Namespace Charlie']
+    const checkedOf = () => checkboxes.map((checkbox) => checkbox.checked)
 
-    // The namespace block holds one agent: the already-added one is its only row, the platform block is separate.
-    expect(labelsOf()).toEqual(['Platform assistant', 'Namespace assistant'])
-    const namespaceCheckbox = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
-      'form input[type="checkbox"]'
-    )[1]
-    expect(namespaceCheckbox.checked).toBe(true)
+    expect(labelsOf()).toEqual(expectedOrder)
+    expect(checkedOf()).toEqual([true, false, true, false, false])
 
-    namespaceCheckbox.click()
+    // Unticking an added agent and ticking another one must not move any row.
+    checkboxes[2].click()
+    checkboxes[3].click()
     fixture.detectChanges()
 
-    expect(labelsOf()).toEqual(['Platform assistant', 'Namespace assistant'])
+    expect(checkedOf()).toEqual([true, false, false, true, false])
+    expect(labelsOf()).toEqual(expectedOrder)
+  })
+
+  it('lists each block A to Z when nothing is added yet (create mode)', () => {
+    platformAgents = [
+      { id: 'p-zeta', name: 'Platform Zeta' },
+      { id: 'p-alpha', name: 'Platform Alpha' },
+    ]
+    namespaceAgents = [
+      { id: 'n-zeta', namespaceId: 'ns-1', name: 'Namespace Zeta' },
+      { id: 'n-alpha', namespaceId: 'ns-1', name: 'Namespace Alpha' },
+    ]
+    render()
+
+    const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('form label[dsCheck]')).map(
+      (label) => label.textContent?.trim()
+    )
+    expect(labels).toEqual(['Platform Alpha', 'Platform Zeta', 'Namespace Alpha', 'Namespace Zeta'])
   })
 
   it('allows removing shared agents from the edited group without updating the other group', () => {

@@ -2,7 +2,11 @@ package io.whozoss.agentos.skill
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
+import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.beans.factory.annotation.Autowired
@@ -18,7 +22,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.MvcResult
 import io.kotest.matchers.shouldBe
 import java.util.UUID
-
+import kotlin.io.path.writeText
 /**
  * Integration spec for `GET /api/skills/{id}/export`: the YAML descriptor of a persisted skill.
  *
@@ -34,6 +38,8 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var mockMvc: MockMvc
 
     @Autowired lateinit var skillService: SkillService
+
+    @Autowired lateinit var namespaceService: NamespaceService
 
     private val namespaceId = UUID.randomUUID()
 
@@ -96,6 +102,35 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                 )
 
             plainReader.readTree(exportBody(created.id)).has("resources") shouldBe false
+        }
+
+        "export of a filesystem-backed skill returns 400 even for the super-admin caller" {
+            val configRoot = java.nio.file.Files.createTempDirectory("skill-fs-export-test")
+            val skillDir = configRoot.resolve("skills").resolve("fs-export")
+            java.nio.file.Files.createDirectories(skillDir)
+            skillDir.resolve("SKILL.md").writeText(
+                """
+                ---
+                name: fs-export
+                description: Filesystem-backed skill, read-only
+                ---
+                Body content
+                """.trimIndent(),
+            )
+            val fsNamespace =
+                namespaceService.create(
+                    Namespace(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        externalId = "test-fs-export-ns-${UUID.randomUUID()}",
+                        name = "FS Export Namespace",
+                        configPath = configRoot.toString(),
+                    ),
+                )
+            val fsSkillId = filesystemEntityId(FilesystemEntityKind.SKILL, fsNamespace.id, "fs-export")
+
+            mockMvc
+                .perform(get("/api/skills/$fsSkillId/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isBadRequest)
         }
 
         "export of an unknown skill returns 404" {

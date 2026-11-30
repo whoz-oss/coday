@@ -195,9 +195,9 @@ export class SkillInspectComponent implements OnInit {
   }
 
   /**
-   * Downloads the skill as YAML. The export needs WRITE on the skill (namespace WRITE for a
-   * filesystem-backed one), so a read-only caller gets a refusal shown inline rather than a silent
-   * failure.
+   * Downloads the skill as YAML. The export needs WRITE on the skill and the button is only offered
+   * where the edit link is (never for a filesystem-backed skill), so a refusal here means the rights
+   * changed meanwhile: it is shown inline rather than failing silently.
    */
   protected exportYaml(): void {
     const skill = this.skill()
