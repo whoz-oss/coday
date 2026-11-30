@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing'
 import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { ExchangeStateService } from '../../services/exchange-state.service'
+import { EXCHANGE_DRAG_TYPE } from '../../services/exchange-drag-drop.utils'
 import { ComposerAttachmentsService } from './composer-attachments.service'
 import { MAX_ATTACHMENTS } from './composer-attachments.utils'
 
@@ -184,6 +185,19 @@ describe('ComposerAttachmentsService', () => {
       service.onDragEnter(event)
       expect(service.isDragOver()).toBe(false)
       expect(event.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it('ignores a row of the exchange drawer dragged over the composer (no highlight, no drop, no attachment)', () => {
+      const enter = dragEvent([EXCHANGE_DRAG_TYPE])
+      service.onDragEnter(enter)
+      service.onDragOver(enter)
+      const drop = dragEvent([EXCHANGE_DRAG_TYPE])
+      service.onDrop(drop)
+
+      expect(service.isDragOver()).toBe(false)
+      expect(enter.preventDefault).not.toHaveBeenCalled()
+      expect(drop.preventDefault).not.toHaveBeenCalled()
+      expect(service.attachments()).toEqual([])
     })
 
     it('crossing a child (enter then leave pair) keeps the highlight; leaving for real clears it', () => {

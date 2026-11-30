@@ -33,6 +33,9 @@ export class ExchangeFileListComponent {
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly deleteRequested = output<ExchangeFileRef>()
   readonly renameRequested = output<ExchangeFileRef>()
+  readonly moveRequested = output<ExchangeFileRef>()
+  /** A drag of a row ended on a target that refused it: the reason. */
+  readonly dragRefused = output<string>()
   readonly diffRequested = output<ExchangeFileRef>()
 
   protected isActive(row: ExchangeFileRow): boolean {
@@ -63,5 +66,9 @@ export class ExchangeFileListComponent {
 
   protected onRename(row: ExchangeFileRow): void {
     this.renameRequested.emit({ scope: this.scope(), path: row.path })
+  }
+
+  protected onMove(row: ExchangeFileRow): void {
+    this.moveRequested.emit({ scope: this.scope(), path: row.path })
   }
 }

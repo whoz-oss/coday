@@ -120,6 +120,54 @@ describe('ExchangeItemComponent rename', () => {
   })
 })
 
+describe('ExchangeItemComponent move', () => {
+  const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
+
+  function setup(inputs: { canWrite?: boolean; movable?: boolean; missing?: boolean }) {
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
+    const fixture = TestBed.createComponent(ExchangeItemComponent)
+    fixture.componentRef.setInput('row', { ...row, missing: inputs.missing })
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
+    fixture.componentRef.setInput('movable', inputs.movable ?? false)
+    const moved = jest.fn()
+    const viewed = jest.fn()
+    fixture.componentInstance.moveRequested.subscribe(moved)
+    fixture.componentInstance.viewRequested.subscribe(viewed)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    return {
+      row: el.querySelector<HTMLElement>('.exchange-item')!,
+      button: el.querySelector<HTMLButtonElement>('ds-icon-button[icon="drive_file_move"] button'),
+      moved,
+      viewed,
+    }
+  }
+
+  it('is draggable only with write permission, when movable, and not when deleted', () => {
+    expect(setup({ canWrite: true, movable: true }).row.getAttribute('draggable')).toBe('true')
+    expect(setup({ canWrite: false, movable: true }).row.hasAttribute('draggable')).toBe(false)
+    expect(setup({ canWrite: true, movable: false }).row.hasAttribute('draggable')).toBe(false)
+    expect(setup({ canWrite: true, movable: true, missing: true }).row.hasAttribute('draggable')).toBe(false)
+  })
+
+  it('offers "Move to…" under the same conditions', () => {
+    expect(setup({ canWrite: true, movable: true }).button).not.toBeNull()
+    expect(setup({ canWrite: false, movable: true }).button).toBeNull()
+    expect(setup({ canWrite: true, movable: false }).button).toBeNull()
+    expect(setup({ canWrite: true, movable: true, missing: true }).button).toBeNull()
+  })
+
+  it('names the file in the title and emits moveRequested without previewing it', () => {
+    const { button, moved, viewed } = setup({ canWrite: true, movable: true })
+    expect(button?.title).toBe('Move guide.md to…')
+    button!.click()
+    expect(moved).toHaveBeenCalledTimes(1)
+    expect(viewed).not.toHaveBeenCalled()
+  })
+})
+
 describe('ExchangeItemComponent selection', () => {
   const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
 

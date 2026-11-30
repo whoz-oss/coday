@@ -31,6 +31,7 @@ async function mockApi(page: Page, caseId: string, namespaceId: string, capabili
     { path: 'docs/old', directory: true },
     { path: 'docs/old/a.md', directory: false },
     { path: 'docs/old/b.md', directory: false },
+    { path: 'b.md', directory: false },
     { path: 'root.md', directory: false },
   ]
   const writes: { method: string; path: string; search: string; body: unknown }[] = []
@@ -224,6 +225,59 @@ test('TC-011 - a folder is renamed from its parent and keeps its content', async
   await expect(page.locator('[data-track="ExchangeItem-file_CASE:papers/guide.md"]')).toBeVisible()
 })
 
+test('TC-011 - a file is dragged onto a folder, onto a crumb, and a collision moves nothing', async ({ page }) => {
+  const caseId = randomUUID()
+  const namespaceId = randomUUID()
+  const { writes } = await mockApi(page, caseId, namespaceId, 'READ_WRITE')
+  await openFiles(page, caseId, namespaceId)
+  const section = page.locator('[data-track="ExchangeDrawer-caseSection"]')
+  const row = (path: string) => page.locator(`.exchange-item:has([data-track="ExchangeItem-file_CASE:${path}"])`)
+  const moves = () => writes.filter((w) => w.path === '/files/move')
+
+  // Drop on a folder row: the file moves there and leaves the listing.
+  await expect(row('root.md')).toHaveAttribute('draggable', 'true')
+  await row('root.md').dragTo(section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]'))
+  await expect(row('root.md')).toHaveCount(0)
+  expect(moves().at(-1)?.body).toEqual({ from: 'root.md', to: 'docs/root.md' })
+
+  // Drop on the root crumb: the file moves up, from a folder two levels down.
+  await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]').click()
+  await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs/old"]').click()
+  await expect(row('docs/old/a.md')).toBeVisible()
+  await row('docs/old/a.md').dragTo(section.locator('[data-track="ExchangeFolderNav-root"]'))
+  await expect(row('docs/old/a.md')).toHaveCount(0)
+  expect(moves().at(-1)?.body).toEqual({ from: 'docs/old/a.md', to: 'a.md' })
+
+  // The root already holds a b.md: the server refuses, the alert says so, and the file stays where it is.
+  const writesBefore = moves().length
+  await row('docs/old/b.md').dragTo(section.locator('[data-track="ExchangeFolderNav-root"]'))
+  await expect(page.locator('.exchange-shell__upload-error')).toContainText('already exists')
+  await expect(row('docs/old/b.md')).toBeVisible()
+  expect(moves()).toHaveLength(writesBefore + 1)
+})
+
+test('TC-011 - a file is moved with the "Move to…" action, without dragging', async ({ page }) => {
+  const caseId = randomUUID()
+  const namespaceId = randomUUID()
+  const { writes } = await mockApi(page, caseId, namespaceId, 'READ_WRITE')
+  await openFiles(page, caseId, namespaceId)
+  const section = page.locator('[data-track="ExchangeDrawer-caseSection"]')
+
+  await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]').click()
+  await section.locator('[data-track="ExchangeItem-move_CASE:docs/guide.md"]').click()
+  const input = page.locator('[data-track="ExchangeDrawer-nameInput"]')
+  await expect(input).toHaveValue('docs')
+  await input.fill('docs/old')
+  await input.press('Enter')
+
+  await expect(page.locator('[data-track="ExchangeItem-file_CASE:docs/guide.md"]')).toHaveCount(0)
+  await expect(page.locator('[data-track="ExchangeDrawer-nameInput"]')).toHaveCount(0)
+  expect(writes.filter((w) => w.path === '/files/move').at(-1)?.body).toEqual({
+    from: 'docs/guide.md',
+    to: 'docs/old/guide.md',
+  })
+})
+
 test('TC-011 - a reader sees none of the file manager actions', async ({ page }) => {
   const caseId = randomUUID()
   const namespaceId = randomUUID()
@@ -236,6 +290,9 @@ test('TC-011 - a reader sees none of the file manager actions', async ({ page })
   await expect(section.locator('ds-icon-button[icon="upload_file"]')).toHaveCount(0)
   await expect(section.locator('ds-icon-button[icon="drive_file_rename_outline"]')).toHaveCount(0)
   await expect(section.locator('ds-icon-button[icon="delete"]')).toHaveCount(0)
+  await expect(section.locator('ds-icon-button[icon="drive_file_move"]')).toHaveCount(0)
+  // Nothing is draggable either: a drop could not be refused any later than the drag.
+  await expect(section.locator('[draggable="true"]')).toHaveCount(0)
   await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]').click()
   await expect(page.locator('[data-track="ExchangeItem-file_CASE:docs/guide.md"]')).toBeVisible()
   await expect(section.locator('ds-icon-button[icon="drive_file_rename_outline"]')).toHaveCount(0)

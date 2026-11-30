@@ -1,5 +1,7 @@
 <div
   class="exchange-item"
+  [agentosExchangeDraggable]="dragSource()"
+  (dragRefused)="dragRefused.emit($event)"
   [class.exchange-item--active]="active()"
   [class.exchange-item--missing]="row().missing"
   [attr.data-git-status]="row().gitStatus ?? null"
@@ -68,6 +70,15 @@
         [title]="'Rename ' + row().filename"
         [inputTrack]="'ExchangeItem-rename_' + scope() + ':' + row().path"
         (action)="renameRequested.emit()"
+      />
+    }
+    @if (canMove()) {
+      <ds-icon-button
+        icon="drive_file_move"
+        variant="default"
+        [title]="'Move ' + row().filename + ' to…'"
+        [inputTrack]="'ExchangeItem-move_' + scope() + ':' + row().path"
+        (action)="moveRequested.emit()"
       />
     }
     @if (canWrite()) {
