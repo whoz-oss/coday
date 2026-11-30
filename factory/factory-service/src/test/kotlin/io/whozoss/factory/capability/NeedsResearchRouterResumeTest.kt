@@ -185,7 +185,9 @@ class NeedsResearchRouterResumeTest {
 
         assertThat(successorId).isEqualTo(CapabilityExecutionService.retryAttemptId(workflowId, "A", 2))
         val successor = registered.captured
-        assertThat(successor.resumptionContext.toByteArray(Charsets.UTF_8).size)
+        assertThat(successor.resumptionContext).isNotNull()
+        val storedContext = successor.resumptionContext!!
+        assertThat(storedContext.toByteArray(Charsets.UTF_8).size)
             .isLessThanOrEqualTo(StepQuestionLimits.RESUMPTION_CONTEXT_BYTES)
         // The full engineer text is still audited and still reaches the agent.
         assertThat(persistedEvidence.single().facts["additionalContext"]).isEqualTo(context)
@@ -201,9 +203,11 @@ class NeedsResearchRouterResumeTest {
 
         router.resume(scope, namespace, workflowId, step, cjkResult, context, "alice")
 
-        assertThat(registered.captured.resumptionContext.toByteArray(Charsets.UTF_8).size)
+        assertThat(registered.captured.resumptionContext).isNotNull()
+        val storedContext = registered.captured.resumptionContext!!
+        assertThat(storedContext.toByteArray(Charsets.UTF_8).size)
             .isLessThanOrEqualTo(StepQuestionLimits.RESUMPTION_CONTEXT_BYTES)
-        assertThat(mapper.readTree(registered.captured.resumptionContext).path("summary").asText()).isNotEmpty()
+        assertThat(mapper.readTree(storedContext).path("summary").asText()).isNotEmpty()
     }
 
     @Test
