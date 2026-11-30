@@ -1,3 +1,5 @@
+@use 'libs/design-system/src/styles' as ds;
+
 // Same look as the composer of the case chat (.case-chat__composer / .case-chat__input), through the shared design
 // tokens: opaque surface, divider border, radius and shadow tokens. Never translucent, never blurred.
 :host {
@@ -35,6 +37,12 @@
     min-height: calc(1.55 * 14px + 20px);
     max-height: calc(6 * 1.55 * 14px + 20px);
     overflow-y: auto;
+    // iOS Safari zooms the page when a field under 16px takes the focus; the one-line / six-lines bounds follow.
+    @include ds.touch-input-font-size;
+    @media (max-width: 600px), (pointer: coarse) {
+      min-height: calc(1.55 * 16px + 20px);
+      max-height: calc(6 * 1.55 * 16px + 20px);
+    }
 
     // The placeholder stays on one line at the preferred popover width; the ellipsis is a last resort.
     &::placeholder {

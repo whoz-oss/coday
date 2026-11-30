@@ -1445,6 +1445,8 @@
     min-height: 52px;
     max-height: 40vh;
     overflow-y: auto;
+    // iOS Safari zooms the page when a field under 16px takes the focus.
+    @include ds.touch-input-font-size;
 
     &::placeholder {
       color: var(--color-neutral-700);

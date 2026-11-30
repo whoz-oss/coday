@@ -141,6 +141,8 @@
     // Reserve room for the headline and actions where possible; extra content can scroll the page.
     max-height: min(65vh, max(6.5rem, calc(100vh - 11.25rem)));
     overflow-y: auto;
+    // iOS Safari zooms the page when a field under 16px takes the focus.
+    @include ds.touch-input-font-size;
 
     &::placeholder {
       color: var(--color-neutral-500);
