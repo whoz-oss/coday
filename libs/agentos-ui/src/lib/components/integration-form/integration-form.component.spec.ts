@@ -208,6 +208,55 @@ describe('IntegrationFormComponent submit refusal', () => {
   })
 })
 
+describe('IntegrationFormComponent name', () => {
+  type NameControl = { setValue: (v: string) => void; invalid: boolean; hasError: (e: string) => boolean }
+  const nameControlOf = (component: unknown) => (component as { nameControl: NameControl }).nameControl
+
+  it.each(['github', 'Atlassian Jira', 'OPENAI-BIG', 'Jira'])('refuses %s in create mode', (name) => {
+    const { fixture } = setup(cases[1]!, 'create')
+    const control = nameControlOf(fixture.componentInstance)
+
+    control.setValue(name)
+
+    expect(control.invalid).toBe(true)
+    expect(control.hasError('screamingCaseName')).toBe(true)
+  })
+
+  it.each(['GITHUB', 'ATLASSIAN_JIRA'])('accepts %s in create mode', (name) => {
+    const { fixture } = setup(cases[1]!, 'create')
+    const control = nameControlOf(fixture.componentInstance)
+
+    control.setValue(name)
+
+    expect(control.invalid).toBe(false)
+  })
+
+  it('keeps a loaded legacy name valid in edit mode, but not another invalid one', () => {
+    const { fixture } = setup(cases[1]!, 'edit')
+    const control = nameControlOf(fixture.componentInstance)
+
+    // The fixture integration is stored as `Jira`.
+    expect(control.invalid).toBe(false)
+
+    control.setValue('Jira2')
+    expect(control.hasError('screamingCaseName')).toBe(true)
+  })
+
+  it('shows the rule as a hint, and the error once the field is dirty', () => {
+    const { fixture } = setup(cases[1]!, 'create')
+    const root = fixture.nativeElement as HTMLElement
+    expect(root.textContent).toContain('SCREAMING_UPPER_CASE: uppercase letters and digits')
+    expect(root.textContent).not.toContain('The name must be SCREAMING_UPPER_CASE')
+
+    const input = root.querySelector<HTMLInputElement>('input#integration-name')!
+    input.value = 'my jira'
+    input.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
+
+    expect(root.textContent).toContain('The name must be SCREAMING_UPPER_CASE')
+  })
+})
+
 describe('IntegrationFormComponent authentication hint', () => {
   it('explains that the name is resolved at run time, the most specific layer winning', () => {
     const { fixture } = setup(cases[1]!, 'create')

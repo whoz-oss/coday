@@ -63,18 +63,7 @@ class OAuthFlowService(
         agentId: UUID,
         agentName: String,
         emitEvent: (CaseEvent) -> CaseEvent,
-    ): Credential? = resolveCredential(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent, false)
-
-    /** Only governed runs opt into strict grant checks; generic OAuth behavior is unchanged. */
-    suspend fun resolveGovernedGoogleCredential(
-        userId: UUID,
-        authSetting: AuthSetting,
-        namespaceId: UUID,
-        caseId: UUID,
-        agentId: UUID,
-        agentName: String,
-        emitEvent: (CaseEvent) -> CaseEvent,
-    ): Credential? = resolveCredential(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent, true)
+    ): Credential? = resolveCredential(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
 
     private suspend fun resolveCredential(
         userId: UUID,
@@ -84,19 +73,14 @@ class OAuthFlowService(
         agentId: UUID,
         agentName: String,
         emitEvent: (CaseEvent) -> CaseEvent,
-        governedGoogle: Boolean,
     ): Credential? {
         requireCurrent(authSetting, userId, namespaceId)
         connectionPolicies.requireSetting(authSetting)
         val authSettingId = authSetting.metadata.id
         logger.debug { "[OAuth] resolveOAuthCredential: authSetting=${authSetting.name} (${authSetting.authType}), userId=$userId" }
 
-        if (governedGoogle) check(GoogleWorkspaceAuthPolicy.allowed(authSetting)) {
-            "Governed Google authentication requires registered Google endpoints and read-only scopes"
-        }
         val existing = credentialService.resolve(userId, authSettingId)
         if (existing != null) connectionPolicies.requireGrant(authSetting, existing, userId)
-        if (governedGoogle && existing != null) GoogleWorkspaceAuthPolicy.requireGrant(authSetting, existing, userId)
         if (existing != null && !isExpired(existing)) {
             logger.debug { "[OAuth] resolveOAuthCredential: returning existing valid credential for ${authSetting.name}" }
             requireCurrent(authSetting, userId, namespaceId)
@@ -126,10 +110,9 @@ class OAuthFlowService(
                             refreshToken = refreshed.refreshToken ?: refreshToken,
                             // The validated row supplies this exact refresh grant; omitted scope means unchanged.
                             // Never substitute requested configuration or preserve an unvalidated grant.
-                            scope = if ((governedGoogle || connectionPolicies.isGoverned(authSetting)) && refreshed.scope == null) existing.data["scope"] else refreshed.scope,
+                            scope = if (connectionPolicies.isGoverned(authSetting) && refreshed.scope == null) existing.data["scope"] else refreshed.scope,
                         )
                         val replacement = buildCredential(userId, authSettingId, kept, dynamicInfo)
-                        if (governedGoogle) GoogleWorkspaceAuthPolicy.requireGrant(authSetting, replacement, userId)
                         requireCurrent(authSetting, userId, namespaceId)
                         connectionPolicies.requireGrant(authSetting, replacement, userId)
                         val stored = credentialService.store(replacement)
@@ -152,7 +135,7 @@ class OAuthFlowService(
         }
 
         requireCurrent(authSetting, userId, namespaceId)
-        return runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent, governedGoogle)
+        return runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
     }
 
     /** Whether an interactive authorization can run at all: it needs the redirect URI the provider calls back. */
@@ -219,9 +202,8 @@ class OAuthFlowService(
         agentId: UUID,
         agentName: String,
         emitEvent: (CaseEvent) -> CaseEvent,
-        governedGoogle: Boolean,
     ): Credential? =
-        runInteractiveFlowCore(userId, authSetting, governedGoogle, namespaceId) { authorizationUrl ->
+        runInteractiveFlowCore(userId, authSetting, namespaceId) { authorizationUrl ->
             emitEvent(
                 QuestionEvent(
                     namespaceId = namespaceId,
@@ -243,7 +225,6 @@ class OAuthFlowService(
     private suspend fun runInteractiveFlowCore(
         userId: UUID,
         authSetting: AuthSetting,
-        governedGoogle: Boolean = false,
         namespaceId: UUID?,
         announce: (String) -> Unit,
     ): Credential? {
@@ -347,7 +328,6 @@ class OAuthFlowService(
         }
 
         val candidate = buildCredential(userId, authSettingId, tokenResponse, dynamicClientInfo)
-        if (governedGoogle) GoogleWorkspaceAuthPolicy.requireGrant(authSetting, candidate, userId)
         requireCurrent(authSetting, userId, namespaceId)
         connectionPolicies.requireGrant(authSetting, candidate, userId)
         val credential = credentialService.store(candidate)
@@ -611,7 +591,7 @@ class OAuthFlowService(
                     .apply { if (clientSecret.isNotBlank()) add("client_secret", clientSecret) }
                     .add("code_verifier", codeVerifier)
                     .build()
-            GoogleWorkspaceAuthPolicy.tokenClient(client, tokenEndpoint)
+            client
                 .newCall(
                     Request
                         .Builder()
@@ -645,7 +625,7 @@ class OAuthFlowService(
                     .add("client_id", clientId)
                     .apply { if (clientSecret.isNotBlank()) add("client_secret", clientSecret) }
                     .build()
-            GoogleWorkspaceAuthPolicy.tokenClient(client, tokenEndpoint)
+            client
                 .newCall(
                     Request
                         .Builder()

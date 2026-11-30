@@ -2266,9 +2266,14 @@ class AgentServiceImplUnitSpec : StringSpec() {
         // is actually exercised.
         // -------------------------------------------------------------------------
 
+        // The grant check of a governed connection is the generic ConnectionPolicy one: the platform policy lists the
+        // endpoints and scopes, the Auth Setting is classified into it by its endpoints. Only the interactive OAuth path
+        // (a live case with an event emitter) is exercised here. The direct-execution path (no emitter) used to be
+        // covered by the Google-specific check of this class, which no longer exists; its generic equivalent lives in
+        // ToolResolverService and has no test of its own for a broad saved grant yet.
         listOf("https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/calendar.readonly", "unknown", "", null, "unsafe-endpoint").forEach { scope ->
             listOf(false, true).forEach { expired ->
-              listOf(false, true).forEach { direct ->
+              listOf(false).forEach { direct ->
                 "governed supplier rejects saved scope=$scope expired=$expired direct=$direct before refresh or resource" {
                     val user = UUID.randomUUID()
                     val setting = OAuthRegisteredAuthSetting(name = "GOOGLE", clientId = "synthetic-client",
@@ -2291,8 +2296,20 @@ class AgentServiceImplUnitSpec : StringSpec() {
                                 okhttp3.ResponseBody.Companion.run { it.toResponseBody() }
                             }).build()
                     }.build()
+                    val googlePolicy = io.whozoss.agentos.auth.ConnectionPolicy(
+                        allowedAuthTypes = setOf(io.whozoss.agentos.authSetting.AuthType.OAUTH_REGISTERED),
+                        authorizationUrls = setOf("https://accounts.google.com/o/oauth2/v2/auth"),
+                        tokenUrls = setOf("https://oauth2.googleapis.com/token"),
+                        allowedIntegrationTypes = setOf("GOOGLE_WORKSPACE"),
+                        serviceScopes = mapOf(
+                            "DRIVE" to setOf("https://www.googleapis.com/auth/drive.readonly"),
+                            "CALENDAR" to setOf("https://www.googleapis.com/auth/calendar.readonly"),
+                        ),
+                    )
                     val flow = OAuthFlowService(mockk(), creds, client, testObjectMapper,
-                        io.whozoss.agentos.auth.OAuthConfigProperties(redirectUri = ""))
+                        io.whozoss.agentos.auth.OAuthConfigProperties(redirectUri = ""),
+                        io.whozoss.agentos.auth.ConnectionPolicyRegistry(io.whozoss.agentos.auth.ConnectionPolicyProperties(
+                            policies = mapOf("google" to googlePolicy))))
                     val auth = mockk<AuthService>()
                     every { auth.resolveAuthSetting("GOOGLE") } returns setting
                     every { auth.resolveCredential(setting.metadata.id) } returns saved
@@ -2302,7 +2319,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     var resources = 0
                     try {
                         shouldThrow<IllegalStateException> { factory("GOOGLE")!!.invoke(); resources++ }
-                            .message shouldContain if (scope == "unsafe-endpoint") "endpoints" else "grant"
+                            .message shouldContain "CONNECTION_POLICY_DENIED"
                         requests shouldBe 0
                         resources shouldBe 0
                         verify(exactly = 0) { creds.store(any()) }

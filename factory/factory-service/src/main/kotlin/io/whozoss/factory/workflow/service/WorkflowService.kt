@@ -6,6 +6,8 @@ import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
+import io.whozoss.factory.agentattempt.service.BridgeCancellationService
+import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.agentattempt.persistence.IdempotencyRepository
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -17,7 +19,6 @@ import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.capability.NeedsResearchRouter
 import io.whozoss.factory.capability.CapabilityOutcome
-import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.capability.FailedAttemptSummary
 import io.whozoss.factory.workflow.domain.ProjectionValidation
 import io.whozoss.factory.workflow.domain.WorkflowException
@@ -1935,8 +1936,8 @@ class WorkflowService(
         val actions = mutableListOf<AllowedActionDto>()
         val blockers = mutableListOf<WorkflowBlockerDto>()
         val seenBlockers = mutableSetOf<Pair<String, String?>>()
-        fun blocker(code: String, stepId: String?, message: String) {
-            if (seenBlockers.add(code to stepId)) blockers.add(WorkflowBlockerDto(code, stepId, message))
+        fun blocker(code: String, stepId: String?, message: String, details: String? = null) {
+            if (seenBlockers.add(code to stepId)) blockers.add(WorkflowBlockerDto(code, stepId, message, details))
         }
 
         // Open human interactions -> reply action (authorized callers only).
@@ -2043,6 +2044,30 @@ class WorkflowService(
                     ),
                 )
             }
+            // A user Stop whose kill AgentOS has not been proven to have carried out: the run is sealed, but the
+            // agents may still run. Stop stays available, as a retry that sends the kill again.
+            val stopUnconfirmed = attempt.status == AgentAttemptStatus.INTERRUPTED &&
+                attempt.failureCode == CapabilityExecutionService.USER_CANCELLED &&
+                evidence.lastOrNull {
+                    it.kind == BridgeCancellationService.AGENT_STOP_EVIDENCE_KIND && it.facts["attemptId"] == attempt.attemptId
+                }?.facts?.get("killProven") == false
+            if (stopUnconfirmed) {
+                blocker(
+                    WorkflowBlockerCodes.AGENT_KILL_UNCONFIRMED,
+                    attempt.stepId,
+                    "The run was stopped but AgentOS has not confirmed that its agents stopped. Retry the stop.",
+                )
+                actions.add(
+                    AllowedActionDto(
+                        type = WorkflowActionTypes.CANCEL_ATTEMPT,
+                        stepId = attempt.stepId,
+                        attemptId = attempt.attemptId,
+                        caseId = attempt.caseId,
+                        expectedRevision = attempt.revision,
+                        label = "Retry stop",
+                    ),
+                )
+            }
             when (attempt.status) {
                 AgentAttemptStatus.WAITING_HUMAN -> blocker(
                     WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
@@ -2062,6 +2087,9 @@ class WorkflowService(
                         attempt.stepId,
                         "Execution attempt '${attempt.attemptId}' needs additional research or corrected repository access.",
                     )
+                } else if (attempt.failureCode == "AGENT_IN_PROGRESS") {
+                    // An accepted IN_PROGRESS is history while the step polls an external condition: not a blocker.
+                    Unit
                 } else if (!pinnedToPreviousExecution(attempt)) blocker(
                     WorkflowBlockerCodes.UNKNOWN_RUNTIME,
                     attempt.stepId,
@@ -2114,6 +2142,17 @@ class WorkflowService(
                     item.stepId,
                     "Verification failed for step '${item.stepId ?: "unknown"}'.",
                 )
+            }
+
+        // Workspace pre-check refusal (WZ-36423): the run never started, so its reason is the only blocker to surface.
+        evidence
+            .lastOrNull { it.kind == "workspace-precheck" && it.outcome == "failed" }
+            ?.takeIf { runStatus != WorkflowStatuses.COMPLETED }
+            ?.let { item ->
+                val facts = item.facts
+                val message = (facts["message"] as? String ?: "The workspace pre-check refused the run.") +
+                    ((facts["remedy"] as? String)?.let { " Remedy: $it" } ?: "")
+                blocker(WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED, null, message, facts["code"] as? String)
             }
 
         // Legacy retry is refused for outcome-managed executions; never advertise a command

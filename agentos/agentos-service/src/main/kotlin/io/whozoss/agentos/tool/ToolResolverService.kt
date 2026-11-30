@@ -148,6 +148,8 @@ class ToolResolverService(
         onFailure: () -> Unit,
     ): List<StandardTool<*>>? {
         var boundContext = context.copy(credentialProvider = null, authSettingName = null, connectionCapability = null)
+        // What the audit adds about the connection; stays empty unless a governed Auth Setting is pinned below.
+        var auditDetails: () -> Map<String, String?> = { emptyMap() }
         val tools =
             try {
                 val name = config.authSettingName
@@ -168,6 +170,11 @@ class ToolResolverService(
                     // Spring runtime always injects AuthSettingService, including direct execution.
                     if (authSettingService != null) connectionPolicies.requireIntegration(setting(), config.integrationType)
                     if (authSettingService != null) setting().takeIf { connectionPolicies.isGoverned(it) }?.let { pinned = it }
+                    auditDetails = {
+                        pinned?.let {
+                            mapOf("authSettingId" to it.metadata.id.toString(), "policyId" to connectionPolicies.policyIds(it).sorted().joinToString(","))
+                        } ?: emptyMap()
+                    }
                     val original = credentialProviderFactory(name)
                     val guarded: CredentialProvider? = when {
                         authSettingService == null -> original
@@ -181,6 +188,8 @@ class ToolResolverService(
                     val capability = if (authSettingService != null) object : io.whozoss.agentos.sdk.auth.ConnectionCapability {
                         override fun requireActive() { connectionPolicies.requireIntegration(setting(), config.integrationType) }
                         override fun isGoverned(): Boolean = connectionPolicies.isGoverned(setting())
+                        override fun allowedServiceScopes(): Map<String, Set<String>> = connectionPolicies.serviceScopes(setting())
+                        override fun allowedResourceOrigins(): Set<String> = connectionPolicies.resourceOrigins(setting())
                         override fun authorize(destination: String): io.whozoss.agentos.sdk.credential.Credential? {
                             val before = setting()
                             connectionPolicies.requireResource(before, config.integrationType, destination)
@@ -216,7 +225,7 @@ class ToolResolverService(
                 }"
         }
         return tools
-            .map { tool -> boundContext.connectionCapability?.let { GuardedConnectionTool(tool, boundContext) } ?: tool }
+            .map { tool -> boundContext.connectionCapability?.let { GuardedConnectionTool(tool, boundContext, config.name, config.integrationType, auditDetails) } ?: tool }
             .filter { tool ->
                 isToolAllowed(
                     toolName = tool.name,

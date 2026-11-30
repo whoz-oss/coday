@@ -1,5 +1,7 @@
 package io.whozoss.agentos.integrationConfig
 
+import io.whozoss.agentos.audit.AuditLog
+import io.whozoss.agentos.auth.ConnectionPolicyRegistry
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.validateAndResolveScope
 import io.whozoss.agentos.exception.BadRequestException
@@ -52,6 +54,8 @@ class IntegrationConfigServiceImpl(
     private val namespaceService: NamespaceService,
     private val scopePolicy: IntegrationConfigScopePolicy,
     private val scopedAccessPolicy: ScopedAccessPolicy,
+    /** Decides which integration types are governed, so that changing their configuration is audited. */
+    private val connectionPolicies: ConnectionPolicyRegistry = ConnectionPolicyRegistry(),
 ) : IntegrationConfigService {
     override fun create(entity: IntegrationConfig): IntegrationConfig = withSavePolicies(entity) {
         findByTriple(entity.namespaceId, entity.userId, entity.name)?.let {
@@ -223,7 +227,10 @@ class IntegrationConfigServiceImpl(
             }
         }
 
-    override fun createForCaller(caller: Caller, entity: IntegrationConfig): IntegrationConfig {
+    override fun createForCaller(caller: Caller, entity: IntegrationConfig): IntegrationConfig =
+        audited(caller, "create", entity) { createAuthorized(caller, entity) }
+
+    private fun createAuthorized(caller: Caller, entity: IntegrationConfig): IntegrationConfig {
         if (entity.namespaceId == null && entity.userId == null) {
             if (!caller.isAdmin) throw AccessDeniedException("Platform-level IntegrationConfig requires Super Admin")
             return create(entity.copy(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = null, userId = null))
@@ -240,7 +247,10 @@ class IntegrationConfigServiceImpl(
         return create(entity.copy(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = scope.namespaceId, userId = scope.userId))
     }
 
-    override fun updateForCaller(caller: Caller, id: UUID, changes: IntegrationConfigUpdate): IntegrationConfig {
+    override fun updateForCaller(caller: Caller, id: UUID, changes: IntegrationConfigUpdate): IntegrationConfig =
+        audited(caller, "update", knownForAudit(id)) { updateAuthorized(caller, id, changes) }
+
+    private fun updateAuthorized(caller: Caller, id: UUID, changes: IntegrationConfigUpdate): IntegrationConfig {
         val existing = findById(id) ?: throw ResourceNotFoundException("IntegrationConfig not found: $id")
         scopedAccessPolicy.requireAccess(caller, EntityType.INTEGRATION_CONFIG, existing, Action.WRITE)
         scopedAccessPolicy.requireAdminForPlatform(caller, "IntegrationConfig", existing)
@@ -260,6 +270,39 @@ class IntegrationConfigServiceImpl(
     }
 
     override fun deleteForCaller(caller: Caller, id: UUID) {
+        val existing = knownForAudit(id)
+        audited(caller, "delete", existing) { deleteAuthorized(caller, id); existing }
+    }
+
+    /** The row an audit event is about, read only when some policy exists: without one nothing is governed. */
+    private fun knownForAudit(id: UUID): IntegrationConfig? = if (connectionPolicies.hasPolicies()) findById(id) else null
+
+    /**
+     * Runs [block] and writes the audit event of a change to a governed integration type: who, which configuration,
+     * and whether it was done or refused. The parameters are never recorded. A change to any other type is not audited.
+     */
+    private fun <R : IntegrationConfig?> audited(caller: Caller, action: String, known: IntegrationConfig?, block: () -> R): R {
+        val result = try {
+            block()
+        } catch (e: Exception) {
+            auditChange(caller, action, known, if (e is AccessDeniedException) "DENIED" else "ERROR")
+            throw e
+        }
+        auditChange(caller, action, result ?: known, "SUCCESS")
+        return result
+    }
+
+    private fun auditChange(caller: Caller, action: String, config: IntegrationConfig?, outcome: String) {
+        if (config != null && connectionPolicies.governsIntegrationType(config.integrationType)) {
+            AuditLog.record("connection.config.$action", outcome, mapOf(
+                "userId" to caller.userId, "namespaceId" to config.namespaceId, "integrationName" to config.name,
+                "integrationType" to config.integrationType, "authSettingName" to config.authSettingName,
+                "objectIds" to "integrationConfigId=${config.id}",
+            ))
+        }
+    }
+
+    private fun deleteAuthorized(caller: Caller, id: UUID) {
         val existing = findById(id) ?: throw ResourceNotFoundException("IntegrationConfig not found: $id")
         scopedAccessPolicy.requireAccess(caller, EntityType.INTEGRATION_CONFIG, existing, Action.DELETE)
         scopedAccessPolicy.requireAdminForPlatform(caller, "IntegrationConfig", existing)

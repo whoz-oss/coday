@@ -99,7 +99,7 @@ import {
 } from '../composer-autocomplete/file-mention'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
-import { UnsentDraftService } from '../../services/unsent-draft.service'
+import { ComposerDraftService } from '../../services/composer-draft.service'
 import { ExchangeFileRef, ExchangeSelectionAction, ExchangeStateService } from '../../services/exchange-state.service'
 import { ExchangeDrawerWidthService } from '../../services/exchange-drawer-width.service'
 import { exchangeMutationScope, isImageFile } from '../../services/exchange-content.utils'
@@ -269,6 +269,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly aiModels = inject(AiModelStateService)
   private readonly userState = inject(UserStateService)
   private readonly memberState = inject(CaseMemberStateService)
+  /** The reply typed and not sent, kept per case until it is sent (#1812). */
+  private readonly drafts = inject(ComposerDraftService)
 
   /** Right-side file-exchange drawer open state + entry-point badge count. */
   protected readonly exchangeOpen = signal(false)
@@ -428,7 +430,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return id !== null && this.conversationEvents().some((event) => event.id === id) ? id : null
   })
 
-  protected inputValue = signal('')
+  protected inputValue = signal(this.drafts.load(this.caseId))
   protected isRunning = signal(false)
   /** How many people hold a role on the case (admins and members); 0 until they are loaded. */
   private readonly memberCount = signal(0)
@@ -756,11 +758,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private scrollListenerCleanup: (() => void) | null = null
 
   constructor() {
-    // A typed prompt that was not sent is asked about before leaving (a successful send clears it).
-    inject(UnsentDraftService).register(
-      computed(() => !!this.inputValue().trim()),
-      this.destroyRef
-    )
+    // A reply is kept as the case's draft (#1812): leaving loses nothing, so it is not an unsent draft to ask about (#1788).
+    // The reply typed and not sent is the draft of its case, until it is sent.
+    effect(() => this.drafts.save(this._activeCaseId(), this.inputValue()))
     this.autocomplete.init(this.namespaceId)
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
@@ -1331,6 +1331,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const newCaseId = params['case'] as string
       if (newCaseId && newCaseId !== this.caseId) {
+        // The last keystrokes belong to the case they were typed in, even if the draft effect has not flushed yet.
+        this.drafts.save(this.caseId, this.inputValue())
         this.caseId = newCaseId
         this._activeCaseId.set(newCaseId)
         // The new case is a plain conversation until its own members say otherwise.
@@ -1343,6 +1345,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.drafts.save(this.caseId, this.inputValue())
     if (this.terminalCloseTimer !== null) {
       clearTimeout(this.terminalCloseTimer)
       this.terminalCloseTimer = null
@@ -1865,7 +1868,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.editingId.set(null)
     this.pendingRerun.set(null)
     this.rerunError.set(null)
-    this.inputValue.set('')
+    // The draft of the case on display: the one of the new case on a switch, the same one on a reopen.
+    this.inputValue.set(this.drafts.load(this.caseId))
     this.isRunning.set(false)
     // isTerminal is now computed; clearing _sseStatus is sufficient.
     this._sseStatus.set('')
@@ -1955,6 +1959,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           this.inputValue.set('')
           this.attachments.reset()
           this.referencedFiles.update((current) => withoutFileReferences(current, references))
+        } else if (sent) {
+          // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
+          this.drafts.clear(caseIdAtSubmit)
         }
       } finally {
         this.submitting = false
@@ -1966,6 +1973,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     try {
       const sent = await this.postMessage(content)
       if (sent && this.caseId === caseIdAtSubmit && this.inputValue().trim() === content) this.inputValue.set('')
+      // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
+      else if (sent && this.caseId !== caseIdAtSubmit) this.drafts.clear(caseIdAtSubmit)
     } finally {
       this.submitting = false
     }
