@@ -8,6 +8,7 @@ import { MarkdownPipe } from '../../pipes/markdown.pipe'
 import { AgentStateService } from '../../services/agent-state.service'
 import { skillGrantOf } from '../../services/skill-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
+import { downloadTextFile } from '../../utils/download-text-file'
 
 /** An agent whose selectors reach this skill, and how. */
 interface SkillConsumer {
@@ -55,6 +56,10 @@ export class SkillInspectComponent implements OnInit {
   protected readonly isLoading = signal(true)
   protected readonly hasError = signal(false)
   protected readonly skill = signal<Skill | null>(null)
+
+  /** Export state of the YAML download button, and the reason a refused export failed. */
+  protected readonly isExporting = signal(false)
+  protected readonly exportError = signal<string | null>(null)
 
   protected readonly bodyCollapsed = signal(false)
 
@@ -187,5 +192,35 @@ export class SkillInspectComponent implements OnInit {
     } else {
       this.router.navigate(['/agentos', this.namespaceId!, 'skills'])
     }
+  }
+
+  /**
+   * Downloads the skill as YAML. The export needs WRITE on the skill (namespace WRITE for a
+   * filesystem-backed one), so a read-only caller gets a refusal shown inline rather than a silent
+   * failure.
+   */
+  protected exportYaml(): void {
+    const skill = this.skill()
+    if (!skill?.id || this.isExporting()) return
+
+    this.isExporting.set(true)
+    this.exportError.set(null)
+    this.skillState
+      .exportAsYaml(skill.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (yaml) => {
+          downloadTextFile(yaml, `${skill.name}.yaml`)
+          this.isExporting.set(false)
+        },
+        error: (err: { status?: number }) => {
+          this.isExporting.set(false)
+          this.exportError.set(
+            err.status === 403 || err.status === 404
+              ? 'Exporting this skill as YAML requires edit rights on it.'
+              : 'Exporting this skill as YAML failed. Try again.'
+          )
+        },
+      })
   }
 }

@@ -10,7 +10,7 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
-        label="Name"
+        label="Prompt name"
         controlId="prompt-name"
         required
         [error]="nameControl.invalid && nameControl.touched ? 'Name is required.' : null"
@@ -72,7 +72,7 @@
             <div class="ds-panel ds-inline ds-inline--start" [formGroupName]="$index">
               <div class="ds-stack ds-grow">
                 <ds-form-field
-                  label="Name"
+                  label="Parameter name"
                   [controlId]="'param-name-' + $index"
                   required
                   [error]="

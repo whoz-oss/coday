@@ -94,6 +94,9 @@ class SkillAuthorizationService(
      * Requires namespace WRITE/DELETE (not READ), so a plain namespace MEMBER still gets the 404
      * and never learns that a file-backed skill exists; only a namespace ADMIN reaches the 400.
      *
+     * The same namespace WRITE check also authorizes the YAML export of a filesystem-backed skill
+     * (`GET /api/skills/{id}/export`), so export follows the write rule for file-backed skills too.
+     *
      * A null [Skill.namespaceId] returns false (fail-closed): filesystem discovery is
      * namespace-scoped — [io.whozoss.agentos.skill.FilesystemSkillRepository.findPlatform] is
      * delegate-only — so a platform-level skill is never filesystem-backed and this branch is

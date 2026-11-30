@@ -11,7 +11,15 @@
   } @else if (hasError()) {
     <ds-notice>Failed to load agent definition.</ds-notice>
   } @else if (definition(); as def) {
+    @if (exportError()) {
+      <ds-notice>{{ exportError() }}</ds-notice>
+    }
     <ds-card heading="General">
+      <div class="ds-inline">
+        <button dsButton type="button" [disabled]="isExporting()" (click)="exportYaml()">
+          {{ isExporting() ? 'Exporting…' : 'Export as YAML' }}
+        </button>
+      </div>
       <dl dsDefinitionList>
         <dt>Name</dt>
         <dd>{{ def.name }}</dd>

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.skill
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
@@ -15,8 +16,11 @@ import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
 import jakarta.validation.Valid
 import mu.KLogging
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
@@ -53,6 +57,7 @@ class SkillController(
     private val skillService: SkillService,
     userService: UserService,
     private val permissionService: PermissionService,
+    @Qualifier("yamlExportMapper") private val yamlExportMapper: ObjectMapper,
 ) : SkillApi {
     private val crud =
         EntityCrudDelegate(
@@ -191,11 +196,47 @@ class SkillController(
         @PathVariable id: UUID,
     ) = crud.delete(id)
 
+    @Operation(
+        summary = "Export a Skill as a YAML file",
+        description = "Returns the skill as a downloadable YAML file with its name, description, body and " +
+            "resources. Requires WRITE on the skill, or on the owning namespace for a filesystem-backed skill.",
+    )
+    @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
+    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE') or @skillAuthorizationService.canWrite(authentication.name, #id)")
+    @HideOnAccessDenied
+    fun export(
+        @PathVariable id: UUID,
+    ): ResponseEntity<String> {
+        val entity =
+            skillService.findById(id)
+                ?: throw ResourceNotFoundException("Skill not found: $id")
+        val yaml = yamlExportMapper.writeValueAsString(toExportModel(entity))
+        val filename = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".yaml"
+        return ResponseEntity
+            .ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"$filename\"")
+            .contentType(MediaType.parseMediaType(MediaType.APPLICATION_YAML_VALUE))
+            .body(yaml)
+    }
+
     companion object : KLogging() {
         /** The wildcard selector understood by [SkillService.findSkills]. */
         private const val ALL_SKILLS_SELECTOR = "*"
     }
 }
+
+/**
+ * Lossless readable descriptor of a [Skill] for the YAML export. `resources` is omitted when empty and
+ * sorted by path for stable diffs. The filesystem loader reads `SKILL.md`, not this file, so this file is
+ * not re-importable as is.
+ */
+private fun toExportModel(entity: Skill): Map<String, Any?> =
+    buildMap {
+        put("name", entity.name)
+        put("description", entity.description)
+        put("body", entity.body)
+        entity.resources.takeIf { it.isNotEmpty() }?.let { put("resources", it.toSortedMap()) }
+    }
 
 internal fun toDto(entity: Skill) =
     SkillDto(

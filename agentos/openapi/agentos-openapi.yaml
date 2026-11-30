@@ -3942,6 +3942,32 @@ paths:
       summary: Update a Skill
       tags:
       - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill as a downloadable YAML file with its name, description,\
+        \ body and resources. Requires WRITE on the skill, or on the owning namespace\
+        \ for a filesystem-backed skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
+      tags:
+      - skill-controller
   /api/tools:
     get:
       operationId: listToolInvoke

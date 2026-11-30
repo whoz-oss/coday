@@ -8,7 +8,7 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="save()">
       <ds-group heading="Identity">
-        <ds-form-field label="Email" controlId="uf-email" required>
+        <ds-form-field label="User email" controlId="uf-email" required>
           @if (isEditMode) {
             <span class="ds-meta">{{ form.controls.email.value }}</span>
           } @else {
@@ -18,7 +18,7 @@
               type="email"
               placeholder="user@example.com"
               formControlName="email"
-              autocomplete="email"
+              autocomplete="off"
             />
           }
         </ds-form-field>
@@ -41,7 +41,7 @@
             type="text"
             placeholder="First name"
             formControlName="firstname"
-            autocomplete="given-name"
+            autocomplete="off"
           />
         </ds-form-field>
         <ds-form-field label="Last name" controlId="uf-lastname">
@@ -51,7 +51,7 @@
             type="text"
             placeholder="Last name"
             formControlName="lastname"
-            autocomplete="family-name"
+            autocomplete="off"
           />
         </ds-form-field>
         <ds-form-field label="Bio" controlId="uf-bio">

@@ -68,13 +68,23 @@ class UserGroupServiceImpl(
     override fun getMembersByGroupAndAgent(userGroupId: UUID, agentConfigId: UUID): List<UserGroupMember> =
         userGroupRepository.findMembersByGroupAndAgent(userGroupId, agentConfigId)
 
+    /**
+     * The creator, when given, is added to the members and to the admins. The sets are unions, so a creator
+     * already listed in the request is not duplicated. The existing ADMIN promotion through
+     * [reconcileRoles] then makes them ADMIN.
+     */
     @Transactional
-    override fun createFromRequest(request: UserGroupCreateRequest): UserGroupSearchResult {
+    override fun createFromRequest(
+        request: UserGroupCreateRequest,
+        creatorExternalId: String?,
+    ): UserGroupSearchResult {
         val namespace =
             namespaceService.getById(request.namespaceId)
+        val members = request.userExternalIdsToAdd + listOfNotNull(creatorExternalId)
+        val admins = request.adminExternalIds + listOfNotNull(creatorExternalId)
 
         validateAgentsInNamespace(request.agentIds, namespace.id)
-        validateAdminsBelongToGroup(request.adminExternalIds, request.userExternalIdsToAdd)
+        validateAdminsBelongToGroup(admins, members)
 
         val group =
             create(
@@ -88,16 +98,16 @@ class UserGroupServiceImpl(
             userGroupRepository.addAgents(group.id, request.agentIds)
         }
 
-        if (request.userExternalIdsToAdd.isNotEmpty()) {
-            val existingUsers = userService.findByExternalIds(request.userExternalIdsToAdd)
-            val missingIds = request.userExternalIdsToAdd - existingUsers.map { it.externalId }.toSet()
+        if (members.isNotEmpty()) {
+            val existingUsers = userService.findByExternalIds(members)
+            val missingIds = members - existingUsers.map { it.externalId }.toSet()
             val createdUsers = userService.createByExternalIds(missingIds)
-            userGroupRepository.addUsers(group.id, request.userExternalIdsToAdd)
+            userGroupRepository.addUsers(group.id, members)
             reconcileRoles(
                 userGroupId = group.id,
                 currentMembers = emptyList(),
                 addedUsers = existingUsers + createdUsers,
-                adminExternalIds = request.adminExternalIds,
+                adminExternalIds = admins,
                 removedExternalIds = emptySet(),
             )
         }

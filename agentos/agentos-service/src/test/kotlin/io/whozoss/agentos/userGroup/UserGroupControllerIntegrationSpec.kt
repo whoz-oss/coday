@@ -1,5 +1,6 @@
 package io.whozoss.agentos.userGroup
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import org.springframework.context.annotation.Import
@@ -7,6 +8,7 @@ import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupCreateRequest
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.user.UserService
 import org.hamcrest.Matchers.contains
 import org.hamcrest.Matchers.containsInAnyOrder
 import org.hamcrest.Matchers.hasSize
@@ -36,6 +38,8 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var userGroupService: UserGroupService
 
     @Autowired lateinit var namespaceService: NamespaceService
+
+    @Autowired lateinit var identityService: UserService
 
     init {
 
@@ -130,6 +134,36 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$", hasSize<Any>(2)))
                 .andExpect(jsonPath("$[*].externalId", containsInAnyOrder("alice@example.com", "bob@example.com")))
+        }
+
+        "POST /api/user-groups makes the creator an ADMIN member of the new group" {
+            val namespace =
+                namespaceService.create(
+                    Namespace(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        name = "test-namespace",
+                        externalId = "federation-${UUID.randomUUID()}",
+                    ),
+                )
+            val creatorExternalId = identityService.getCurrentUser().externalId
+
+            val response =
+                mockMvc
+                    .perform(
+                        post("/api/user-groups")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(
+                                """{ "namespaceId": "${namespace.id}", "name": "Created ${UUID.randomUUID()}", "userExternalIdsToAdd": ["bob@example.com"] }""",
+                            ),
+                    ).andExpect(status().isCreated)
+                    .andReturn()
+            val groupId = ObjectMapper().readTree(response.response.contentAsString).get("userGroupId").asText()
+
+            mockMvc
+                .perform(get("/api/user-groups/$groupId/members"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$[?(@.externalId=='$creatorExternalId')].role", contains("ADMIN")))
+                .andExpect(jsonPath("$[?(@.externalId=='bob@example.com')].role", contains("MEMBER")))
         }
 
         "GET /api/user-groups/{id}/members reflects adminExternalIds roles" {

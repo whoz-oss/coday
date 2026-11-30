@@ -113,6 +113,28 @@ describe('UserGroupFormComponent agent sharing', () => {
     }
   })
 
+  it('lists the agents already in the edited group first, and keeps that order while ticking', () => {
+    groupId = 'presales'
+    existingAgentIds = ['namespace-agent']
+    render()
+    const labelsOf = () =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('form label[dsCheck]')).map((label) =>
+        label.textContent?.trim()
+      )
+
+    // The namespace block holds one agent: the already-added one is its only row, the platform block is separate.
+    expect(labelsOf()).toEqual(['Platform assistant', 'Namespace assistant'])
+    const namespaceCheckbox = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
+      'form input[type="checkbox"]'
+    )[1]
+    expect(namespaceCheckbox.checked).toBe(true)
+
+    namespaceCheckbox.click()
+    fixture.detectChanges()
+
+    expect(labelsOf()).toEqual(['Platform assistant', 'Namespace assistant'])
+  })
+
   it('allows removing shared agents from the edited group without updating the other group', () => {
     groupId = 'presales'
     existingAgentIds = ['platform-agent', 'namespace-agent']

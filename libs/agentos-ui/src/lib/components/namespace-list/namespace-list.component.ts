@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
@@ -7,6 +7,7 @@ import { BehaviorSubject, switchMap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
 import { ShellContextService } from '../../services/shell-context.service'
+import { UserStateService } from '../../services/user-state.service'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
 import { TableFilterComponent } from '../table-filter/table-filter.component'
 
@@ -43,6 +44,7 @@ export class NamespaceListComponent {
   private readonly router = inject(Router)
   private readonly namespaceController = inject(NamespaceControllerService)
   private readonly shellContext = inject(ShellContextService)
+  private readonly userState = inject(UserStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   /** Trigger to refresh the list (emitting a new value forces re-subscription). */
@@ -58,6 +60,15 @@ export class NamespaceListComponent {
   )
 
   constructor() {
+    // Only a Super Admin may create a namespace (the backend answers SUPER_ADMIN only). Load the caller when
+    // it is not known yet; until then the button stays hidden (see isSuperAdmin).
+    if (!this.userState.currentUser()) {
+      this.userState
+        .loadMe()
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({ error: () => undefined })
+    }
+
     this.refresh$
       .pipe(
         switchMap(() => {
@@ -75,6 +86,8 @@ export class NamespaceListComponent {
         error: () => this.isLoading.set(false),
       })
   }
+
+  protected readonly isSuperAdmin = computed(() => this.userState.currentUser()?.isAdmin === true)
 
   // --- Navigation ---
 

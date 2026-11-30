@@ -1,9 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
-import { AgentConfigControllerService, AgentDefinition, AgentDefinitionToolSummary } from '@whoz-oss/agentos-api-client'
+import {
+  AgentConfigControllerService,
+  AgentConfigExportService,
+  AgentDefinition,
+  AgentDefinitionToolSummary,
+} from '@whoz-oss/agentos-api-client'
 import { DisclosureComponent, DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { MarkdownPipe } from '../../pipes/markdown.pipe'
+import { downloadTextFile } from '../../utils/download-text-file'
 
 /**
  * AgentConfigInspectComponent — read-only view of a resolved AgentDefinition.
@@ -28,6 +34,7 @@ export class AgentConfigInspectComponent implements OnInit {
   private readonly router = inject(Router)
   private readonly destroyRef = inject(DestroyRef)
   private readonly agentConfigController = inject(AgentConfigControllerService)
+  private readonly exportService = inject(AgentConfigExportService)
 
   protected readonly namespaceId: string | undefined = this.route.snapshot.params['namespaceId'] as string | undefined
   protected readonly agentConfigId = this.route.snapshot.params['agentConfigId'] as string
@@ -38,6 +45,10 @@ export class AgentConfigInspectComponent implements OnInit {
   protected readonly isLoading = signal(true)
   protected readonly hasError = signal(false)
   protected readonly definition = signal<AgentDefinition | null>(null)
+
+  /** Export state of the YAML download button, and the reason a refused export failed. */
+  protected readonly isExporting = signal(false)
+  protected readonly exportError = signal<string | null>(null)
 
   /** Tracks which tool rows are expanded (by tool name). */
   protected readonly expandedTools = signal<Set<string>>(new Set())
@@ -122,5 +133,34 @@ export class AgentConfigInspectComponent implements OnInit {
     } else {
       this.router.navigate(['/agentos', this.namespaceId, 'agent-configs'])
     }
+  }
+
+  /**
+   * Downloads the agent config as YAML, the same file the edit form exports. The export needs WRITE
+   * on the agent, so a read-only caller gets a refusal shown inline rather than a silent failure.
+   */
+  protected exportYaml(): void {
+    const def = this.definition()
+    if (!def || this.isExporting()) return
+
+    this.isExporting.set(true)
+    this.exportError.set(null)
+    this.exportService
+      .exportAsYaml(this.agentConfigId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (yaml) => {
+          downloadTextFile(yaml, `${def.name}.yaml`)
+          this.isExporting.set(false)
+        },
+        error: (err: { status?: number }) => {
+          this.isExporting.set(false)
+          this.exportError.set(
+            err.status === 403 || err.status === 404
+              ? 'Exporting this agent config as YAML requires edit rights on it.'
+              : 'Exporting this agent config as YAML failed. Try again.'
+          )
+        },
+      })
   }
 }

@@ -16,6 +16,7 @@ export {
 export { IntegrationConfigExportService } from './custom/integration-config-export.service'
 export { AgentConfigExportService } from './custom/agent-config-export.service'
 export { PromptExportService } from './custom/prompt-export.service'
+export { SkillExportService } from './custom/skill-export.service'
 export type { EnrichmentPhaseTrace } from './custom/enrichment-phase-trace'
 export {
   SchedulerUnit,

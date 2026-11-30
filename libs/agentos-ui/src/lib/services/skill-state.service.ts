@@ -1,5 +1,5 @@
 import { inject, Injectable } from '@angular/core'
-import { Skill, SkillControllerService, SkillSummary } from '@whoz-oss/agentos-api-client'
+import { Skill, SkillControllerService, SkillExportService, SkillSummary } from '@whoz-oss/agentos-api-client'
 import { Observable } from 'rxjs'
 
 /**
@@ -27,6 +27,7 @@ import { Observable } from 'rxjs'
 @Injectable({ providedIn: 'root' })
 export class SkillStateService {
   private readonly skillController = inject(SkillControllerService)
+  private readonly exportService = inject(SkillExportService)
 
   getById(id: string): Observable<Skill> {
     return this.skillController.getByIdSkill(id)
@@ -65,5 +66,13 @@ export class SkillStateService {
 
   delete(id: string): Observable<unknown> {
     return this.skillController.deleteSkill(id)
+  }
+
+  /**
+   * The skill as a YAML string (name, description, body, resources), ready to be saved as a `.yaml`
+   * file. Requires WRITE on the skill, or on the owning namespace for a filesystem-backed skill.
+   */
+  exportAsYaml(id: string): Observable<string> {
+    return this.exportService.exportAsYaml(id)
   }
 }

@@ -284,6 +284,197 @@ class UserGroupServiceImplUnitSpec :
         // updateFromRequest
         // -------------------------------------------------------------------------
 
+        "createFromRequest with a creator adds them as member and promotes them to ADMIN" {
+            val groupId = randomUUID()
+            val group = UserGroup(metadata = EntityMetadata(id = groupId), namespaceId = namespaceId, name = "Team")
+            val searchResult =
+                UserGroupSearchResult(
+                    userGroupId = groupId,
+                    namespaceId = namespaceId,
+                    namespaceExternalId = externalId,
+                    name = "Team",
+                    userCount = 1,
+                )
+            val creator = makeUser("creator@example.com")
+
+            val userGroupRepository = mockk<UserGroupRepository>(relaxed = true)
+            val namespaceService = mockk<NamespaceService>()
+            val userService = mockk<UserService>(relaxed = true)
+            val permissionService = mockk<PermissionService>(relaxed = true)
+
+            every { namespaceService.getById(namespaceId) } returns namespace
+            every { userGroupRepository.save(any()) } returns group
+            every { userGroupRepository.findByIdWithDetails(groupId) } returns searchResult
+            every { userService.findByExternalIds(setOf("creator@example.com")) } returns listOf(creator)
+
+            val service =
+                buildService(
+                    userGroupRepository = userGroupRepository,
+                    namespaceService = namespaceService,
+                    userService = userService,
+                    permissionService = permissionService,
+                )
+            service.createFromRequest(
+                UserGroupCreateRequest(namespaceId = namespaceId, name = "Team"),
+                creatorExternalId = "creator@example.com",
+            )
+
+            verify(exactly = 1) {
+                userGroupRepository.addUsers(groupId, match { ids -> ids.toSet() == setOf("creator@example.com") })
+            }
+            verify(exactly = 1) {
+                permissionService.applyShareBatch(
+                    EntityType.USER_GROUP,
+                    groupId.toString(),
+                    listOf(creator.id.toString() to PermissionRelation.ADMIN),
+                )
+            }
+        }
+
+        "createFromRequest does not duplicate a creator already listed as member" {
+            val groupId = randomUUID()
+            val group = UserGroup(metadata = EntityMetadata(id = groupId), namespaceId = namespaceId, name = "Team")
+            val searchResult =
+                UserGroupSearchResult(
+                    userGroupId = groupId,
+                    namespaceId = namespaceId,
+                    namespaceExternalId = externalId,
+                    name = "Team",
+                    userCount = 2,
+                )
+            val creator = makeUser("creator@example.com")
+            val bob = makeUser("bob@example.com")
+
+            val userGroupRepository = mockk<UserGroupRepository>(relaxed = true)
+            val namespaceService = mockk<NamespaceService>()
+            val userService = mockk<UserService>(relaxed = true)
+            val permissionService = mockk<PermissionService>(relaxed = true)
+
+            every { namespaceService.getById(namespaceId) } returns namespace
+            every { userGroupRepository.save(any()) } returns group
+            every { userGroupRepository.findByIdWithDetails(groupId) } returns searchResult
+            every { userService.findByExternalIds(setOf("creator@example.com", "bob@example.com")) } returns
+                listOf(creator, bob)
+
+            val service =
+                buildService(
+                    userGroupRepository = userGroupRepository,
+                    namespaceService = namespaceService,
+                    userService = userService,
+                    permissionService = permissionService,
+                )
+            service.createFromRequest(
+                UserGroupCreateRequest(
+                    namespaceId = namespaceId,
+                    name = "Team",
+                    userExternalIdsToAdd = setOf("creator@example.com", "bob@example.com"),
+                ),
+                creatorExternalId = "creator@example.com",
+            )
+
+            verify(exactly = 1) {
+                userGroupRepository.addUsers(
+                    groupId,
+                    match { ids -> ids.toList().sorted() == listOf("bob@example.com", "creator@example.com") },
+                )
+            }
+            verify(exactly = 1) {
+                permissionService.applyShareBatch(
+                    EntityType.USER_GROUP,
+                    groupId.toString(),
+                    listOf(creator.id.toString() to PermissionRelation.ADMIN),
+                )
+            }
+        }
+
+        "createFromRequest keeps the creator ADMIN when the request lists them as a plain member" {
+            val groupId = randomUUID()
+            val group = UserGroup(metadata = EntityMetadata(id = groupId), namespaceId = namespaceId, name = "Team")
+            val searchResult =
+                UserGroupSearchResult(
+                    userGroupId = groupId,
+                    namespaceId = namespaceId,
+                    namespaceExternalId = externalId,
+                    name = "Team",
+                    userCount = 1,
+                )
+            val creator = makeUser("creator@example.com")
+
+            val userGroupRepository = mockk<UserGroupRepository>(relaxed = true)
+            val namespaceService = mockk<NamespaceService>()
+            val userService = mockk<UserService>(relaxed = true)
+            val permissionService = mockk<PermissionService>(relaxed = true)
+
+            every { namespaceService.getById(namespaceId) } returns namespace
+            every { userGroupRepository.save(any()) } returns group
+            every { userGroupRepository.findByIdWithDetails(groupId) } returns searchResult
+            every { userService.findByExternalIds(setOf("creator@example.com")) } returns listOf(creator)
+
+            val service =
+                buildService(
+                    userGroupRepository = userGroupRepository,
+                    namespaceService = namespaceService,
+                    userService = userService,
+                    permissionService = permissionService,
+                )
+            service.createFromRequest(
+                UserGroupCreateRequest(
+                    namespaceId = namespaceId,
+                    name = "Team",
+                    userExternalIdsToAdd = setOf("creator@example.com"),
+                ),
+                creatorExternalId = "creator@example.com",
+            )
+
+            verify(exactly = 1) {
+                permissionService.applyShareBatch(
+                    EntityType.USER_GROUP,
+                    groupId.toString(),
+                    listOf(creator.id.toString() to PermissionRelation.ADMIN),
+                )
+            }
+        }
+
+        "createFromRequest without creator keeps the previous behaviour" {
+            val groupId = randomUUID()
+            val group = UserGroup(metadata = EntityMetadata(id = groupId), namespaceId = namespaceId, name = "Team")
+            val searchResult =
+                UserGroupSearchResult(
+                    userGroupId = groupId,
+                    namespaceId = namespaceId,
+                    namespaceExternalId = externalId,
+                    name = "Team",
+                    userCount = 1,
+                )
+
+            val userGroupRepository = mockk<UserGroupRepository>(relaxed = true)
+            val namespaceService = mockk<NamespaceService>()
+            val permissionService = mockk<PermissionService>(relaxed = true)
+
+            every { namespaceService.getById(namespaceId) } returns namespace
+            every { userGroupRepository.save(any()) } returns group
+            every { userGroupRepository.findByIdWithDetails(groupId) } returns searchResult
+
+            val service =
+                buildService(
+                    userGroupRepository = userGroupRepository,
+                    namespaceService = namespaceService,
+                    permissionService = permissionService,
+                )
+            service.createFromRequest(
+                UserGroupCreateRequest(
+                    namespaceId = namespaceId,
+                    name = "Team",
+                    userExternalIdsToAdd = setOf("alice@example.com"),
+                ),
+            )
+
+            verify(exactly = 1) {
+                userGroupRepository.addUsers(groupId, match { ids -> ids.toSet() == setOf("alice@example.com") })
+            }
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
         "updateFromRequest renames the group, replaces agents, adds and removes users" {
             val groupId = randomUUID()
             val agentId = randomUUID()
