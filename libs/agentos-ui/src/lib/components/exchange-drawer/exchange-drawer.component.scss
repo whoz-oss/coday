@@ -411,6 +411,18 @@
   color: var(--color-text, #1d1d1f);
 }
 
+// A folder hovered by a drag: accepts the item (or the files), or refuses it.
+.exchange-drop--over {
+  background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+  outline: 2px solid var(--color-primary, #007aff);
+  outline-offset: -2px;
+}
+
+.exchange-drop--invalid {
+  outline: 2px dashed var(--color-error, #ff3b30);
+  outline-offset: -2px;
+}
+
 .exchange-drawer__tree {
   list-style: none;
   margin: 0;

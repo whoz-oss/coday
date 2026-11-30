@@ -832,6 +832,20 @@ export class ExchangeStateService {
     )
   }
 
+  /**
+   * Move the file or folder at [path] into the folder [toDirectory] ('' = the scope root), keeping its name. Like
+   * a rename, the server never overwrites: an existing name is reported as a conflict and nothing moves.
+   */
+  move(scope: ExchangeScope, path: string, toDirectory: string): Promise<ExchangeMutationResult> {
+    const name = path.split('/').pop() ?? path
+    const to = joinEntryPath(toDirectory, name)
+    return this.mutate(scope, (id) =>
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.controller.moveCaseFileExchange(id, { from: path, to })
+        : this.controller.moveNamespaceFileExchange(id, { from: path, to })
+    )
+  }
+
   /** What the folder at [path] holds, for the confirmation shown before it is deleted. Changes nothing. */
   folderSummary(
     scope: ExchangeScope,

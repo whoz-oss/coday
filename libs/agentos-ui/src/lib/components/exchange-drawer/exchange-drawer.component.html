@@ -1,4 +1,4 @@
-<div class="exchange-drawer">
+<div class="exchange-drawer" (dragover)="onStrayDragOver($event)" (drop)="onStrayDrop($event)">
   @if (activeFile(); as ref) {
     <agentos-exchange-content-viewer
       [file]="ref"
@@ -73,7 +73,13 @@
             </div>
           </div>
 
-          <div class="exchange-drawer__section-body">
+          <div
+            class="exchange-drawer__section-body"
+            [agentosExchangeDropTarget]="caseBodyTarget()"
+            [canWrite]="canWriteCase()"
+            (moveDropped)="onMoveDropped($event)"
+            (filesDropped)="onFilesDropped($event)"
+          >
             @if (environmentActive() && caseId(); as id) {
               <agentos-exchange-environment
                 [scope]="{ id: id }"
@@ -126,14 +132,27 @@
                   @if (caseBreadcrumb().length > 0 || caseFolders().length > 0) {
                     <agentos-exchange-folder-nav
                       [breadcrumb]="caseBreadcrumb()"
+                      [scope]="CASE"
+                      [canWrite]="canWriteCase()"
                       (navigated)="onFolderOpen(CASE, $event)"
+                      (moveDropped)="onMoveDropped($event)"
+                      (filesDropped)="onFilesDropped($event)"
                     />
                   }
 
                   @if (caseFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of caseFolders(); track folder.path) {
-                        <li role="listitem" class="exchange-drawer__folder-row">
+                        <li
+                          role="listitem"
+                          class="exchange-drawer__folder-row"
+                          [agentosExchangeDraggable]="folderSource(CASE, folder.path)"
+                          [agentosExchangeDropTarget]="folderTarget(CASE, folder.path)"
+                          [canWrite]="canWriteCase()"
+                          (dragRefused)="dragRefused.emit($event)"
+                          (moveDropped)="onMoveDropped($event)"
+                          (filesDropped)="onFilesDropped($event)"
+                        >
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -163,6 +182,13 @@
                           </button>
                           @if (canWriteCase()) {
                             <div class="exchange-drawer__folder-actions">
+                              <ds-icon-button
+                                icon="drive_file_move"
+                                variant="default"
+                                [title]="'Move ' + folder.name + ' to…'"
+                                [inputTrack]="'ExchangeDrawer-folderMove_CASE:' + folder.path"
+                                (action)="onFolderMove(CASE, folder.path)"
+                              />
                               <ds-icon-button
                                 icon="drive_file_rename_outline"
                                 variant="default"
@@ -204,6 +230,8 @@
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
                       (renameRequested)="openRenameForm($event)"
+                      (moveRequested)="openMoveForm($event, false)"
+                      (dragRefused)="dragRefused.emit($event)"
                     />
                     @if (caseHasMore()) {
                       <button
@@ -266,7 +294,13 @@
             </div>
           </div>
 
-          <div class="exchange-drawer__section-body">
+          <div
+            class="exchange-drawer__section-body"
+            [agentosExchangeDropTarget]="namespaceBodyTarget()"
+            [canWrite]="canWriteNamespace()"
+            (moveDropped)="onMoveDropped($event)"
+            (filesDropped)="onFilesDropped($event)"
+          >
             @switch (namespaceStatus()) {
               @case ('loading') {
                 <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading namespace files" /></div>
@@ -305,14 +339,27 @@
                   @if (namespaceBreadcrumb().length > 0 || namespaceFolders().length > 0) {
                     <agentos-exchange-folder-nav
                       [breadcrumb]="namespaceBreadcrumb()"
+                      [scope]="NAMESPACE"
+                      [canWrite]="canWriteNamespace()"
                       (navigated)="onFolderOpen(NAMESPACE, $event)"
+                      (moveDropped)="onMoveDropped($event)"
+                      (filesDropped)="onFilesDropped($event)"
                     />
                   }
 
                   @if (namespaceFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of namespaceFolders(); track folder.path) {
-                        <li role="listitem" class="exchange-drawer__folder-row">
+                        <li
+                          role="listitem"
+                          class="exchange-drawer__folder-row"
+                          [agentosExchangeDraggable]="folderSource(NAMESPACE, folder.path)"
+                          [agentosExchangeDropTarget]="folderTarget(NAMESPACE, folder.path)"
+                          [canWrite]="canWriteNamespace()"
+                          (dragRefused)="dragRefused.emit($event)"
+                          (moveDropped)="onMoveDropped($event)"
+                          (filesDropped)="onFilesDropped($event)"
+                        >
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -329,6 +376,13 @@
                           </button>
                           @if (canWriteNamespace()) {
                             <div class="exchange-drawer__folder-actions">
+                              <ds-icon-button
+                                icon="drive_file_move"
+                                variant="default"
+                                [title]="'Move ' + folder.name + ' to…'"
+                                [inputTrack]="'ExchangeDrawer-folderMove_NAMESPACE:' + folder.path"
+                                (action)="onFolderMove(NAMESPACE, folder.path)"
+                              />
                               <ds-icon-button
                                 icon="drive_file_rename_outline"
                                 variant="default"
@@ -373,6 +427,8 @@
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
                       (renameRequested)="openRenameForm($event)"
+                      (moveRequested)="openMoveForm($event, false)"
+                      (dragRefused)="dragRefused.emit($event)"
                     />
                     @if (namespaceHasMore()) {
                       <button
@@ -413,15 +469,27 @@
           autocomplete="off"
           maxlength="255"
           data-track="ExchangeDrawer-nameInput"
-          [attr.aria-label]="form.mode === 'create' ? 'New folder name' : 'New name for ' + (form.path ?? '')"
+          [attr.aria-label]="
+            form.mode === 'create'
+              ? 'New folder name'
+              : form.mode === 'move'
+                ? 'Move ' + (form.path ?? '') + ' to folder'
+                : 'New name for ' + (form.path ?? '')
+          "
           [attr.aria-invalid]="nameFormMessage() ? 'true' : null"
-          [placeholder]="form.mode === 'create' ? 'New folder name' : 'New name'"
+          [placeholder]="
+            form.mode === 'create'
+              ? 'New folder name'
+              : form.mode === 'move'
+                ? 'Destination folder (empty = root)'
+                : 'New name'
+          "
           [value]="form.value"
           (input)="onNameInput($event)"
           (keydown)="onNameKeydown($event)"
         />
         <button type="submit" class="exchange-drawer__retry" data-track="ExchangeDrawer-nameSave">
-          {{ form.mode === 'create' ? 'Create' : 'Rename' }}
+          {{ form.mode === 'create' ? 'Create' : form.mode === 'move' ? 'Move' : 'Rename' }}
         </button>
         <button
           type="button"

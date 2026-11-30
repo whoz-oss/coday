@@ -1195,6 +1195,70 @@ describe('ExchangeStateService', () => {
       })
     })
 
+    describe('move', () => {
+      it('moves a case item into a folder, keeping its name', async () => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(of(entry('archive/a.md')))
+
+        const result = await service.move(CASE, 'docs/a.md', 'archive')
+
+        expect(result).toEqual({ success: true })
+        expect(controller.moveCaseFileExchange).toHaveBeenCalledWith('c-1', { from: 'docs/a.md', to: 'archive/a.md' })
+      })
+
+      it('moves an item to the root of the scope', async () => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(of(entry('a.md')))
+
+        await service.move(CASE, 'docs/a.md', '')
+
+        expect(controller.moveCaseFileExchange).toHaveBeenCalledWith('c-1', { from: 'docs/a.md', to: 'a.md' })
+      })
+
+      it('moves a namespace folder', async () => {
+        init()
+        controller.moveNamespaceFileExchange.mockReturnValue(of(entry('x/docs')))
+
+        await service.move(NAMESPACE, 'docs', 'x')
+
+        expect(controller.moveNamespaceFileExchange).toHaveBeenCalledWith('ns-1', { from: 'docs', to: 'x/docs' })
+      })
+
+      it('reloads only the scope of the move', async () => {
+        init()
+        controller.moveNamespaceFileExchange.mockReturnValue(of(entry('x/a')))
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        await service.move(NAMESPACE, 'a', 'x')
+
+        expect(controller.browseNamespaceFilesExchange).toHaveBeenCalledTimes(1)
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('reports a name collision at the destination and does not reload', async () => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+        controller.browseCaseFilesExchange.mockClear()
+
+        const result = await service.move(CASE, 'a.md', 'docs')
+
+        expect(result).toEqual({ success: false, error: 'An item with this name already exists.' })
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('shows the server reason of a folder moved into itself', async () => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(
+          throwError(() => ({ status: 400, error: { message: 'Invalid path: Cannot move a folder inside itself' } }))
+        )
+
+        const result = await service.move(CASE, 'docs', 'docs/sub')
+
+        expect(result).toEqual({ success: false, error: 'Invalid path: Cannot move a folder inside itself' })
+      })
+    })
+
     describe('error messages', () => {
       it.each([
         [

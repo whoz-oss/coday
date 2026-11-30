@@ -22,7 +22,7 @@ import { deletedFilesInDirectory, indexGitChanges } from '../../services/exchang
 import { EnvironmentScope, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { ExchangeEnvironmentComponent } from '../exchange-environment/exchange-environment.component'
 import { ExchangeDirectoryEntry, ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
-import { ExchangePathSegment, ExchangeSortOrder } from '../../services/exchange-state.service'
+import { ExchangePathSegment, ExchangeSortOrder, parentEntryPath } from '../../services/exchange-state.service'
 import {
   ExchangeFileRef,
   ExchangeSaveStatus,
@@ -38,6 +38,20 @@ import { ExchangeFileListComponent } from '../exchange-file-list/exchange-file-l
 import { ExchangeFolderNavComponent } from '../exchange-folder-nav/exchange-folder-nav.component'
 import { ExchangeFileRow, ExchangeItemComponent } from '../exchange-item/exchange-item.component'
 import { FilteredFileTree } from '../../services/exchange-file-filter.utils'
+import {
+  dropVerdict,
+  ExchangeDragSource,
+  ExchangeDropTarget,
+  isOsFileDrag,
+  normalizeFolderPath,
+  validateFolderPath,
+} from '../../services/exchange-drag-drop.utils'
+import { ExchangeDraggableDirective } from '../exchange-drag-drop/exchange-draggable.directive'
+import {
+  ExchangeDropTargetDirective,
+  ExchangeFilesDrop,
+  ExchangeMoveDrop,
+} from '../exchange-drag-drop/exchange-drop-target.directive'
 
 export type ExchangeManifestStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -47,12 +61,14 @@ export interface ExchangeReferenceToggle {
   referenced: boolean
 }
 
-/** The inline form that asks for the name of a new folder, or the new name of an item. */
+/** The inline form that asks for the name of a new folder, the new name of an item, or where to move it. */
 interface ExchangeNameForm {
   scope: ExchangeScope
-  mode: 'create' | 'rename'
-  /** Path of the item being renamed. */
+  mode: 'create' | 'rename' | 'move'
+  /** Path of the item being renamed or moved. */
   path?: string
+  /** The item being moved is a folder. */
+  directory?: boolean
   value: string
   /** Local validation message. */
   error: string | null
@@ -86,6 +102,8 @@ interface ExchangeNameForm {
     ExchangeFolderNavComponent,
     ExchangeContentViewerComponent,
     ExchangeItemComponent,
+    ExchangeDraggableDirective,
+    ExchangeDropTargetDirective,
     NgTemplateOutlet,
   ],
   templateUrl: './exchange-drawer.component.html',
@@ -161,7 +179,7 @@ export class ExchangeDrawerComponent {
   readonly loadMoreRequested = output<ExchangeScope>()
   /** The user switched the order of a section's listing. */
   readonly sortChanged = output<{ scope: ExchangeScope; sort: ExchangeSortOrder }>()
-  readonly uploadRequested = output<{ scope: ExchangeScope; files: File[] }>()
+  readonly uploadRequested = output<{ scope: ExchangeScope; files: File[]; directory?: string }>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
   readonly deleteRequested = output<ExchangeFileRef>()
@@ -169,6 +187,10 @@ export class ExchangeDrawerComponent {
   readonly folderCreateRequested = output<{ scope: ExchangeScope; name: string }>()
   /** A file or folder was given a new name (same parent). */
   readonly renameRequested = output<{ ref: ExchangeFileRef; newName: string }>()
+  /** An item was dropped on a folder, or given a destination folder in the "Move to…" form. */
+  readonly moveRequested = output<{ ref: ExchangeFileRef; toDirectory: string; source: 'drag' | 'form' }>()
+  /** A drag of an item ended on a target that refused it: the reason. */
+  readonly dragRefused = output<string>()
   /** The delete button of a folder was pressed: the parent confirms it with the user. */
   readonly folderDeleteRequested = output<ExchangeFileRef>()
   readonly retryRequested = output<void>()
@@ -254,6 +276,18 @@ export class ExchangeDrawerComponent {
     this.focusNameInput()
   }
 
+  protected openMoveForm(ref: ExchangeFileRef, directory: boolean): void {
+    this.nameForm.set({
+      scope: ref.scope,
+      mode: 'move',
+      path: ref.path,
+      directory,
+      value: parentEntryPath(ref.path),
+      error: null,
+    })
+    this.focusNameInput()
+  }
+
   protected onNameInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value
     this.nameForm.update((form) => (form ? { ...form, value, error: null } : form))
@@ -274,6 +308,10 @@ export class ExchangeDrawerComponent {
   protected submitNameForm(): void {
     const form = this.nameForm()
     if (!form) return
+    if (form.mode === 'move') {
+      this.submitMoveForm(form)
+      return
+    }
     const error = validateEntryName(form.value)
     if (error) {
       this.nameForm.set({ ...form, error })
@@ -291,6 +329,33 @@ export class ExchangeDrawerComponent {
       }
       this.nameForm.set({ ...form, submitted: form.value })
       this.renameRequested.emit({ ref: { scope: form.scope, path: form.path }, newName: name })
+    }
+  }
+
+  /** The destination typed in the "Move to…" form: checked here as it is for a drop, then sent to the parent. */
+  private submitMoveForm(form: ExchangeNameForm): void {
+    if (form.path === undefined) return
+    const error = validateFolderPath(form.value)
+    if (error) {
+      this.nameForm.set({ ...form, error })
+      return
+    }
+    const toDirectory = normalizeFolderPath(form.value)
+    const verdict = dropVerdict(
+      { scope: form.scope, path: form.path, directory: !!form.directory },
+      { scope: form.scope, folderPath: toDirectory }
+    )
+    if (verdict.kind === 'noop') {
+      this.nameForm.set(null)
+    } else if (verdict.kind === 'refused') {
+      this.nameForm.set({ ...form, error: verdict.reason })
+    } else {
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.moveRequested.emit({
+        ref: { scope: form.scope, path: form.path },
+        toDirectory,
+        source: 'form',
+      })
     }
   }
 
@@ -315,6 +380,58 @@ export class ExchangeDrawerComponent {
 
   protected onFolderDelete(scope: ExchangeScope, path: string): void {
     this.folderDeleteRequested.emit({ scope, path })
+  }
+
+  protected onFolderMove(scope: ExchangeScope, path: string): void {
+    this.openMoveForm({ scope, path }, true)
+  }
+
+  // ── Drag & drop ────────────────────────────────────────────────────────────────
+  /** What a folder row is dragged as: null for a reader. */
+  protected folderSource(scope: ExchangeScope, path: string): ExchangeDragSource | null {
+    const canWrite = scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+    return canWrite ? { scope, path, directory: true } : null
+  }
+
+  /** The folder row [path] takes drops. */
+  protected folderTarget(scope: ExchangeScope, path: string): ExchangeDropTarget {
+    return { scope, folderPath: path }
+  }
+
+  /** The listing of a section takes drops into the folder being browsed, unless it shows no listing. */
+  protected readonly caseBodyTarget = computed<ExchangeDropTarget | null>(() =>
+    this.caseStatus() === 'ready' && !this.caseQuery()
+      ? { scope: this.CASE, folderPath: this.caseBreadcrumb().at(-1)?.path ?? '' }
+      : null
+  )
+  protected readonly namespaceBodyTarget = computed<ExchangeDropTarget | null>(() =>
+    this.namespaceStatus() === 'ready' && !this.namespaceQuery()
+      ? { scope: this.NAMESPACE, folderPath: this.namespaceBreadcrumb().at(-1)?.path ?? '' }
+      : null
+  )
+
+  protected onMoveDropped(event: ExchangeMoveDrop): void {
+    this.moveRequested.emit({
+      ref: { scope: event.source.scope, path: event.source.path },
+      toDirectory: event.toDirectory,
+      source: 'drag',
+    })
+  }
+
+  protected onFilesDropped(event: ExchangeFilesDrop): void {
+    this.uploadRequested.emit({ scope: event.scope, files: event.files, directory: event.directory })
+  }
+
+  /**
+   * Files dropped on no folder of the drawer (its header, for instance) must not make the browser open them: the
+   * drag is not accepted (no preventDefault), so the cursor says no-drop and nothing is dropped.
+   */
+  protected onStrayDragOver(event: DragEvent): void {
+    if (event.dataTransfer && isOsFileDrag(event.dataTransfer.types)) event.dataTransfer.dropEffect = 'none'
+  }
+
+  protected onStrayDrop(event: DragEvent): void {
+    if (isOsFileDrag(event.dataTransfer?.types)) event.preventDefault()
   }
 
   private tree(

@@ -469,12 +469,12 @@ export class ExchangeShellComponent {
   }
 
   // ── Upload (case or namespace, per the drawer section's scope) ────────────────
-  protected async onUpload(payload: { scope: ExchangeScope; files: File[] }): Promise<void> {
+  protected async onUpload(payload: { scope: ExchangeScope; files: File[]; directory?: string }): Promise<void> {
     if (this.scopeForbidden(payload.scope)) return
     this.actionError.set(null)
     // The folder is read once: a batch goes where the user was when choosing the files, even if they browse on
-    // while it uploads.
-    const directory = this.state.currentDirectory(payload.scope)
+    // while it uploads. Files dropped on a folder go to that folder.
+    const directory = payload.directory ?? this.state.currentDirectory(payload.scope)
     // Upload every selected file even if one fails, then report all failures together — a leading
     // failure (e.g. a duplicate) must not silently skip the rest of the batch.
     const failures: { name: string; error: string }[] = []
@@ -571,6 +571,30 @@ export class ExchangeShellComponent {
     this.nameFormClosedSeq.update((n) => n + 1)
     // The file shown in the viewer, or one inside the renamed folder, has a new path: the viewer closes.
     if (this.isSelectedWithin(ref)) this.clearSelection()
+  }
+
+  /** Move an item into a folder of its scope, dropped on it or typed in the "Move to…" form. */
+  protected async onMove(event: { ref: ExchangeFileRef; toDirectory: string; source: 'drag' | 'form' }): Promise<void> {
+    const { ref, toDirectory, source } = event
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.move(ref.scope, ref.path, toDirectory)
+    if (!result.success) {
+      const message = result.error ?? 'The item could not be moved.'
+      // The form shows its own answer; a drop has no form, so the alert of the drawer says it.
+      if (source === 'form') this.nameFormError.set(message)
+      else this.actionError.set(message)
+      return
+    }
+    if (source === 'form') this.nameFormClosedSeq.update((n) => n + 1)
+    // The file shown in the viewer, or one inside the moved folder, has a new path: the viewer closes.
+    if (this.isSelectedWithin(ref)) this.clearSelection()
+  }
+
+  /** A drag of an item ended on a target that refused it. */
+  protected onDragRefused(reason: string): void {
+    this.actionError.set(reason)
   }
 
   /** Count what the folder holds, then ask the user to confirm: the dialog says how many items will go. */

@@ -1718,6 +1718,119 @@ describe('ExchangeShellComponent file manager', () => {
 
       expect(api.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File), 'shared/sub')
     })
+
+    it('uses the folder the files were dropped on, not the one being browsed', async () => {
+      const { shell, state, api } = setup()
+      state.browseCase('docs')
+
+      await shell['onUpload']({ scope: CASE, files: [new File(['1'], 'one.txt')], directory: 'docs/old' })
+
+      expect(api.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), 'docs/old')
+    })
+
+    it('uploads to the root when files are dropped on the root crumb', async () => {
+      const { shell, state, api } = setup()
+      state.browseCase('docs')
+
+      await shell['onUpload']({ scope: CASE, files: [new File(['1'], 'one.txt')], directory: '' })
+
+      expect(api.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), undefined)
+    })
+  })
+
+  describe('move', () => {
+    it.each([
+      [CASE, 'c-1', () => 'moveCaseFileExchange' as const],
+      [NAMESPACE, 'ns-1', () => 'moveNamespaceFileExchange' as const],
+    ])('moves a %s item into the folder, keeping its name', async (scope, id, method) => {
+      const { shell, api } = setup()
+
+      await shell['onMove']({ ref: { scope, path: 'docs/a.md' }, toDirectory: 'archive', source: 'drag' })
+
+      expect(api[method()]).toHaveBeenCalledWith(id, { from: 'docs/a.md', to: 'archive/a.md' })
+      expect(shell['actionError']()).toBeNull()
+    })
+
+    it('closes the name form when the move came from it', async () => {
+      const { shell } = setup()
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'a.md' }, toDirectory: 'docs', source: 'form' })
+
+      expect(shell['nameFormClosedSeq']()).toBe(closed + 1)
+    })
+
+    it('does not touch the name form for a drop', async () => {
+      const { shell } = setup()
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'a.md' }, toDirectory: 'docs', source: 'drag' })
+
+      expect(shell['nameFormClosedSeq']()).toBe(closed)
+    })
+
+    it('closes the viewer when the open file is moved, or lies under the moved folder', async () => {
+      const { shell } = setup()
+      shell['selectedFile'].set({ scope: CASE, path: 'docs/a.md' })
+      await shell['onMove']({ ref: { scope: CASE, path: 'docs/a.md' }, toDirectory: '', source: 'drag' })
+      expect(shell['selectedFile']()).toBeNull()
+
+      shell['selectedFile'].set({ scope: CASE, path: 'docs/deep/a.md' })
+      await shell['onMove']({ ref: { scope: CASE, path: 'docs' }, toDirectory: 'archive', source: 'drag' })
+      expect(shell['selectedFile']()).toBeNull()
+    })
+
+    it('keeps the viewer on another file', async () => {
+      const { shell } = setup()
+      shell['selectedFile'].set({ scope: CASE, path: 'docs-old/a.md' })
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'docs' }, toDirectory: 'archive', source: 'drag' })
+
+      expect(shell['selectedFile']()).toEqual({ scope: CASE, path: 'docs-old/a.md' })
+    })
+
+    it('shows a collision of a drop in the alert of the drawer, and keeps the viewer', async () => {
+      const { shell, api } = setup()
+      api.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      shell['selectedFile'].set({ scope: CASE, path: 'a.md' })
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'a.md' }, toDirectory: 'docs', source: 'drag' })
+
+      expect(shell['actionError']()).toBe('An item with this name already exists.')
+      expect(shell['nameFormError']()).toBeNull()
+      expect(shell['selectedFile']()).toEqual({ scope: CASE, path: 'a.md' })
+    })
+
+    it('gives the refusal of the form back to the form, and never closes it', async () => {
+      const { shell, api } = setup()
+      api.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'a.md' }, toDirectory: 'docs', source: 'form' })
+
+      expect(shell['nameFormError']()).toBe('An item with this name already exists.')
+      expect(shell['actionError']()).toBeNull()
+      expect(shell['nameFormClosedSeq']()).toBe(closed)
+    })
+
+    it('shows the reason of a drag that ended on a refused target', () => {
+      const { shell } = setup()
+
+      shell['onDragRefused']('Files cannot be moved between case files and namespace files.')
+
+      expect(shell['actionError']()).toBe('Files cannot be moved between case files and namespace files.')
+    })
+
+    it('sends nothing for a scope that is forbidden', async () => {
+      const { fixture, shell, api, state } = setup()
+      api.browseCaseFilesExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+      state.refreshCase()
+      fixture.detectChanges()
+
+      await shell['onMove']({ ref: { scope: CASE, path: 'a.md' }, toDirectory: 'docs', source: 'drag' })
+
+      expect(api.moveCaseFileExchange).not.toHaveBeenCalled()
+    })
   })
 
   describe('read-only', () => {

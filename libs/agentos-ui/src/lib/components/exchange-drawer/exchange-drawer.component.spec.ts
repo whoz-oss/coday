@@ -4,6 +4,8 @@ import { MatDialog } from '@angular/material/dialog'
 import { ExchangeEnvironmentService, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeDragService } from '../../services/exchange-drag.service'
+import { EXCHANGE_DRAG_TYPE } from '../../services/exchange-drag-drop.utils'
 import { ExchangeDrawerComponent } from './exchange-drawer.component'
 
 describe('ExchangeDrawerComponent namespace filter', () => {
@@ -594,6 +596,208 @@ describe('ExchangeDrawerComponent file manager', () => {
     fixture.componentRef.setInput('caseFiles', [])
     fixture.detectChanges()
     expect(el.textContent).toContain('Upload a file or create a folder.')
+  })
+})
+
+describe('ExchangeDrawerComponent drag & drop move', () => {
+  const CASE = ExchangeFileEntryScopeEnum.CASE
+  const NS = ExchangeFileEntryScopeEnum.NAMESPACE
+  const folder = (path: string) => ({ path, name: path.split('/').pop() as string, directory: true })
+  const file = (path: string) => ({ path, name: path.split('/').pop() as string, directory: false, size: 1 })
+
+  function setup(write = true) {
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
+    const fixture = TestBed.createComponent(ExchangeDrawerComponent)
+    fixture.componentRef.setInput('caseStatus', 'ready')
+    fixture.componentRef.setInput('caseSectionVisible', true)
+    fixture.componentRef.setInput('canWriteCase', write)
+    fixture.componentRef.setInput('caseFolders', [folder('docs')])
+    fixture.componentRef.setInput('caseFiles', [file('notes.md')])
+    fixture.componentRef.setInput('namespaceStatus', 'ready')
+    fixture.componentRef.setInput('namespaceSectionVisible', true)
+    fixture.componentRef.setInput('canWriteNamespace', write)
+    fixture.componentRef.setInput('namespaceFolders', [folder('shared')])
+    fixture.componentRef.setInput('namespaceFiles', [file('readme.md')])
+    const moved = jest.fn()
+    const uploaded = jest.fn()
+    fixture.componentInstance.moveRequested.subscribe(moved)
+    fixture.componentInstance.uploadRequested.subscribe(uploaded)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const drag = TestBed.inject(ExchangeDragService)
+    const nameInput = () => el.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
+    const type = (value: string) => {
+      const input = nameInput()!
+      input.value = value
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+    const press = (key: string) => {
+      nameInput()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      fixture.detectChanges()
+    }
+    const dispatch = (element: Element, name: string, types: string[], files: File[] = []) => {
+      const event = new Event(name, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: { types, files, dropEffect: 'none' } })
+      element.dispatchEvent(event)
+      fixture.detectChanges()
+      return event
+    }
+    return { fixture, el, moved, uploaded, drag, nameInput, type, press, dispatch }
+  }
+
+  const caseFolderRow = '[data-track="ExchangeDrawer-caseSection"] .exchange-drawer__folder-row'
+  const moveButton = 'ds-icon-button[icon="drive_file_move"] button'
+
+  it('makes the folder rows of a writer draggable, and not those of a reader', () => {
+    expect(setup(true).el.querySelector(caseFolderRow)?.getAttribute('draggable')).toBe('true')
+    expect(setup(false).el.querySelector(caseFolderRow)?.hasAttribute('draggable')).toBe(false)
+  })
+
+  it('moves a dropped item into the folder row', () => {
+    const { el, moved, drag, dispatch } = setup()
+    drag.source.set({ scope: CASE, path: 'notes.md', directory: false })
+
+    dispatch(el.querySelector(caseFolderRow)!, 'drop', [EXCHANGE_DRAG_TYPE])
+
+    expect(moved).toHaveBeenCalledWith({
+      ref: { scope: CASE, path: 'notes.md' },
+      toDirectory: 'docs',
+      source: 'drag',
+    })
+  })
+
+  it('does not take an item of the other scope', () => {
+    const { el, moved, drag, dispatch } = setup()
+    drag.source.set({ scope: NS, path: 'readme.md', directory: false })
+
+    dispatch(el.querySelector(caseFolderRow)!, 'drop', [EXCHANGE_DRAG_TYPE])
+
+    expect(moved).not.toHaveBeenCalled()
+  })
+
+  it('uploads files dropped on a folder row into that folder', () => {
+    const { el, uploaded, dispatch } = setup()
+    const dropped = new File(['x'], 'x.txt')
+
+    dispatch(el.querySelector(caseFolderRow)!, 'drop', ['Files'], [dropped])
+
+    expect(uploaded).toHaveBeenCalledWith({ scope: CASE, files: [dropped], directory: 'docs' })
+  })
+
+  it('uploads files dropped on the section into the folder being browsed', () => {
+    const { fixture, el, uploaded, dispatch } = setup()
+    fixture.componentRef.setInput('caseBreadcrumb', [{ label: 'docs', path: 'docs' }])
+    fixture.detectChanges()
+    const dropped = new File(['x'], 'x.txt')
+
+    dispatch(
+      el.querySelector('[data-track="ExchangeDrawer-caseSection"] .exchange-drawer__section-body')!,
+      'drop',
+      ['Files'],
+      [dropped]
+    )
+
+    expect(uploaded).toHaveBeenCalledWith({ scope: CASE, files: [dropped], directory: 'docs' })
+  })
+
+  it('does not upload files dropped on a reader section', () => {
+    const { el, uploaded, dispatch } = setup(false)
+
+    dispatch(
+      el.querySelector('[data-track="ExchangeDrawer-caseSection"] .exchange-drawer__section-body')!,
+      'drop',
+      ['Files'],
+      [new File(['x'], 'x.txt')]
+    )
+
+    expect(uploaded).not.toHaveBeenCalled()
+  })
+
+  it('keeps the browser from opening files dropped outside any folder', () => {
+    const { el, dispatch } = setup()
+    const event = dispatch(el.querySelector('.exchange-drawer__header')!, 'drop', ['Files'])
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  describe('"Move to…" form', () => {
+    it('starts at the current parent of a folder and emits the typed destination', () => {
+      const { fixture, el, moved, nameInput, type, press } = setup()
+      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
+      fixture.detectChanges()
+      expect(nameInput()?.value).toBe('')
+      expect(nameInput()?.getAttribute('aria-label')).toBe('Move docs to folder')
+
+      type('/archive/2026/')
+      press('Enter')
+
+      expect(moved).toHaveBeenCalledWith({
+        ref: { scope: CASE, path: 'docs' },
+        toDirectory: 'archive/2026',
+        source: 'form',
+      })
+    })
+
+    it('moves a file from its list row, starting at its folder', () => {
+      const { fixture, el, moved, nameInput, type, press } = setup()
+      fixture.componentRef.setInput('caseFiles', [file('docs/guide.md')])
+      fixture.detectChanges()
+      el.querySelector<HTMLButtonElement>(
+        `[data-track="ExchangeDrawer-caseSection"] agentos-exchange-file-list ${moveButton}`
+      )!.click()
+      fixture.detectChanges()
+      expect(nameInput()?.value).toBe('docs')
+
+      type('')
+      press('Enter')
+
+      expect(moved).toHaveBeenCalledWith({
+        ref: { scope: CASE, path: 'docs/guide.md' },
+        toDirectory: '',
+        source: 'form',
+      })
+    })
+
+    it('refuses a folder moved into itself or its child, without emitting', () => {
+      const { fixture, el, moved, type, press } = setup()
+      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
+      fixture.detectChanges()
+
+      type('docs/sub')
+      press('Enter')
+
+      expect(moved).not.toHaveBeenCalled()
+      expect(el.querySelector('.exchange-drawer__name-error')?.textContent).toContain('cannot be moved into itself')
+    })
+
+    it('refuses an invalid destination without emitting', () => {
+      const { fixture, el, moved, type, press } = setup()
+      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
+      fixture.detectChanges()
+
+      type('a/../b')
+      press('Enter')
+
+      expect(moved).not.toHaveBeenCalled()
+      expect(el.querySelector('.exchange-drawer__name-error')).not.toBeNull()
+    })
+
+    it('closes without emitting when the destination is the current folder', () => {
+      const { fixture, el, moved, nameInput, press } = setup()
+      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
+      fixture.detectChanges()
+
+      press('Enter')
+
+      expect(moved).not.toHaveBeenCalled()
+      expect(nameInput()).toBeNull()
+    })
+
+    it('offers no "Move to…" to a reader', () => {
+      const { el } = setup(false)
+      expect(el.querySelector(moveButton)).toBeNull()
+    })
   })
 })
 
