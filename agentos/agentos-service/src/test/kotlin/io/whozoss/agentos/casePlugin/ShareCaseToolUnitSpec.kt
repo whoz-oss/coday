@@ -292,7 +292,7 @@ class ShareCaseToolUnitSpec :
         "the input schema requires members, and declares caseId and the member fields" {
             val schema = mapper.readTree(tool().inputSchema)
 
-            schema["required"].map { it.asArray() }.toList() shouldBe listOf("members")
+            schema["required"].map { it.asString() }.toList() shouldBe listOf("members")
             schema["properties"].propertyNames().toList() shouldBe listOf("caseId", "members")
             schema["properties"]["members"]["items"]["properties"].propertyNames().toList() shouldBe
                 listOf("userId", "externalId", "role")

@@ -62,8 +62,20 @@ class UsageTrackingChatModelSpec :
                 AssistantMessage
                     .builder()
                     .content(text)
-                    .toolCalls(if (tool) listOf(AssistantMessage.ToolCall("call-1", "function", "testTool", "{}")) else emptyList())
-                    .build()
+                    .toolCalls(
+                        if (tool) {
+                            listOf(
+                                AssistantMessage.ToolCall(
+                                    "call-1",
+                                    "function",
+                                    "testTool",
+                                    "{}",
+                                ),
+                            )
+                        } else {
+                            emptyList()
+                        },
+                    ).build()
             val metadata = ChatResponseMetadata.builder()
             if (withUsage) {
                 val native =
@@ -104,7 +116,7 @@ class UsageTrackingChatModelSpec :
 
         "the context figures of the accumulator come from the last call and the model's context window" {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } returns response()
             val accumulator = UsageAccumulator()
             val windowed = model.copy(contextWindow = 200_000L)
@@ -115,7 +127,7 @@ class UsageTrackingChatModelSpec :
 
         "a model without context window leaves the accumulator window unknown" {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } returns response()
             val accumulator = UsageAccumulator()
             UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
@@ -166,7 +178,9 @@ class UsageTrackingChatModelSpec :
             every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.stream(any<Prompt>()) } returns Flux.just(response(), response(withUsage = false))
             val accumulator = UsageAccumulator()
-            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model)
+                .stream(Prompt("Hello"))
+                .blockLast(Duration.ofSeconds(2))
             accumulator.total.totalTokens shouldBe 15L
             accumulator.total.estimatedCostUsd shouldBe 15.0
         }
@@ -178,7 +192,9 @@ class UsageTrackingChatModelSpec :
                 Flux.concat(Flux.just(response()), Flux.error(IllegalStateException("provider failure")))
             val accumulator = UsageAccumulator()
             shouldThrow<IllegalStateException> {
-                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model)
+                    .stream(Prompt("Hello"))
+                    .blockLast(Duration.ofSeconds(2))
             }
             accumulator.total.totalTokens shouldBe 15L
             accumulator.failed shouldBe true
@@ -239,7 +255,9 @@ class UsageTrackingChatModelSpec :
             }
 
             shouldThrow<CostRunStopped> {
-                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model)
+                    .stream(Prompt("Hello"))
+                    .blockLast(Duration.ofSeconds(2))
             }
 
             accumulator.total.totalTokens shouldBe 15L
@@ -255,7 +273,9 @@ class UsageTrackingChatModelSpec :
             val accumulator = UsageAccumulator()
 
             shouldThrow<CompletionException> {
-                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+                UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model)
+                    .stream(Prompt("Hello"))
+                    .blockLast(Duration.ofSeconds(2))
             } shouldBe cancellation
 
             accumulator.total.totalTokens shouldBe 15L
@@ -335,15 +355,18 @@ class UsageTrackingChatModelSpec :
                     val index = prompts.size
                     prompts.add(prompt)
                     val messages = prompt.instructions
-                    val summaryRequested = messages.last() is UserMessage && messages.getOrNull(messages.size - 2) is ToolResponseMessage
+                    val summaryRequested =
+                        messages.last() is UserMessage && messages.getOrNull(messages.size - 2) is ToolResponseMessage
                     return reply(index, summaryRequested)
                 }
+
                 val raw = mockk<ChatModel>()
                 every { raw.options } returns options
                 every { raw.call(any<Prompt>()) } answers { answer(firstArg()) }
                 every { raw.stream(any<Prompt>()) } answers { Flux.just(answer(firstArg())) }
                 val accumulator = UsageAccumulator()
-                val tracked = UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model, maxToolRounds = maxToolRounds)
+                val tracked =
+                    UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model, maxToolRounds = maxToolRounds)
                 val prompt = Prompt(listOf(UserMessage("Hello")), options)
                 val responses =
                     if (streaming) {
@@ -390,7 +413,8 @@ class UsageTrackingChatModelSpec :
             }
 
             "$mode: an answer right after the last allowed tool round completes the run normally" {
-                val result = limitedRun { index, _ -> if (index < 2) response(tool = true) else response(text = "Finished") }
+                val result =
+                    limitedRun { index, _ -> if (index < 2) response(tool = true) else response(text = "Finished") }
 
                 result.text() shouldBe "Finished"
                 result.limitMarker() shouldBe null
@@ -411,7 +435,13 @@ class UsageTrackingChatModelSpec :
             "$mode: a summary that announces a tool call ends with the fallback text" {
                 val result =
                     limitedRun { _, summaryRequested ->
-                        if (summaryRequested) response(tool = true, text = "Let me check one more file.") else response(tool = true)
+                        if (summaryRequested) {
+                            response(tool = true, text = "Let me check one more file.")
+                        } else {
+                            response(
+                                tool = true,
+                            )
+                        }
                     }
 
                 result.text() shouldBe
@@ -561,8 +591,9 @@ class UsageTrackingChatModelSpec :
                 AnthropicChatOptions
                     .builder()
                     .model("claude-sonnet-4-5")
-                    .cacheOptions(AnthropicCacheOptions.builder().strategy(AnthropicCacheStrategy.CONVERSATION_HISTORY).build())
-                    .build()
+                    .cacheOptions(
+                        AnthropicCacheOptions.builder().strategy(AnthropicCacheStrategy.CONVERSATION_HISTORY).build(),
+                    ).build()
             val raw = mockk<ChatModel>()
             every { raw.options } returns providerOptions
             val received = slot<Prompt>()

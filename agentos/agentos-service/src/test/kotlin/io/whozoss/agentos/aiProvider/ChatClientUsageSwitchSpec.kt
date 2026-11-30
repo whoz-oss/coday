@@ -92,10 +92,16 @@ class ChatClientUsageSwitchSpec :
                                     .totalTokens(15)
                                     .build()
                             return ChatResponse(
-                                listOf(Generation(message, ChatGenerationMetadata.builder().finishReason(finishReason).build())),
+                                listOf(
+                                    Generation(
+                                        message,
+                                        ChatGenerationMetadata.builder().finishReason(finishReason).build(),
+                                    ),
+                                ),
                                 ChatResponseMetadata.builder().usage(DefaultUsage(10, 5, 15, nativeUsage)).build(),
                             )
                         }
+
                         val nativeModel =
                             object : ChatModel {
                                 override fun call(prompt: Prompt): ChatResponse = nextResponse(prompt)
@@ -111,7 +117,21 @@ class ChatClientUsageSwitchSpec :
                             }
                         val factory =
                             mockk<ChatModelFactory> {
-                                every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
+                                every {
+                                    createChatModel(
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                        any(),
+                                    )
+                                } returns
+                                    nativeModel
                             }
                         val provider =
                             AiProvider(
@@ -136,10 +156,15 @@ class ChatClientUsageSwitchSpec :
                             }
                         val client =
                             ChatClientProvider(factory, usageConfig = UsageConfigProperties(enabled))
-                                .getChatClient(model, provider, accumulator = accumulator, promptCacheTtl = PromptCacheTtl.STANDARD)
+                                .getChatClient(
+                                    model,
+                                    provider,
+                                    accumulator = accumulator,
+                                    promptCacheTtl = PromptCacheTtl.STANDARD,
+                                )
                         // AgentSimple attaches resolved tool callbacks to each prompt, not to model defaults.
                         val prompt = client.prompt("Hello")
-                        if (withTool) prompt.toolCallbacks(callback)
+                        if (withTool) prompt.tools(callback)
                         val content =
                             if (streaming) {
                                 prompt
