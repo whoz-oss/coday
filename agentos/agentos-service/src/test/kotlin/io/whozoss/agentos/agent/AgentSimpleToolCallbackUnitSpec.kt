@@ -224,6 +224,72 @@ class AgentSimpleToolCallbackUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // Case id of the tool context
+        // -------------------------------------------------------------------------
+
+        "a prefixed tool gets the running case id in its context even without a response of its integration" {
+            // Regression #1876: the case events are filtered per integration, so on the first CASE__ call
+            // there is none and the case id derived from them was null (MISSING_CASE_CONTEXT).
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+
+            var received: ToolContext? = null
+            val probe =
+                object : StandardTool<Nothing> {
+                    override val name = "CASE__probe"
+                    override val description = "Records its context"
+                    override val inputSchema = """{"type":"object","properties":{}}"""
+                    override val version = "1.0.0"
+                    override val paramType: Class<Nothing>? = null
+
+                    override suspend fun execute(
+                        input: Nothing?,
+                        context: ToolContext,
+                    ): ToolExecutionResult {
+                        received = context
+                        return ToolExecutionResult.success("ok")
+                    }
+                }
+            // A response of another integration only: it must stay filtered out.
+            val otherIntegrationResponse =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "other-1",
+                    toolName = "FILES__readFile",
+                    output = MessageContent.Text("content"),
+                    success = true,
+                )
+
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            val toolCallbackSlot = slot<List<ToolCallback>>()
+            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).stream() } answers {
+                toolCallbackSlot.captured.first { it.toolDefinition.name() == "CASE__probe" }.call("{}")
+                mockStreamSpec
+            }
+            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("done")
+
+            val agent =
+                AgentSimple(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    chatClient = mockChatClient,
+                    tools = listOf(probe),
+                    caseEventsProvider = { listOf(otherIntegrationResponse) },
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+            agent.run(listOf(userMessage(namespaceId, caseId, "start a case"))).toList()
+
+            val context = received
+            context.shouldNotBeNull()
+            context.caseId shouldBe caseId
+            context.caseEvents shouldHaveSize 0
+        }
+
+        // -------------------------------------------------------------------------
         // History replay safety (empty-args crash fix)
         // -------------------------------------------------------------------------
 
