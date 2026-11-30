@@ -119,6 +119,10 @@ class AgentFinishedEventNode(
     val usageTotalTokens: Long? = null,
     val usageEstimatedCostUsd: Double? = null,
     val maxIterationsReached: Int? = null,
+    /** Context size of the last LLM call of the run; null on nodes persisted before this property existed. */
+    val contextTokens: Long? = null,
+    /** Context window of the model that ran; null when not configured or on older nodes. */
+    val contextWindow: Long? = null,
     created: Instant = Instant.now(),
     createdBy: String? = null,
     modified: Instant = Instant.now(),
@@ -165,11 +169,15 @@ class MessageEventNode(
     val reasoningEffort: String? = null,
     /** Enum name of the [io.whozoss.agentos.sdk.aiProvider.ReasoningEffort] asked, before the provider's limits. */
     val requestedReasoningEffort: String? = null,
+    /** Id of the user message this one re-runs, null for a regular message (see MessageEvent.rerunOf). */
+    val rerunOf: String? = null,
     created: Instant = Instant.now(),
     createdBy: String? = null,
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    /** Null on historical nodes means legacy invocation. */
+    val startsAgentTurn: Boolean? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ToolRequestEvent")

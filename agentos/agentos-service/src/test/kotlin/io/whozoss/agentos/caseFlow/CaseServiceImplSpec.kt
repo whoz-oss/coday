@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveAtLeastSize
 import io.kotest.matchers.nulls.shouldBeNull
@@ -264,6 +265,7 @@ class CaseServiceImplSpec :
                     coEvery { findAgentByName(agentName, any(), any()) } returns agent
                 },
             coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+            namespaceRunCostThreshold: Double? = null,
         ): CaseServiceImpl {
             val namespace =
                 Namespace(
@@ -274,7 +276,7 @@ class CaseServiceImplSpec :
             val namespaceService =
                 mockk<NamespaceService> {
                     every { findById(namespaceId) } returns namespace
-                    every { resolveRunCostThreshold(any()) } returns null
+                    every { resolveRunCostThreshold(any()) } returns namespaceRunCostThreshold
                 }
             return CaseServiceImpl(
                 agentService = agentService,
@@ -297,6 +299,329 @@ class CaseServiceImplSpec :
                 runCostService = runCostService,
                 coroutineContext = coroutineContext,
             )
+        }
+
+        listOf(false, true).forEach { gated ->
+            listOf(CaseStatus.KILLED, CaseStatus.ERROR).forEach { terminal ->
+                "explicit messages reject $terminal without writes gated=$gated" {
+                    val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                    val gate = if (gated) mockk<CaseLaunchGate>(relaxed = true) else null
+                    val service = buildService(caseEventService = events, caseLaunchGate = gate,
+                        coroutineContext = StandardTestDispatcher())
+                    try {
+                        val case = service.create(Case(namespaceId = namespaceId, status = terminal))
+                        val before = events.findByParent(case.id)
+                        listOf(io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                            io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN).forEach { mode ->
+                            shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Do not reopen")),
+                                    mode = mode, agentName = agentName.takeIf { mode == io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT })
+                            }.statusCode.value() shouldBe 409
+                        }
+                        service.getById(case.id).status shouldBe terminal
+                        events.findByParent(case.id) shouldBe before
+                        service.getCaseRuntime(case.id).claimPending().shouldBeNull()
+                    } finally { service.shutdown() }
+                }
+            }
+        }
+
+        listOf(false, true).forEach { gated ->
+            listOf(false, true).forEach { kill ->
+                "cancellation during explicit message persistence prevents launch gated=$gated kill=$kill" {
+                    val realEvents = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                    val entered = CountDownLatch(1)
+                    val release = CountDownLatch(1)
+                    val finished = CountDownLatch(1)
+                    var failure: Throwable? = null
+                    val executions = AtomicInteger()
+                    val agent = finishingAgent()
+                    every { agent.run(any<List<CaseEvent>>(), any()) } answers {
+                        executions.incrementAndGet()
+                        val id = firstArg<List<CaseEvent>>().first().caseId
+                        flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = id,
+                            agentId = agentId, agentName = agentName)) }
+                    }
+                    val events = mockk<CaseEventService> {
+                        every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
+                        every { create(any()) } answers {
+                            val event = firstArg<CaseEvent>()
+                            if (event is MessageEvent) {
+                                entered.countDown()
+                                check(release.await(5, TimeUnit.SECONDS))
+                            }
+                            realEvents.create(event)
+                        }
+                    }
+                    val gate = if (gated) mockk<CaseLaunchGate> {
+                        every { requireAccepting(any()) } just Runs
+                        every { launchDecision(any()) } returns LaunchDecision.Admit
+                        every { withAdmission(any(), any(), any<() -> Unit>()) } answers { thirdArg<() -> Unit>().invoke(); true }
+                        every { keepOpenOnShutdown(any()) } returns false
+                    } else null
+                    val service = buildService(agent = agent, caseEventService = events, caseLaunchGate = gate)
+                    try {
+                        val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                        val runtime = service.getCaseRuntime(case.id)
+                        thread(isDaemon = true) {
+                            try {
+                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel me")),
+                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                            } catch (e: Throwable) { failure = e } finally { finished.countDown() }
+                        }
+                        entered.await(5, TimeUnit.SECONDS) shouldBe true
+                        if (kill) service.killCase(case.id) else service.interruptCase(case.id)
+                        val statusEventsAtCancellation = realEvents.findByParent(case.id).filterIsInstance<CaseStatusEvent>().size
+                        release.countDown()
+                        finished.await(5, TimeUnit.SECONDS) shouldBe true
+                        failure.shouldBeNull()
+                        delay(100)
+                        executions.get() shouldBe 0
+                        realEvents.findByParent(case.id).filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
+                        realEvents.findByParent(case.id).filterIsInstance<CaseStatusEvent>().size shouldBe statusEventsAtCancellation
+                        service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
+                        runtime.isRunning() shouldBe false
+                    } finally { release.countDown(); service.shutdown() }
+                }
+            }
+        }
+
+        listOf(false, true).forEach { kill ->
+            "cancelled explicit admission cannot overwrite status after blocked PENDING save kill=$kill" {
+                val repository = spyk(InMemoryCaseRepository())
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val blockOnce = AtomicBoolean(true)
+                every { repository.save(any()) } answers {
+                    val candidate = firstArg<Case>()
+                    if (candidate.status == CaseStatus.PENDING && blockOnce.compareAndSet(true, false)) {
+                        val before = repository.findById(candidate.id)
+                        entered.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                        if (repository.findById(candidate.id) != before) {
+                            throw OptimisticLockingFailureException("Concurrent lifecycle status write")
+                        }
+                    }
+                    callOriginal()
+                }
+                val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val service = buildService(caseRepository = repository, caseEventService = events)
+                var failure: Throwable? = null
+                try {
+                    val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                    thread(isDaemon = true) {
+                        try {
+                            service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel me")),
+                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                        } catch (e: Throwable) { failure = e } finally { finished.countDown() }
+                    }
+                    entered.await(5, TimeUnit.SECONDS) shouldBe true
+                    if (kill) service.killCase(case.id) else service.interruptCase(case.id)
+                    val statuses = events.findByParent(case.id).filterIsInstance<CaseStatusEvent>()
+                    release.countDown()
+                    finished.await(5, TimeUnit.SECONDS) shouldBe true
+                    failure.shouldBeNull()
+                    service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
+                    events.findByParent(case.id).filterIsInstance<CaseStatusEvent>() shouldBe statuses
+                    events.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 0
+                } finally { release.countDown(); service.shutdown() }
+            }
+        }
+
+        listOf(false, true).forEach { gated ->
+            listOf(false, true).forEach { kill ->
+                "cancelled explicit dispatched launch cannot execute and Stop permits retry gated=$gated kill=$kill" {
+                    runTest {
+                        val executions = AtomicInteger()
+                        val agent = finishingAgent()
+                        every { agent.run(any<List<CaseEvent>>(), any()) } answers {
+                            executions.incrementAndGet()
+                            val id = firstArg<List<CaseEvent>>().first().caseId
+                            flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = id,
+                                agentId = agentId, agentName = agentName)) }
+                        }
+                        val gate = if (gated) mockk<CaseLaunchGate> {
+                            every { requireAccepting(any()) } just Runs
+                            every { launchDecision(any()) } returns LaunchDecision.Admit
+                            every { withAdmission(any(), any(), any<() -> Unit>()) } answers { thirdArg<() -> Unit>().invoke() }
+                            every { keepOpenOnShutdown(any()) } returns false
+                        } else null
+                        val service = buildService(agent = agent, caseLaunchGate = gate,
+                            coroutineContext = StandardTestDispatcher(testScheduler))
+                        try {
+                            val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                            service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel queued")),
+                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                            if (kill) service.killCase(case.id) else service.interruptCase(case.id)
+                            testScheduler.runCurrent()
+                            executions.get() shouldBe 0
+                            service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
+                            if (!kill) {
+                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("fresh invocation")),
+                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                                testScheduler.runCurrent()
+                                executions.get() shouldBe 1
+                                service.getById(case.id).status shouldBe CaseStatus.IDLE
+                            }
+                        } finally { service.shutdown() }
+                    }
+                }
+            }
+        }
+
+        "failed explicit message persistence releases admission for retry" {
+            val repository = InMemoryCaseEventRepository()
+            val realEvents = CaseEventServiceImpl(repository)
+            var fail = true
+            val events = mockk<CaseEventService> {
+                every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
+                every { create(any()) } answers {
+                    val event = firstArg<CaseEvent>()
+                    if (fail && event is MessageEvent) throw IllegalStateException("storage unavailable")
+                    realEvents.create(event)
+                }
+            }
+            val service = buildService(caseEventService = events, coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                shouldThrow<IllegalStateException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("First")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                }
+                service.getCaseRuntime(case.id).statusFlow.value shouldBe CaseStatus.IDLE
+                fail = false
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Retry")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                realEvents.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 1
+            } finally { service.shutdown() }
+        }
+
+        "second explicit invocation is rejected while first is admitted but not running" {
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(caseEventService = events, coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val ai = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("First")), mode = ai, agentName = agentName)
+                shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("Second")), mode = ai, agentName = agentName)
+                }.statusCode.value() shouldBe 409
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Discussion during admission")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN)
+                events.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 2
+            } finally { service.shutdown() }
+        }
+
+        "explicit modes reject inconsistent payloads without storing messages" {
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(caseEventService = events, coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val human = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN
+                val ai = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT
+                listOf(Triple(human, agentName, null), Triple(human, null, UUID.randomUUID()),
+                    Triple(ai, null, null), Triple(ai, " ", null), Triple(ai, agentName, UUID.randomUUID()),
+                    Triple(null, agentName, null)).forEach { (mode, target, answer) ->
+                    shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                        service.addMessage(case.id, userActor, listOf(MessageContent.Text("hello")),
+                            answerToEventId = answer, mode = mode, agentName = target)
+                    }.statusCode.value() shouldBe 400
+                }
+                shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@other hello")),
+                        mode = ai, agentName = agentName)
+                }.statusCode.value() shouldBe 400
+                events.findByParent(case.id) shouldHaveSize 0
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode selects the exact addressed target and sees previous team discussion" {
+            val selected = "exact-agent"
+            val agent = mockk<Agent> {
+                every { metadata } returns EntityMetadata(id = UUID.randomUUID())
+                every { name } returns selected
+                every { id } returns metadata.id
+                every { llmProvider } returns "test"
+                every { llmModel } returns "test"
+                every { run(any<List<CaseEvent>>(), any()) } answers {
+                    val history = firstArg<List<CaseEvent>>()
+                    history.filterIsInstance<MessageEvent>().map { it.content } shouldBe listOf(
+                        listOf(MessageContent.Text("Team decision")), listOf(MessageContent.Text("Please act")))
+                    flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = history.first().caseId,
+                        agentId = UUID.randomUUID(), agentName = selected)) }
+                }
+            }
+            val agents = mockk<AgentService> {
+                every { resolveAgentName(any(), any(), any()) } returns agentName
+                coEvery { findAgentByName(selected, any(), any()) } returns agent
+            }
+            val service = buildService(agentService = agents)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Team decision")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN)
+                val runtime = service.getCaseRuntime(case.id)
+                val awaiter = expectCaseStatus(runtime, CaseStatus.IDLE)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Please act")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = selected)
+                awaiter.join()
+                io.mockk.coVerify(exactly = 1) { agents.findAgentByName(selected, any(), any()) }
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode rejects unavailable target before writing instead of falling back" {
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns emptyList()
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events,
+                coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val error = shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@missing help")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = "missing")
+                }
+                error.statusCode.value() shouldBe 400
+                events.findByParent(case.id) shouldHaveSize 0
+            } finally { service.shutdown() }
+        }
+
+        "HUMAN transport stores and broadcasts discussion without selecting or launching AI" {
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val users = mockk<UserService> {
+                every { getCurrentUser() } returns activeUser
+                every { findById(userId) } returns activeUser
+                every { getById(userId) } returns activeUser
+            }
+            val dispatcher = StandardTestDispatcher()
+            val service = buildService(caseEventService = events, userService = users, coroutineContext = dispatcher)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team chat"))
+                val runtime = service.getCaseRuntime(case.id)
+                val controller = CaseController(service, events, mockk(relaxed = true), users,
+                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster)
+                val request = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(
+                    """{"content":"@test-agent /prompt is just discussion", "mode":"HUMAN"}""",
+                    io.whozoss.agentos.sdk.api.case.AddMessageRequest::class.java,
+                )
+                val received = mutableListOf<CaseEvent>()
+                val subscriber = launch { runtime.events.collect { received.add(it) } }
+                awaitSubscribers(runtime)
+                controller.addMessage(case.id, request)
+                delay(100)
+                subscriber.cancel()
+                val stored = events.findByParent(case.id)
+                stored.filterIsInstance<MessageEvent>().single().actor.id shouldBe userId.toString()
+                stored.filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
+                received.filterIsInstance<MessageEvent>() shouldHaveSize 1
+                runtime.statusFlow.value shouldBe CaseStatus.CREATED
+                verify(exactly = 0) { promptService.findEffective(any(), any()) }
+            } finally {
+                service.shutdown()
+            }
         }
 
         // -------------------------------------------------------------------------
@@ -2490,6 +2815,38 @@ class CaseServiceImplSpec :
             subCase.parentCaseId shouldBe parentCase.id
         }
 
+        "a root case takes the namespace run cost threshold at creation" {
+            val service = buildService(namespaceRunCostThreshold = 2.0)
+
+            service.create(Case(namespaceId = namespaceId)).runCostThreshold shouldBe 2.0
+        }
+
+        "a delegated sub-case does not take the namespace run cost threshold: its root case's threshold covers it" {
+            val service = buildService(namespaceRunCostThreshold = 2.0)
+            val parentCase = service.create(Case(namespaceId = namespaceId))
+
+            val runtime =
+                service.startSubCase(
+                    parentCaseId = parentCase.id,
+                    namespaceId = namespaceId,
+                    agentName = agentName,
+                    task = "do something",
+                    userId = userId,
+                )
+
+            service.getById(runtime.id).runCostThreshold shouldBe null
+        }
+
+        "a sub-case keeps a run cost threshold its creator sets explicitly" {
+            val service = buildService(namespaceRunCostThreshold = 2.0)
+            val parentCase = service.create(Case(namespaceId = namespaceId))
+
+            val child =
+                service.create(Case(namespaceId = namespaceId, parentCaseId = parentCase.id, runCostThreshold = 5.0))
+
+            child.runCostThreshold shouldBe 5.0
+        }
+
         "create links a case to the parent it names" {
             val repository = spyk(InMemoryCaseRepository())
             val service = buildService(caseRepository = repository)
@@ -2806,6 +3163,241 @@ class CaseServiceImplSpec :
             }
             // Status must not have changed
             service.getById(case.id).status shouldBe CaseStatus.KILLED
+        }
+
+        // -------------------------------------------------------------------------
+        // rewindCase: soft-delete a user message and everything after it (#1759)
+        // -------------------------------------------------------------------------
+
+        /** An agent that records the history it is given on each run, then finishes. */
+        fun recordingAgent(histories: MutableList<List<CaseEvent>>): Agent =
+            mockk<Agent> {
+                every { metadata } returns EntityMetadata(id = agentId)
+                every { name } returns agentName
+                every { id } returns agentId
+                every { llmProvider } returns "test-provider"
+                every { llmModel } returns "test-model"
+                every { run(any<List<CaseEvent>>(), any()) } answers {
+                    val events = firstArg<List<CaseEvent>>()
+                    histories.add(events)
+                    flow {
+                        emit(
+                            AgentFinishedEvent(
+                                namespaceId = namespaceId,
+                                caseId = events.first().caseId,
+                                agentId = agentId,
+                                agentName = agentName,
+                            ),
+                        )
+                    }
+                }
+            }
+
+        fun userMessage(
+            caseId: UUID,
+            text: String,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = caseId,
+            actor = userActor,
+            content = listOf(MessageContent.Text(text)),
+        )
+
+        fun userTexts(events: List<CaseEvent>): List<String> =
+            events
+                .filterIsInstance<MessageEvent>()
+                .filter { it.actor.role == ActorRole.USER }
+                .flatMap { it.content.filterIsInstance<MessageContent.Text>().map { c -> c.content } }
+
+        /** Persists a case straight in [status] with two completed turns, without any live runtime. */
+        fun seedTwoTurns(
+            caseRepository: CaseRepository,
+            caseEventService: CaseEventService,
+            status: CaseStatus = CaseStatus.IDLE,
+        ): Triple<Case, MessageEvent, MessageEvent> {
+            val case = caseRepository.save(Case(namespaceId = namespaceId, status = status))
+            val first = caseEventService.create(userMessage(case.id, "first")) as MessageEvent
+            caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            val second = caseEventService.create(userMessage(case.id, "second")) as MessageEvent
+            caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            return Triple(case, first, second)
+        }
+
+        "rewindCase on an idle case with a live runtime drops the message and what follows, in persistence and in the runtime history" {
+            val histories = mutableListOf<List<CaseEvent>>()
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agent = recordingAgent(histories), caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                val scope = CoroutineScope(Dispatchers.IO)
+
+                listOf("first", "second").forEach { text ->
+                    val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                    awaitSubscribers(runtime)
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text(text)))
+                    idle.join()
+                    awaitNotRunning(runtime)
+                }
+                val before = caseEventService.findByParent(case.id)
+                val second = before.filterIsInstance<MessageEvent>().single { it.content == listOf(MessageContent.Text("second")) }
+                val removedIds = before.dropWhile { it.id != second.id }.map { it.id }.toSet()
+
+                val rewound = service.rewindCase(case.id, second.id)
+
+                rewound.status shouldBe CaseStatus.IDLE
+                val after = caseEventService.findByParent(case.id)
+                after.map { it.id }.any { it in removedIds } shouldBe false
+                userTexts(after) shouldBe listOf("first")
+                after.last().shouldBeInstanceOf<CaseStatusEvent>().status shouldBe CaseStatus.IDLE
+
+                // The live runtime no longer sends the removed turn to the agent.
+                val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("third")))
+                idle.join()
+                userTexts(histories.last()) shouldBe listOf("first", "third")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "rewindCase on a case without a live runtime leaves a shortened history for the next rehydration" {
+            val histories = mutableListOf<List<CaseEvent>>()
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service =
+                buildService(agent = recordingAgent(histories), caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, second) = seedTwoTurns(caseRepository, caseEventService)
+                service.findActiveRuntime(case.id) shouldBe null
+
+                service.rewindCase(case.id, second.id).status shouldBe CaseStatus.IDLE
+
+                userTexts(caseEventService.findByParent(case.id)) shouldBe listOf("first")
+                caseEventService.findByParent(case.id).last().shouldBeInstanceOf<CaseStatusEvent>()
+                // No runtime was created just to rewind.
+                service.findActiveRuntime(case.id) shouldBe null
+
+                val runtime = service.getCaseRuntime(case.id)
+                val idle = CoroutineScope(Dispatchers.IO).expectCaseStatus(runtime, CaseStatus.IDLE)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("third")))
+                idle.join()
+                userTexts(histories.last()) shouldBe listOf("first", "third")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "rewindCase to the first message empties the conversation" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, _) = seedTwoTurns(caseRepository, caseEventService)
+
+                service.rewindCase(case.id, first.id)
+
+                val remaining = caseEventService.findByParent(case.id)
+                userTexts(remaining) shouldBe emptyList()
+                remaining.single().shouldBeInstanceOf<CaseStatusEvent>().status shouldBe CaseStatus.IDLE
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        listOf(CaseStatus.RUNNING, CaseStatus.PENDING, CaseStatus.KILLED, CaseStatus.ERROR).forEach { status ->
+            "rewindCase of a $status case throws ConflictException and removes nothing" {
+                val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val caseRepository = InMemoryCaseRepository()
+                val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+                try {
+                    val (case, _, second) = seedTwoTurns(caseRepository, caseEventService, status)
+                    val eventCount = caseEventService.findByParent(case.id).size
+
+                    shouldThrow<ConflictException> { service.rewindCase(case.id, second.id) }
+
+                    caseEventService.findByParent(case.id).size shouldBe eventCount
+                    service.getById(case.id).status shouldBe status
+                } finally {
+                    service.shutdown()
+                }
+            }
+        }
+
+        "rewindCase of an unknown case throws ResourceNotFoundException" {
+            val service = buildService()
+            shouldThrow<ResourceNotFoundException> { service.rewindCase(UUID.randomUUID(), UUID.randomUUID()) }
+        }
+
+        "rewindCase refuses an unknown, a removed or a foreign event with ResourceNotFoundException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, second) = seedTwoTurns(caseRepository, caseEventService)
+                val (_, _, foreign) = seedTwoTurns(caseRepository, caseEventService)
+                caseEventService.delete(second.id)
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<ResourceNotFoundException> { service.rewindCase(case.id, UUID.randomUUID()) }
+                shouldThrow<ResourceNotFoundException> { service.rewindCase(case.id, second.id) }
+                shouldThrow<ResourceNotFoundException> { service.rewindCase(case.id, foreign.id) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+                userTexts(caseEventService.findByParent(foreign.caseId)) shouldBe listOf("first", "second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "rewindCase refuses an agent message and a non-message event with BadRequestException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val agentMessage =
+                    caseEventService.create(
+                        MessageEvent(
+                            namespaceId = namespaceId,
+                            caseId = case.id,
+                            actor = Actor(id = agentId.toString(), displayName = agentName, role = ActorRole.AGENT),
+                            content = listOf(MessageContent.Text("answer")),
+                        ),
+                    )
+                val selected = caseEventService.findByParent(case.id).first { it is AgentSelectedEvent }
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<BadRequestException> { service.rewindCase(case.id, agentMessage.id) }
+                shouldThrow<BadRequestException> { service.rewindCase(case.id, selected.id) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "rewindCase is refused while an admitted launch has not started yet" {
+            val gate = TestLaunchGate().also { it.open = true }
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(caseLaunchGate = gate, caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                synchronized(runtime) {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("admitted")))
+                    service.hasRunningExecutions(listOf(case.id)) shouldBe true
+                    val message = caseEventService.findByParent(case.id).filterIsInstance<MessageEvent>().single()
+
+                    shouldThrow<ConflictException> { service.rewindCase(case.id, message.id) }
+                }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "killing a parent case also kills its active sub-cases" {
@@ -3597,6 +4189,8 @@ class CaseServiceImplSpec :
                 resolvedContext.shouldNotBeNull().usageAccumulator.shouldBeNull()
                 val finished = eventService.findByParent(case.id).filterIsInstance<AgentFinishedEvent>().single()
                 finished.llmUsage.shouldBeNull()
+                finished.contextTokens.shouldBeNull()
+                finished.contextWindow.shouldBeNull()
                 service.isCostPaused(case.id) shouldBe false
                 service.interruptCase(case.id)
             } finally {
@@ -3686,6 +4280,74 @@ class CaseServiceImplSpec :
             records[0].inputTokens shouldBe 100L
             records[0].totalTokens shouldBe 300L
             records[0].cost shouldBe 0.042
+        }
+
+        "the finished event carries the context of the last LLM call and the window of its model" {
+            val namespace =
+                Namespace(
+                    metadata = EntityMetadata(id = namespaceId),
+                    name = "test-namespace",
+                    defaultAgentName = agentName,
+                )
+            val nsService =
+                mockk<NamespaceService> {
+                    every { findById(namespaceId) } returns namespace
+                    every { resolveRunCostThreshold(namespaceId) } returns null
+                }
+            val agentService =
+                mockk<AgentService> {
+                    every { resolveAgentName(any(), any(), any()) } returns agentName
+                    coEvery { findAgentByName(agentName, any(), any()) } answers {
+                        val accumulator = secondArg<AgentExecutionContext>().usageAccumulator.shouldNotBeNull()
+                        accumulator.record(LlmUsage(inputTokens = 1_000, outputTokens = 100, totalTokens = 1_100), 200_000L)
+                        accumulator.record(
+                            LlmUsage(inputTokens = 200, cacheReadTokens = 41_000, cacheWriteTokens = 500, outputTokens = 300, totalTokens = 42_000),
+                            200_000L,
+                        )
+                        finishingAgent()
+                    }
+                }
+            val userService =
+                mockk<UserService> {
+                    every { findById(userId) } returns activeUser
+                    every { getById(userId) } returns activeUser
+                }
+            val eventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                CaseServiceImpl(
+                    agentService = agentService,
+                    agentConfigService = allowAllAgentConfigService,
+                    agentConfigProperties = AgentConfigProperties(),
+                    caseRepository = InMemoryCaseRepository(),
+                    caseEventService = eventService,
+                    userService = userService,
+                    namespaceService = nsService,
+                    caseConfig = CaseConfigProperties(),
+                    limitsConfig = LimitsConfigProperties(),
+                    permissionService = permissionService,
+                    promptService = promptService,
+                    caseNamingService = noOpCaseNamingService,
+                    usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
+                    usageConfig = UsageConfigProperties(enabled = true),
+                    caseListUpdateBroadcaster = caseListUpdateBroadcaster,
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+            val runtime = service.getCaseRuntime(case.id)
+            val scope = CoroutineScope(Dispatchers.IO)
+
+            val awaiter = scope.expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+            awaitSubscribers(runtime)
+            service.addMessage(
+                caseId = case.id,
+                actor = userActor,
+                content = listOf(MessageContent.Text("hello")),
+            )
+            awaiter.join()
+
+            val finished = eventService.findByParent(case.id).filterIsInstance<AgentFinishedEvent>().single()
+            finished.llmUsage.shouldNotBeNull().totalTokens shouldBe 43_100L
+            finished.contextTokens shouldBe 42_000L
+            finished.contextWindow shouldBe 200_000L
         }
 
         "run without any LLM calls produces no UsageRecord" {

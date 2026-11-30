@@ -19,6 +19,8 @@ describe('ExchangeStateService', () => {
     deleteCaseFileExchange: jest.Mock
     uploadNamespaceFileExchange: jest.Mock
     deleteNamespaceFileExchange: jest.Mock
+    updateCaseFileContentExchange: jest.Mock
+    updateNamespaceFileContentExchange: jest.Mock
     downloadCaseFileExchange: jest.Mock
     downloadNamespaceFileExchange: jest.Mock
     getCaseFilesManifestExchange: jest.Mock
@@ -65,6 +67,8 @@ describe('ExchangeStateService', () => {
       deleteCaseFileExchange: jest.fn(),
       uploadNamespaceFileExchange: jest.fn(),
       deleteNamespaceFileExchange: jest.fn(),
+      updateCaseFileContentExchange: jest.fn(),
+      updateNamespaceFileContentExchange: jest.fn(),
       downloadCaseFileExchange: jest.fn(),
       downloadNamespaceFileExchange: jest.fn(),
       getCaseFilesManifestExchange: jest.fn(),
@@ -79,6 +83,107 @@ describe('ExchangeStateService', () => {
       ],
     })
     service = TestBed.inject(ExchangeStateService)
+  })
+
+  describe('recursive filter manifests', () => {
+    it('loads lazily, caches independently, and invalidates only the refreshed scope', async () => {
+      init()
+      controller.getCaseFilesManifestExchange.mockReturnValue(of({ files: [{ path: 'deep/a.txt' }] }))
+      controller.getNamespaceFilesManifestExchange.mockReturnValue(of({ files: [{ path: 'deep/b.txt' }] }))
+      expect(controller.getCaseFilesManifestExchange).not.toHaveBeenCalled()
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      service.refreshCase()
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      expect(controller.getCaseFilesManifestExchange).toHaveBeenCalledTimes(2)
+      expect(controller.getNamespaceFilesManifestExchange).toHaveBeenCalledTimes(1)
+      service.initializeForCase('ns-1', 'c-2')
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      expect(controller.getCaseFilesManifestExchange).toHaveBeenLastCalledWith('c-2')
+      expect(controller.getNamespaceFilesManifestExchange).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([ExchangeFileEntryScopeEnum.CASE, ExchangeFileEntryScopeEnum.NAMESPACE])(
+      'shares a pending %s manifest and never replaces the refreshed cache with the old response',
+      async (scope) => {
+        init()
+        const old = new Subject<{ capability: string; files: { path: string }[] }>()
+        const fresh = new Subject<{ capability: string; files: { path: string }[] }>()
+        const get =
+          scope === ExchangeFileEntryScopeEnum.CASE
+            ? controller.getCaseFilesManifestExchange
+            : controller.getNamespaceFilesManifestExchange
+        get.mockReturnValueOnce(old).mockReturnValueOnce(fresh)
+        const first = firstValueFrom(service.fileManifest(scope))
+        const second = firstValueFrom(service.fileManifest(scope))
+        expect(get).toHaveBeenCalledTimes(1)
+        if (scope === ExchangeFileEntryScopeEnum.CASE) service.refreshCase()
+        else service.refreshNamespace()
+        const afterRefresh = firstValueFrom(service.fileManifest(scope))
+        expect(get).toHaveBeenCalledTimes(1)
+        old.next({ capability: 'READ', files: [{ path: 'old.txt' }] })
+        old.complete()
+        expect((await first).map((item) => item.path)).toEqual(['old.txt'])
+        expect((await second).map((item) => item.path)).toEqual(['old.txt'])
+        expect(get).toHaveBeenCalledTimes(2)
+        fresh.next({ capability: 'READ', files: [{ path: 'new.txt' }] })
+        fresh.complete()
+        expect((await afterRefresh).map((item) => item.path)).toEqual(['new.txt'])
+        expect((await firstValueFrom(service.fileManifest(scope))).map((item) => item.path)).toEqual(['new.txt'])
+        expect(get).toHaveBeenCalledTimes(2)
+      }
+    )
+
+    it('invalidates only the scope changed by upload or delete', async () => {
+      init()
+      controller.getCaseFilesManifestExchange.mockReturnValue(of({ files: [] }))
+      controller.getNamespaceFilesManifestExchange.mockReturnValue(of({ files: [] }))
+      controller.uploadCaseFileExchange.mockReturnValue(of(caseFile))
+      controller.deleteNamespaceFileExchange.mockReturnValue(of({ success: true }))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      await service.uploadFile(ExchangeFileEntryScopeEnum.CASE, new File(['x'], 'a.txt'))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      expect(controller.getCaseFilesManifestExchange).toHaveBeenCalledTimes(2)
+      expect(controller.getNamespaceFilesManifestExchange).toHaveBeenCalledTimes(1)
+      await service.deleteFile(ExchangeFileEntryScopeEnum.NAMESPACE, 'shared.md')
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))
+      await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE))
+      expect(controller.getCaseFilesManifestExchange).toHaveBeenCalledTimes(2)
+      expect(controller.getNamespaceFilesManifestExchange).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not invalidate the new case when an old case mutation completes', async () => {
+      init()
+      const pending = new Subject<ExchangeDirectoryEntry>()
+      controller.uploadCaseFileExchange.mockReturnValue(pending)
+      const upload = service.uploadFile(ExchangeFileEntryScopeEnum.CASE, new File(['x'], 'a.txt'))
+      service.initializeForCase('ns-1', 'c-2')
+      const generation = service.caseManifestVersion()
+      pending.next(caseFile)
+      await upload
+      expect(service.caseManifestVersion()).toBe(generation)
+    })
+
+    it('fails closed when the recursive manifest has no capability', async () => {
+      init()
+      controller.getCaseFilesManifestExchange.mockReturnValue(
+        of({ capability: 'NONE', files: [{ path: 'private.txt' }] })
+      )
+      expect(await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))).toEqual([])
+    })
+
+    it('retries a failed manifest', async () => {
+      init()
+      controller.getCaseFilesManifestExchange
+        .mockReturnValueOnce(throwError(() => new Error('failure')))
+        .mockReturnValueOnce(of({ files: [] }))
+      await expect(firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))).rejects.toThrow('failure')
+      expect(await firstValueFrom(service.fileManifest(ExchangeFileEntryScopeEnum.CASE))).toEqual([])
+    })
   })
 
   describe('download', () => {
@@ -123,7 +228,7 @@ describe('ExchangeStateService', () => {
       ['refreshManifest', () => service.refreshManifest()],
       ['refreshNamespace', () => service.refreshNamespace()],
       ['initializeForNamespace', () => service.initializeForNamespace('ns-1')],
-      ['initializeForCase', () => service.initializeForCase('ns-1', 'c-2')],
+      ['initializeForCase (new namespace)', () => service.initializeForCase('ns-2', 'c-2')],
       ['clear', () => service.clear()],
     ])('drops the cache on %s and bumps the version', async (_name, act) => {
       init()
@@ -138,6 +243,17 @@ describe('ExchangeStateService', () => {
       }
       controller.getNamespaceFilesManifestExchange.mockReturnValue(of(manifest('a.md', 'new.md')))
       expect((await firstValueFrom(service.namespaceManifest())).map((f) => f.path)).toEqual(['a.md', 'new.md'])
+    })
+
+    it('preserves the namespace manifest when only the case changes', async () => {
+      init()
+      controller.getNamespaceFilesManifestExchange.mockReturnValue(of(manifest('a.md')))
+      await firstValueFrom(service.namespaceManifest())
+      const version = service.namespaceManifestVersion()
+      service.initializeForCase('ns-1', 'c-2')
+      expect(service.namespaceManifestVersion()).toBe(version)
+      expect((await firstValueFrom(service.namespaceManifest())).map((item) => item.path)).toEqual(['a.md'])
+      expect(controller.getNamespaceFilesManifestExchange).toHaveBeenCalledTimes(1)
     })
 
     it('is not dropped by a case-only refresh or by browsing', async () => {
@@ -427,6 +543,91 @@ describe('ExchangeStateService', () => {
       expect(result.success).toBe(true)
       expect(controller.deleteCaseFileExchange).toHaveBeenCalledWith('c-1', 'a.txt')
       expect(controller.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0)
+    })
+  })
+
+  describe('saveContent (editing a text file)', () => {
+    it('case success: sends path, content and etag, returns the new etag and refreshes only the case scope', async () => {
+      init()
+      controller.updateCaseFileContentExchange.mockReturnValue(of({ content: 'new', etag: 'e2', size: 3 }))
+      controller.browseCaseFilesExchange.mockClear()
+      controller.browseNamespaceFilesExchange.mockClear()
+
+      const result = await service.saveContent(ExchangeFileEntryScopeEnum.CASE, 'a.txt', 'new', 'e1')
+
+      expect(result).toEqual({ success: true, etag: 'e2' })
+      expect(controller.updateCaseFileContentExchange).toHaveBeenCalledWith('c-1', {
+        path: 'a.txt',
+        content: 'new',
+        etag: 'e1',
+      })
+      expect(controller.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0)
+      expect(controller.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+    })
+
+    it('namespace success: calls the namespace endpoint, without an etag when none is known', async () => {
+      init()
+      controller.updateNamespaceFileContentExchange.mockReturnValue(of({ content: 'new', etag: 'e2', size: 3 }))
+      controller.browseCaseFilesExchange.mockClear()
+      controller.browseNamespaceFilesExchange.mockClear()
+
+      const result = await service.saveContent(ExchangeFileEntryScopeEnum.NAMESPACE, 'shared.md', 'new')
+
+      expect(result.success).toBe(true)
+      expect(controller.updateNamespaceFileContentExchange).toHaveBeenCalledWith('ns-1', {
+        path: 'shared.md',
+        content: 'new',
+      })
+      expect(controller.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0)
+      expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+    })
+
+    it('409 is a conflict, with no refresh', async () => {
+      init()
+      controller.updateCaseFileContentExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      controller.browseCaseFilesExchange.mockClear()
+
+      const result = await service.saveContent(ExchangeFileEntryScopeEnum.CASE, 'a.txt', 'new', 'stale')
+
+      expect(result).toEqual({
+        success: false,
+        conflict: true,
+        error: 'The file was modified since it was opened.',
+      })
+      expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [403, 'You do not have permission to edit this file.'],
+      [404, 'This file no longer exists.'],
+    ])('%s gives a clear message, not a conflict', async (status, message) => {
+      init()
+      controller.updateCaseFileContentExchange.mockReturnValue(throwError(() => ({ status })))
+
+      const result = await service.saveContent(ExchangeFileEntryScopeEnum.CASE, 'a.txt', 'new')
+
+      expect(result).toEqual({ success: false, conflict: false, error: message })
+    })
+
+    it('does not refresh a scope the user left while the save was in flight', async () => {
+      init()
+      const pending = new Subject<{ content: string; etag: string; size: number }>()
+      controller.updateCaseFileContentExchange.mockReturnValue(pending)
+      const result = service.saveContent(ExchangeFileEntryScopeEnum.CASE, 'a.txt', 'new')
+      service.initializeForCase('ns-1', 'c-2')
+      controller.browseCaseFilesExchange.mockClear()
+
+      pending.next({ content: 'new', etag: 'e2', size: 3 })
+      pending.complete()
+
+      expect((await result).success).toBe(true)
+      expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+    })
+
+    it('fails without a request when no scope is active', async () => {
+      const result = await service.saveContent(ExchangeFileEntryScopeEnum.CASE, 'a.txt', 'new')
+      expect(result).toEqual({ success: false, error: 'No active scope' })
+      expect(controller.updateCaseFileContentExchange).not.toHaveBeenCalled()
     })
   })
 

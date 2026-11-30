@@ -12,10 +12,11 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { AdminCaseListing, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
+import { compareNamespaceNames } from './namespace-menu/namespace-menu'
 import {
   isThemeVariant,
   prefersDarkScheme,
@@ -25,7 +26,7 @@ import {
   ThemeMode,
 } from '../../services/theme.service'
 import { UserStateService } from '../../services/user-state.service'
-import { CaseStateService } from '../../services/case-state.service'
+import { CaseListMode, CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
@@ -155,6 +156,14 @@ export class CaseShellComponent {
   private readonly _activeCaseIdRaw = toSignal(this.route.queryParams.pipe(map((p) => (p['case'] as string) ?? null)))
   protected readonly activeCaseId = computed(() => this._activeCaseIdRaw() ?? null)
 
+  private readonly _parentCaseIdRaw = toSignal(
+    this.route.queryParams.pipe(map((p) => (p['parentCase'] as string) ?? null))
+  )
+  protected readonly parentCaseId = computed(() => this._parentCaseIdRaw() ?? null)
+
+  /** True on the home composer of a top-level case: "New case" would navigate to the screen already shown. */
+  protected readonly isOnNewCaseComposer = computed(() => !this.activeCaseId() && !this.parentCaseId())
+
   // ---------------------------------------------------------------------------
   // Data
   // ---------------------------------------------------------------------------
@@ -163,19 +172,13 @@ export class CaseShellComponent {
   protected readonly cases = this.caseState.cases
 
   /**
-   * A toSignal over a source that errors makes the signal THROW on read, and the template reads it: one failed
-   * request (AgentOS booting, a 401/502 through the proxy) would abort the whole shell render, i.e. a blank page.
+   * Writable (not a toSignal) so that a star can be applied at once, before the server answers.
+   *
+   * A source that errors would make a toSignal THROW on read, and the template reads it: one failed request
+   * (AgentOS booting, a 401/502 through the proxy) would abort the whole shell render, i.e. a blank page.
    * Degrade to an empty list instead (the home composer still renders).
    */
-  protected readonly namespaces = toSignal(
-    this.namespaceController.listAllNamespace().pipe(
-      catchError((err) => {
-        console.error('[CaseShell] Failed to load namespaces', err)
-        return of([] as NamespaceListItem[])
-      })
-    ),
-    { initialValue: [] as NamespaceListItem[] }
-  )
+  protected readonly namespaces = signal<NamespaceListItem[]>([])
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
@@ -186,12 +189,58 @@ export class CaseShellComponent {
     return namespaceRole === 'ADMIN' || namespaceRole === 'SUPER-ADMIN'
   })
 
+  /**
+   * What the caller sees in the case list. Only an administrator of the namespace (role ADMIN or SUPER-ADMIN, from the
+   * namespace list, the same signal that gates the namespace settings) is concerned by the namespace's resolved
+   * `adminCaseListingEffective`; anybody else, and an admin of a server that does not send it, sees their own cases.
+   * It only changes what the list shows: the server decides who may read what.
+   */
+  protected readonly adminCaseListing = computed<AdminCaseListing>(() => {
+    const namespace = this.namespaces().find((item) => item.id === this.namespaceId())
+    const isNamespaceAdmin = namespace?.role === 'ADMIN' || namespace?.role === 'SUPER-ADMIN'
+    return isNamespaceAdmin ? (namespace?.adminCaseListingEffective ?? AdminCaseListing.OWN) : AdminCaseListing.OWN
+  })
+
+  /** Whether the list offers the compact Mine / All switch: an administrator of a namespace set to SWITCH. */
+  protected readonly canSwitchListMode = computed(() => this.adminCaseListing() === AdminCaseListing.SWITCH)
+
+  /**
+   * The list the setting imposes, or null when the caller chooses (SWITCH): OWN is always `mine`, ALL is always
+   * `all`. A change of namespace, or of the setting, recomputes it.
+   */
+  private readonly forcedListMode = computed<CaseListMode | null>(() => {
+    switch (this.adminCaseListing()) {
+      case AdminCaseListing.ALL:
+        return 'all'
+      case AdminCaseListing.SWITCH:
+        return null
+      default:
+        return 'mine'
+    }
+  })
+
+  /** The list in force: the imposed one, else the caller's choice. */
+  protected readonly effectiveListMode = computed<CaseListMode>(
+    () => this.forcedListMode() ?? this.caseState.listMode()
+  )
+
   protected readonly canWriteActiveCase = computed(() => {
     const caseRole = this.cases().find((item) => item.id === this.activeCaseId())?.role
     return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
 
   constructor() {
+    this.namespaceController
+      .listAllNamespace()
+      .pipe(
+        catchError((err) => {
+          console.error('[CaseShell] Failed to load namespaces', err)
+          return of([] as NamespaceListItem[])
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((list) => this.namespaces.set(list))
+
     effect((cleanup) => {
       const namespaceId = this.selectedNamespace()?.id
       if (!namespaceId) return
@@ -210,23 +259,26 @@ export class CaseShellComponent {
       .subscribe((width) => localStorage.setItem('agentos.sidebar.width', String(width)))
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
-    // When no ?ns is present, auto-select the first namespace and update the URL.
+    // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
+      const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
-        this.selectedNamespace.set(found ?? nsList[0] ?? null)
+        const next = found ?? defaultNamespace ?? null
+        // Keep the current object when the namespace did not change: a star patches the list, and a new object here
+        // would restart the effects that follow the selected namespace (the workspace watch).
+        this.selectedNamespace.update((current) => (current?.id === next?.id ? current : next))
         // Sync into the shared service so other parts of the app (e.g. ShellTopbarComponent)
         // can read the current namespace without needing the query param.
         this.namespaceState.selectNamespace(nsId)
       } else {
-        const first = nsList[0]
-        if (first?.id) {
-          this.router.navigate(['/agentos/home'], { queryParams: { ns: first.id }, replaceUrl: true })
+        if (defaultNamespace?.id) {
+          this.router.navigate(['/agentos/home'], { queryParams: { ns: defaultNamespace.id }, replaceUrl: true })
         }
       }
     })
@@ -234,6 +286,7 @@ export class CaseShellComponent {
     // Load the list, then watch the invalidations of this namespace. They ride the aggregated
     // stream, which one tab holds for the whole browser: a stream per namespace and per tab spent
     // a connection out of the six a browser grants per origin (#1616).
+    // Live refreshes go through CaseStateService.refreshCases, which follows the current list mode.
     effect((cleanup) => {
       const nsId = this.namespaceId()
       if (!nsId) return
@@ -251,6 +304,16 @@ export class CaseShellComponent {
         this.globalStream.connected$
       ).subscribe(() => this.caseState.refreshCases(nsId))
       cleanup(() => subscription.unsubscribe())
+    })
+
+    // Apply the list the setting imposes (OWN: mine, ALL: all). The state is back on `mine` after a namespace switch,
+    // and the namespace list may load after the first list: both are caught here, as is a change of the setting.
+    effect(() => {
+      const forced = this.forcedListMode()
+      const namespacesLoaded = this.namespaces().length > 0
+      if (namespacesLoaded && forced !== null && this.caseState.listMode() !== forced) {
+        this.caseState.setListMode(forced)
+      }
     })
 
     // Remember the open case so the settings pages can bring the user back to it.
@@ -276,6 +339,26 @@ export class CaseShellComponent {
     void this.router.navigate(['/agentos', nsId, 'edit'])
   }
 
+  /**
+   * Star or unstar a namespace for the current user. The list is patched at once and put back if the server refuses,
+   * so the star never lags behind the click.
+   */
+  protected onNamespaceStarToggled(event: { id: string; starred: boolean }): void {
+    const patch = (favorite: boolean): void =>
+      this.namespaces.update((list) => list.map((ns) => (ns.id === event.id ? { ...ns, favorite } : ns)))
+    patch(event.starred)
+    const request = event.starred
+      ? this.namespaceController.starNamespace(event.id)
+      : this.namespaceController.unstarNamespace(event.id)
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      error: (err) => {
+        patch(!event.starred)
+        console.error(`[CaseShell] Failed to update star for namespace ${event.id}:`, err)
+        alert('Could not update the favorite namespace. Please try again.')
+      },
+    })
+  }
+
   protected toggleNsMenu(event?: Event): void {
     event?.stopPropagation()
     event?.preventDefault()
@@ -290,6 +373,12 @@ export class CaseShellComponent {
   // ---------------------------------------------------------------------------
   // Cases
   // ---------------------------------------------------------------------------
+
+  protected onListModeChanged(mode: CaseListMode): void {
+    // Only the SWITCH setting leaves the choice to the caller.
+    if (!this.canSwitchListMode()) return
+    this.caseState.setListMode(mode)
+  }
 
   protected onCaseSelected(caseId: string): void {
     this.router.navigate(['/agentos/home'], {

@@ -10,23 +10,17 @@
     <p class="case-members__loading">Loading&hellip;</p>
   } @else {
     <div class="case-members__body">
-      @if (!isSuperAdmin()) {
-        <p class="case-members__hint">
-          You can change roles or remove existing members. Only a platform super-admin can add a new user to this case.
-        </p>
-      }
-
       <fieldset class="case-members__section">
         <legend class="case-members__label">
           Members
           <span class="case-members__label-hint">ADMIN or MEMBER</span>
         </legend>
 
-        @if (selectedMembers().length === 0) {
+        @if (members().length === 0) {
           <p class="case-members__empty-hint">No members yet.</p>
         } @else {
           <ul class="case-members__members">
-            @for (member of selectedMembers(); track member.userId) {
+            @for (member of members(); track member.userId) {
               <li
                 class="case-members__member"
                 [class.case-members__member--self]="member.userId === currentUserId()?.id"
@@ -49,6 +43,8 @@
                     <option value="MEMBER">Member</option>
                     <option value="ADMIN">Admin</option>
                   </select>
+                }
+                @if (member.userId !== currentUserId()?.id) {
                   <button
                     class="case-members__member-remove"
                     type="button"
@@ -67,12 +63,61 @@
           <p class="case-members__warning">At least one ADMIN must remain on the case.</p>
         }
 
-        @if (isSuperAdmin()) {
-          <ds-autocomplete-input
-            [dataSource]="memberDataSource"
-            placeholder="Add a member…"
-            (itemSelected)="onMemberSelected($event)"
-          />
+        <ds-autocomplete-input
+          [dataSource]="memberDataSource"
+          placeholder="Add a member…"
+          (itemSelected)="onMemberSelected($event)"
+        />
+      </fieldset>
+
+      <fieldset class="case-members__section">
+        <legend class="case-members__label">
+          Guests
+          <span class="case-members__label-hint">outside the namespace</span>
+        </legend>
+
+        @if (guests().length === 0) {
+          <p class="case-members__empty-hint">No guests.</p>
+        } @else {
+          <ul class="case-members__members case-members__guests">
+            @for (guest of guests(); track guest.userId) {
+              <li class="case-members__member">
+                <div class="case-members__member-info">
+                  <span class="case-members__member-name">{{ guest.label }}</span>
+                  @if (guest.email && guest.email !== guest.label) {
+                    <span class="case-members__member-email">{{ guest.email }}</span>
+                  }
+                </div>
+                <span class="case-members__member-role-badge">{{ guest.role | lowercase }}</span>
+                <button
+                  class="case-members__member-remove"
+                  type="button"
+                  [title]="'Remove ' + guest.label"
+                  (click)="removeMember(guest.userId)"
+                >
+                  &#215;
+                </button>
+              </li>
+            }
+          </ul>
+        }
+
+        @if (hasGuests()) {
+          <p class="case-members__hint">
+            Guests can read this conversation and its case files, including what agents took from the namespace files.
+          </p>
+        }
+
+        <ds-autocomplete-input
+          [dataSource]="guestDataSource"
+          placeholder="Invite someone outside the namespace…"
+          (itemSelected)="onGuestPicked($event)"
+        />
+        @if (invitedGuest(); as invited) {
+          <p class="case-members__hint" role="status">
+            {{ invited }} was added as a guest. Send them the link to this case:
+            <ds-copy-button [text]="caseLink" title="Copy the link to this case" />
+          </p>
         }
       </fieldset>
 
@@ -94,3 +139,13 @@
     </div>
   }
 </div>
+
+<ds-confirm-dialog
+  [open]="confirmingGuest()"
+  title="Share outside the namespace?"
+  [message]="guestWarning()"
+  confirmLabel="Share with guest"
+  cancelLabel="Cancel"
+  (confirmed)="confirmGuest()"
+  (cancelled)="cancelGuest()"
+/>

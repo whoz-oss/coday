@@ -20,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -67,6 +68,62 @@ class MethodSecurityIntegrationSpec : StringSpec() {
     )
 
     init {
+
+        "agent message modes require case WRITE, while team (HUMAN) messages only need case READ" {
+            val caseId = UUID.randomUUID()
+            val userId = regularUser.id.toString()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            // READ without WRITE (a guest, or a plain case member): an agent turn is refused with 403, not hidden as 404.
+            listOf(
+                """{"content":"hello","mode":"AGENT","agentName":"helper"}""",
+                """{"content":"hello","agentName":"helper"}""",
+                """{"content":"hello"}""",
+            ).forEach { body ->
+                mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden)
+            }
+            // ...while a team message gets through the gate (the case does not exist, so the service answers 404, not 403).
+            mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"content":"hello","mode":"HUMAN"}"""))
+                .andExpect(status().isNotFound)
+        }
+
+        "team messages are refused to callers without case READ" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.READ) } returns false
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"content":"hello","mode":"HUMAN"}"""))
+                .andExpect(status().isForbidden)
+        }
+
+        "guest invitation requires case WRITE and is hidden as 404 otherwise" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/cases/$caseId/guests").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"externalId":"jane@example.com","acknowledgedNamespaceRisk":true}"""))
+                .andExpect(status().isNotFound)
+        }
+
+        "guest candidate search requires case WRITE and is hidden as 404 otherwise" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(get("/api/cases/$caseId/guest-candidates").param("query", "ja"))
+                .andExpect(status().isNotFound)
+        }
+
+        "case discussion replay remains hidden from callers without READ" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+            every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.READ) } returns false
+            mockMvc.perform(get("/api/cases/$caseId"))
+                .andExpect(status().isNotFound)
+        }
 
         "endpoint without @PreAuthorize is reachable for any caller" {
             every { userService.getCurrentUser() } returns regularUser

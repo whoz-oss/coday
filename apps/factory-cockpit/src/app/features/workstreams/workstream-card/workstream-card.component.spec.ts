@@ -1,13 +1,14 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { signal } from '@angular/core'
 import { provideRouter } from '@angular/router'
-import { of } from 'rxjs'
 import { FactoryStore } from '../../../core/factory.store'
-import { FactoryRun, WorkstreamView } from '../../../core/models'
+import { FactoryRun, StopFeedback, WorkstreamView } from '../../../core/models'
 import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-card.component'
+import { of } from 'rxjs'
 
 function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
   const id = overrides.id ?? 'wf-1'
-  const costUsd = overrides.costUsd ?? 1.5
+  const costUsd = overrides.costUsd === undefined ? 1.5 : overrides.costUsd
   return {
     id,
     title: `Run ${id}`,
@@ -39,6 +40,7 @@ const storeStub = {
   session: jest.fn().mockReturnValue(undefined),
   openSupervisorCase: jest.fn().mockReturnValue(of(null)),
   restoreSupervisorCase: jest.fn().mockReturnValue(undefined),
+  stopFeedback: signal<StopFeedback | null>(null),
 }
 
 describe('WorkstreamCardComponent', () => {
@@ -66,6 +68,16 @@ describe('WorkstreamCardComponent', () => {
     expect(host.querySelector('.namespace-id')?.textContent?.trim()).toBe('ns-a')
     expect(host.querySelector('.count')?.textContent).toContain('2 runs')
     expect(host.querySelector('.cost')?.textContent).toContain('$4.00')
+  })
+
+  it('keeps the workstream total unavailable when any run analytics are unavailable', async () => {
+    const host = await setup({
+      namespaceId: 'ns-a',
+      title: 'Alpha',
+      runs: [createRun({ id: 'known', costUsd: 1.5 }), createRun({ id: 'unavailable', costUsd: null })],
+    })
+
+    expect(host.querySelector('.cost')?.textContent?.trim()).toBe('—')
   })
 
   it('does NOT render any overall state/working badge in the workstream header', async () => {

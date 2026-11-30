@@ -42,9 +42,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * It is an ordinary authenticated API: the caller is whoever the
  * `AuthenticationFilter` admitted (the OS user in local mode, or the user a Factory JWT / proxy header identifies in auth mode), and
- * the tenant is that user's scope. The namespace is resolved exclusively from the
- * workstream registry of that scope (a domain rule, not an authorization one);
- * workflow and step identifiers supplied by the model are references.
+ * the tenant is that user's scope. The namespace is resolved from the workstream
+ * registry of that organization (a domain rule, not an authorization one). Only
+ * launch initializes a missing mapping; reads and retry are lookup-only.
+ * Workflow and step identifiers supplied by the model are references.
  *
  * Human validations stay in Factory: this facade lists pending human actions for
  * information only and can never answer them.
@@ -122,7 +123,7 @@ class WorkstreamServiceController(
         val steps = (projection?.get("steps") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().map { step ->
             mapOf("id" to step["id"], "name" to step["name"], "status" to step["status"])
         }
-        val actions = workflowService.workflowActions(caller.scope, namespace, id, canReply = false)
+        val actions = workflowService.workflowActions(caller.scope, namespace, id, canReply = false, actorId = caller.userId)
         val attempts = durableAttempts.findByWorkflow(caller.scope, namespace, id)
         return WorkflowDataEnvelope(
             linkedMapOf(
@@ -174,7 +175,7 @@ class WorkstreamServiceController(
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveCaller(user, namespaceId)
         val blockers = workflowService
-            .workflowActions(caller.scope, workstreamService.requireConfiguredNamespace(caller.scope), requireWorkflowId(workflowId), canReply = false)
+            .workflowActions(caller.scope, workstreamService.requireConfiguredNamespace(caller.scope), requireWorkflowId(workflowId), canReply = false, actorId = caller.userId)
             .blockers
         return WorkflowDataEnvelope(
             mapOf("items" to blockers.take(MAX_ITEMS).map(::blockerView), "truncated" to (blockers.size > MAX_ITEMS)),
@@ -244,7 +245,9 @@ class WorkstreamServiceController(
         val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         if (request.keys.any { it !in START_FIELDS }) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         for (field in listOf("title", "ticket", "initialRequest")) {
-            if (request[field] != null && request[field] !is String) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "$field must be a string.")
+            if (request[field] != null && request[field] !is String) {
+                throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "$field must be a string.")
+            }
         }
         val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
         val workflowType = (request["workflowType"] as? String)?.trim()
@@ -370,8 +373,12 @@ class WorkstreamServiceController(
             "message" to "Retry requested for step $stepId; awaiting human approval in Factory.",
         )
 
-    private fun blockerView(blocker: WorkflowBlockerDto): Map<String, Any?> =
-        mapOf("code" to blocker.code, "stepId" to blocker.stepId, "message" to blocker.message)
+    private fun blockerView(blocker: WorkflowBlockerDto): Map<String, Any?> = buildMap {
+        put("code", blocker.code)
+        put("stepId", blocker.stepId)
+        put("message", blocker.message)
+        blocker.details?.let { put("details", it) }
+    }
 
     private fun optionalPin(request: Map<String, Any?>, field: String): String? {
         if (!request.containsKey(field)) return null

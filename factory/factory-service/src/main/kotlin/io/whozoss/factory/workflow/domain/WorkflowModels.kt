@@ -48,15 +48,26 @@ object WorkflowStatuses {
      */
     const val NEEDS_RESEARCH = "needs_research"
 
+    /**
+     * The step waits for an external condition (for example the CI checks of a pull request)
+     * and is re-polled by Factory through a delayed outbox continuation. Non-terminal: never
+     * sealed, never counted as a failure, and it does not hold a worker slot while it waits.
+     */
+    const val WAITING_EXTERNAL = "waiting_external"
+
     val ALL: Set<String> =
-        setOf(PENDING, READY, RUNNING, WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH, SKIPPED)
+        setOf(
+            PENDING, READY, RUNNING, WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH, SKIPPED,
+            WAITING_EXTERNAL,
+        )
 
     /** Node `WORKFLOW_TRANSITIONS` state machine. */
     val TRANSITIONS: Map<String, Set<String>> = mapOf(
         PENDING to setOf(READY),
         READY to setOf(RUNNING, BLOCKED, FAILED, CANCELLED),
-        RUNNING to setOf(WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH),
+        RUNNING to setOf(WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH, WAITING_EXTERNAL),
         WAITING_HUMAN to setOf(RUNNING, BLOCKED, FAILED, CANCELLED),
+        WAITING_EXTERNAL to setOf(RUNNING, FAILED, CANCELLED),
         BLOCKED to setOf(READY, RUNNING, FAILED, CANCELLED),
         NEEDS_RESEARCH to setOf(READY, RUNNING, FAILED, CANCELLED),
         COMPLETED to emptySet(),
@@ -73,6 +84,10 @@ object WorkflowStatuses {
      * with `WORKFLOW_SEALED`); resuming or re-running the requirement happens
      * via a NEW workflow linked to the sealed predecessor (see
      * `linkedWorkflowRelations` in `WorkflowInstance.kt`).
+     *
+     * One governed exception exists: a human-triggered retry of a FAILED agent step may reopen a run whose
+     * status is `failed` (never `completed` or `cancelled`). It is a dedicated command (fenced on the instance
+     * revision, idempotent, audited), not a transition: [TRANSITIONS] of `failed` stays empty.
      */
     val TERMINAL: Set<String> = setOf(COMPLETED, FAILED, CANCELLED)
 
@@ -104,6 +119,7 @@ data class WorkflowStepDefinition(
     val decision: WorkflowDecision? = null,
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
+    val outcomeTransitions: OutcomeTransitions? = null,
 )
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */

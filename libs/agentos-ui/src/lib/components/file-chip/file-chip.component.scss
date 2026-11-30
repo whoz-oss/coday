@@ -1,0 +1,56 @@
+@use 'file-chip-styles' as chip;
+
+// The host takes no box of its own: the chip is the flex item of the row it is in.
+:host {
+  display: contents;
+}
+
+.file-chip {
+  @include chip.chip;
+
+  // Without the remove button at its right end, the chip is as wide on that side as on the other.
+  &--readonly {
+    padding-right: 0.625rem;
+  }
+
+  // The clickable part of an [openable] chip: a reset button laid out like the content it wraps.
+  &__open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover .file-chip__name {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm, 4px);
+    }
+  }
+
+  &__icon {
+    @include chip.icon;
+  }
+
+  &__name {
+    @include chip.name;
+  }
+
+  &__kind {
+    @include chip.kind;
+  }
+
+  &__badge {
+    @include chip.badge;
+  }
+}

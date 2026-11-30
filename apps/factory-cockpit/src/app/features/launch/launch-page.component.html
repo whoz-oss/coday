@@ -88,10 +88,17 @@
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="field">
-      <mat-label>Jira ticket (optional)</mat-label>
-      <input matInput class="sf-mono" formControlName="ticket" placeholder="ABC-123" data-launch-ticket="true" />
+      <mat-label>Ticket / Issue (optional)</mat-label>
+      <input
+        matInput
+        class="sf-mono"
+        formControlName="ticket"
+        maxlength="64"
+        placeholder="ABC-123 or #123"
+        data-launch-ticket="true"
+      />
       @if (form.controls.ticket.hasError('maxlength')) {
-        <mat-error>The Jira ticket must not exceed 64 characters.</mat-error>
+        <mat-error>The ticket must not exceed 64 characters.</mat-error>
       }
     </mat-form-field>
 

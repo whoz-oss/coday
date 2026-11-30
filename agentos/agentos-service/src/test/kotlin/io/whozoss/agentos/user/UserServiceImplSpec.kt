@@ -92,6 +92,18 @@ class UserServiceImplSpec : StringSpec({
     }
 
     // -------------------------------------------------------------------------
+    // search
+    // -------------------------------------------------------------------------
+
+    "search delegates the query and the limit to the repository" {
+        val found = listOf(makeUser("jane@example.com"))
+        val userRepository = mockk<UserRepository>()
+        every { userRepository.search("jan", 50) } returns found
+
+        UserServiceImpl(userRepository, mockk(), publisher).search("jan", 50) shouldBe found
+    }
+
+    // -------------------------------------------------------------------------
     // createByExternalIds
     // -------------------------------------------------------------------------
 

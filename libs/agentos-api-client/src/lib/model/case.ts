@@ -14,6 +14,10 @@ export interface Case {
   favorite: boolean
   id?: string
   lastMessageAt?: string
+  /**
+   * Per-case override of the AI model of the agents running in the case (an alias or an API model name). Null means each agent uses its own model. Replaces the model of every agent of the case; sub-cases do not inherit it.
+   */
+  modelName?: string
   modified?: string
   namespaceId: string
   parentCaseId?: string
@@ -31,7 +35,7 @@ export interface Case {
    */
   role?: CaseRoleEnum
   /**
-   * Per-case override of the run cost threshold, in the platform currency unit. Null means inherit from the namespace or platform default (never \"no limit\" or \"zero\"). Set upfront for costly runs, or written by the enforcement mechanism on continuation.
+   * Per-case override of the run cost threshold, in the platform currency unit. On a root case, null means inherit from the namespace or platform default (never \"no limit\" or \"zero\"). A sub-case does not inherit: its root case\'s threshold covers the whole tree, and null means it has no threshold of its own. Set upfront for costly runs, or written by the enforcement mechanism on continuation.
    */
   runCostThreshold?: number
   scheduledPromptId?: string

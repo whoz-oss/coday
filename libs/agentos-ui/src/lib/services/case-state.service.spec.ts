@@ -7,16 +7,19 @@ describe('CaseStateService', () => {
   const caseWith = (id: string, favorite = false): Case => ({ id, namespaceId: 'ns', favorite }) as unknown as Case
   let controllerMock: {
     listMineByParentCase: jest.Mock
+    listByParentCase: jest.Mock
     deleteCase: jest.Mock
     starCase: jest.Mock
     unstarCase: jest.Mock
     updateCase: jest.Mock
     setReasoningEffortCase: jest.Mock
+    setModelCase: jest.Mock
   }
 
   function makeService(listMineMock?: jest.Mock): CaseStateService {
     controllerMock = {
       listMineByParentCase: listMineMock ?? jest.fn().mockReturnValue(of([])),
+      listByParentCase: jest.fn().mockReturnValue(of([])),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       starCase: jest.fn().mockReturnValue(of(undefined)),
       unstarCase: jest.fn().mockReturnValue(of(undefined)),
@@ -25,6 +28,11 @@ describe('CaseStateService', () => {
         .fn()
         .mockImplementation((id: string, body: { reasoningEffort?: string }) =>
           of({ id, namespaceId: 'ns', favorite: false, reasoningEffort: body.reasoningEffort } as unknown as Case)
+        ),
+      setModelCase: jest
+        .fn()
+        .mockImplementation((id: string, body: { modelName?: string }) =>
+          of({ id, namespaceId: 'ns', favorite: false, modelName: body.modelName } as unknown as Case)
         ),
     }
     TestBed.configureTestingModule({
@@ -110,6 +118,158 @@ describe('CaseStateService', () => {
 
     svc.loadCases('ns-1') // same namespace, reload fails → keep what we had
     expect(svc.cases()).toEqual([caseWith('a')])
+  })
+
+  describe('list mode', () => {
+    it('starts in mine mode and loads through the /mine listing', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('a')])))
+
+      svc.loadCases('ns-1')
+
+      expect(svc.listMode()).toBe('mine')
+      expect(controllerMock.listMineByParentCase).toHaveBeenCalledWith('ns-1')
+      expect(controllerMock.listByParentCase).not.toHaveBeenCalled()
+    })
+
+    it('switching to all reloads through the unfiltered listing', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('mine')])))
+      controllerMock.listByParentCase.mockReturnValue(of([caseWith('mine'), caseWith('other')]))
+      svc.loadCases('ns-1')
+
+      svc.setListMode('all')
+
+      expect(svc.listMode()).toBe('all')
+      expect(controllerMock.listByParentCase).toHaveBeenCalledWith('ns-1')
+      expect(svc.cases().map((c) => c.id)).toEqual(['mine', 'other'])
+    })
+
+    it('switching back to mine reloads through /mine', () => {
+      const listMine = jest.fn().mockReturnValue(of([caseWith('mine')]))
+      const svc = makeService(listMine)
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+
+      svc.setListMode('mine')
+
+      expect(listMine).toHaveBeenCalledTimes(2)
+      expect(svc.cases().map((c) => c.id)).toEqual(['mine'])
+    })
+
+    it('does nothing when the mode is already in force', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+
+      svc.setListMode('mine')
+
+      expect(controllerMock.listMineByParentCase).toHaveBeenCalledTimes(1)
+    })
+
+    it('changes the mode without loading when no namespace is held yet', () => {
+      const svc = makeService()
+
+      svc.setListMode('all')
+
+      expect(svc.listMode()).toBe('all')
+      expect(controllerMock.listByParentCase).not.toHaveBeenCalled()
+    })
+
+    it('falls back to mine on a namespace switch', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+
+      svc.loadCases('ns-2')
+
+      expect(svc.listMode()).toBe('mine')
+      expect(controllerMock.listMineByParentCase).toHaveBeenLastCalledWith('ns-2')
+    })
+
+    it('keeps the mode on a same-namespace reload', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+      controllerMock.listByParentCase.mockClear()
+
+      svc.loadCases('ns-1')
+
+      expect(svc.listMode()).toBe('all')
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+    })
+
+    it('live refreshes follow the current mode', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+      controllerMock.listByParentCase.mockClear()
+      controllerMock.listMineByParentCase.mockClear()
+
+      svc.refreshCases('ns-1')
+
+      expect(controllerMock.listByParentCase).toHaveBeenCalledWith('ns-1')
+      expect(controllerMock.listMineByParentCase).not.toHaveBeenCalled()
+    })
+
+    it('the trailing refresh of a burst uses the mode in force when it starts', () => {
+      const first = new Subject<Case[]>()
+      const svc = makeService(jest.fn().mockReturnValueOnce(first))
+      controllerMock.listByParentCase.mockReturnValue(of([caseWith('all')]))
+      svc.loadCases('ns-1')
+      svc.refreshCases('ns-1') // coalesced behind the in-flight mine request
+
+      svc.setListMode('all') // cancels it and starts the all request
+      first.next([caseWith('stale-mine')])
+
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+      expect(svc.cases().map((c) => c.id)).toEqual(['all'])
+    })
+
+    it('ignores the late response of the previous mode and clears the list while the new one loads', () => {
+      const mineLoad = new Subject<Case[]>()
+      const allLoad = new Subject<Case[]>()
+      const svc = makeService(jest.fn().mockReturnValueOnce(mineLoad))
+      controllerMock.listByParentCase.mockReturnValue(allLoad)
+      svc.loadCases('ns-1')
+
+      svc.setListMode('all')
+      mineLoad.next([caseWith('stale-mine')])
+      expect(svc.cases()).toEqual([])
+      allLoad.next([caseWith('fresh-all')])
+      allLoad.complete()
+
+      expect(svc.cases().map((c) => c.id)).toEqual(['fresh-all'])
+    })
+
+    it('coalesces refresh bursts in all mode into one trailing request', () => {
+      const first = new Subject<Case[]>()
+      const second = new Subject<Case[]>()
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      controllerMock.listByParentCase.mockReset()
+      controllerMock.listByParentCase.mockReturnValueOnce(first).mockReturnValueOnce(second)
+      svc.setListMode('all')
+
+      svc.refreshCases('ns-1')
+      svc.refreshCases('ns-1')
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+
+      first.next([caseWith('old')])
+      first.complete()
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(2)
+      second.next([caseWith('fresh')])
+      second.complete()
+      expect(svc.cases().map((c) => c.id)).toEqual(['fresh'])
+    })
+
+    it('deleteCase reloads in the current mode', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+      controllerMock.listByParentCase.mockClear()
+
+      svc.deleteCase('a').subscribe()
+
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('deleteCase calls the controller and reloads the current namespace on success', () => {
@@ -385,6 +545,71 @@ describe('CaseStateService', () => {
       expect(controllerMock.updateCase).not.toHaveBeenCalled()
     })
   })
+  describe('setModel', () => {
+    const modelCase = (id: string, extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', favorite: false, title: 't', ...extra }) as unknown as Case
+
+    it('patches the model optimistically and sends the name to the dedicated endpoint', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
+      svc.loadCases('ns')
+
+      svc.setModel('a', 'BIG').subscribe()
+
+      expect(controllerMock.setModelCase).toHaveBeenCalledWith('a', { modelName: 'BIG' })
+      expect(controllerMock.updateCase).not.toHaveBeenCalled()
+      expect(svc.cases()[0].modelName).toBe('BIG')
+    })
+
+    it('removes the override with null by omitting the name', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a', { modelName: 'SMALL' })])))
+      svc.loadCases('ns')
+
+      svc.setModel('a', null).subscribe()
+
+      expect(controllerMock.setModelCase).toHaveBeenCalledWith('a', { modelName: undefined })
+      expect(svc.cases()[0].modelName).toBeUndefined()
+    })
+
+    it('reverts the optimistic model when the request fails, an unknown model included', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a', { modelName: 'SMALL' })])))
+      svc.loadCases('ns')
+      controllerMock.setModelCase.mockReturnValue(throwError(() => ({ status: 400 })))
+
+      svc.setModel('a', 'nope').subscribe({ error: () => undefined })
+
+      expect(svc.cases()[0].modelName).toBe('SMALL')
+    })
+
+    it('keeps the model when a rename follows, and the new title when the model follows a rename', () => {
+      const rename = new Subject<Case>()
+      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
+      svc.loadCases('ns')
+      controllerMock.updateCase.mockReturnValueOnce(rename)
+
+      svc.renameCase('a', 'renamed').subscribe()
+      svc.setModel('a', 'BIG').subscribe()
+      expect(controllerMock.setModelCase).not.toHaveBeenCalled()
+
+      rename.next(modelCase('a', { title: 'renamed' }))
+      rename.complete()
+
+      expect(controllerMock.setModelCase).toHaveBeenCalledTimes(1)
+      expect(svc.cases()[0].title).toBe('renamed')
+      expect(svc.cases()[0].modelName).toBe('BIG')
+    })
+
+    it('errors without calling the controller when the case is not in the list', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([modelCase('a')])))
+      svc.loadCases('ns')
+      let failed = false
+
+      svc.setModel('gone', 'BIG').subscribe({ error: () => (failed = true) })
+
+      expect(failed).toBe(true)
+      expect(controllerMock.setModelCase).not.toHaveBeenCalled()
+    })
+  })
+
   describe('setReasoningEffort', () => {
     const effortCase = (id: string, extra: Partial<Case> = {}): Case =>
       ({ id, namespaceId: 'ns', favorite: false, title: 't', ...extra }) as unknown as Case

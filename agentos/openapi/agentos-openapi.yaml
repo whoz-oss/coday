@@ -26,6 +26,24 @@ paths:
         properties) of the service
       tags:
       - effective-configuration-controller
+  /api/admin/filesystem-caches/clear:
+    post:
+      description: "Forgets what was read from the configuration directories of the\
+        \ namespaces (agents, integrations, prompts, skills, AI models), so that the\
+        \ next read of each one reads its files again. Only the AgentOS instance that\
+        \ receives the call is cleared: with several instances, the others keep their\
+        \ caches until they expire."
+      operationId: clearFilesystemCache
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FilesystemCacheClearResult"
+          description: OK
+      summary: Clear the caches of the configuration files read from the filesystem
+      tags:
+      - filesystem-cache-controller
   /api/agent-configs:
     post:
       operationId: createAgentConfig
@@ -1289,7 +1307,8 @@ paths:
     get:
       description: Every SSE frame uses the stable event name 'case-event'. Its JSON
         CaseEvent payload carries the subtype in its 'type' discriminant. includePreviousEvents
-        defaults to true.
+        defaults to true. collaborative=true keeps inactive cases subscribed without
+        running an agent.
       operationId: streamEventsCaseEventSse
       parameters:
       - in: path
@@ -1304,6 +1323,12 @@ paths:
         schema:
           type: boolean
           default: true
+      - in: query
+        name: collaborative
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         "200":
           content:
@@ -1394,6 +1419,30 @@ paths:
                 $ref: "#/components/schemas/ExchangeFileContent"
           description: OK
       summary: Read case exchange file content
+      tags:
+      - exchange-controller
+    put:
+      operationId: updateCaseFileContentExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
       tags:
       - exchange-controller
   /api/cases/{caseId}/files/directory:
@@ -1587,6 +1636,39 @@ paths:
       summary: Reopen a case
       tags:
       - case-controller
+  /api/cases/{caseId}/rewind:
+    post:
+      description: "POST /api/cases/{caseId}/rewind — soft-delete the user message\
+        \ identified by eventId and every event after it, and put the case back to\
+        \ IDLE. The case must be IDLE (or CREATED): it is refused with 409 while the\
+        \ case is RUNNING or PENDING, or terminated (KILLED or ERROR). 404 when the\
+        \ event is unknown, already removed or belongs to another case; 400 when it\
+        \ is not a user message. Sub-cases, exchange files and usage records are left\
+        \ as they are. Returns the updated Case DTO."
+      operationId: rewindCase
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewindCaseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Rewind a case to a user message
+      tags:
+      - case-controller
   /api/cases/{caseId}/run-cost:
     get:
       operationId: getRunCost
@@ -1646,6 +1728,37 @@ paths:
           description: No Content
       tags:
       - run-cost-controller
+  /api/cases/{caseId}/side-questions:
+    post:
+      description: "POST /api/cases/{caseId}/side-questions: answers a quick question\
+        \ from the conversation of the case, without tools. Nothing is persisted or\
+        \ broadcast, and a running turn is not interrupted. 400 for a blank or too\
+        \ long question, 409 when the namespace has no default AI model, 502 when\
+        \ the model fails to answer, 403 for a guest of the case."
+      operationId: askSideQuestionCaseSideQuestion
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SideQuestionRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SideQuestionResponse"
+          description: OK
+      summary: Ask a side question about a case
+      tags:
+      - case-side-question-controller
   /api/cases/{caseId}/voice-messages:
     post:
       operationId: postVoiceMessage
@@ -1799,6 +1912,60 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - case-membership-controller
+  /api/cases/{entityId}/guests:
+    post:
+      operationId: inviteGuestCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - case-membership-controller
   /api/cases/{entityId}/members:
     get:
       description: Returns all users holding a direct ADMIN or MEMBER relation on
@@ -1909,6 +2076,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/Case"
           description: OK
+      tags:
+      - case-controller
+  /api/cases/{id}/model:
+    put:
+      description: "PUT /api/cases/{id}/model — set the case-level override of the\
+        \ AI model (an alias or an API model name) of the agents running in the case,\
+        \ or remove it with a null value so each agent uses its own model again. An\
+        \ unknown name is refused with 400. Read at the start of each agent run. Replaces\
+        \ the model of every agent of the case; sub-cases do not inherit it. Returns\
+        \ the updated Case DTO."
+      operationId: setModelCase
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseModelRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Set the AI model of a case
       tags:
       - case-controller
   /api/cases/{id}/reasoning-effort:
@@ -2101,7 +2300,7 @@ paths:
         | null             | <currentUser.id>   | user-global   | authenticated only                   |
         | present          | <currentUser.id>   | user×namespace| READ on the namespace                |
 
-        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`, `MCP_STDIO`, `MCP_HTTP`, `GIT`, `BASH`) cannot be created in either user scope (403).
+        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (see `application.yml` for the default list) cannot be created in either user scope (403).
       operationId: createIntegrationConfig
       requestBody:
         content:
@@ -2460,6 +2659,35 @@ paths:
           description: OK
       tags:
       - namespace-controller
+  /api/namespaces/{id}/star:
+    delete:
+      operationId: unstarNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - namespace-controller
+    put:
+      operationId: starNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - namespace-controller
   /api/namespaces/{namespaceId}/admins/{targetUserId}:
     delete:
       operationId: revokeAdmin
@@ -2646,6 +2874,30 @@ paths:
                 $ref: "#/components/schemas/ExchangeFileContent"
           description: OK
       summary: Read namespace exchange file content
+      tags:
+      - exchange-controller
+    put:
+      operationId: updateNamespaceFileContentExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
       tags:
       - exchange-controller
   /api/namespaces/{namespaceId}/files/directory:
@@ -3870,6 +4122,27 @@ paths:
           description: OK
       tags:
       - usage-record-controller
+  /api/usage-records/aggregate/case-trees:
+    get:
+      operationId: cumulativeUsage
+      parameters:
+      - in: query
+        name: caseIds
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CumulativeUsageDto"
+          description: OK
+      tags:
+      - cumulative-usage-controller
   /api/usage-records/by-case/{caseId}:
     get:
       operationId: listByCaseIdUsageRecord
@@ -4249,16 +4522,32 @@ components:
     AddMessageRequest:
       type: object
       properties:
+        agentName:
+          type: string
         answerToEventId:
           type: string
           format: uuid
         content:
           type: string
+        mode:
+          type: string
+          enum:
+          - HUMAN
+          - AGENT
+        rerunOf:
+          type: string
+          format: uuid
         sessionContext:
           type: object
           additionalProperties: {}
       required:
       - content
+    AdminCaseListing:
+      type: string
+      enum:
+      - OWN
+      - SWITCH
+      - ALL
     AgentConfig:
       type: object
       properties:
@@ -4470,6 +4759,12 @@ components:
             format: uuid
           agentName:
             type: string
+          contextTokens:
+            type: integer
+            format: int64
+          contextWindow:
+            type: integer
+            format: int64
           llmModel:
             type: string
           llmProvider:
@@ -4794,6 +5089,12 @@ components:
         lastMessageAt:
           type: string
           format: date-time
+        modelName:
+          type: string
+          description: Per-case override of the AI model of the agents running in
+            the case (an alias or an API model name). Null means each agent uses its
+            own model. Replaces the model of every agent of the case; sub-cases do
+            not inherit it.
         modified:
           type: string
           format: date-time
@@ -4825,9 +5126,11 @@ components:
           type: number
           format: double
           description: "Per-case override of the run cost threshold, in the platform\
-            \ currency unit. Null means inherit from the namespace or platform default\
-            \ (never \"no limit\" or \"zero\"). Set upfront for costly runs, or written\
-            \ by the enforcement mechanism on continuation."
+            \ currency unit. On a root case, null means inherit from the namespace\
+            \ or platform default (never \"no limit\" or \"zero\"). A sub-case does\
+            \ not inherit: its root case's threshold covers the whole tree, and null\
+            \ means it has no threshold of its own. Set upfront for costly runs, or\
+            \ written by the enforcement mechanism on continuation."
           minimum: 0
         scheduledPromptId:
           type: string
@@ -4909,6 +5212,46 @@ components:
       - namespaceId
       - timestamp
       - type
+    CaseGuestCandidate:
+      type: object
+      properties:
+        email:
+          type: string
+        externalId:
+          type: string
+          description: "External id of the user: what `POST /api/cases/{id}/guests`\
+            \ takes."
+        firstname:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lastname:
+          type: string
+      required:
+      - email
+      - externalId
+      - id
+    CaseGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedNamespaceRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ the whole conversation and the case files, including anything the agents\
+            \ took from the namespace files."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedNamespaceRisk
+      - externalId
+    CaseModelRequest:
+      type: object
+      properties:
+        modelName:
+          type: string
     CaseReasoningEffortRequest:
       type: object
       properties:
@@ -5295,6 +5638,42 @@ components:
           format: double
       required:
       - expectedThreshold
+    CumulativeUsageDto:
+      type: object
+      properties:
+        cacheReadTokens:
+          type: integer
+          format: int64
+        cacheWriteTokens:
+          type: integer
+          format: int64
+        cost:
+          type: number
+          format: double
+        inputTokens:
+          type: integer
+          format: int64
+        liveTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        unknownCostCount:
+          type: integer
+          format: int64
+      required:
+      - cacheReadTokens
+      - cacheWriteTokens
+      - cost
+      - inputTokens
+      - liveTokens
+      - outputTokens
+      - totalTokens
+      - unknownCostCount
     EnrichmentPhaseTrace:
       type: object
       properties:
@@ -5549,6 +5928,18 @@ components:
       - path
       - scope
       - size
+    ExchangeFileUpdateRequest:
+      type: object
+      properties:
+        content:
+          type: string
+        etag:
+          type: string
+        path:
+          type: string
+      required:
+      - content
+      - path
     ExchangeGitChanges:
       type: object
       properties:
@@ -5644,6 +6035,14 @@ components:
       required:
       - caseEventId
       - positive
+    FilesystemCacheClearResult:
+      type: object
+      properties:
+        clearedDirectories:
+          type: integer
+          format: int32
+      required:
+      - clearedDirectories
     GetByIdsRequest:
       type: object
       properties:
@@ -5904,6 +6303,11 @@ components:
           type: string
         firstname:
           type: string
+        guest:
+          type: boolean
+          description: "Case members only: true when the user holds no role on the\
+            \ case's namespace (and is not a super-admin). Always false for other\
+            \ entities."
         id:
           type: string
           format: uuid
@@ -5950,9 +6354,14 @@ components:
             $ref: "#/components/schemas/ReasoningEffort"
           requestedReasoningEffort:
             $ref: "#/components/schemas/ReasoningEffort"
+          rerunOf:
+            type: string
+            format: uuid
           sessionContext:
             type: object
             additionalProperties: {}
+          startsAgentTurn:
+            type: boolean
       required:
       - actor
       - caseId
@@ -5960,6 +6369,7 @@ components:
       - id
       - metadata
       - namespaceId
+      - startsAgentTurn
       - timestamp
       - type
     ModelPricing:
@@ -5984,6 +6394,9 @@ components:
     Namespace:
       type: object
       properties:
+        adminCaseListing:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Cases admins see. Null inherits the platform default.
         configPath:
           type: string
           description: "Optional filesystem path to a directory containing base configuration\
@@ -6017,8 +6430,8 @@ components:
           format: double
           description: "Namespace-level default for the run cost threshold, in the\
             \ platform currency unit. Null means inherit from the platform default.\
-            \ Applies to all cases in this namespace that do not declare their own\
-            \ threshold."
+            \ Applies to all root cases in this namespace that do not declare their\
+            \ own threshold; a root case's threshold covers its sub-cases."
           minimum: 0
         sharedExchangePath:
           type: string
@@ -6064,6 +6477,8 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+        serviceAuthSettingName:
+          type: string
         setupCommand:
           type: string
       required:
@@ -6082,15 +6497,25 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+          description: "Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName;\
+            \ saving by name drops the id."
+        serviceAuthSettingName:
+          type: string
+          description: "Name of the auth setting used for the association's Git operations,\
+            \ resolved like an integration's: user on this namespace > namespace >\
+            \ user > platform. Required unless the legacy serviceAuthSettingId is\
+            \ sent. Wins when both are sent."
         setupCommand:
           type: string
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
-      - serviceAuthSettingId
     NamespaceListItem:
       type: object
       properties:
+        adminCaseListingEffective:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Resolved cases admins see. Read-only.
         configPath:
           type: string
         defaultAgentName:
@@ -6099,11 +6524,19 @@ components:
           type: string
         externalId:
           type: string
+        favorite:
+          type: boolean
+          description: "Whether the caller starred this namespace. Read-only, per\
+            \ user."
         id:
           type: string
           format: uuid
         name:
           type: string
+        personal:
+          type: boolean
+          description: Whether this is the caller's personal namespace (externalId
+            user:<caller externalId>). Read-only.
         role:
           type: string
           description: The caller's effective role on this namespace.
@@ -6112,8 +6545,10 @@ components:
           - ADMIN
           - MEMBER
       required:
+      - favorite
       - id
       - name
+      - personal
       - role
     NamespaceRoleEntry:
       type: object
@@ -6482,6 +6917,11 @@ components:
       required:
       - content
       - id
+    PromptCacheTtl:
+      type: string
+      enum:
+      - STANDARD
+      - EXTENDED
     PromptEffectiveRequest:
       type: object
       properties:
@@ -6636,6 +7076,14 @@ components:
       - days
       - timeUtc
       - unit
+    RewindCaseRequest:
+      type: object
+      properties:
+        eventId:
+          type: string
+          format: uuid
+      required:
+      - eventId
     RunCostDto:
       type: object
       properties:
@@ -6785,6 +7233,25 @@ components:
         withRemoved:
           type: boolean
           default: false
+    SideQuestionRequest:
+      type: object
+      properties:
+        question:
+          type: string
+          description: "The question, asked about the conversation of the case. Not\
+            \ blank, at most 4000 characters."
+          maxLength: 4000
+          minLength: 1
+      required:
+      - question
+    SideQuestionResponse:
+      type: object
+      properties:
+        answer:
+          type: string
+          description: "The answer, in Markdown. It is not saved anywhere."
+      required:
+      - answer
     Skill:
       type: object
       properties:
@@ -7267,6 +7734,12 @@ components:
         preferredLanguage:
           type: string
           pattern: "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$"
+        promptCacheTtl:
+          description: "Prompt cache choice; EXTENDED only changes Claude models via\
+            \ Requesty. On update, null keeps the stored value."
+          oneOf:
+          - $ref: "#/components/schemas/PromptCacheTtl"
+          - type: "null"
       required:
       - isAdmin
     UserGroupCreateRequest:

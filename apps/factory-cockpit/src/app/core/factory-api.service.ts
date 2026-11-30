@@ -53,6 +53,31 @@ export interface LegalHoldResult {
   [key: string]: unknown
 }
 
+/** Instance-wide limit of parallel workflow runs (`/api/factory/admin/settings/run-concurrency`). */
+export interface RunConcurrencySettings {
+  maxParallelRuns: number
+  defaultMaxParallelRuns: number
+  min: number
+  max: number
+  updatedAt?: string | null
+  updatedBy?: string | null
+}
+
+/**
+ * Connection status of the GitHub token used by the PR checks step (`/api/factory/admin/settings/github-token`).
+ * It never carries the token, only a masked hint.
+ */
+export interface FactoryGitHubSettings {
+  configured: boolean
+  connected: boolean
+  status: 'connected' | 'invalid' | 'unconfigured' | 'unreachable'
+  source: 'admin' | 'environment' | 'gh-cli' | 'none'
+  login?: string | null
+  maskedToken?: string | null
+  message?: string | null
+  checkedAt?: string | null
+}
+
 /** One registered workflow definition. */
 export interface WorkflowDefinition {
   workflowType?: string
@@ -70,6 +95,11 @@ export interface LegacyContract {
 }
 
 /** One step of a full workflow definition (`GET /api/factory/workflow-definitions/:type/:version`). */
+export interface OutcomeTransitions {
+  pass?: { action: 'continue' | 'activate'; target?: string }
+  fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
+}
+
 export interface FullWorkflowStep {
   id: string
   name: string
@@ -77,6 +107,8 @@ export interface FullWorkflowStep {
   dependsOn?: string[]
   decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
   join?: string
+  /** Declarative outcome routing. Legacy definitions omit this field. */
+  outcomeTransitions?: OutcomeTransitions
   status?: string
   activation?: string
   routeDecision?: { selectedRoutes: string[] }
@@ -130,6 +162,25 @@ export function extractNamespaceOptions(payload: unknown): NamespaceOption[] {
   return Array.from(options.values()).sort((left, right) => left.name.localeCompare(right.name))
 }
 
+/**
+ * Lifetime usage of the UNION of AgentOS case trees (AgentOS
+ * `GET /api/usage-records/aggregate/case-trees`). The cost is a USD lower bound
+ * when `unknownCostCount > 0`.
+ */
+export interface CumulativeUsage {
+  cost: number
+  unknownCostCount: number
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  liveTokens: number
+}
+
+/** Max case ids AgentOS accepts in one cumulative-usage read. */
+export const MAX_CUMULATIVE_USAGE_CASE_IDS = 200
+
 /** Bounded caller-owned input of the canonical create-run use case. */
 export interface CreateWorkflowRunRequest {
   namespaceId: string
@@ -172,6 +223,26 @@ export interface ResearchResumptionResponse {
   queued: boolean
 }
 
+/** Body of a governed failed-step retry command. `additionalContext` is optional (0 to 4000 characters). */
+export interface FailedStepRetryRequest {
+  namespaceId: string
+  expectedRevision: number
+  additionalContext?: string
+}
+
+/** Accepted durable submission for attempt N+1 of the same failed step, in the same run and case. */
+export interface FailedStepRetryResponse {
+  workflowId: string
+  stepId: string
+  attemptId: string
+  previousAttemptId: string
+  attemptNumber: number
+  revision: number
+  idempotent: boolean
+  submissionId: string
+  queued: boolean
+}
+
 /** @deprecated Compatibility request for callers still using the old start route. */
 export interface StartWorkflowRequest {
   workflow: { workflowId: string; workflowType: string; title: string; ticket?: string }
@@ -191,6 +262,17 @@ export interface RunWorkflowResponse {
   status?: string
   submissionId?: string
   workflowId?: string
+  [key: string]: unknown
+}
+
+/** Unwrapped `{ data }` payload of `POST /api/factory/workflows/:id/attempts/:attemptId/cancel`. */
+export interface CancelAttemptResponse {
+  status?: string
+  /** What AgentOS answered to the kill sent by this Stop. */
+  killResult?: 'ACKNOWLEDGED' | 'REFUSED' | 'UNREACHABLE'
+  /** True only when the kill was acknowledged and AgentOS reports the case killed. */
+  killProven?: boolean
+  idempotent?: boolean
   [key: string]: unknown
 }
 
@@ -291,6 +373,18 @@ export class FactoryApiService {
   /** GET `/api/factory/workflows/:id/metrics[?namespaceId=…]`. */
   getMetrics(workflowId: string, namespaceId?: string): Observable<unknown> {
     return this.request<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/metrics`, {}, namespaceId)
+  }
+
+  /**
+   * GET AgentOS `usage-records/aggregate/case-trees` through the same-origin gateway: the lifetime
+   * usage of the union of the given case trees (retries, failed turns and live work included).
+   * Used for REMOVED runs, whose Factory `/metrics` read is refused. At most
+   * {@link MAX_CUMULATIVE_USAGE_CASE_IDS} ids are accepted.
+   */
+  getCumulativeUsage(caseIds: string[]): Observable<CumulativeUsage> {
+    return this.request<CumulativeUsage>('/api/agentos/api/usage-records/aggregate/case-trees', {
+      caseIds: caseIds.join(','),
+    })
   }
 
   /**
@@ -462,16 +556,24 @@ export class FactoryApiService {
     )
   }
 
-  /** POST `/api/factory/workflows/:id/retries` (opens a retry for a blocked step). */
-  openRetry(
+  /**
+   * POST `/api/factory/workflows/:workflowId/steps/:stepId/failed-step-retries`.
+   * Reruns a FAILED agent step as a new attempt of the same run and case. The idempotency key
+   * is caller-owned so an ambiguous transport failure can be retried without a second attempt.
+   */
+  retryFailedStep(
     workflowId: string,
-    payload: { stepId: string; expectedRevision?: number; reasonCode?: string },
-    namespaceId?: string
-  ): Observable<unknown> {
-    return this.post<unknown>(
-      `/api/factory/workflows/${encodeURIComponent(workflowId)}/retries`,
-      { ...payload, namespaceId: requireNamespaceId(namespaceId ?? '') },
-      namespaceId
+    stepId: string,
+    payload: FailedStepRetryRequest,
+    idempotencyKey: string
+  ): Observable<FailedStepRetryResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<FailedStepRetryResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/failed-step-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
     )
   }
 
@@ -481,8 +583,8 @@ export class FactoryApiService {
     attemptId: string,
     payload: { expectedRevision?: number; reason?: string },
     namespaceId?: string
-  ): Observable<unknown> {
-    return this.post<unknown>(
+  ): Observable<CancelAttemptResponse> {
+    return this.post<CancelAttemptResponse>(
       `/api/factory/workflows/${encodeURIComponent(workflowId)}/attempts/${encodeURIComponent(attemptId)}/cancel`,
       { ...payload, namespaceId: requireNamespaceId(namespaceId ?? '') },
       namespaceId
@@ -541,6 +643,39 @@ export class FactoryApiService {
   ): Observable<unknown> {
     const path = `/api/factory/admin/artifacts/${encodeURIComponent(artifactId)}/legal-hold`
     return this.post<unknown>(path, body, namespaceId)
+  }
+
+  /** GET `/api/factory/admin/settings/run-concurrency` — the maximum number of parallel workflow runs. */
+  getRunConcurrency(): Observable<RunConcurrencySettings> {
+    return this.request<RunConcurrencySettings>('/api/factory/admin/settings/run-concurrency', {})
+  }
+
+  /** PUT `/api/factory/admin/settings/run-concurrency` — changes the limit at runtime (400 `INVALID_MAX_PARALLEL_RUNS` when out of range). */
+  updateRunConcurrency(maxParallelRuns: number): Observable<RunConcurrencySettings> {
+    return this.put<RunConcurrencySettings>('/api/factory/admin/settings/run-concurrency', { maxParallelRuns })
+  }
+
+  /** GET `/api/factory/admin/settings/github-token` — the status of the effective GitHub token, verified against GitHub. */
+  getGitHubToken(): Observable<FactoryGitHubSettings> {
+    return this.request<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', {})
+  }
+
+  /**
+   * PUT `/api/factory/admin/settings/github-token` — verifies the token live, then saves it unless GitHub rejects it
+   * (the answer then has `status: 'invalid'`). 400 `INVALID_VALUE` when the token is blank.
+   */
+  updateGitHubToken(token: string): Observable<FactoryGitHubSettings> {
+    return this.put<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', { token })
+  }
+
+  /** DELETE `/api/factory/admin/settings/github-token` — removes the Admin token; the environment / `gh` token takes over. */
+  clearGitHubToken(): Observable<FactoryGitHubSettings> {
+    return this.delete<FactoryGitHubSettings>('/api/factory/admin/settings/github-token')
+  }
+
+  /** POST `/api/factory/admin/settings/github-token/test` — re-tests the effective token now, bypassing the server cache. */
+  testGitHubToken(): Observable<FactoryGitHubSettings> {
+    return this.post<FactoryGitHubSettings>('/api/factory/admin/settings/github-token/test', {})
   }
 
   /** Existing AgentOS discovery through the same-origin gateway, scoped by namespace. */
@@ -673,6 +808,17 @@ export class FactoryApiService {
     }
 
     return this.http.post<unknown>(path, body, { params, headers }).pipe(
+      map((payload) => (isEnvelope(payload) ? (payload.data as T) : (payload as T))),
+      catchError((error: unknown) => throwError(() => normalizeError(error)))
+    )
+  }
+
+  /** Issue a PUT request and unwrap the response. Mirrors {@link post} without the namespace scoping. */
+  private put<T>(path: string, body: unknown): Observable<T> {
+    const headers = new HttpHeaders()
+      .set('X-Correlation-Id', generateCorrelationId())
+      .set('Content-Type', 'application/json')
+    return this.http.put<unknown>(path, body, { headers }).pipe(
       map((payload) => (isEnvelope(payload) ? (payload.data as T) : (payload as T))),
       catchError((error: unknown) => throwError(() => normalizeError(error)))
     )

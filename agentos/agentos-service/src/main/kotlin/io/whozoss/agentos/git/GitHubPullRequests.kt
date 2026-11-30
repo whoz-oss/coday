@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.http.HttpClient
+import java.util.UUID
 
 /** GitHub.com adapter. Other Git hosts remain usable without a PR status projection. */
 @Component
@@ -28,9 +29,14 @@ class GitHubPullRequests internal constructor(
     private val api = GitHubApi(client, mapper)
 
     /** Another host is no failure: its pull request state is unknown, and nothing is sent to GitHub. */
-    override fun inspect(settings: GitRepositorySettings, branch: String, headSha: String?): GitWorkspaceSummary =
+    override fun inspect(
+        settings: GitRepositorySettings,
+        branch: String,
+        headSha: String?,
+        actingUserId: UUID?,
+    ): GitWorkspaceSummary =
         GitHubRepository.fromRemoteUrl(settings.repositoryUrl)
-            ?.let { inspectOn(it, settings, branch, headSha) }
+            ?.let { inspectOn(it, settings, branch, headSha, actingUserId) }
             ?: GitWorkspaceSummary(prState = PrState.UNKNOWN)
 
     private fun inspectOn(
@@ -38,11 +44,13 @@ class GitHubPullRequests internal constructor(
         settings: GitRepositorySettings,
         branch: String,
         headSha: String?,
+        actingUserId: UUID?,
     ): GitWorkspaceSummary {
         val fullName = repository.fullName
         val head = URLEncoder.encode("${repository.owner}:$branch", Charsets.UTF_8)
         val array = request(
             settings,
+            actingUserId,
             "$fullName/pulls?state=all&head=$head&sort=updated&direction=desc&per_page=$PAGE_SIZE",
         )
         val matching = array.filter {
@@ -52,7 +60,7 @@ class GitHubPullRequests internal constructor(
         }
         val open = matching.filter { it.path("state").asText() == STATE_OPEN }
         val pr = openPullRequest(open, settings.mainBranch) ?: matching.firstOrNull()
-            ?: findByHead(settings, fullName, branch, headSha)
+            ?: findByHead(settings, fullName, branch, headSha, actingUserId)
             ?: return GitWorkspaceSummary(prState = PrState.NONE)
         return summary(pr)
     }
@@ -70,13 +78,23 @@ class GitHubPullRequests internal constructor(
         }
     }
 
-    private fun findByHead(settings: GitRepositorySettings, fullName: String, branch: String, headSha: String?): JsonNode? {
+    private fun findByHead(
+        settings: GitRepositorySettings,
+        fullName: String,
+        branch: String,
+        headSha: String?,
+        actingUserId: UUID?,
+    ): JsonNode? {
         // An agent may check out an existing PR under a local alias. GitHub's commit endpoint
         // also returns PRs that merely contain this commit: only an exact, unique PR head is
         // evidence of the association. Never attribute the latest merged PR to the main branch.
         if (headSha == null || branch == settings.mainBranch) return null
         require(headSha.lowercase().matches(GitObjectIds.FULL_ID)) { "Invalid Git commit SHA" }
-        val candidates = request(settings, "$fullName/commits/${headSha.lowercase()}/pulls?per_page=$PAGE_SIZE").filter {
+        val candidates = request(
+            settings,
+            actingUserId,
+            "$fullName/commits/${headSha.lowercase()}/pulls?per_page=$PAGE_SIZE",
+        ).filter {
             it.path("base").path("repo").path("full_name").asText().equals(fullName, true) &&
                 it.path("head").path("sha").asText().equals(headSha, true)
         }
@@ -84,9 +102,9 @@ class GitHubPullRequests internal constructor(
         return candidates.singleOrNull()
     }
 
-    private fun request(settings: GitRepositorySettings, repositoryPath: String): JsonNode {
+    private fun request(settings: GitRepositorySettings, actingUserId: UUID?, repositoryPath: String): JsonNode {
         // The API host is fixed; repository configuration cannot redirect service credentials.
-        val response = api.get("repos/$repositoryPath", accounts.resolve(settings).secret)
+        val response = api.get("repos/$repositoryPath", accounts.resolve(settings, actingUserId).secret)
         check(response.status == HttpURLConnection.HTTP_OK) { "PR status unavailable (HTTP ${response.status})" }
         val array = response.body
         // The response headers are not read, so a full page cannot be told apart from a truncated

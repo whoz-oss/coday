@@ -28,6 +28,13 @@ h1 {
   font-size: 14px;
 }
 
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -86,4 +93,31 @@ h1 {
   padding: 24px;
   text-align: center;
   margin: 0;
+}
+
+@media (max-width: 760px) {
+  .page-head {
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+  .titles {
+    flex: 1 1 100%;
+  }
+  .page-head mat-form-field {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  h1 {
+    font-size: 22px;
+  }
+  .kpis {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .kpi {
+    padding: 14px 16px;
+  }
+  .kpi-value {
+    font-size: 24px;
+  }
 }

@@ -14,6 +14,12 @@ import java.util.UUID
  * - `"SUPER-ADMIN"` — the caller has `isAdmin = true`; visible for every namespace
  * - `"ADMIN"`       — the caller holds a direct `[:ADMIN]` relation on the namespace
  * - `"MEMBER"`      — the caller holds a direct `[:MEMBER]` relation but no ADMIN
+ *
+ * [adminCaseListingEffective] is the resolved value of the namespace setting
+ * [NamespaceDto.adminCaseListing] (override, else platform default), so a client does not need to know the default.
+ *
+ * [favorite] and [personal] are caller-relative: whether the caller starred the namespace, and whether it is the
+ * caller's own personal namespace (`externalId == "user:<caller externalId>"`).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class NamespaceListItem(
@@ -28,4 +34,12 @@ data class NamespaceListItem(
         allowableValues = ["SUPER-ADMIN", "ADMIN", "MEMBER"],
     )
     val role: String,
+    @field:Schema(description = "Resolved cases admins see. Read-only.")
+    val adminCaseListingEffective: AdminCaseListing? = null,
+    @field:Schema(description = "Whether the caller starred this namespace. Read-only, per user.")
+    val favorite: Boolean = false,
+    @field:Schema(
+        description = "Whether this is the caller's personal namespace (externalId user:<caller externalId>). Read-only.",
+    )
+    val personal: Boolean = false,
 )

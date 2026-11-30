@@ -14,16 +14,22 @@ export * from './case-event-rest-controller.service'
 import { CaseEventRestControllerService } from './case-event-rest-controller.service'
 export * from './case-membership-controller.service'
 import { CaseMembershipControllerService } from './case-membership-controller.service'
+export * from './case-side-question-controller.service'
+import { CaseSideQuestionControllerService } from './case-side-question-controller.service'
 export * from './case-workspace-controller.service'
 import { CaseWorkspaceControllerService } from './case-workspace-controller.service'
 export * from './config-change-controller.service'
 import { ConfigChangeControllerService } from './config-change-controller.service'
+export * from './cumulative-usage-controller.service'
+import { CumulativeUsageControllerService } from './cumulative-usage-controller.service'
 export * from './effective-configuration-controller.service'
 import { EffectiveConfigurationControllerService } from './effective-configuration-controller.service'
 export * from './exchange-controller.service'
 import { ExchangeControllerService } from './exchange-controller.service'
 export * from './feedback-controller.service'
 import { FeedbackControllerService } from './feedback-controller.service'
+export * from './filesystem-cache-controller.service'
+import { FilesystemCacheControllerService } from './filesystem-cache-controller.service'
 export * from './git-workspaces-configuration-controller.service'
 import { GitWorkspacesConfigurationControllerService } from './git-workspaces-configuration-controller.service'
 export * from './integration-config-controller.service'
@@ -73,11 +79,14 @@ export const APIS = [
   CaseControllerService,
   CaseEventRestControllerService,
   CaseMembershipControllerService,
+  CaseSideQuestionControllerService,
   CaseWorkspaceControllerService,
   ConfigChangeControllerService,
+  CumulativeUsageControllerService,
   EffectiveConfigurationControllerService,
   ExchangeControllerService,
   FeedbackControllerService,
+  FilesystemCacheControllerService,
   GitWorkspacesConfigurationControllerService,
   IntegrationConfigControllerService,
   IntegrationTypeControllerService,
