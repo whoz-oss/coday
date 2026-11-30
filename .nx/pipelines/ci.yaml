@@ -7,9 +7,41 @@ triggers:
     event: PUSH
     branches: ['workstream/forge/master']
 
+# Same as the pre-built linux-large-js template, plus JDK 25.
+# The Gradle builds (agentos/, factory/) request a JDK 25 toolchain, and the default image has no JDK 25.
+launch-templates:
+  linux-large-js-jdk25:
+    resource-class: docker_linux_amd64/large
+    image: ubuntu22.04-node24.14-v1
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install JDK 25
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-mise/main.yaml
+        inputs:
+          tools: |
+            java=temurin-25
+      - name: Expose JDK to Gradle
+        script: |
+          echo "JAVA_HOME=$(mise where java)" >> $NX_CLOUD_ENV
+      - name: Check Java version
+        script: |
+          echo "JAVA_HOME=$(mise where java)"
+          "$(mise where java)/bin/java" -version
+      - name: Restore Node Modules Cache
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml
+        inputs:
+          key: 'pnpm-lock.yaml|patches/**'
+          paths: 'node_modules'
+          base-branch: 'master'
+      - name: Install Node
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node/main.yaml
+      - name: Install Node Modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+
 workflows:
   main:
-    runs-on: linux-large-js
+    runs-on: linux-large-js-jdk25
     # Tasks run on this one machine, which fits most workspaces.
     # For a large workspace, uncomment workers to add 3 more machines like this one.
     # They start with every run: large runs can finish sooner, and runs usually use more credits.
