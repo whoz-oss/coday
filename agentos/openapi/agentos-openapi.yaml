@@ -4230,6 +4230,8 @@ paths:
       tags:
       - user-group-controller
     post:
+      description: The caller is added to the group as ADMIN; no duplicate when already
+        listed.
       operationId: createUserGroup
       requestBody:
         content:
@@ -4244,6 +4246,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserGroupSearchResult"
           description: Created
+      summary: Create a user group
       tags:
       - user-group-controller
   /api/user-groups/{userGroupId}:

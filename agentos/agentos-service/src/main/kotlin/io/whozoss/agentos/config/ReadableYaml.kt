@@ -100,7 +100,7 @@ internal class ReadableYamlFactory(
 }
 
 /**
- * Builds the [ObjectMapper] used to export entities (agent configs, integration configs, prompts)
+ * Builds the [ObjectMapper] used to export entities (agent configs, integration configs, prompts, skills)
  * as human-readable YAML that re-imports to exactly the same values and types.
  *
  * - Multiline strings are written as literal block scalars (`|-`, `|`, `|+` per trailing newlines).

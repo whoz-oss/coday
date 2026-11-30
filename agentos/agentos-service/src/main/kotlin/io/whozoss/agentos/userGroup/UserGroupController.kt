@@ -1,5 +1,6 @@
 package io.whozoss.agentos.userGroup
 
+import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupApi
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupMember
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupSearchResult
@@ -53,6 +54,10 @@ class UserGroupController(
         @PathVariable userGroupId: UUID,
     ): List<UserGroupMember> = userGroupService.getMembers(userGroupId).map { it.toDto() }
 
+    @Operation(
+        summary = "Create a user group",
+        description = "The caller is added to the group as ADMIN; no duplicate when already listed.",
+    )
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasPermission(#request.namespaceId, 'Namespace', 'WRITE')")
