@@ -13,6 +13,7 @@ import {
   resolveLaunchCommand,
   createLoadingWindow,
   createMainWindow,
+  mainWindowChrome,
   showErrorDialog,
   parseDeepLink,
   navigateToDeepLink,
@@ -180,6 +181,8 @@ function createWindow(): void {
   const iconPath = join(__dirname, 'icon.png')
   const preloadPath = join(__dirname, 'preload.js')
   const desktopCss = fs.readFileSync(join(__dirname, 'desktop.css'), 'utf8')
+  const chrome = mainWindowChrome(process.platform, true)
+  const bodyClasses = chrome.bodyClasses.map((c) => JSON.stringify(c)).join(', ')
 
   mainWindow = createMainWindow(
     {
@@ -189,11 +192,21 @@ function createWindow(): void {
       iconPath,
       preloadPath,
       title: 'Coday',
+      frameless: true,
       onWindowCreated: (win) => {
+        const setFullScreenClass = (on: boolean): void => {
+          void win.webContents.executeJavaScript(
+            `document.body.classList.${on ? 'add' : 'remove'}('desktop-fullscreen')`
+          )
+        }
         win.webContents.on('did-finish-load', () => {
-          void win.webContents.executeJavaScript(`document.body.classList.add('desktop');`)
+          void win.webContents.executeJavaScript(`document.body.classList.add(${bodyClasses})`)
+          if (win.isFullScreen()) setFullScreenClass(true)
           void win.webContents.insertCSS(desktopCss)
         })
+        // No traffic lights in full screen: the stylesheet drops the reserved inset
+        win.on('enter-full-screen', () => setFullScreenClass(true))
+        win.on('leave-full-screen', () => setFullScreenClass(false))
       },
     },
     () => {
