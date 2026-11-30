@@ -199,6 +199,7 @@ export class SkillFormComponent implements OnInit {
     if (!id || this.isExporting()) return
 
     this.isExporting.set(true)
+    this.errorMessage.set(null)
     this.skillState
       .exportAsYaml(id)
       .pipe(takeUntilDestroyed(this.destroyRef))

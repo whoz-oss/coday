@@ -14,6 +14,11 @@ import java.util.UUID
  * members who should get the ADMIN role (must be members). [agentIds] is the initial set of agent
  * configs to deploy to this group.
  *
+ * The caller is added to the group as ADMIN, whatever the request lists: the server adds the authenticated
+ * caller to [userExternalIdsToAdd] and [adminExternalIds] (no duplicate when already listed). A technical
+ * identity calling this endpoint therefore becomes an ADMIN member of every group it creates. The response
+ * lists the caller with the ADMIN role even when the request named them as a plain member.
+ *
  * The lists are bounded to 200 entries per request; the server enforces this limit.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)

@@ -17,8 +17,6 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.MvcResult
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldNotContain
 import java.util.UUID
 
 /**
@@ -64,7 +62,7 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                     .andExpect(header().string("Content-Disposition", "attachment; filename=\"${slug(name)}.yaml\""))
                     .andReturn()
 
-            result.response.contentAsString shouldContain "name:"
+            plainReader.readTree(result.response.contentAsString).get("name").asText() shouldBe name
         }
 
         "export of a skill with resources lists them under a resources key" {
@@ -97,7 +95,7 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                     ),
                 )
 
-            exportBody(created.id) shouldNotContain "resources"
+            plainReader.readTree(exportBody(created.id)).has("resources") shouldBe false
         }
 
         "export of an unknown skill returns 404" {
@@ -112,7 +110,7 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                     Skill(
                         metadata = EntityMetadata(id = UUID.randomUUID()),
                         namespaceId = namespaceId,
-                        name = "!!! ${UUID.randomUUID()}",
+                        name = "!!!",
                         description = "d",
                         body = "b",
                     ),
@@ -122,12 +120,6 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                 .perform(get("/api/skills/${created.id}/export").accept(MediaType.APPLICATION_YAML))
                 .andExpect(status().isOk)
                 .andExpect(header().string("Content-Disposition", "attachment; filename=\"skill.yaml\""))
-        }
-
-        "export of an unknown skill returns 404" {
-            mockMvc
-                .perform(get("/api/skills/${UUID.randomUUID()}/export").accept(MediaType.APPLICATION_YAML))
-                .andExpect(status().isNotFound)
         }
 
         "export re-reads to the exact name, description, body and resources of the skill" {
