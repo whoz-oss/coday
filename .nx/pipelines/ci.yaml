@@ -17,6 +17,7 @@ launch-templates:
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
+    # Initial tests :)
     init-steps:
       - name: Checkout
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
