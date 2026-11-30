@@ -59,7 +59,13 @@ export class NamespaceSettingsLayoutComponent {
         { label: 'Tool invoke', commands: ['tool-invoke'] },
       ],
     },
-    { label: 'Monitoring', items: [{ label: 'Usage and costs', commands: ['usage'] }] },
+    {
+      label: 'Monitoring',
+      items: [
+        { label: 'Usage', commands: ['usage'] },
+        { label: 'Cost', commands: ['cost'] },
+      ],
+    },
   ]
 
   protected navigationGroups(): readonly SettingsNavigationGroup[] {

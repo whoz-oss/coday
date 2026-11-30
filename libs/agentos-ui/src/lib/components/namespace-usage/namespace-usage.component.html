@@ -1,37 +1,34 @@
 <ds-page full>
-  <ds-section-header
-    title="Usage and costs"
-    description="Recorded LLM usage across this namespace. Costs are estimates in the platform currency."
-  />
-  @if (configuration.state() === 'loading') {
+  <ds-section-header title="Usage" description="Recorded LLM token usage across this namespace." />
+  @if (report.configuration.state() === 'loading') {
     <p class="settings-table__status" role="status">Loading usage settings…</p>
-  } @else if (configuration.state() === 'error') {
+  } @else if (report.configuration.state() === 'error') {
     <ds-notice>Could not load usage settings. Please try again.</ds-notice>
     <div>
-      <button dsButton type="button" (click)="configuration.retry()">Retry usage settings</button>
+      <button dsButton type="button" (click)="report.configuration.retry()">Retry usage settings</button>
     </div>
-  } @else if (configuration.state() === 'disabled') {
+  } @else if (report.configuration.state() === 'disabled') {
     <p class="settings-table__status" role="status">Usage tracking is disabled.</p>
   } @else {
-    <form class="ds-inline ds-inline--wrap ds-inline--end" (ngSubmit)="load()">
+    <form class="ds-inline ds-inline--wrap ds-inline--end" (ngSubmit)="report.load()">
       <ds-form-field label="From (UTC)" controlId="usage-from">
-        <input dsControl id="usage-from" type="date" name="from" [(ngModel)]="from" required />
+        <input dsControl id="usage-from" type="date" name="from" [(ngModel)]="report.from" required />
       </ds-form-field>
       <ds-form-field label="To (UTC)" controlId="usage-to">
-        <input dsControl id="usage-to" type="date" name="to" [(ngModel)]="to" required />
+        <input dsControl id="usage-to" type="date" name="to" [(ngModel)]="report.to" required />
       </ds-form-field>
       <button dsButton variant="primary" type="submit">Refresh</button>
     </form>
-    @if (error(); as message) {
+    @if (report.error(); as message) {
       <ds-notice>{{ message }}</ds-notice>
     }
-    @if (loading()) {
+    @if (report.loading()) {
       <p class="settings-table__status" role="status">Loading usage…</p>
-    } @else if (!error()) {
+    } @else if (!report.error()) {
       @for (
         group of [
-          { title: 'By agent', rows: agents() },
-          { title: 'By model', rows: models() },
+          { title: 'By agent', rows: report.agents() },
+          { title: 'By model', rows: report.models() },
         ];
         track group.title
       ) {
@@ -47,7 +44,6 @@
                   <th role="columnheader">Tokens</th>
                   <th role="columnheader">Input / output</th>
                   <th role="columnheader">Cache read / write</th>
-                  <th role="columnheader">Estimated cost</th>
                 </tr>
               </thead>
               <tbody role="rowgroup">
@@ -61,12 +57,6 @@
                     <td role="cell" data-label="Cache read / write">
                       {{ row.aggregate.cacheReadTokens | number }} / {{ row.aggregate.cacheWriteTokens | number }}
                     </td>
-                    <td role="cell" data-label="Estimated cost">
-                      {{ row.aggregate.cost | agentosCost: row.aggregate.unknownCostCount }}
-                      @if (row.aggregate.unknownCostCount > 0) {
-                        <p class="ds-hint">{{ row.aggregate.unknownCostCount }} record(s) with unknown cost</p>
-                      }
-                    </td>
                   </tr>
                 }
               </tbody>
@@ -74,9 +64,7 @@
           </div>
         }
       }
-      <p class="ds-hint">
-        Unpriced usage is kept separate from known costs. Active agent runs appear here after they finish.
-      </p>
+      <p class="ds-hint">Active agent runs appear here after they finish.</p>
     }
   }
 </ds-page>
