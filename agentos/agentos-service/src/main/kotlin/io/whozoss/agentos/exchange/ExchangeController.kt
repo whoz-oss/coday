@@ -104,9 +104,10 @@ class ExchangeController(
         @RequestParam(required = false, defaultValue = "") path: String,
         @RequestParam(required = false, defaultValue = "0") page: Int,
         @RequestParam(required = false, defaultValue = "200") size: Int,
+        @RequestParam(required = false, defaultValue = "NAME") sort: ExchangeDirectorySort,
     ): ExchangeDirectoryListing {
         val root = resolvedCase(caseId)
-        val listing = listingFor(root.requireUsable(), path, page, size, EntityType.CASE, caseId)
+        val listing = listingFor(root.requireUsable(), path, page, size, sort, EntityType.CASE, caseId)
         return if (root.ownerCaseId == caseId) listing else listing.copy(capability = sharedCapability(caseId, root))
     }
 
@@ -196,12 +197,14 @@ class ExchangeController(
         @RequestParam(required = false, defaultValue = "") path: String,
         @RequestParam(required = false, defaultValue = "0") page: Int,
         @RequestParam(required = false, defaultValue = "200") size: Int,
+        @RequestParam(required = false, defaultValue = "NAME") sort: ExchangeDirectorySort,
     ): ExchangeDirectoryListing =
         listingFor(
             exchangeStorageService.namespaceRoot(namespaceId),
             path,
             page,
             size,
+            sort,
             EntityType.NAMESPACE,
             namespaceId,
         )
@@ -284,6 +287,7 @@ class ExchangeController(
         path: String,
         page: Int,
         size: Int,
+        sort: ExchangeDirectorySort,
         entityType: EntityType,
         entityId: UUID,
     ): ExchangeDirectoryListing {
@@ -292,7 +296,7 @@ class ExchangeController(
         val (entries, total) =
             mapStorageErrors {
                 try {
-                    exchangeStorageService.listDirectory(root, path, safePage, pageSize)
+                    exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
                 } catch (e: NotDirectoryException) {
                     throw BadRequestException("Not a directory")
                 }

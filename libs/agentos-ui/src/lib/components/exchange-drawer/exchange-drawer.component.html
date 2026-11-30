@@ -47,6 +47,15 @@
                 <span class="exchange-drawer__readonly-badge">read-only</span>
               }
               @if (caseFiles().length > 0 || caseFolders().length > 0 || caseBreadcrumb().length > 0) {
+                @if (!caseQuery()) {
+                  <ds-icon-button
+                    [icon]="sortIcon(caseSort())"
+                    variant="default"
+                    [title]="sortTitle(caseSort())"
+                    inputTrack="ExchangeDrawer-caseSort"
+                    (action)="toggleSort(CASE, caseSort())"
+                  />
+                }
                 <ds-icon-button
                   icon="download"
                   variant="default"
@@ -202,6 +211,15 @@
                 <span class="exchange-drawer__readonly-badge">read-only</span>
               }
               @if (namespaceFiles().length > 0 || namespaceFolders().length > 0 || namespaceBreadcrumb().length > 0) {
+                @if (!namespaceQuery()) {
+                  <ds-icon-button
+                    [icon]="sortIcon(namespaceSort())"
+                    variant="default"
+                    [title]="sortTitle(namespaceSort())"
+                    inputTrack="ExchangeDrawer-namespaceSort"
+                    (action)="toggleSort(NAMESPACE, namespaceSort())"
+                  />
+                }
                 <ds-icon-button
                   icon="download"
                   variant="default"
