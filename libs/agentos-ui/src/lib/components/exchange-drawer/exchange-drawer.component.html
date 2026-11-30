@@ -35,24 +35,6 @@
           <div class="exchange-drawer__section-header">
             <h3 class="exchange-drawer__section-title" tabindex="-1">Case files</h3>
             <div class="exchange-drawer__section-actions">
-              @if (canWriteCase()) {
-                <ds-icon-button
-                  icon="create_new_folder"
-                  variant="default"
-                  title="New folder"
-                  inputTrack="ExchangeDrawer-caseNewFolder"
-                  (action)="openCreateForm(CASE)"
-                />
-                <ds-icon-button
-                  icon="upload_file"
-                  variant="primary"
-                  title="Upload a file"
-                  [disabled]="caseUploading()"
-                  (action)="triggerUpload(CASE)"
-                />
-              } @else if (caseStatus() === 'ready') {
-                <span class="exchange-drawer__readonly-badge">read-only</span>
-              }
               @if (caseFiles().length > 0 || caseFolders().length > 0 || caseBreadcrumb().length > 0) {
                 @if (!caseQuery()) {
                   <ds-icon-button
@@ -63,11 +45,24 @@
                     (action)="toggleSort(CASE, caseSort())"
                   />
                 }
+              }
+              @if (canWriteCase()) {
                 <ds-icon-button
-                  icon="download"
-                  variant="default"
-                  title="Download all case files"
-                  (action)="downloadAllRequested.emit(CASE)"
+                  icon="upload_file"
+                  variant="primary"
+                  title="Upload a file"
+                  [disabled]="caseUploading()"
+                  (action)="triggerUpload(CASE)"
+                />
+              } @else if (caseStatus() === 'ready') {
+                <span class="exchange-drawer__readonly-badge">read-only</span>
+              }
+              @if (caseMenuItems().length > 0) {
+                <ds-kebab-menu
+                  [items]="caseMenuItems()"
+                  label="Case files actions"
+                  trackId="ExchangeDrawer-caseMenu"
+                  (itemSelected)="onSectionMenuAction(CASE, $event)"
                 />
               }
             </div>
@@ -181,29 +176,13 @@
                             >
                           </button>
                           @if (canWriteCase()) {
-                            <div class="exchange-drawer__folder-actions">
-                              <ds-icon-button
-                                icon="drive_file_move"
-                                variant="default"
-                                [title]="'Move ' + folder.name + ' to…'"
-                                [inputTrack]="'ExchangeDrawer-folderMove_CASE:' + folder.path"
-                                (action)="onFolderMove(CASE, folder.path)"
-                              />
-                              <ds-icon-button
-                                icon="drive_file_rename_outline"
-                                variant="default"
-                                [title]="'Rename ' + folder.name"
-                                [inputTrack]="'ExchangeDrawer-folderRename_CASE:' + folder.path"
-                                (action)="onFolderRename(CASE, folder.path)"
-                              />
-                              <ds-icon-button
-                                icon="delete"
-                                variant="danger"
-                                [title]="'Delete ' + folder.name"
-                                [inputTrack]="'ExchangeDrawer-folderDelete_CASE:' + folder.path"
-                                (action)="onFolderDelete(CASE, folder.path)"
-                              />
-                            </div>
+                            <ds-kebab-menu
+                              class="exchange-drawer__folder-menu"
+                              [items]="folderMenuItems(CASE, folder.path)"
+                              [label]="'Actions for folder ' + folder.name"
+                              [trackId]="'ExchangeDrawer-folderMenu_CASE:' + folder.path"
+                              (itemSelected)="onFolderMenuAction(CASE, folder.path, $event)"
+                            />
                           }
                         </li>
                       }
@@ -256,24 +235,6 @@
           <div class="exchange-drawer__section-header">
             <h3 class="exchange-drawer__section-title" tabindex="-1">Namespace files</h3>
             <div class="exchange-drawer__section-actions">
-              @if (canWriteNamespace()) {
-                <ds-icon-button
-                  icon="create_new_folder"
-                  variant="default"
-                  title="New folder"
-                  inputTrack="ExchangeDrawer-namespaceNewFolder"
-                  (action)="openCreateForm(NAMESPACE)"
-                />
-                <ds-icon-button
-                  icon="upload_file"
-                  variant="primary"
-                  title="Upload a file"
-                  [disabled]="namespaceUploading()"
-                  (action)="triggerUpload(NAMESPACE)"
-                />
-              } @else {
-                <span class="exchange-drawer__readonly-badge">read-only</span>
-              }
               @if (namespaceFiles().length > 0 || namespaceFolders().length > 0 || namespaceBreadcrumb().length > 0) {
                 @if (!namespaceQuery()) {
                   <ds-icon-button
@@ -284,11 +245,24 @@
                     (action)="toggleSort(NAMESPACE, namespaceSort())"
                   />
                 }
+              }
+              @if (canWriteNamespace()) {
                 <ds-icon-button
-                  icon="download"
-                  variant="default"
-                  title="Download all namespace files"
-                  (action)="downloadAllRequested.emit(NAMESPACE)"
+                  icon="upload_file"
+                  variant="primary"
+                  title="Upload a file"
+                  [disabled]="namespaceUploading()"
+                  (action)="triggerUpload(NAMESPACE)"
+                />
+              } @else {
+                <span class="exchange-drawer__readonly-badge">read-only</span>
+              }
+              @if (namespaceMenuItems().length > 0) {
+                <ds-kebab-menu
+                  [items]="namespaceMenuItems()"
+                  label="Namespace files actions"
+                  trackId="ExchangeDrawer-namespaceMenu"
+                  (itemSelected)="onSectionMenuAction(NAMESPACE, $event)"
                 />
               }
             </div>
@@ -375,29 +349,13 @@
                             >
                           </button>
                           @if (canWriteNamespace()) {
-                            <div class="exchange-drawer__folder-actions">
-                              <ds-icon-button
-                                icon="drive_file_move"
-                                variant="default"
-                                [title]="'Move ' + folder.name + ' to…'"
-                                [inputTrack]="'ExchangeDrawer-folderMove_NAMESPACE:' + folder.path"
-                                (action)="onFolderMove(NAMESPACE, folder.path)"
-                              />
-                              <ds-icon-button
-                                icon="drive_file_rename_outline"
-                                variant="default"
-                                [title]="'Rename ' + folder.name"
-                                [inputTrack]="'ExchangeDrawer-folderRename_NAMESPACE:' + folder.path"
-                                (action)="onFolderRename(NAMESPACE, folder.path)"
-                              />
-                              <ds-icon-button
-                                icon="delete"
-                                variant="danger"
-                                [title]="'Delete ' + folder.name"
-                                [inputTrack]="'ExchangeDrawer-folderDelete_NAMESPACE:' + folder.path"
-                                (action)="onFolderDelete(NAMESPACE, folder.path)"
-                              />
-                            </div>
+                            <ds-kebab-menu
+                              class="exchange-drawer__folder-menu"
+                              [items]="folderMenuItems(NAMESPACE, folder.path)"
+                              [label]="'Actions for folder ' + folder.name"
+                              [trackId]="'ExchangeDrawer-folderMenu_NAMESPACE:' + folder.path"
+                              (itemSelected)="onFolderMenuAction(NAMESPACE, folder.path, $event)"
+                            />
                           }
                         </li>
                       }
@@ -463,7 +421,13 @@
   <ng-template #nameFormTpl>
     @if (nameForm(); as form) {
       <form class="exchange-drawer__name-form" novalidate (submit)="$event.preventDefault(); submitNameForm()">
+        @if (form.mode === 'move') {
+          <label class="exchange-drawer__name-label" for="exchange-drawer-name-input"
+            >Move {{ entryName(form.path) }} to folder:</label
+          >
+        }
         <input
+          id="exchange-drawer-name-input"
           class="exchange-drawer__name-input"
           type="text"
           autocomplete="off"
@@ -471,15 +435,15 @@
           data-track="ExchangeDrawer-nameInput"
           [attr.aria-label]="
             form.mode === 'create'
-              ? 'New folder name'
+              ? createPlaceholder(form.scope)
               : form.mode === 'move'
-                ? 'Move ' + (form.path ?? '') + ' to folder'
+                ? 'Move ' + entryName(form.path) + ' to folder'
                 : 'New name for ' + (form.path ?? '')
           "
           [attr.aria-invalid]="nameFormMessage() ? 'true' : null"
           [placeholder]="
             form.mode === 'create'
-              ? 'New folder name'
+              ? createPlaceholder(form.scope)
               : form.mode === 'move'
                 ? 'Destination folder (empty = root)'
                 : 'New name'

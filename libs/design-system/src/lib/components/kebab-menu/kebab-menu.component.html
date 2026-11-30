@@ -1,4 +1,4 @@
-<ds-icon-button icon="more_vert" title="More actions" [matMenuTriggerFor]="menu" />
+<ds-icon-button icon="more_vert" [title]="label" [inputTrack]="trackId" [matMenuTriggerFor]="menu" />
 
 <mat-menu #menu="matMenu">
   @for (item of items; track item.key) {
@@ -9,6 +9,7 @@
         mat-menu-item
         [disabled]="item.disabled ?? false"
         [attr.data-variant]="item.variant ?? 'default'"
+        [attr.data-track]="item.track ?? null"
         (click)="onItemClick(item.key)"
       >
         @if (item.icon) {

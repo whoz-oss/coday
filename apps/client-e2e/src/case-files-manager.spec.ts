@@ -151,6 +151,12 @@ async function openFiles(page: Page, caseId: string, namespaceId: string) {
   await page.locator('[data-track="CaseChat-openFiles"]').click()
 }
 
+/** Opens a kebab menu, then picks one item. The panel lives in the overlay, outside the section: look in the page. */
+async function chooseFromMenu(page: Page, trigger: string, item: string) {
+  await page.locator(`[data-track="${trigger}"]`).click()
+  await page.locator(`[data-track="${item}"]`).click()
+}
+
 test('TC-011 - a writer uploads into the current folder, creates, renames and deletes', async ({ page }) => {
   const caseId = randomUUID()
   const namespaceId = randomUUID()
@@ -167,8 +173,13 @@ test('TC-011 - a writer uploads into the current folder, creates, renames and de
   await expect(page.locator('[data-track="ExchangeItem-file_CASE:docs/uploaded.md"]')).toBeVisible()
   expect(writes.find((w) => w.path === '/files')?.search).toBe('?path=docs')
 
-  // New folder: shows in the list right away.
-  await section.locator('[data-track="ExchangeDrawer-caseNewFolder"]').click()
+  // New folder, from the section menu: the form says where it goes, and the folder shows in the list right away.
+  await chooseFromMenu(page, 'ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
+  await expect(page.locator('[data-track="ExchangeDrawer-nameInput"]')).toHaveAttribute(
+    'placeholder',
+    'New folder in docs'
+  )
+  await expect(page.locator('[data-track="ExchangeDrawer-nameInput"]')).toBeFocused()
   await page.locator('[data-track="ExchangeDrawer-nameInput"]').fill('drafts')
   await page.locator('[data-track="ExchangeDrawer-nameInput"]').press('Enter')
   await expect(section.locator('[data-track="ExchangeDrawer-folder_CASE:docs/drafts"]')).toBeVisible()
@@ -176,7 +187,7 @@ test('TC-011 - a writer uploads into the current folder, creates, renames and de
   expect(writes.find((w) => w.path === '/folders')?.body).toEqual({ path: 'docs/drafts' })
 
   // Rename a file: a name that already exists gives a clear error and keeps the form open.
-  await section.locator('[data-track="ExchangeItem-rename_CASE:docs/guide.md"]').click()
+  await chooseFromMenu(page, 'ExchangeItem-menu_CASE:docs/guide.md', 'ExchangeItem-rename_CASE:docs/guide.md')
   const input = page.locator('[data-track="ExchangeDrawer-nameInput"]')
   await expect(input).toHaveValue('guide.md')
   await input.fill('uploaded.md')
@@ -194,13 +205,13 @@ test('TC-011 - a writer uploads into the current folder, creates, renames and de
 
   // Delete a non-empty folder: the dialog says how many items go, and Cancel changes nothing.
   const dialog = page.locator('[role="dialog"]')
-  await section.locator('[data-track="ExchangeDrawer-folderDelete_CASE:docs/old"]').click()
+  await chooseFromMenu(page, 'ExchangeDrawer-folderMenu_CASE:docs/old', 'ExchangeDrawer-folderDelete_CASE:docs/old')
   await expect(dialog).toContainText('Delete folder "old" and the 2 items it contains?')
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(section.locator('[data-track="ExchangeDrawer-folder_CASE:docs/old"]')).toBeVisible()
   expect(writes.some((w) => w.method === 'DELETE')).toBe(false)
 
-  await section.locator('[data-track="ExchangeDrawer-folderDelete_CASE:docs/old"]').click()
+  await chooseFromMenu(page, 'ExchangeDrawer-folderMenu_CASE:docs/old', 'ExchangeDrawer-folderDelete_CASE:docs/old')
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(section.locator('[data-track="ExchangeDrawer-folder_CASE:docs/old"]')).toHaveCount(0)
   expect(writes.find((w) => w.method === 'DELETE')?.search).toBe('?path=docs%2Fold')
@@ -213,7 +224,7 @@ test('TC-011 - a folder is renamed from its parent and keeps its content', async
   await openFiles(page, caseId, namespaceId)
   const section = page.locator('[data-track="ExchangeDrawer-caseSection"]')
 
-  await section.locator('[data-track="ExchangeDrawer-folderRename_CASE:docs"]').click()
+  await chooseFromMenu(page, 'ExchangeDrawer-folderMenu_CASE:docs', 'ExchangeDrawer-folderRename_CASE:docs')
   const input = page.locator('[data-track="ExchangeDrawer-nameInput"]')
   await input.fill('a/b')
   await input.press('Enter')
@@ -264,8 +275,9 @@ test('TC-011 - a file is moved with the "Move to…" action, without dragging', 
   const section = page.locator('[data-track="ExchangeDrawer-caseSection"]')
 
   await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]').click()
-  await section.locator('[data-track="ExchangeItem-move_CASE:docs/guide.md"]').click()
+  await chooseFromMenu(page, 'ExchangeItem-menu_CASE:docs/guide.md', 'ExchangeItem-move_CASE:docs/guide.md')
   const input = page.locator('[data-track="ExchangeDrawer-nameInput"]')
+  await expect(page.getByText('Move guide.md to folder:')).toBeVisible()
   await expect(input).toHaveValue('docs')
   await input.fill('docs/old')
   await input.press('Enter')
@@ -278,6 +290,35 @@ test('TC-011 - a file is moved with the "Move to…" action, without dragging', 
   })
 })
 
+test('TC-011 - opening an action menu does not open the folder, and the menu is reachable by keyboard', async ({
+  page,
+}) => {
+  const caseId = randomUUID()
+  const namespaceId = randomUUID()
+  await mockApi(page, caseId, namespaceId, 'READ_WRITE')
+  await openFiles(page, caseId, namespaceId)
+
+  // The folder menu opens its items and leaves the listing at the root.
+  await page.locator('[data-track="ExchangeDrawer-folderMenu_CASE:docs"]').click()
+  await expect(page.locator('[data-track="ExchangeDrawer-folderRename_CASE:docs"]')).toBeVisible()
+  await expect(page.locator('[data-track="ExchangeDrawer-folderMove_CASE:docs"]')).toBeVisible()
+  await expect(page.locator('[data-track="ExchangeDrawer-folderDelete_CASE:docs"]')).toBeVisible()
+  await expect(page.locator('[data-track="ExchangeItem-file_CASE:root.md"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-track="ExchangeDrawer-folderRename_CASE:docs"]')).toHaveCount(0)
+  // Escape closes the menu only, not the Files drawer.
+  await expect(page.locator('[data-track="ExchangeItem-file_CASE:root.md"]')).toBeVisible()
+
+  // Keyboard only: focus the trigger, open it, and reach an item.
+  await page.locator('[data-track="ExchangeItem-menu_CASE:root.md"]').focus()
+  await page.keyboard.press('Enter')
+  const copy = page.locator('[data-track="ExchangeItem-copyPath_CASE:root.md"]')
+  await expect(copy).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-track="ExchangeItem-copyPath_CASE:root.md"]')).toHaveCount(0)
+})
+
 test('TC-011 - a reader sees none of the file manager actions', async ({ page }) => {
   const caseId = randomUUID()
   const namespaceId = randomUUID()
@@ -286,14 +327,24 @@ test('TC-011 - a reader sees none of the file manager actions', async ({ page })
   const section = page.locator('[data-track="ExchangeDrawer-caseSection"]')
 
   await expect(section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]')).toBeVisible()
-  await expect(section.locator('[data-track="ExchangeDrawer-caseNewFolder"]')).toHaveCount(0)
+  await expect(section.locator('[data-track^="ExchangeDrawer-folderMenu_"]')).toHaveCount(0)
   await expect(section.locator('ds-icon-button[icon="upload_file"]')).toHaveCount(0)
-  await expect(section.locator('ds-icon-button[icon="drive_file_rename_outline"]')).toHaveCount(0)
-  await expect(section.locator('ds-icon-button[icon="delete"]')).toHaveCount(0)
-  await expect(section.locator('ds-icon-button[icon="drive_file_move"]')).toHaveCount(0)
   // Nothing is draggable either: a drop could not be refused any later than the drag.
   await expect(section.locator('[draggable="true"]')).toHaveCount(0)
+
+  // The section menu offers Download all only, and a row menu Copy and Download only.
+  await page.locator('[data-track="ExchangeDrawer-caseMenu"]').click()
+  await expect(page.locator('[data-track="ExchangeDrawer-caseDownloadAll"]')).toBeVisible()
+  await expect(page.locator('[data-track="ExchangeDrawer-caseNewFolder"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.locator('[data-track="ExchangeItem-menu_CASE:root.md"]').click()
+  await expect(page.locator('[data-track="ExchangeItem-copyPath_CASE:root.md"]')).toBeVisible()
+  await expect(page.locator('[data-track="ExchangeItem-download_CASE:root.md"]')).toBeVisible()
+  await expect(page.locator('[data-track^="ExchangeItem-rename_"]')).toHaveCount(0)
+  await expect(page.locator('[data-track^="ExchangeItem-move_"]')).toHaveCount(0)
+  await expect(page.locator('[data-track^="ExchangeItem-delete_"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
   await section.locator('[data-track="ExchangeDrawer-folder_CASE:docs"]').click()
   await expect(page.locator('[data-track="ExchangeItem-file_CASE:docs/guide.md"]')).toBeVisible()
-  await expect(section.locator('ds-icon-button[icon="drive_file_rename_outline"]')).toHaveCount(0)
 })

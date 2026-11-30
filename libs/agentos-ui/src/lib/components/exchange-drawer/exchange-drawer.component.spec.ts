@@ -1,4 +1,4 @@
-import { fakeAsync, TestBed, tick } from '@angular/core/testing'
+import { fakeAsync, flush, TestBed, tick } from '@angular/core/testing'
 import { BehaviorSubject, of, Subject } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { ExchangeEnvironmentService, ExchangeEnvironment } from '../../services/exchange-environment.service'
@@ -154,10 +154,24 @@ describe('ExchangeDrawerComponent namespace filter', () => {
       scope: ExchangeFileEntryScopeEnum.NAMESPACE,
       path: 'docs/api/spec.yaml',
     })
-    el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon="download"] button')!.click()
+    const chooseItem = (action: string) => {
+      el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_NAMESPACE:docs/api/spec.yaml"]')!.click()
+      fixture.detectChanges()
+      document
+        .querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-${action}_NAMESPACE:docs/api/spec.yaml"]`)!
+        .click()
+      fixture.detectChanges()
+    }
+    chooseItem('download')
     expect(download).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.NAMESPACE, path: 'docs/api/spec.yaml' })
-    el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon="delete"] button')!.click()
+    chooseItem('delete')
     expect(remove).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.NAMESPACE, path: 'docs/api/spec.yaml' })
+    // the menu items of a filtered row carry no rename or move
+    el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_NAMESPACE:docs/api/spec.yaml"]')!.click()
+    fixture.detectChanges()
+    expect(document.querySelector('[data-track^="ExchangeItem-rename_"]')).toBeNull()
+    expect(document.querySelector('[data-track^="ExchangeItem-move_"]')).toBeNull()
+    flush()
   }))
 
   it('offers copy relative path on filtered rows, copying the full path', fakeAsync(() => {
@@ -167,10 +181,15 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     fixture.componentRef.setInput('namespaceManifest', manifest)
     fixture.componentRef.setInput('namespaceManifestStatus', 'ready')
     type('spec')
-    el.querySelector<HTMLButtonElement>('agentos-exchange-item button[title="Copy relative path"]')!.click()
+    el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_NAMESPACE:docs/api/spec.yaml"]')!.click()
+    fixture.detectChanges()
+    document
+      .querySelector<HTMLButtonElement>('[data-track="ExchangeItem-copyPath_NAMESPACE:docs/api/spec.yaml"]')!
+      .click()
     tick(0)
     expect(writeText).toHaveBeenCalledWith('docs/api/spec.yaml')
     tick(1500)
+    flush()
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
   }))
 
@@ -447,15 +466,36 @@ describe('ExchangeDrawerComponent file manager', () => {
     const created = jest.fn()
     const renamed = jest.fn()
     const folderDeleted = jest.fn()
+    const folderOpened = jest.fn()
+    const downloadedAll = jest.fn()
     fixture.componentInstance.folderCreateRequested.subscribe(created)
     fixture.componentInstance.renameRequested.subscribe(renamed)
     fixture.componentInstance.folderDeleteRequested.subscribe(folderDeleted)
+    fixture.componentInstance.folderOpened.subscribe(folderOpened)
+    fixture.componentInstance.downloadAllRequested.subscribe(downloadedAll)
     fixture.detectChanges()
     const el = fixture.nativeElement as HTMLElement
     const click = (selector: string) => {
       el.querySelector<HTMLButtonElement>(selector)!.click()
       fixture.detectChanges()
     }
+    // The actions sit in kebab menus whose panel lives in the CDK overlay (outside the fixture): the trigger is
+    // clicked in the drawer, the item is looked up in the document.
+    const trigger = (trackId: string) => el.querySelector<HTMLButtonElement>(`[data-track="${trackId}"]`)
+    const item = (track: string) => document.querySelector<HTMLButtonElement>(`[data-track="${track}"]`)
+    const openMenu = (trackId: string) => {
+      trigger(trackId)!.click()
+      fixture.detectChanges()
+    }
+    const act = (trackId: string, track: string) => {
+      openMenu(trackId)
+      item(track)!.click()
+      fixture.detectChanges()
+    }
+    const menuLabels = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-panel [role="menuitem"] > span')).map((s) =>
+        s.textContent!.trim()
+      )
     const nameInput = () => el.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
     const type = (value: string) => {
       const input = nameInput()!
@@ -469,37 +509,102 @@ describe('ExchangeDrawerComponent file manager', () => {
       fixture.detectChanges()
       return event
     }
-    return { fixture, el, created, renamed, folderDeleted, click, nameInput, type, press }
+    return {
+      fixture,
+      el,
+      created,
+      renamed,
+      folderDeleted,
+      folderOpened,
+      downloadedAll,
+      click,
+      trigger,
+      item,
+      openMenu,
+      act,
+      menuLabels,
+      nameInput,
+      type,
+      press,
+    }
   }
 
   describe.each([
-    ['case', CASE, 'docs', 'notes.md'],
-    ['namespace', NS, 'shared', 'readme.md'],
-  ] as const)('%s section', (label, scope, folderName, fileName) => {
+    ['case', CASE, 'docs', 'notes.md', 'Case'],
+    ['namespace', NS, 'shared', 'readme.md', 'Namespace'],
+  ] as const)('%s section', (label, scope, folderName, fileName, title) => {
     const section = `[data-track="ExchangeDrawer-${label}Section"]`
-    // `title` is an input of ds-icon-button, not a DOM attribute: the buttons are found by their icon.
-    const rename = 'ds-icon-button[icon="drive_file_rename_outline"] button'
-    const folderRename = `.exchange-drawer__folder-row ${rename}`
-    const folderDelete = '.exchange-drawer__folder-row ds-icon-button[icon="delete"] button'
-    const fileRename = `agentos-exchange-file-list ${rename}`
+    const sectionMenu = `ExchangeDrawer-${label}Menu`
+    const newFolder = `ExchangeDrawer-${label}NewFolder`
+    const folderMenu = `ExchangeDrawer-folderMenu_${scope}:${folderName}`
+    const folderRename = `ExchangeDrawer-folderRename_${scope}:${folderName}`
+    const folderDelete = `ExchangeDrawer-folderDelete_${scope}:${folderName}`
+    const folderMove = `ExchangeDrawer-folderMove_${scope}:${folderName}`
+    const fileMenu = `ExchangeItem-menu_${scope}:${fileName}`
+    const fileRename = `ExchangeItem-rename_${scope}:${fileName}`
 
-    it('shows New folder and the folder rename and delete buttons to a writer only', () => {
+    it('offers the folder and section menus to a writer, and the folder menu to nobody else', () => {
       const writer = setup(true)
-      expect(writer.el.querySelector(`${section} ds-icon-button[title="New folder"]`)).not.toBeNull()
-      expect(writer.el.querySelector(`${section} ${folderRename}`)).not.toBeNull()
-      expect(writer.el.querySelector(`${section} ${folderDelete}`)).not.toBeNull()
+      expect(writer.trigger(sectionMenu)).not.toBeNull()
+      expect(writer.trigger(folderMenu)).not.toBeNull()
+      expect(writer.trigger(sectionMenu)?.getAttribute('aria-label')).toBe(`${title} files actions`)
+      expect(writer.trigger(folderMenu)?.getAttribute('aria-label')).toBe(`Actions for folder ${folderName}`)
 
       const reader = setup(false)
-      expect(reader.el.querySelector(`${section} ds-icon-button[title="New folder"]`)).toBeNull()
-      expect(reader.el.querySelector(`${section} ${folderRename}`)).toBeNull()
-      expect(reader.el.querySelector(`${section} ${folderDelete}`)).toBeNull()
-      expect(reader.el.querySelector(`${section} ${fileRename}`)).toBeNull()
+      expect(reader.trigger(folderMenu)).toBeNull()
+      // a reader only keeps Download all in the header menu
+      reader.openMenu(sectionMenu)
+      expect(reader.menuLabels()).toEqual(['Download all'])
+      expect(reader.item(newFolder)).toBeNull()
+      expect(reader.el.querySelector(`${section} [data-track="${fileMenu}"]`)).not.toBeNull()
+    })
+
+    it('keeps Sort and Upload visible in the header, and moves Create folder and Download all into the menu', () => {
+      const { el, openMenu, menuLabels } = setup()
+      const header = el.querySelector(`${section} .exchange-drawer__section-actions`)!
+      expect(header.querySelector(`[data-track="ExchangeDrawer-${label}Sort"]`)).not.toBeNull()
+      expect(header.querySelector('ds-icon-button[icon="upload_file"]')).not.toBeNull()
+      expect(header.querySelector('ds-icon-button[icon="create_new_folder"]')).toBeNull()
+      expect(header.querySelector('ds-icon-button[icon="download"]')).toBeNull()
+      openMenu(sectionMenu)
+      expect(menuLabels()).toEqual(['Create folder', 'Download all'])
+    })
+
+    it('has no header menu when the scope is empty and read-only', () => {
+      const { fixture, trigger } = setup(false)
+      fixture.componentRef.setInput(`${label}Folders`, [])
+      fixture.componentRef.setInput(`${label}Files`, [])
+      fixture.detectChanges()
+      expect(trigger(sectionMenu)).toBeNull()
+    })
+
+    it('lists Move to folder, Rename and Delete in the folder menu', () => {
+      const { openMenu, menuLabels, item } = setup()
+      openMenu(folderMenu)
+      expect(menuLabels()).toEqual(['Move to folder…', 'Rename', 'Delete'])
+      expect(item(folderMove)).not.toBeNull()
+      expect(item(folderDelete)?.getAttribute('data-variant')).toBe('danger')
+    })
+
+    it('opening a folder menu does not open the folder, while its button does', () => {
+      const { el, folderOpened, openMenu } = setup()
+      openMenu(folderMenu)
+      expect(folderOpened).not.toHaveBeenCalled()
+      el.querySelector<HTMLButtonElement>(`[data-track="ExchangeDrawer-folder_${scope}:${folderName}"]`)!.click()
+      expect(folderOpened).toHaveBeenCalledWith({ scope, path: folderName })
+    })
+
+    it('downloads everything from the section menu', () => {
+      const { act, downloadedAll } = setup()
+      act(sectionMenu, `ExchangeDrawer-${label}DownloadAll`)
+      expect(downloadedAll).toHaveBeenCalledWith(scope)
     })
 
     it('creates a folder: validates locally, then emits the trimmed name for the scope', () => {
-      const { el, created, click, nameInput, type, press } = setup()
-      click(`${section} ds-icon-button[title="New folder"] button`)
-      expect(nameInput()?.getAttribute('aria-label')).toBe('New folder name')
+      const { el, created, act, nameInput, type, press } = setup()
+      act(sectionMenu, newFolder)
+      expect(nameInput()?.getAttribute('aria-label')).toBe('New folder at root')
+      expect(nameInput()?.placeholder).toBe('New folder at root')
 
       type('a/b')
       press('Enter')
@@ -511,9 +616,18 @@ describe('ExchangeDrawerComponent file manager', () => {
       expect(created).toHaveBeenCalledWith({ scope, name: 'drafts' })
     })
 
+    it('says in the form where a new folder goes, when browsing a subfolder', () => {
+      const { fixture, act, nameInput } = setup()
+      fixture.componentRef.setInput(`${label}Breadcrumb`, [{ label: 'docs', path: 'docs' }])
+      fixture.detectChanges()
+      act(sectionMenu, newFolder)
+      expect(nameInput()?.placeholder).toBe('New folder in docs')
+      expect(nameInput()?.getAttribute('aria-label')).toBe('New folder in docs')
+    })
+
     it('renames a folder: the form starts with the current name, and an unchanged name emits nothing', () => {
-      const { renamed, click, nameInput, press } = setup()
-      click(`${section} ${folderRename}`)
+      const { renamed, act, nameInput, press } = setup()
+      act(folderMenu, folderRename)
       expect(nameInput()?.value).toBe(folderName)
       press('Enter')
       expect(renamed).not.toHaveBeenCalled()
@@ -521,51 +635,62 @@ describe('ExchangeDrawerComponent file manager', () => {
     })
 
     it('renames a folder and a file with the scope-qualified ref', () => {
-      const { fixture, renamed, click, type, press } = setup()
-      click(`${section} ${folderRename}`)
+      const { fixture, renamed, act, type, press } = setup()
+      act(folderMenu, folderRename)
       type('renamed')
       press('Enter')
       expect(renamed).toHaveBeenLastCalledWith({ ref: { scope, path: folderName }, newName: 'renamed' })
       fixture.componentRef.setInput('nameFormClosedSeq', 1)
       fixture.detectChanges()
 
-      click(`${section} ${fileRename}`)
+      act(fileMenu, fileRename)
       type('other.md')
       press('Enter')
       expect(renamed).toHaveBeenLastCalledWith({ ref: { scope, path: fileName }, newName: 'other.md' })
     })
 
     it('asks to delete a folder without deleting it itself', () => {
-      const { folderDeleted, click } = setup()
-      click(`${section} ${folderDelete}`)
+      const { folderDeleted, act } = setup()
+      act(folderMenu, folderDelete)
       expect(folderDeleted).toHaveBeenCalledWith({ scope, path: folderName })
     })
   })
 
+  it('puts the focus in the name input after Create folder is chosen in the menu', fakeAsync(() => {
+    const { fixture, el, act, nameInput } = setup()
+    document.body.appendChild(el)
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
+    tick(0)
+    fixture.detectChanges()
+    tick(0)
+    expect(document.activeElement).toBe(nameInput())
+    el.remove()
+  }))
+
   it('cancels on Escape without letting the key reach the panel, and with the Cancel button', () => {
-    const { fixture, click, nameInput, press } = setup()
-    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    const { fixture, click, act, nameInput, press } = setup()
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
     const escape = press('Escape')
     expect(escape.defaultPrevented).toBe(true)
     expect(nameInput()).toBeNull()
 
-    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
     click('[data-track="ExchangeDrawer-nameCancel"]')
     expect(nameInput()).toBeNull()
     fixture.destroy()
   })
 
   it('submits with the Save button', () => {
-    const { created, click, type } = setup()
-    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    const { created, click, act, type } = setup()
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
     type('reports')
     click('[data-track="ExchangeDrawer-nameSave"]')
     expect(created).toHaveBeenCalledWith({ scope: CASE, name: 'reports' })
   })
 
   it('shows the server error for the name that was sent, not for the next one, and closes when told', () => {
-    const { fixture, el, click, type, press, nameInput } = setup()
-    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    const { fixture, el, act, type, press, nameInput } = setup()
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
     type('docs')
     press('Enter')
     fixture.componentRef.setInput('nameFormError', 'An item with this name already exists.')
@@ -582,8 +707,8 @@ describe('ExchangeDrawerComponent file manager', () => {
   })
 
   it('closes the form when its scope becomes read-only', () => {
-    const { fixture, click, nameInput } = setup()
-    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    const { fixture, act, nameInput } = setup()
+    act('ExchangeDrawer-caseMenu', 'ExchangeDrawer-caseNewFolder')
     expect(nameInput()).not.toBeNull()
     fixture.componentRef.setInput('canWriteCase', false)
     fixture.detectChanges()
@@ -648,7 +773,20 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
   }
 
   const caseFolderRow = '[data-track="ExchangeDrawer-caseSection"] .exchange-drawer__folder-row'
-  const moveButton = 'ds-icon-button[icon="drive_file_move"] button'
+  // The "Move to folder…" items sit in kebab menus: a trigger in the drawer, the item in the CDK overlay.
+  const chooseMove = (
+    fixture: { detectChanges: () => void },
+    el: HTMLElement,
+    triggerTrack: string,
+    itemTrack: string
+  ) => {
+    el.querySelector<HTMLButtonElement>(`[data-track="${triggerTrack}"]`)!.click()
+    fixture.detectChanges()
+    document.querySelector<HTMLButtonElement>(`[data-track="${itemTrack}"]`)!.click()
+    fixture.detectChanges()
+  }
+  const moveFolder = (fixture: { detectChanges: () => void }, el: HTMLElement) =>
+    chooseMove(fixture, el, 'ExchangeDrawer-folderMenu_CASE:docs', 'ExchangeDrawer-folderMove_CASE:docs')
 
   it('makes the folder rows of a writer draggable, and not those of a reader', () => {
     expect(setup(true).el.querySelector(caseFolderRow)?.getAttribute('draggable')).toBe('true')
@@ -724,10 +862,12 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
   describe('"Move to…" form', () => {
     it('starts at the current parent of a folder and emits the typed destination', () => {
       const { fixture, el, moved, nameInput, type, press } = setup()
-      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
-      fixture.detectChanges()
+      moveFolder(fixture, el)
       expect(nameInput()?.value).toBe('')
       expect(nameInput()?.getAttribute('aria-label')).toBe('Move docs to folder')
+      expect(nameInput()?.placeholder).toBe('Destination folder (empty = root)')
+      expect(el.querySelector('.exchange-drawer__name-label')?.textContent?.trim()).toBe('Move docs to folder:')
+      expect(el.querySelector('.exchange-drawer__name-label')?.getAttribute('for')).toBe(nameInput()?.id)
 
       type('/archive/2026/')
       press('Enter')
@@ -743,10 +883,7 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
       const { fixture, el, moved, nameInput, type, press } = setup()
       fixture.componentRef.setInput('caseFiles', [file('docs/guide.md')])
       fixture.detectChanges()
-      el.querySelector<HTMLButtonElement>(
-        `[data-track="ExchangeDrawer-caseSection"] agentos-exchange-file-list ${moveButton}`
-      )!.click()
-      fixture.detectChanges()
+      chooseMove(fixture, el, 'ExchangeItem-menu_CASE:docs/guide.md', 'ExchangeItem-move_CASE:docs/guide.md')
       expect(nameInput()?.value).toBe('docs')
 
       type('')
@@ -761,8 +898,7 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
 
     it('refuses a folder moved into itself or its child, without emitting', () => {
       const { fixture, el, moved, type, press } = setup()
-      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
-      fixture.detectChanges()
+      moveFolder(fixture, el)
 
       type('docs/sub')
       press('Enter')
@@ -773,8 +909,7 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
 
     it('refuses an invalid destination without emitting', () => {
       const { fixture, el, moved, type, press } = setup()
-      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
-      fixture.detectChanges()
+      moveFolder(fixture, el)
 
       type('a/../b')
       press('Enter')
@@ -785,8 +920,7 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
 
     it('closes without emitting when the destination is the current folder', () => {
       const { fixture, el, moved, nameInput, press } = setup()
-      el.querySelector<HTMLButtonElement>(`${caseFolderRow} ${moveButton}`)!.click()
-      fixture.detectChanges()
+      moveFolder(fixture, el)
 
       press('Enter')
 
@@ -794,9 +928,12 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
       expect(nameInput()).toBeNull()
     })
 
-    it('offers no "Move to…" to a reader', () => {
+    it('offers no "Move to folder…" to a reader', () => {
       const { el } = setup(false)
-      expect(el.querySelector(moveButton)).toBeNull()
+      expect(el.querySelector('[data-track^="ExchangeDrawer-folderMenu_"]')).toBeNull()
+      expect(el.querySelector('[data-track^="ExchangeItem-menu_"]')).not.toBeNull()
+      el.querySelector<HTMLButtonElement>('[data-track^="ExchangeItem-menu_"]')!.click()
+      expect(document.querySelector('[data-track^="ExchangeItem-move_"]')).toBeNull()
     })
   })
 })
@@ -960,14 +1097,14 @@ describe('ExchangeDrawerComponent directory controls', () => {
     loadMore[0]!.click()
     loadMore[1]!.click()
     expect(more.mock.calls).toEqual([[ExchangeFileEntryScopeEnum.CASE], [ExchangeFileEntryScopeEnum.NAMESPACE]])
-    expect(fixture.nativeElement.querySelector('[title="Download all case files"]')).not.toBeNull()
-    expect(fixture.nativeElement.querySelector('[title="Download all namespace files"]')).not.toBeNull()
+    expect(fixture.nativeElement.querySelector('[data-track="ExchangeDrawer-caseMenu"]')).not.toBeNull()
+    expect(fixture.nativeElement.querySelector('[data-track="ExchangeDrawer-namespaceMenu"]')).not.toBeNull()
     fixture.componentRef.setInput('caseFolders', [])
     fixture.componentRef.setInput('caseBreadcrumb', [{ label: 'empty', path: 'empty' }])
     fixture.componentRef.setInput('namespaceLoadingMore', true)
     fixture.detectChanges()
     expect(loadMore[1]!.disabled).toBe(true)
-    expect(fixture.nativeElement.querySelector('[title="Download all case files"]')).not.toBeNull()
+    expect(fixture.nativeElement.querySelector('[data-track="ExchangeDrawer-caseMenu"]')).not.toBeNull()
   })
   it('mounts the Git/participant observer only while Files is visible and cancels it on close', fakeAsync(() => {
     const request = new Subject<ExchangeEnvironment>()

@@ -34,6 +34,9 @@
         @for (badge of row().badges; track badge.label) {
           <span class="exchange-item__badge exchange-item__badge--{{ badge.variant }}">{{ badge.label }}</span>
         }
+        @if (copyState() !== 'idle') {
+          <span class="exchange-item__copy-feedback" aria-hidden="true">{{ copyFeedbackLabel() }}</span>
+        }
       </span>
     </span>
   </button>
@@ -50,46 +53,16 @@
     </button>
   }
 
-  <div class="exchange-item__actions" [class.exchange-item__actions--hidden]="row().missing">
-    <ds-icon-button
-      [icon]="copyState() === 'copied' ? 'check' : 'content_copy'"
-      variant="default"
-      [title]="copyState() === 'copied' ? 'Copied' : copyState() === 'failed' ? 'Copy failed' : 'Copy relative path'"
-      (action)="copyPath()"
-    />
-    <ds-icon-button
-      icon="download"
-      variant="default"
-      [title]="'Download ' + row().filename"
-      (action)="downloadRequested.emit()"
-    />
-    @if (canWrite() && canRename() && !row().missing) {
-      <ds-icon-button
-        icon="drive_file_rename_outline"
-        variant="default"
-        [title]="'Rename ' + row().filename"
-        [inputTrack]="'ExchangeItem-rename_' + scope() + ':' + row().path"
-        (action)="renameRequested.emit()"
+  @if (menuItems().length > 0 && !row().missing) {
+    <div class="exchange-item__actions">
+      <ds-kebab-menu
+        [items]="menuItems()"
+        [label]="'Actions for ' + row().filename"
+        [trackId]="'ExchangeItem-menu_' + scope() + ':' + row().path"
+        (itemSelected)="onMenuAction($event)"
       />
-    }
-    @if (canMove()) {
-      <ds-icon-button
-        icon="drive_file_move"
-        variant="default"
-        [title]="'Move ' + row().filename + ' to…'"
-        [inputTrack]="'ExchangeItem-move_' + scope() + ':' + row().path"
-        (action)="moveRequested.emit()"
-      />
-    }
-    @if (canWrite()) {
-      <ds-icon-button
-        icon="delete"
-        variant="danger"
-        [title]="'Delete ' + row().filename"
-        (action)="deleteRequested.emit()"
-      />
-    }
-  </div>
+    </div>
+  }
 
-  <span class="exchange-item__sr-only" aria-live="polite">{{ copyState() === 'copied' ? 'Path copied' : '' }}</span>
+  <span class="exchange-item__sr-only" aria-live="polite">{{ copyFeedbackLabel() }}</span>
 </div>

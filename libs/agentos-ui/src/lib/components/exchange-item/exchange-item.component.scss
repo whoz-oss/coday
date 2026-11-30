@@ -111,15 +111,14 @@
   }
 }
 
+.exchange-item__copy-feedback {
+  font-weight: 600;
+}
+
 .exchange-item__actions {
   display: flex;
   align-items: center;
-  gap: 0.125rem;
   flex-shrink: 0;
-}
-
-.exchange-item__actions--hidden {
-  display: none;
 }
 
 // Announced by screen readers (aria-live) but never painted.

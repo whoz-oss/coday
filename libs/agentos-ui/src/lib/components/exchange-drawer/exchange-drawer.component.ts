@@ -31,7 +31,13 @@ import {
   ExchangeSelectionAction,
   validateEntryName,
 } from '../../services/exchange-state.service'
-import { EmptyStateComponent, IconButtonComponent, SpinnerComponent } from '@whoz-oss/design-system'
+import {
+  EmptyStateComponent,
+  IconButtonComponent,
+  KebabMenuComponent,
+  KebabMenuItem,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
 import { ExchangeSelectionRequest } from '../../services/exchange-selection-request.service'
 import { ExchangeFileListComponent } from '../exchange-file-list/exchange-file-list.component'
@@ -96,6 +102,7 @@ interface ExchangeNameForm {
   imports: [
     ExchangeEnvironmentComponent,
     IconButtonComponent,
+    KebabMenuComponent,
     SpinnerComponent,
     EmptyStateComponent,
     ExchangeFileListComponent,
@@ -364,11 +371,15 @@ export class ExchangeDrawerComponent {
   }
 
   private focusNameInput(): void {
+    // The menu that opened the form gives focus back to its trigger as it closes, which can land after the
+    // render: the focus is deferred once more so that the name input keeps it.
     afterNextRender(
       () => {
-        const input = this.host.nativeElement.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
-        input?.focus()
-        input?.select()
+        setTimeout(() => {
+          const input = this.host.nativeElement.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
+          input?.focus()
+          input?.select()
+        }, 0)
       },
       { injector: this.injector }
     )
@@ -384,6 +395,84 @@ export class ExchangeDrawerComponent {
 
   protected onFolderMove(scope: ExchangeScope, path: string): void {
     this.openMoveForm({ scope, path }, true)
+  }
+
+  /** The menu of a folder row (writers only): move, rename, delete. The tracks are those of the former buttons. */
+  protected folderMenuItems(scope: ExchangeScope, path: string): KebabMenuItem[] {
+    const track = (action: string) => `ExchangeDrawer-${action}_${scope}:${path}`
+    return [
+      { key: 'move', label: 'Move to folder…', icon: 'drive_file_move', track: track('folderMove') },
+      { key: 'rename', label: 'Rename', icon: 'drive_file_rename_outline', track: track('folderRename') },
+      { key: 'sep', label: '', variant: 'separator' },
+      { key: 'delete', label: 'Delete', icon: 'delete', variant: 'danger', track: track('folderDelete') },
+    ]
+  }
+
+  protected onFolderMenuAction(scope: ExchangeScope, path: string, key: string): void {
+    switch (key) {
+      case 'move':
+        this.onFolderMove(scope, path)
+        break
+      case 'rename':
+        this.onFolderRename(scope, path)
+        break
+      case 'delete':
+        this.onFolderDelete(scope, path)
+        break
+    }
+  }
+
+  /** Create folder (writers) and Download all (a scope with something in it), behind the section's menu. */
+  protected readonly caseMenuItems = computed(() =>
+    this.sectionMenuItems(
+      'case',
+      this.canWriteCase(),
+      this.caseFiles().length > 0 || this.caseFolders().length > 0 || this.caseBreadcrumb().length > 0
+    )
+  )
+  protected readonly namespaceMenuItems = computed(() =>
+    this.sectionMenuItems(
+      'namespace',
+      this.canWriteNamespace(),
+      this.namespaceFiles().length > 0 || this.namespaceFolders().length > 0 || this.namespaceBreadcrumb().length > 0
+    )
+  )
+
+  private sectionMenuItems(prefix: 'case' | 'namespace', canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
+    const items: KebabMenuItem[] = []
+    if (canWrite) {
+      items.push({
+        key: 'create',
+        label: 'Create folder',
+        icon: 'create_new_folder',
+        track: `ExchangeDrawer-${prefix}NewFolder`,
+      })
+    }
+    if (hasContent) {
+      items.push({
+        key: 'downloadAll',
+        label: 'Download all',
+        icon: 'download',
+        track: `ExchangeDrawer-${prefix}DownloadAll`,
+      })
+    }
+    return items
+  }
+
+  protected onSectionMenuAction(scope: ExchangeScope, key: string): void {
+    if (key === 'create') this.openCreateForm(scope)
+    else if (key === 'downloadAll') this.downloadAllRequested.emit(scope)
+  }
+
+  /** Last segment of a path: the name shown in the move form. */
+  protected entryName(path: string | undefined): string {
+    return path?.split('/').pop() ?? path ?? ''
+  }
+
+  /** Says where a new folder goes: the folder being browsed, or the root. */
+  protected createPlaceholder(scope: ExchangeScope): string {
+    const directory = (scope === this.CASE ? this.caseBreadcrumb() : this.namespaceBreadcrumb()).at(-1)?.path
+    return directory ? `New folder in ${directory}` : 'New folder at root'
   }
 
   // ── Drag & drop ────────────────────────────────────────────────────────────────
