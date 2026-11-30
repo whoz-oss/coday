@@ -16,8 +16,9 @@ Coday Desktop provides a native desktop experience by:
 - Version: a packaged app pins the exact version it was built with (`app.getVersion()`), so an installer never starts
   another build's server. Set `CODAY_WEB_VERSION` (exact version or dist-tag, e.g. `workstream-forge`) to override.
   An unpackaged run (`nx serve desktop`) uses the unpinned package.
-- Port: the Express server listens on the fixed port **3049** (the rest of the port block is described in
-  `apps/web/README.md`). The server runs in its managed mode (one process, no TTY).
+- Port: the Express server listens on the fixed port **3000** (the prod block of the port scheme, same as
+  `npx @whoz-oss/coday-web`; AgentOS 3005, Factory 3006, Bolt 3007, see `apps/web/README.md`). The server runs in its
+  managed mode (one process, no TTY).
 - AI provider keys are entered in the web wizard, the app has no preferences window of its own.
 
 ### Prerequisites and installer
@@ -94,8 +95,9 @@ Configuration is in `package.json` under the `build` key.
 
 ## Port
 
-The desktop app always uses port 3049 for the web server. If it is taken, the app shows a "port already in use"
-error: close the other application (or a leftover Coday process) and restart.
+The desktop app always uses port 3000 for the web server. If it is taken, the app shows a "port already in use"
+error: close the other application (or a leftover Coday process) and restart. The desktop app and a terminal
+`coday-web` use the same ports, so only one of them can run at a time.
 
 ## Logging
 

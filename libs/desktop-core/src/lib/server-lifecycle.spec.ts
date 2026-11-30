@@ -31,7 +31,7 @@ describe('startCodayServer', () => {
 
     const promise = startCodayServer({
       appName: 'Coday',
-      port: '3049',
+      port: '3000',
       command: '/opt/homebrew/bin/pnpm',
       serverArgs: ['dlx', '@whoz-oss/coday-web@1.0.0'],
       cwd: '/tmp',
@@ -45,13 +45,13 @@ describe('startCodayServer', () => {
         detached: true,
         shell: false,
         cwd: '/tmp',
-        env: { PATH: '/usr/bin', PORT: '3049' },
+        env: { PATH: '/usr/bin', PORT: '3000' },
       })
     )
-    ;(proc.stdout as unknown as EventEmitter).emit('data', Buffer.from('Server is running on http://localhost:3049\n'))
+    ;(proc.stdout as unknown as EventEmitter).emit('data', Buffer.from('Server is running on http://localhost:3000\n'))
     jest.advanceTimersByTime(600)
 
-    await expect(promise).resolves.toEqual({ serverUrl: 'http://localhost:3049', serverProcess: proc })
+    await expect(promise).resolves.toEqual({ serverUrl: 'http://localhost:3000', serverProcess: proc })
   })
 
   it('rejects with a user-facing error on PORT_IN_USE', async () => {
@@ -60,13 +60,13 @@ describe('startCodayServer', () => {
 
     const promise = startCodayServer({
       appName: 'Coday',
-      port: '3049',
+      port: '3000',
       command: 'pnpm',
       serverArgs: [],
       cwd: '/tmp',
       env: {},
     })
-    ;(proc.stderr as unknown as EventEmitter).emit('data', Buffer.from('PORT_IN_USE: Port 3049 is already in use\n'))
+    ;(proc.stderr as unknown as EventEmitter).emit('data', Buffer.from('PORT_IN_USE: Port 3000 is already in use\n'))
 
     await expect(promise).rejects.toMatchObject({ userFacing: true })
   })
