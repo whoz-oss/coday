@@ -1734,7 +1734,7 @@ paths:
         \ from the conversation of the case, without tools. Nothing is persisted or\
         \ broadcast, and a running turn is not interrupted. 400 for a blank or too\
         \ long question, 409 when the namespace has no default AI model, 502 when\
-        \ the model fails to answer."
+        \ the model fails to answer, 403 for a guest of the case."
       operationId: askSideQuestionCaseSideQuestion
       parameters:
       - in: path
@@ -1912,6 +1912,33 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{entityId}/guests:
+    post:
+      operationId: inviteGuestCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - case-membership-controller
   /api/cases/{entityId}/members:
     get:
       description: Returns all users holding a direct ADMIN or MEMBER relation on
@@ -5158,6 +5185,21 @@ components:
       - namespaceId
       - timestamp
       - type
+    CaseGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedNamespaceRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ the whole conversation and the case files, including anything the agents\
+            \ took from the namespace files."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedNamespaceRisk
+      - externalId
     CaseModelRequest:
       type: object
       properties:
@@ -6214,6 +6256,11 @@ components:
           type: string
         firstname:
           type: string
+        guest:
+          type: boolean
+          description: "Case members only: true when the user holds no role on the\
+            \ case's namespace (and is not a super-admin). Always false for other\
+            \ entities."
         id:
           type: string
           format: uuid
