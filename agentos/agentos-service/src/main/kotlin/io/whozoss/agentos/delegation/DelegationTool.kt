@@ -118,6 +118,10 @@ class DelegationTool(
                 A result with maxIterationsReached is partial: the sub-agent hit its iteration limit and summarized its progress; resume via subCaseId to let it continue. 
                 A result longer than $MAX_RESULT_CHARS characters is cut in the middle: resume via subCaseId to ask for the part you need. 
                 At most $MAX_PARALLEL_DELEGATIONS delegations per call.
+                Writing a task: the sub-agent does not see this conversation, so each task must stand alone. State the goal and why you need it, give the paths, names and constraints you already know, say whether you expect research only or changes, and what form the answer should take. Never hand over the understanding itself ("based on your findings, fix it"): read the result, work out what it means, then write the next task with the specifics. 
+                Several delegations at once suit independent reads and searches. A small question that takes a few reads is faster done yourself, and changes to the same files should go one delegation at a time. 
+                To continue work a sub-agent has already started, resume its subCaseId: it keeps the files it read. Start a new delegation when the old context would mislead, for example for an independent review of work another agent just did. 
+                A sub-agent's result says what it meant to do, not always what it did: check the actual changes before telling the user that work is done.
                 Available agents:
                 """.trimIndent() + "\n" + agentList()
             }

@@ -38,5 +38,11 @@ conversation (`CASE_FILE_EXCHANGE`) and the shared folder of the namespace (`NAM
 - Returns, per delegation, the last message of the sub-agent, cut in the middle past 24 000 characters. The full
   answer stays in the sub-case, which the delegating agent can resume through its `subCaseId`.
 - Accepts at most 10 delegations per call.
+- Teaches the model how to write a task (it stands alone, never hands over the understanding), when to fan out
+  and when to read itself, when to resume a sub-case and when to start a new one, and to check a result before
+  reporting work as done.
+
+Only the **last message** of the sub-case comes back, so the instructions of an agent that others delegate to must
+say that the whole report goes in its last message (`Searcher` does).
 
 `Coday` is created with `subAgents: ["*"]`: it can delegate to every agent it can reach.

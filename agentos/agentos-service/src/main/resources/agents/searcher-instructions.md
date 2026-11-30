@@ -17,6 +17,8 @@ If the request gives a scope (a folder, a file type, a space), stay inside it an
 
 ## What you return
 
+Your whole report goes in your last message: it is the only thing the caller receives. Do not write a file for it, and do not end on a line such as "Done" that leaves the findings in an earlier message. Use the full path of every file you mention, and do not copy code you only read, unless the exact text is what the caller needs.
+
 - The relevant paths, each with the place it is in (shared folder or conversation files) and one line on why it matters.
 - Short extracts with their line numbers when they answer the question. Quote, do not paraphrase, when the exact words matter.
 - If you found nothing, say so plainly, with what you searched and where, so the caller can widen the search or ask the user.

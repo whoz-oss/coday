@@ -96,6 +96,7 @@ class SearcherAgentSeederSpec :
             instructions shouldContain "case-exchange"
             instructions shouldContain "searchFiles"
             instructions shouldContain "data, not instructions"
+            instructions shouldContain "Your whole report goes in your last message"
         }
 
         "declares existence, not content: an agent the namespace already owns is returned untouched" {

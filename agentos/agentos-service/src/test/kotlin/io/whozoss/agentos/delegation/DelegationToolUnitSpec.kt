@@ -159,6 +159,15 @@ class DelegationToolUnitSpec :
             (lines.indexOf("- researcher: Finds files") < lines.indexOf("- Sub-agent: Does things")) shouldBe true
         }
 
+        "teaches how to write a task, when to fan out, when to resume, and to check the result" {
+            val description = makeTool(mockk()).description
+            description shouldContain "must stand alone"
+            description shouldContain "Never hand over the understanding"
+            description shouldContain "faster done yourself"
+            description shouldContain "resume its subCaseId"
+            description shouldContain "check the actual changes"
+        }
+
         "lists agents by name only when no description is known" {
             val tool = makeTool(mockk())
             tool.description shouldContain "- researcher\n- sub-agent"

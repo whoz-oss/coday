@@ -87,6 +87,8 @@ class CodayAgentSeederSpec :
             instructions shouldContain "DELEGATE__delegate"
             instructions shouldContain "`Searcher`"
             instructions shouldContain "stands alone"
+            instructions shouldContain "Do not hand over the understanding"
+            instructions shouldContain "tell the user that something was changed, check it"
         }
 
         "the contract names stay stable" {
