@@ -741,6 +741,72 @@
     min-width: 0;
   }
 
+  // The comments on passages a message carries: the passage as a quote (clickable, to see it in its answer), the
+  // comment under it.
+  &__bubble-annotations {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__bubble-annotation {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  &__bubble-annotation-quote {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    padding: 0 0 0 0.625rem;
+    border: 0;
+    border-left: 3px solid var(--color-accent-300, var(--color-divider));
+    background: none;
+    color: var(--color-text-secondary, rgba(0, 0, 0, 0.6));
+    font: inherit;
+    font-size: 0.875rem;
+    font-style: italic;
+    text-align: left;
+    white-space: pre-line;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+    }
+  }
+
+  &__bubble-annotation-comment {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  // The comments waiting in the composer for the next message, as chips in a row that wraps.
+  &__annotations {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    min-width: 0;
+    padding: 0.5rem 0.75rem 0;
+  }
+
+  &__annotation {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+  }
+
   // The bubble of a message being edited: the editor takes its place, on a neutral ground so the text field reads
   // as one. Scoped under the turn to win over the user-bubble colours above, which have the same specificity.
   .case-chat__turn &__bubble--editing {

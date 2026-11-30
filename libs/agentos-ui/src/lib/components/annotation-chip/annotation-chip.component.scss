@@ -1,0 +1,59 @@
+@use '../file-chip/file-chip-styles' as chip;
+
+// The host takes no box of its own: the chip is the flex item of the row it is in.
+:host {
+  display: contents;
+}
+
+.annotation-chip {
+  @include chip.chip;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  min-width: 0;
+
+  // The clickable part: a reset button laid out like the content it wraps.
+  &__open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover .annotation-chip__comment {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm, 4px);
+    }
+  }
+
+  &__icon {
+    @include chip.icon;
+  }
+
+  &__quote {
+    @include chip.kind;
+    font-style: italic;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 16rem;
+  }
+
+  &__comment {
+    @include chip.name;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+}

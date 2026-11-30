@@ -350,7 +350,7 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
       selectInMarkdown('two')
       expect(composerInput()).not.toBeNull()
       expect(composerInput()!.placeholder).toBe('Ask an agent… (@ to pick one)')
-      expect(el().querySelector('.selection-composer ds-icon-button[icon="send"]')).not.toBeNull()
+      expect(el().querySelector('.selection-composer__send mat-icon')?.textContent?.trim()).toBe('send')
       expect(el().querySelector('.exchange-content-viewer__ask')).toBeNull()
     })
 

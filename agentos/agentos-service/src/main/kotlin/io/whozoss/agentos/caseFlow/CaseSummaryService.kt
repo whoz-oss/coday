@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.forUtilityCall
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
@@ -10,7 +11,6 @@ import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
-import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.util.coRunCatching
 import kotlinx.coroutines.Dispatchers
@@ -197,8 +197,7 @@ class CaseSummaryService(
                     .mapNotNull { event ->
                         val text =
                             event.content
-                                .filterIsInstance<MessageContent.Text>()
-                                .joinToString(" ") { it.content }
+                                .promptText(" ")
                                 .trim()
                                 .take(MAX_MESSAGE_CHARS)
                         if (text.isBlank()) {

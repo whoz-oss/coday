@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
@@ -225,5 +226,6 @@ data class AgentAdvancedContext(
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image ${content.mimeType} ${content.width}x${content.height}]"
             is MessageContent.Audio -> "[audio ${content.mimeType}]"
+            is MessageContent.Annotation -> content.promptText()
         }
 }

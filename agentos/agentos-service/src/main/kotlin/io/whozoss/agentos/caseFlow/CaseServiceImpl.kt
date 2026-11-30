@@ -508,6 +508,7 @@ class CaseServiceImpl(
         if (rerunOf != null && answerToEventId != null) {
             throw BadRequestException("A message cannot both answer a question and re-run a message")
         }
+        validateAnnotations(caseId, content, answerToEventId, rerunOf, caseEventService::findById)
         val explicitAgent = mode == CaseMessageMode.AGENT
         val mentionedName = content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)
         when {

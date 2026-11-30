@@ -246,34 +246,54 @@
                             <agentos-audio-message [caseId]="caseId" [audio]="audio" />
                             <p class="case-chat__transcript">{{ messageText(item).trim() }}</p>
                           </div>
-                        } @else if (item.files.length > 0) {
-                          <!-- The files the message carries, as chips under its text: the lines that tell them to the agent
-                               are not shown. A message of files only has no text to render. -->
+                        } @else if (item.files.length > 0 || item.annotations.length > 0) {
+                          <!-- The comments on passages the message carries come first, as quotes; then its text; then the
+                               files it carries, as chips: the lines that tell them to the agent are not shown. A message
+                               of comments or files only has no text to render. -->
                           <div class="case-chat__bubble case-chat__bubble--with-files" dsBlueprint>
+                            @if (item.annotations.length > 0) {
+                              <ul class="case-chat__bubble-annotations" aria-label="Comments on passages">
+                                @for (annotation of item.annotations; track $index) {
+                                  <li class="case-chat__bubble-annotation">
+                                    <button
+                                      type="button"
+                                      class="case-chat__bubble-annotation-quote"
+                                      title="Show the passage"
+                                      (click)="revealSentAnnotation(annotation)"
+                                    >
+                                      {{ annotation.quote }}
+                                    </button>
+                                    <p class="case-chat__bubble-annotation-comment">{{ annotation.comment }}</p>
+                                  </li>
+                                }
+                              </ul>
+                            }
                             @if (messageText(item).trim()) {
                               <div class="case-chat__message-text--markdown" [innerHTML]="item.html"></div>
                             }
-                            <div class="case-chat__bubble-files">
-                              @for (file of item.files; track file.scope + ':' + file.path) {
-                                @if (isImage(file)) {
-                                  <agentos-message-image
-                                    [caseId]="caseId"
-                                    [namespaceId]="namespaceId"
-                                    [scope]="file.scope"
-                                    [path]="file.path"
-                                    [name]="file.name"
-                                  />
-                                } @else {
-                                  <agentos-file-chip
-                                    [name]="file.name"
-                                    [path]="file.path"
-                                    [scope]="file.scope"
-                                    [openable]="true"
-                                    (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
-                                  />
+                            @if (item.files.length > 0) {
+                              <div class="case-chat__bubble-files">
+                                @for (file of item.files; track file.scope + ':' + file.path) {
+                                  @if (isImage(file)) {
+                                    <agentos-message-image
+                                      [caseId]="caseId"
+                                      [namespaceId]="namespaceId"
+                                      [scope]="file.scope"
+                                      [path]="file.path"
+                                      [name]="file.name"
+                                    />
+                                  } @else {
+                                    <agentos-file-chip
+                                      [name]="file.name"
+                                      [path]="file.path"
+                                      [scope]="file.scope"
+                                      [openable]="true"
+                                      (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                    />
+                                  }
                                 }
-                              }
-                            </div>
+                              </div>
+                            }
                           </div>
                         } @else {
                           <div
@@ -283,7 +303,13 @@
                           ></div>
                         }
                       } @else {
-                        <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                        <!-- An agent's answer: a passage selected in it can be commented (see agentos-message-annotator). -->
+                        <div
+                          class="case-chat__bubble case-chat__message-text--markdown"
+                          [attr.data-message-id]="item.event.id"
+                          [attr.data-annotatable]="canAnnotate() ? '' : null"
+                          [innerHTML]="item.html"
+                        ></div>
                       }
                       @if (item.isLastInGroup) {
                         <time
@@ -515,6 +541,15 @@
           }
         </div>
 
+        <!-- Comments on passages of the answers: the button and the field under a selection, the highlights. -->
+        <agentos-message-annotator
+          [container]="messagesElement()"
+          [drafts]="annotations()"
+          [revision]="timeline()"
+          [disabled]="!canAnnotate()"
+          (added)="onAnnotationAdded($event)"
+        />
+
         <!-- Floating scroll-to-bottom button — visible when not at the bottom -->
         @if (!isAtBottom()) {
           <div class="case-chat__scroll-anchor">
@@ -593,6 +628,22 @@
                 (selected)="onPromptSelected($event)"
                 (dismissed)="closeSlashAutocomplete()"
               />
+            </div>
+          }
+          @if (annotations().length > 0) {
+            <!-- The comments on passages, sent with the next message. -->
+            <div class="case-chat__annotations" role="list" aria-label="Comments on passages, sent with your message">
+              @for (annotation of annotations(); track annotation.id) {
+                <div role="listitem" class="case-chat__annotation">
+                  <agentos-annotation-chip
+                    [quote]="annotation.quote"
+                    [comment]="annotation.comment"
+                    [disabled]="attachments.isUploading()"
+                    (opened)="revealAnnotation(annotation)"
+                    (removed)="removeAnnotation(annotation.id)"
+                  />
+                </div>
+              }
             </div>
           }
           <agentos-composer-attachments

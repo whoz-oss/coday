@@ -1,0 +1,44 @@
+@if (passage()) {
+  @if (popover(); as position) {
+    <div
+      #popover
+      class="message-annotator__popover"
+      [class.message-annotator__popover--writing]="writing()"
+      [class.message-annotator__popover--hidden]="position.hidden"
+      [style.top.px]="position.top"
+      [style.left.px]="position.left"
+      [style.width.px]="writing() ? position.width : null"
+    >
+      @if (writing()) {
+        <agentos-selection-composer
+          [agentMentions]="false"
+          placeholder="Comment on this passage…"
+          label="Comment on the selected passage"
+          sendTitle="Add the comment to your next message"
+          sendIcon="add_comment"
+          (sent)="onCommentSent($event)"
+          (closed)="close()"
+        />
+        @if (error()) {
+          <p class="message-annotator__notice message-annotator__notice--error" role="alert">{{ error() }}</p>
+        }
+      } @else if (tooLong()) {
+        <p class="message-annotator__notice">Select a shorter passage to comment on it.</p>
+      } @else if (full()) {
+        <p class="message-annotator__notice">A message carries at most {{ maxAnnotations }} comments.</p>
+      } @else {
+        <!-- mousedown is cancelled so that pressing the button does not drop the selection it is about. -->
+        <button
+          type="button"
+          class="message-annotator__button"
+          title="Comment on this passage in your next message"
+          (mousedown)="$event.preventDefault()"
+          (click)="openComposer()"
+        >
+          <span class="material-icons" aria-hidden="true">add_comment</span>
+          Comment
+        </button>
+      }
+    </div>
+  }
+}

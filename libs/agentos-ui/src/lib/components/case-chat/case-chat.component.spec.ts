@@ -2744,6 +2744,167 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('comments on passages of the answers', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const draft = (id: string, comment = 'why?') => ({
+      id,
+      eventId: 'm-agent',
+      quote: 'step two',
+      comment,
+      from: 10,
+      to: 18,
+    })
+    const agentAnswer = {
+      ...base,
+      id: 'm-agent',
+      type: 'MessageEvent',
+      actor: { id: 'agent-1', displayName: 'Dev', role: ActorRoleEnum.AGENT },
+      content: [{ type: 'Text', content: 'Step one, step two.' }],
+    }
+    const commentedReply = {
+      ...base,
+      id: 'm-user',
+      type: 'MessageEvent',
+      actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+      content: [
+        { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'Too vague.' },
+        { type: 'Text', content: 'Please fix it.' },
+      ],
+    }
+
+    it('posts the comments with the message, then takes them out of the composer', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'and this?')])
+      ref.instance['inputValue'].set('fix both')
+
+      await ref.instance['submit']()
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        content: 'fix both',
+        annotations: [
+          { eventId: 'm-agent', quote: 'step two', comment: 'why?' },
+          { eventId: 'm-agent', quote: 'step two', comment: 'and this?' },
+        ],
+      })
+      expect(ref.instance['annotations']()).toEqual([])
+    })
+
+    it('sends a message of comments only, and posts no comments field without any', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1')])
+
+      expect(ref.instance['canSend']).toBe(true)
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[0]![1]).toMatchObject({ content: '', annotations: [expect.anything()] })
+
+      // The first send started a turn: once it is over, a plain message carries no comments field.
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[1]![1]).not.toHaveProperty('annotations')
+    })
+
+    it('keeps the comments when the send fails', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['annotations']()).toEqual([draft('a-1')])
+    })
+
+    it('forgets the comments of a case when the chat moves to another one', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        ref.instance['annotations'].set([draft('a-1')])
+
+        ref.instance['reinitialise']()
+
+        expect(ref.instance['annotations']()).toEqual([])
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    describe('as rendered', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+      })
+
+      function render(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        const ref = makeComponent()
+        ref.instance['events'].set(events as never)
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        return { ref, host: ref.location.nativeElement as HTMLElement }
+      }
+
+      it('marks the answers of the agents as commentable, and shows the comments a message carries', () => {
+        const { host } = render([agentAnswer, commentedReply])
+
+        const answer = host.querySelector('[data-message-id="m-agent"]')!
+        expect(answer.hasAttribute('data-annotatable')).toBe(true)
+        expect(host.querySelector('.case-chat__bubble-annotation-quote')?.textContent?.trim()).toBe('step two')
+        expect(host.querySelector('.case-chat__bubble-annotation-comment')?.textContent).toBe('Too vague.')
+        expect(host.querySelector('.case-chat__turn--user .case-chat__message-text--markdown')).not.toBeNull()
+      })
+
+      it('lists the comments waiting for the next message, and removes one with its cross', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'second')])
+        ref.changeDetectorRef.detectChanges()
+
+        const chips = () => host.querySelectorAll('.case-chat__annotations agentos-annotation-chip')
+        expect(chips()).toHaveLength(2)
+        ;(chips()[0]!.querySelector('ds-icon-button button') as HTMLButtonElement).click()
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['annotations']().map((annotation) => annotation.comment)).toEqual(['second'])
+        expect(chips()).toHaveLength(1)
+      })
+    })
+  })
+
   describe('Open buttons of the exchange files an agent wrote', () => {
     const metadata = { id: '', created: '', modified: '', removed: false }
     const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }

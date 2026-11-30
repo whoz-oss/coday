@@ -32,6 +32,9 @@ const AGENT_MENTION = /@\w*$/
  * select: the mention in the text is what routes the message.
  *
  * Presentational: it emits the instruction (`sent`) or its closing (`closed`) and knows nothing about the document.
+ *
+ * The case chat also uses it to write a comment on a passage of a message: [agentMentions] is then off (a comment
+ * is not addressed to an agent) and the labels say what the text is for.
  */
 @Component({
   selector: 'agentos-selection-composer',
@@ -49,6 +52,13 @@ export class SelectionComposerComponent {
   readonly initialValue = input<string>('')
   /** Where the agent suggestions open: away from the selection the composer is anchored to. */
   readonly suggestionsPlacement = input<'above' | 'below'>('above')
+  /** Whether typing `@` suggests agents. */
+  readonly agentMentions = input(true)
+  readonly placeholder = input('Ask an agent… (@ to pick one)')
+  /** Accessible name of the text field. */
+  readonly label = input('Ask an agent about the selection')
+  readonly sendTitle = input('Send to the agent')
+  readonly sendIcon = input('send')
 
   readonly sent = output<string>()
   readonly closed = output<void>()
@@ -119,7 +129,7 @@ export class SelectionComposerComponent {
   protected onInput(event: Event): void {
     const element = event.target as HTMLTextAreaElement
     // Only an @mention opens a list: slash commands and files are not offered here.
-    if (AGENT_MENTION.test(element.value) && !element.value.startsWith('/')) {
+    if (this.agentMentions() && AGENT_MENTION.test(element.value) && !element.value.startsWith('/')) {
       this.autocomplete.onInput(element.value, this.value)
     } else {
       this.value.set(element.value)

@@ -21,17 +21,29 @@ import java.util.UUID
  * [rerunOf] optionally re-runs a previous user message of the case: the conversation restarts from just
  * before that message and [content] takes its place (the non-text parts of the original are kept). It is
  * exclusive with [answerToEventId]. See [io.whozoss.agentos.sdk.caseEvent.MessageEvent.rerunOf].
+ *
+ * [annotations] are the comments of the user on passages of earlier messages of the case, sent with this
+ * message (see [io.whozoss.agentos.sdk.caseEvent.MessageContent.Annotation]). With annotations, [content] may be
+ * blank. They cannot come with [answerToEventId] or [rerunOf].
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AddMessageRequest(
     /** Null preserves legacy agent interaction; HUMAN is passive team discussion. */
     val agentName: String? = null,
+    val annotations: List<MessageAnnotationRequest>? = null,
     val answerToEventId: UUID? = null,
     val content: String,
     /** Exact deployed agent name, required only in AGENT mode. */
     val mode: CaseMessageMode? = null,
     val rerunOf: UUID? = null,
     val sessionContext: Map<String, Any?>? = null,
+)
+
+/** A comment on the passage [quote] of the message [eventId] of the case. */
+data class MessageAnnotationRequest(
+    val comment: String,
+    val eventId: UUID,
+    val quote: String,
 )
 
 enum class CaseMessageMode { HUMAN, AGENT }

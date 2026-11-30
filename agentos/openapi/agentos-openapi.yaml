@@ -4769,6 +4769,10 @@ components:
       properties:
         agentName:
           type: string
+        annotations:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageAnnotationRequest"
         answerToEventId:
           type: string
           format: uuid
@@ -5157,6 +5161,22 @@ components:
       required:
       - apiType
       - name
+    Annotation:
+      allOf:
+      - $ref: "#/components/schemas/MessageContent"
+      - type: object
+        properties:
+          comment:
+            type: string
+          eventId:
+            type: string
+            format: uuid
+          quote:
+            type: string
+      required:
+      - comment
+      - eventId
+      - quote
     AnswerEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -6619,6 +6639,20 @@ components:
       - externalId
       - id
       - role
+    MessageAnnotationRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+        eventId:
+          type: string
+          format: uuid
+        quote:
+          type: string
+      required:
+      - comment
+      - eventId
+      - quote
     MessageContent:
       discriminator:
         propertyName: type
@@ -6638,6 +6672,7 @@ components:
             type: array
             items:
               oneOf:
+              - $ref: "#/components/schemas/Annotation"
               - $ref: "#/components/schemas/Audio"
               - $ref: "#/components/schemas/Image"
               - $ref: "#/components/schemas/Text"
@@ -7822,6 +7857,7 @@ components:
               $ref: "#/components/schemas/Image"
           output:
             oneOf:
+            - $ref: "#/components/schemas/Annotation"
             - $ref: "#/components/schemas/Audio"
             - $ref: "#/components/schemas/Image"
             - $ref: "#/components/schemas/Text"

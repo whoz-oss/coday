@@ -10,5 +10,6 @@
 import { Text } from './text'
 import { Audio } from './audio'
 import { Image } from './image'
+import { Annotation } from './annotation'
 
-export type MessageContent = Audio | Image | Text
+export type MessageContent = Annotation | Audio | Image | Text

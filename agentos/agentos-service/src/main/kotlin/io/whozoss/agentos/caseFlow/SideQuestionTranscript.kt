@@ -1,9 +1,9 @@
 package io.whozoss.agentos.caseFlow
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
-import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
@@ -72,12 +72,9 @@ internal object SideQuestionTranscript {
         }
 
     private fun messageEntry(event: MessageEvent): String? {
-        // The Audio part of a voice message has no text: its transcript is the Text part.
-        val text =
-            event.content
-                .filterIsInstance<MessageContent.Text>()
-                .joinToString("\n") { it.content }
-                .trim()
+        // The Audio part of a voice message has no text: its transcript is the Text part. The comments of the user
+        // on passages come before the text.
+        val text = event.content.promptText().trim()
         return when {
             text.isBlank() -> null
             event.actor.role == ActorRole.USER -> "${speaker("User", event.actor.displayName)}: $text"
