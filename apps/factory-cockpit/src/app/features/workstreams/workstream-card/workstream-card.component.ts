@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { aggregateRuns } from '../../../core/cost-aggregation'
 import { WorkstreamView } from '../../../core/models'
-import { UsdPipe } from '../../../shared/pipes/format.pipes'
+import { TokensPipe, UsdPipe } from '../../../shared/pipes/format.pipes'
 import { RunAction, RunCardComponent } from '../run-card/run-card.component'
 
 /** Action event bubbled up from a nested run, carrying the exact run identity. */
@@ -18,7 +19,7 @@ export interface WorkstreamActionEvent {
  */
 @Component({
   selector: 'sf-workstream-card',
-  imports: [RunCardComponent, UsdPipe],
+  imports: [RunCardComponent, UsdPipe, TokensPipe],
   templateUrl: './workstream-card.component.html',
   styleUrl: './workstream-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,20 +30,20 @@ export class WorkstreamCardComponent {
 
   protected readonly runCount = computed(() => this.workstream().runs.length)
 
-  /** Null when any run's analytics are unavailable; never synthesize a zero. */
-  protected readonly totalCost = computed<number | null>(() => {
-    const runs = this.workstream().runs
-    const realCostOf = (run: WorkstreamView['runs'][number]): number | null => (run.run ? run.run.costUsd : run.costUsd)
-    if (runs.some((run) => realCostOf(run) === null)) return null
-    return runs.reduce<number>((sum, run) => sum + (realCostOf(run) ?? 0), 0)
-  })
+  /** Aggregated on the same rule as the dashboard: known runs are summed, unavailable ones are lower bounds. */
+  private readonly aggregate = computed(() => aggregateRuns(this.workstream().runs))
+
+  /** Null only when no run in the workstream has a known cost. */
+  protected readonly totalCost = computed<number | null>(() => this.aggregate().workflowsUsd)
 
   /** Null when the backend cannot establish cost completeness for any run. */
-  protected readonly unknownCostCount = computed<number | null>(() => {
-    const runs = this.workstream().runs
-    if (runs.some((run) => run.run?.unknownCostCount == null)) return null
-    return runs.reduce<number>((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
-  })
+  protected readonly unknownCostCount = computed<number | null>(() => this.aggregate().unknownCostCount)
+
+  /** Null when no run in the workstream has known tokens. */
+  protected readonly totalTokens = computed<number | null>(() => this.aggregate().totalTokens)
+
+  /** Number of runs whose token total is unavailable (lower-bound units). */
+  protected readonly unknownTokenCount = computed<number | null>(() => this.aggregate().unknownTokenCount)
 
   protected onRunAction(runId: string, action: RunAction): void {
     this.action.emit({ runId, action })

@@ -474,7 +474,14 @@ describe('FactoryStore', () => {
     expect(store.runs()).toEqual([])
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
-    expect(store.costs()).toEqual({ active: 0, workflowsUsd: 0, totalUsd: 0, unknownCostCount: 0 })
+    expect(store.costs()).toEqual({
+      active: 0,
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
   })
 
   it('loads bounded enrichment for every visible run so cards and detail share truth', () => {
@@ -900,6 +907,42 @@ describe('FactoryStore', () => {
     expect(store.costs().workflowsUsd).toBeNull()
   })
 
+  it('keeps a lower-bound dashboard total when one of several runs has unavailable analytics', () => {
+    flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
+    // wf-1 reports a known cost (2.5, 0 unknown, 400 tokens); wf-2 reports no analytics (unavailable, never zero).
+    flushRunEnrichment('wf-1', false)
+    flushRunEnrichment('wf-2', false)
+    expect(store.runs().find((run) => run.id === 'wf-1')?.run?.costUsd).toBeNull()
+    store.refreshActiveUsage()
+    http
+      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      .flush({ data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 400 } } })
+
+    expect(store.costs()).toMatchObject({
+      workflowsUsd: 2.5,
+      totalUsd: 2.5,
+      unknownCostCount: 1,
+      totalTokens: 400,
+      unknownTokenCount: 1,
+    })
+  })
+
+  it('treats a zero-case run (cost 0, tokens 0) as a known zero, not an unavailable one', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment({
+      workflowId: 'wf-1',
+      realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
+    })
+
+    expect(store.costs()).toMatchObject({
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
+  })
+
   it('keeps analytics unavailable through session, card, and dashboard totals', () => {
     flushInitialWorkflows([snapshot])
     flushEnrichment({
@@ -1301,7 +1344,14 @@ describe('FactoryStore', () => {
     expect(store.runs()).toEqual([])
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
-    expect(store.costs()).toEqual({ active: 0, workflowsUsd: 0, totalUsd: 0, unknownCostCount: 0 })
+    expect(store.costs()).toEqual({
+      active: 0,
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
     expect(store.session('872641a8')?.id).toBe('872641a8')
   })
 

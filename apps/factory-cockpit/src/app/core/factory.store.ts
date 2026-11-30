@@ -49,6 +49,7 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
+import { aggregateRuns } from './cost-aggregation'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -187,19 +188,17 @@ export class FactoryStore implements OnDestroy {
 
   readonly costs = computed<CostSummary>(
     () => {
-      const active = this.activeRuns()
-      // Do not turn unavailable analytics into a false zero or fall back to a
-      // legacy snapshot/budget cost. A wholly empty dashboard legitimately totals 0.
-      const realCostOf = (run: FactoryRun): number | null => (run.run ? run.run.costUsd : run.costUsd)
-      const hasUnavailableAnalytics = active.some((run) => realCostOf(run) === null)
-      const hasUnknownCompleteness = active.some((run) => run.run?.unknownCostCount == null)
-      const workflowsUsd = hasUnavailableAnalytics
-        ? null
-        : active.reduce<number>((sum, run) => sum + (realCostOf(run) ?? 0), 0)
-      const unknownCostCount = hasUnknownCompleteness
-        ? null
-        : active.reduce<number>((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
-      return { active: active.length, workflowsUsd, totalUsd: workflowsUsd, unknownCostCount }
+      // Each run contributes its own known figure: one unavailable run is a lower bound, never a collapse of the
+      // whole dashboard into —. A wholly empty dashboard legitimately totals 0.
+      const aggregate = aggregateRuns(this.activeRuns())
+      return {
+        active: this.activeRuns().length,
+        workflowsUsd: aggregate.workflowsUsd,
+        totalUsd: aggregate.workflowsUsd,
+        unknownCostCount: aggregate.unknownCostCount,
+        totalTokens: aggregate.totalTokens,
+        unknownTokenCount: aggregate.unknownTokenCount,
+      }
     },
     { equal: sameCardData }
   )

@@ -70,14 +70,39 @@ describe('WorkstreamCardComponent', () => {
     expect(host.querySelector('.cost')?.textContent).toContain('$4.00')
   })
 
-  it('keeps the workstream total unavailable when any run analytics are unavailable', async () => {
+  it('keeps the workstream total lower-bound when one run analytics are unavailable, never collapsing to —', async () => {
     const host = await setup({
       namespaceId: 'ns-a',
       title: 'Alpha',
       runs: [createRun({ id: 'known', costUsd: 1.5 }), createRun({ id: 'unavailable', costUsd: null })],
     })
 
+    // The known run is summed; the unavailable one is one lower-bound unit, so the total is ≥ $1.50.
+    expect(host.querySelector('.cost')?.textContent?.trim()).toBe('≥ $1.50')
+  })
+
+  it('shows — for the workstream total only when no run has a known cost', async () => {
+    const host = await setup({
+      namespaceId: 'ns-a',
+      title: 'Alpha',
+      runs: [createRun({ id: 'a', costUsd: null }), createRun({ id: 'b', costUsd: null })],
+    })
+
     expect(host.querySelector('.cost')?.textContent?.trim()).toBe('—')
+  })
+
+  it('aggregates the workstream tokens and marks them as a lower bound when a run has none', async () => {
+    const host = await setup({
+      namespaceId: 'ns-a',
+      title: 'Alpha',
+      runs: [
+        createRun({ id: 'wf-1', costUsd: 1.5, tokens: 1000 }),
+        createRun({ id: 'wf-2', costUsd: 2.5, tokens: 2_000_000 }),
+        createRun({ id: 'wf-3', costUsd: 0, tokens: null }),
+      ],
+    })
+
+    expect(host.querySelector('.tokens')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('≥ 2.0M tokens')
   })
 
   it('does NOT render any overall state/working badge in the workstream header', async () => {

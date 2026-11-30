@@ -12,6 +12,7 @@ import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
 import { FactoryStore } from '../../core/factory.store'
 import { HistoryStateService } from '../../core/history-state.service'
+import { aggregateCosts } from '../../core/cost-aggregation'
 import { FactoryRun } from '../../core/models'
 import { FrPaginatorIntl } from '../../core/paginator-intl.fr'
 import { ShellState } from '../../core/shell-state'
@@ -98,21 +99,23 @@ export class HistoryPageComponent {
     )
   })
 
-  protected readonly totalCost = computed<number | null>(() => {
-    const rows = this.filtered()
-    if (rows.some((row) => row.cost === null)) return null
-    return rows.reduce<number>((sum, row) => sum + (row.cost ?? 0), 0)
-  })
+  /**
+   * Footer totals of the filtered rows, on the shared rule: a row with an unavailable cost is a lower-bound unit,
+   * not a collapse of the whole total.
+   */
+  private readonly filteredAggregate = computed(() =>
+    aggregateCosts(
+      this.filtered().map((row) => ({ cost: row.cost, unknownCostCount: row.unknownCostCount, tokens: row.tokens }))
+    )
+  )
+
+  protected readonly totalCost = computed<number | null>(() => this.filteredAggregate().workflowsUsd)
 
   /**
    * Completeness of {@link totalCost}: the sum of the rows' unknown-cost counts, or null when any
    * row cannot establish its own completeness (the total is then not known to be exact).
    */
-  protected readonly totalUnknownCostCount = computed<number | null>(() => {
-    const rows = this.filtered()
-    if (rows.some((row) => row.unknownCostCount === null)) return null
-    return rows.reduce<number>((sum, row) => sum + (row.unknownCostCount ?? 0), 0)
-  })
+  protected readonly totalUnknownCostCount = computed<number | null>(() => this.filteredAggregate().unknownCostCount)
 
   /** Cost bars per run, sorted from highest to lowest cost. */
   protected readonly costBars = computed(() => {
