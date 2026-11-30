@@ -151,17 +151,6 @@
   border: 1px solid var(--color-divider);
 }
 
-.case-members__member-guest {
-  margin-left: 0.35rem;
-  font-size: 0.625rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-warning);
-  padding: 0.05rem 0.3rem;
-  border: 1px solid var(--color-warning);
-}
-
 .case-members__hint {
   margin: 0;
   display: flex;
@@ -171,17 +160,6 @@
   font-size: 0.75rem;
   color: var(--color-text-secondary);
   line-height: 1.4;
-}
-
-.case-members__guest-form {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.case-members__guest-input {
-  flex: 1;
-  min-width: 0;
 }
 
 .case-members__member-remove {

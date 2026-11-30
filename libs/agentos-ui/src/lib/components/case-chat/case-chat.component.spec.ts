@@ -2700,6 +2700,132 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('guest tag next to the author of a turn', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const GUEST_INFO =
+      'Guest: not a member of this namespace. They can read this conversation and the case files, and post messages ' +
+      'to the people of the case. They cannot see the namespace files nor address an agent.'
+    const members = [
+      { id: 'u-1', externalId: 'me', email: 'me@example.com', role: 'ADMIN', guest: false },
+      { id: 'u-2', externalId: 'bob', email: 'bob@example.com', firstname: 'Bob', role: 'MEMBER', guest: false },
+      { id: 'u-3', externalId: 'jane', email: 'jane@acme.com', firstname: 'Jane', role: 'MEMBER', guest: true },
+    ] as MemberItem[]
+    const teamMessage = (id: string, actorId: string, name: string): CaseMessageEvent =>
+      ({
+        id,
+        type: 'MessageEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T10:00:00Z',
+        metadata,
+        startsAgentTurn: false,
+        actor: { id: actorId, role: ActorRoleEnum.USER, displayName: name },
+        content: [{ type: 'Text', content: `hello from ${name}` }],
+      }) as unknown as CaseMessageEvent
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    /** Renders the chat of the current user [me] (u-1) on a case shared with [members], with [events] on screen. */
+    function renderChat(
+      events: CaseMessageEvent[],
+      me = 'u-1'
+    ): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: me } as User)
+      memberState.listMembers.mockReturnValue(of(members))
+      const ref = makeComponent()
+      ref.instance['events'].set(events)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const authorOf = (host: HTMLElement, name: string): HTMLElement =>
+      Array.from(host.querySelectorAll<HTMLElement>('.case-chat__teammate-author')).find((author) =>
+        author.textContent?.includes(name)
+      )!
+
+    it('follows the name of a guest with (Guest) and an info icon that says what a guest can and cannot see', () => {
+      const { ref, host } = renderChat([teamMessage('m-1', 'u-3', 'Jane')])
+      try {
+        const author = authorOf(host, 'Jane')
+        expect(author.querySelector('.case-chat__guest-tag')?.textContent).toBe('(Guest)')
+        const icon = author.querySelector('.case-chat__guest-info')!
+        expect(icon.getAttribute('title')).toBe(GUEST_INFO)
+        expect(icon.getAttribute('aria-label')).toBe(GUEST_INFO)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows neither on the name of a member of the namespace', () => {
+      const { ref, host } = renderChat([teamMessage('m-1', 'u-2', 'Bob')])
+      try {
+        const author = authorOf(host, 'Bob')
+        expect(author.querySelector('.case-chat__guest-tag')).toBeNull()
+        expect(author.querySelector('.case-chat__guest-info')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows it to the guest too, on their own team message', () => {
+      const { ref, host } = renderChat([teamMessage('m-1', 'u-3', 'Jane')], 'u-3')
+      try {
+        const author = host.querySelector<HTMLElement>('.case-chat__teammate-author')!
+        expect(author.textContent).toContain('You')
+        expect(author.querySelector('.case-chat__guest-tag')?.textContent).toBe('(Guest)')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('matches the author with the member list whatever the case of their id, and never tags an agent', () => {
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(members)
+
+      expect(ref.instance['isGuestAuthor']({ id: 'U-3', role: ActorRoleEnum.USER, displayName: 'Jane' })).toBe(true)
+      expect(ref.instance['isGuestAuthor']({ id: 'u-3', role: ActorRoleEnum.AGENT, displayName: 'Jane' })).toBe(false)
+      expect(ref.instance['isGuestAuthor']({ id: 'u-2', role: ActorRoleEnum.USER, displayName: 'Bob' })).toBe(false)
+      expect(ref.instance['isGuestAuthor']({ role: ActorRoleEnum.USER, displayName: 'Nobody' })).toBe(false)
+    })
+  })
+
   describe('Open buttons of the files a message carries', () => {
     const userText = [
       'look',

@@ -737,6 +737,17 @@
       <ds-avatar [src]="teammateAvatar(actor)" [initials]="authorInitials(actor)" />
     </span>
     <span class="case-chat__teammate-name">{{ label }}</span>
+    @if (isGuestAuthor(actor)) {
+      <span class="case-chat__guest-tag">(Guest)</span>
+      <span
+        class="material-icons case-chat__guest-info"
+        role="img"
+        tabindex="0"
+        [title]="guestInfo"
+        [attr.aria-label]="guestInfo"
+        >info_outline</span
+      >
+    }
   </span>
 </ng-template>
 

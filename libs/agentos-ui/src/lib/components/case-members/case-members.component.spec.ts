@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { ConfirmDialogComponent } from '@whoz-oss/design-system'
+import { By } from '@angular/platform-browser'
+import { AutocompleteItem, ConfirmDialogComponent } from '@whoz-oss/design-system'
 import {
   CaseMembershipControllerService,
   MemberItem,
@@ -33,6 +34,7 @@ describe('CaseMembersComponent', () => {
     getMembersCaseMembership: jest.Mock
     updateMembersCaseMembership: jest.Mock
     inviteGuestCaseMembership: jest.Mock
+    searchGuestCandidatesCaseMembership: jest.Mock
   }
   let namespaceMembership: { getMembersNamespaceMembership: jest.Mock }
   let userController: { listAllUser: jest.Mock }
@@ -66,6 +68,7 @@ describe('CaseMembersComponent', () => {
       getMembersCaseMembership: jest.fn().mockReturnValue(of(caseMembers)),
       updateMembersCaseMembership: jest.fn(),
       inviteGuestCaseMembership: jest.fn(),
+      searchGuestCandidatesCaseMembership: jest.fn().mockReturnValue(of([])),
     }
     namespaceMembership = { getMembersNamespaceMembership: jest.fn().mockReturnValue(of(namespaceMembers)) }
     userController = { listAllUser: jest.fn().mockReturnValue(of([])) }
@@ -123,60 +126,63 @@ describe('CaseMembersComponent', () => {
       rows(fixture).find((row) => row.textContent?.includes(text))!
     const dialog = (fixture: ReturnType<typeof render>): ConfirmDialogComponent =>
       fixture.debugElement.query((el) => el.componentInstance instanceof ConfirmDialogComponent).componentInstance
+    const membersList = (fixture: ReturnType<typeof render>): HTMLElement =>
+      fixture.nativeElement.querySelectorAll('.case-members__section')[0]
+    const guestsList = (fixture: ReturnType<typeof render>): HTMLElement =>
+      fixture.nativeElement.querySelectorAll('.case-members__section')[1]
 
-    /** Types [email] in the guest field and clicks Invite: the confirmation opens. */
-    function typeAndInvite(fixture: ReturnType<typeof render>, email: string): void {
-      const input: HTMLInputElement = fixture.nativeElement.querySelector('.case-members__guest-input')
-      input.value = email
-      input.dispatchEvent(new Event('input'))
-      fixture.detectChanges()
-      fixture.nativeElement.querySelector('.case-members__guest-invite').click()
+    /** The suggestion of the search over the platform, as the autocomplete builds it. */
+    const janeItem: AutocompleteItem = { id: 'jane@acme.com', name: 'Jane Doe', description: 'jane@acme.com' }
+
+    /** Picks [item] in the guest autocomplete (the second one of the dialog): the confirmation opens. */
+    function pickGuest(fixture: ReturnType<typeof render>, item: AutocompleteItem = janeItem): void {
+      const autocompletes = fixture.debugElement.queryAll(By.css('ds-autocomplete-input'))
+      ;(autocompletes[1]!.componentInstance as AutocompleteInputComponent).itemSelected.emit(item)
       fixture.detectChanges()
     }
 
-    it('marks a guest with a badge and gives them no role select, but keeps the remove button', () => {
+    it('lists a guest in the Guests list only, read-only as member and removable, never among the Members', () => {
       caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, guest]))
       const fixture = render(false)
 
+      expect(membersList(fixture).textContent).not.toContain('jane@acme.com')
       const row = rowOf(fixture, 'jane@acme.com')
-      expect(row.querySelector('.case-members__member-guest')?.textContent).toContain('Guest')
+      expect(guestsList(fixture).contains(row)).toBe(true)
+      expect(guestsList(fixture).textContent).toContain('Guests')
       expect(row.querySelector('select')).toBeNull()
       expect(row.querySelector('.case-members__member-role-badge')?.textContent).toContain('member')
       expect(row.querySelector('.case-members__member-remove')).not.toBeNull()
       expect(fixture.nativeElement.textContent).toContain('Guests can read this conversation and its case files')
+      expect(fixture.nativeElement.textContent).not.toContain('No guests.')
     })
 
-    it('shows no badge, no hint, and keeps the role select, for a namespace member', () => {
+    it('keeps the role select of a namespace member in the Members list, and says there are no guests', () => {
       caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
       const fixture = render(false)
 
       const row = rowOf(fixture, 'colleague@example.com')
-      expect(row.querySelector('.case-members__member-guest')).toBeNull()
+      expect(membersList(fixture).contains(row)).toBe(true)
       expect(row.querySelector('select')).not.toBeNull()
+      expect(guestsList(fixture).textContent).toContain('No guests.')
       expect(fixture.nativeElement.textContent).not.toContain('Guests can read')
     })
 
-    it('disables Invite until an email is typed', () => {
+    it('searches the guest candidates of the case on the server, not the namespace members', async () => {
+      caseMembership.searchGuestCandidatesCaseMembership.mockReturnValue(
+        of([{ id: 'u-9', externalId: 'jane@acme.com', email: 'jane@acme.com', firstname: 'Jane', lastname: 'Doe' }])
+      )
       const fixture = render(false)
-      const button = (): HTMLButtonElement => fixture.nativeElement.querySelector('.case-members__guest-invite')
-      expect(button().disabled).toBe(true)
 
-      const input: HTMLInputElement = fixture.nativeElement.querySelector('.case-members__guest-input')
-      input.value = '   '
-      input.dispatchEvent(new Event('input'))
-      fixture.detectChanges()
-      expect(button().disabled).toBe(true)
+      const items = await firstValueFrom(fixture.componentInstance['guestDataSource'].search('ja'))
 
-      input.value = 'jane@acme.com'
-      input.dispatchEvent(new Event('input'))
-      fixture.detectChanges()
-      expect(button().disabled).toBe(false)
+      expect(caseMembership.searchGuestCandidatesCaseMembership).toHaveBeenCalledWith(CASE_ID, 'ja')
+      expect(items).toEqual([janeItem])
     })
 
-    it('asks for confirmation first, with a message that states the risk and names the email', () => {
+    it('asks for confirmation first, with a message that states the risk and names the email of the pick', () => {
       const fixture = render(false)
 
-      typeAndInvite(fixture, ' jane@acme.com ')
+      pickGuest(fixture)
 
       const confirmation = dialog(fixture)
       expect(confirmation.open()).toBe(true)
@@ -190,7 +196,7 @@ describe('CaseMembersComponent', () => {
 
     it('invites nothing when the confirmation is cancelled', () => {
       const fixture = render(false)
-      typeAndInvite(fixture, 'jane@acme.com')
+      pickGuest(fixture)
 
       dialog(fixture).cancelled.emit()
       fixture.detectChanges()
@@ -199,7 +205,7 @@ describe('CaseMembersComponent', () => {
       expect(caseMembership.inviteGuestCaseMembership).not.toHaveBeenCalled()
     })
 
-    it('invites the trimmed email once confirmed, adds the guest and keeps the unsaved edits of the others', () => {
+    it('invites the picked external id once confirmed, lists the guest and keeps the unsaved edits of the others', () => {
       caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
       caseMembership.inviteGuestCaseMembership.mockReturnValue(of([...caseMembers, colleague, guest]))
       const fixture = render(false)
@@ -208,7 +214,7 @@ describe('CaseMembersComponent', () => {
       select.value = 'ADMIN'
       select.dispatchEvent(new Event('change'))
       fixture.detectChanges()
-      typeAndInvite(fixture, '  jane@acme.com ')
+      pickGuest(fixture)
 
       dialog(fixture).confirmed.emit()
       fixture.detectChanges()
@@ -217,13 +223,26 @@ describe('CaseMembersComponent', () => {
         externalId: 'jane@acme.com',
         acknowledgedNamespaceRisk: true,
       })
-      expect(rowOf(fixture, 'jane@acme.com').querySelector('.case-members__member-guest')).not.toBeNull()
+      expect(guestsList(fixture).contains(rowOf(fixture, 'jane@acme.com'))).toBe(true)
+      expect(membersList(fixture).textContent).not.toContain('jane@acme.com')
       // The unsaved role change is still there.
       expect(rowOf(fixture, 'colleague@example.com').querySelector('select')!.value).toBe('ADMIN')
-      // The guest is offered the link, and the field is empty again.
+      // The guest is offered the link.
       expect(fixture.nativeElement.textContent).toContain('jane@acme.com was added as a guest')
       expect(fixture.nativeElement.querySelector('ds-copy-button')).not.toBeNull()
-      expect((fixture.nativeElement.querySelector('.case-members__guest-input') as HTMLInputElement).value).toBe('')
+    })
+
+    it('does not suggest again a guest just added', async () => {
+      caseMembership.inviteGuestCaseMembership.mockReturnValue(of([...caseMembers, guest]))
+      caseMembership.searchGuestCandidatesCaseMembership.mockReturnValue(
+        of([{ id: 'guest-1', externalId: 'jane@acme.com', email: 'jane@acme.com' }])
+      )
+      const fixture = render(false)
+      pickGuest(fixture)
+      dialog(fixture).confirmed.emit()
+      fixture.detectChanges()
+
+      expect(await firstValueFrom(fixture.componentInstance['guestDataSource'].search('jane'))).toEqual([])
     })
 
     it('does not send the guest again on Save: only the edits of the others are sent', () => {
@@ -231,7 +250,7 @@ describe('CaseMembersComponent', () => {
       caseMembership.inviteGuestCaseMembership.mockReturnValue(of([...caseMembers, colleague, guest]))
       caseMembership.updateMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague, guest]))
       const fixture = render(false)
-      typeAndInvite(fixture, 'jane@acme.com')
+      pickGuest(fixture)
       dialog(fixture).confirmed.emit()
       fixture.detectChanges()
       const select: HTMLSelectElement = rowOf(fixture, 'colleague@example.com').querySelector('select')!
@@ -251,7 +270,7 @@ describe('CaseMembersComponent', () => {
         throwError(() => ({ status: 422, error: { message: 'No AgentOS user with this id: they must sign in once' } }))
       )
       const fixture = render(false)
-      typeAndInvite(fixture, 'ghost@acme.com')
+      pickGuest(fixture, { id: 'ghost@acme.com', name: 'ghost@acme.com', description: 'ghost@acme.com' })
 
       dialog(fixture).confirmed.emit()
       fixture.detectChanges()

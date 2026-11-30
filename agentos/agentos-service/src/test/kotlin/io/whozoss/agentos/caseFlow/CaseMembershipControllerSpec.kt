@@ -14,6 +14,7 @@ import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.membership.CaseGuestCandidate
 import io.whozoss.agentos.sdk.api.membership.CaseGuestInviteRequest
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.api.user.UserMembershipRole
@@ -444,5 +445,101 @@ class CaseMembershipControllerSpec :
 
             verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
             result.map { it.role } shouldBe listOf("ADMIN")
+        }
+
+        // -------------------------------------------------------------------------
+        // GET /{entityId}/guest-candidates
+        // -------------------------------------------------------------------------
+
+        fun candidateUser(
+            externalId: String,
+            isAdmin: Boolean = false,
+        ) = User(
+            metadata = EntityMetadata(id = UUID.randomUUID()),
+            externalId = externalId,
+            email = externalId,
+            firstname = "First",
+            lastname = "Last",
+            isAdmin = isAdmin,
+            bio = "private bio",
+        )
+
+        "searchGuestCandidates returns nothing, without any lookup, for a query under two characters" {
+            listOf("", " ", "a", "  a  ").forEach { query ->
+                controller.searchGuestCandidates(caseId, query) shouldBe emptyList()
+            }
+
+            verify(exactly = 0) { userService.search(any(), any()) }
+            verify(exactly = 0) { permissionService.listRelationsForUsers(any(), any(), any()) }
+        }
+
+        "searchGuestCandidates returns 404 when the case is not found" {
+            every { caseService.getById(caseId) } throws ResourceNotFoundException("Case not found: $caseId")
+
+            shouldThrow<ResourceNotFoundException> { controller.searchGuestCandidates(caseId, "ja") }
+        }
+
+        "searchGuestCandidates leaves out the caller, the users on the case, the namespace members and the super-admins" {
+            val outsider = candidateUser("outsider@example.com")
+            val onCase = candidateUser("oncase@example.com")
+            val namespaceMember = candidateUser("ns@example.com")
+            val superAdmin = candidateUser("root@example.com", isAdmin = true)
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            every { userService.search("example", any()) } returns
+                listOf(caller, onCase, namespaceMember, superAdmin, outsider)
+            stubRelations(
+                onCase = mapOf(onCase.id.toString() to PermissionRelation.MEMBER),
+                onNamespace = mapOf(namespaceMember.id.toString() to PermissionRelation.MEMBER),
+            )
+
+            val result = controller.searchGuestCandidates(caseId, "  example ")
+
+            result.map { it.externalId } shouldBe listOf("outsider@example.com")
+            verify(exactly = 1) { userService.search("example", CaseMembershipController.GUEST_SEARCH_FETCH_LIMIT) }
+        }
+
+        "searchGuestCandidates caps the result at 20 and keeps the search order" {
+            val outsiders = (1..30).map { candidateUser("user%02d@example.com".format(it)) }
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            every { userService.search("user", any()) } returns outsiders
+            stubRelations()
+
+            val result = controller.searchGuestCandidates(caseId, "user")
+
+            result.map { it.externalId } shouldBe outsiders.take(CaseMembershipController.MAX_GUEST_CANDIDATES).map { it.externalId }
+            result.size shouldBe 20
+        }
+
+        "searchGuestCandidates exposes only the id, external id, email and names" {
+            val outsider = candidateUser("outsider@example.com")
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            every { userService.search("out", any()) } returns listOf(outsider)
+            stubRelations()
+
+            val result = controller.searchGuestCandidates(caseId, "out")
+
+            result shouldBe
+                listOf(
+                    CaseGuestCandidate(
+                        id = outsider.id,
+                        externalId = "outsider@example.com",
+                        email = "outsider@example.com",
+                        firstname = "First",
+                        lastname = "Last",
+                    ),
+                )
+        }
+
+        "searchGuestCandidates looks no relation up when the search finds nobody" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            every { userService.search("zz", any()) } returns emptyList()
+
+            controller.searchGuestCandidates(caseId, "zz") shouldBe emptyList()
+
+            verify(exactly = 0) { permissionService.listRelationsForUsers(any(), any(), any()) }
         }
     })

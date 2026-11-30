@@ -3,12 +3,14 @@ package io.whozoss.agentos.caseFlow
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.membership.findGuestAdmins
+import io.whozoss.agentos.membership.findGuests
 import io.whozoss.agentos.membership.findInviteesOutsideNamespace
 import io.whozoss.agentos.membership.requireNoDuplicateUserIds
 import io.whozoss.agentos.membership.resolveMembers
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.membership.CaseGuestCandidate
 import io.whozoss.agentos.sdk.api.membership.CaseGuestInviteRequest
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.api.membership.MembershipApi
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
@@ -34,6 +37,7 @@ import java.util.UUID
  * - `GET  /api/cases/{entityId}/members` — list users with direct ADMIN/MEMBER relation
  * - `PATCH /api/cases/{entityId}/members` — delta update (add / change role / revoke)
  * - `POST /api/cases/{entityId}/guests` — invite a user outside the case's namespace, as a guest
+ * - `GET  /api/cases/{entityId}/guest-candidates?query=` — search the platform's users who could be invited as guests
  *
  * Authorization:
  * - GET: Case READ; `@HideOnAccessDenied` converts 403 → 404
@@ -44,10 +48,15 @@ import java.util.UUID
  *   Violations are rejected with 422. A guest (see below) can only be MEMBER: giving ADMIN to one is rejected
  *   with 422 too.
  * - POST guests: Case WRITE, `@HideOnAccessDenied`. The only way to add a user who holds no role on the namespace.
+ * - GET guest-candidates: Case WRITE, `@HideOnAccessDenied` (404 otherwise). It is the only directory search a
+ *   non-super-admin can reach, hence bounded: at least [MIN_GUEST_QUERY_LENGTH] characters, at most
+ *   [MAX_GUEST_CANDIDATES] results, only users who would be guests of the case and are not on it yet, and
+ *   only the minimal fields of [CaseGuestCandidate].
  *
  * Guests: a case member with no relation on the case's namespace who is not a super-admin (computed by
  * [io.whozoss.agentos.membership.findGuests], flagged by [MemberItem.guest]). A guest can only be MEMBER, so they
- * never hold Case WRITE. The guest invitation is a separate endpoint, deliberately not a method of [MembershipApi]:
+ * never hold Case WRITE. The guest invitation and the candidate search are separate endpoints, deliberately not
+ * methods of [MembershipApi]:
  * external consumers implement that SDK interface as Feign clients, and a new abstract method would break them.
  *
  * Delta semantics: only listed users are affected; users absent from the list are
@@ -152,6 +161,54 @@ class CaseMembershipController(
         return resolveMembers(entityId, EntityType.CASE, permissionService, userService, case.namespaceId)
     }
 
+    /**
+     * GET /api/cases/{entityId}/guest-candidates — users of the platform who could be invited as guests.
+     *
+     * Returns an empty list, without any lookup, for a query shorter than [MIN_GUEST_QUERY_LENGTH] characters once
+     * trimmed. Otherwise searches the platform's users (externalId, email, first and last name), then leaves out
+     * the caller, the users already on the case, the members of the case's namespace and the super-admins (see
+     * [findGuests]), and keeps at most [MAX_GUEST_CANDIDATES] in the search order.
+     */
+    @GetMapping("/{entityId}/guest-candidates")
+    @PreAuthorize("hasPermission(#entityId, 'Case', 'WRITE')")
+    @HideOnAccessDenied
+    fun searchGuestCandidates(
+        @PathVariable entityId: UUID,
+        @RequestParam(defaultValue = "") query: String,
+    ): List<CaseGuestCandidate> {
+        val trimmed = query.trim()
+        return when {
+            trimmed.length < MIN_GUEST_QUERY_LENGTH -> emptyList()
+            else -> {
+                val case = caseService.getById(entityId)
+                val callerId = userService.getCurrentUser().id
+                val found = userService.search(trimmed, GUEST_SEARCH_FETCH_LIMIT).filter { it.id != callerId }
+                val onCase =
+                    found
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { users ->
+                            permissionService
+                                .listRelationsForUsers(EntityType.CASE, entityId.toString(), users.map { it.id.toString() })
+                                .keys
+                        }.orEmpty()
+                val outsiders = found.filter { it.id.toString() !in onCase }
+                val guestIds = findGuests(case.namespaceId, outsiders, permissionService)
+                outsiders
+                    .filter { it.id in guestIds }
+                    .take(MAX_GUEST_CANDIDATES)
+                    .map { user ->
+                        CaseGuestCandidate(
+                            id = user.id,
+                            externalId = user.externalId,
+                            email = user.email,
+                            firstname = user.firstname,
+                            lastname = user.lastname,
+                        )
+                    }
+            }
+        }
+    }
+
     /** Rejects (422) any entry giving ADMIN to a guest of the case: a guest can only be MEMBER. */
     private fun requireNoGuestAdmin(
         case: Case,
@@ -184,5 +241,14 @@ class CaseMembershipController(
         }
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        /** Shortest trimmed query the guest-candidate search accepts: below it, no lookup and an empty result. */
+        const val MIN_GUEST_QUERY_LENGTH = 2
+
+        /** Most candidates returned by the guest-candidate search. */
+        const val MAX_GUEST_CANDIDATES = 20
+
+        /** Users read from the directory before filtering, so that exclusions rarely leave fewer than the maximum. */
+        const val GUEST_SEARCH_FETCH_LIMIT = 50
+    }
 }

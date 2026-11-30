@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core'
 import {
+  CaseGuestCandidate,
   CaseMembershipControllerService,
   MemberItem,
   NamespaceMembershipControllerService,
@@ -71,5 +72,14 @@ export class CaseMemberStateService {
    */
   inviteGuest(caseId: string, externalId: string): Observable<MemberItem[]> {
     return this.membership.inviteGuestCaseMembership(caseId, { externalId, acknowledgedNamespaceRisk: true })
+  }
+
+  /**
+   * Searches the users of the whole platform who could be invited to the case as guests (Case WRITE only): the server
+   * leaves out the caller, the people already on the case, the members of its namespace and the super-admins, needs at
+   * least 2 characters and returns at most 20 users, with their id, external id, email and names only.
+   */
+  searchGuestCandidates(caseId: string, query: string): Observable<CaseGuestCandidate[]> {
+    return this.membership.searchGuestCandidatesCaseMembership(caseId, query)
   }
 }
