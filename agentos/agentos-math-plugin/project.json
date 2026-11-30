@@ -1,0 +1,11 @@
+{
+  "name": "agentos-math-plugin",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "agentos/agentos-math-plugin/src",
+  "tags": [
+    "type:lib",
+    "platform:jvm-agentos",
+    "scope:plugin"
+  ]
+}
