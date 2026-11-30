@@ -1,3 +1,5 @@
+@use 'libs/design-system/src/styles' as ds;
+
 :host {
   display: flex;
   flex-direction: column;
@@ -22,6 +24,8 @@
   font-size: 14px;
   line-height: 1.55;
   outline: none;
+  // iOS Safari zooms the page when a field under 16px takes the focus.
+  @include ds.touch-input-font-size;
 
   &:focus {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 20%, transparent);
