@@ -30,7 +30,11 @@ The collaborative opt-in restores/keeps a runtime for an inactive persisted case
 
 Passive MessageEvents carry `startsAgentTurn:false`. Historical events default to true. The marker survives Neo4j persistence and soft deletion. Runtime turn boundaries and execution authorization use invoking messages only, so another participant's mid-run discussion cannot steal the invoking user's identity or hide the active selection. Passive events remain visible in the discussion and agent context.
 
-Posting requires existing Case WRITE permission; case reads and SSE require existing Case READ permission. No namespace-wide membership or new grants are inferred. The author comes from the server session, never request JSON.
+Posting a `HUMAN` message requires Case READ (a direct ADMIN or MEMBER relation on the case, or namespace ADMIN), so that every member of a case can chat with the others. Every other body (`AGENT`, legacy without a mode, answer to a question, re-run) can start an agent turn and requires Case WRITE: a caller who can read the case but not write it gets HTTP 403. Case reads and SSE require Case READ. No namespace-wide membership or new grants are inferred. The author comes from the server session, never request JSON.
+
+### Guests
+
+A case can be shared with a user who holds no role on its namespace (`POST /api/cases/{caseId}/guests`, after an explicit acknowledgement of the namespace risk). That user is a *guest*: computed, not stored (no relation on the namespace, and not a super-admin; `MemberItem.guest`). A guest is always a case MEMBER, never ADMIN, so they never hold Case WRITE: they can read the conversation and the case files and post `HUMAN` messages, but cannot start an agent turn, answer an agent question, re-run, rewind, upload, or ask a side question (`/btw`, refused with 403). Namespace files stay out of reach (Namespace READ is required). Anything the agents took from the namespace files and wrote into the conversation or the case files is visible to a guest: this is the risk the invitation warns about.
 
 ## Compatibility limits
 

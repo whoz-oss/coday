@@ -62,7 +62,8 @@ class ShareCaseTool(
             "current case is shared; pass caseId to share another one. Users are designated by userId or by " +
             "externalId (usually their email). Only users who already belong to the namespace can be invited. " +
             "The current user must be able to manage the case. The tool never removes anyone, and ignores the " +
-            "current user if given. If any user cannot be shared with, nothing is shared. It returns the members " +
+            "current user if given. A user who is a guest of the case (no role on the namespace) can only be MEMBER. " +
+            "If any user cannot be shared with, nothing is shared. It returns the members " +
             "of the case after the change."
 
     override val inputSchema: String = INPUT_SCHEMA
@@ -207,7 +208,8 @@ class ShareCaseTool(
                       "email": { "type": "string" },
                       "firstname": { "type": ["string", "null"] },
                       "lastname": { "type": ["string", "null"] },
-                      "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] }
+                      "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+                      "guest": { "type": "boolean", "description": "True when the user has no role on the namespace." }
                     },
                     "required": ["id", "externalId", "email", "role"]
                   }

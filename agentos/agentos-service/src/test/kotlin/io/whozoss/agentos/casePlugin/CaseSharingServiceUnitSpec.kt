@@ -189,15 +189,54 @@ class CaseSharingServiceUnitSpec :
             verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
         }
 
-        "a user already on the case needs no relation on the namespace: no namespace lookup" {
+        "a user already on the case needs no relation on the namespace to be invited again, as a MEMBER" {
             val f = Fixture()
             every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
                 mapOf(outsider.id.toString() to PermissionRelation.MEMBER)
 
-            f.service.share(f.request(byId(outsider, PermissionRelation.ADMIN)))
+            f.service.share(f.request(byId(outsider, PermissionRelation.MEMBER)))
 
-            f.applied.single() shouldBe listOf(outsider.id.toString() to PermissionRelation.ADMIN)
-            verify(exactly = 0) { f.permissionService.listRelationsForUsers(EntityType.NAMESPACE, any(), any()) }
+            f.applied.single() shouldBe listOf(outsider.id.toString() to PermissionRelation.MEMBER)
+        }
+
+        // -------------------------------------------------------------------------
+        // Guests
+        // -------------------------------------------------------------------------
+
+        "ADMIN for a guest already on the case is GUEST_CANNOT_BE_ADMIN, named, and nothing is shared" {
+            val f = Fixture()
+            every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
+                mapOf(outsider.id.toString() to PermissionRelation.MEMBER)
+
+            val refusal = refusalOf { f.service.share(f.request(byId(alice), byId(outsider, PermissionRelation.ADMIN))) }
+
+            refusal.reason shouldBe CaseShareRefusal.GUEST_CANNOT_BE_ADMIN
+            refusal.message shouldContain outsider.externalId
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "ADMIN for a super-admin without a namespace role is not refused: a super-admin is never a guest" {
+            val f = Fixture()
+            val superAdmin = user("root@example.com").copy(isAdmin = true)
+            every { f.userService.findByIds(any<Collection<UUID>>()) } answers {
+                listOf(caller, alice, bob, outsider, superAdmin).filter { it.id in firstArg<Collection<UUID>>() }
+            }
+            every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
+                mapOf(superAdmin.id.toString() to PermissionRelation.MEMBER)
+
+            f.service.share(f.request(byId(superAdmin, PermissionRelation.ADMIN)))
+
+            f.applied.single() shouldBe listOf(superAdmin.id.toString() to PermissionRelation.ADMIN)
+        }
+
+        "the returned members flag the guests of the case" {
+            val f = Fixture()
+            every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
+                mapOf(outsider.id.toString() to PermissionRelation.MEMBER)
+
+            val result = f.service.share(f.request(byId(alice), byId(outsider)))
+
+            result.associate { it.id to it.guest } shouldBe mapOf(alice.id to false, outsider.id to true)
         }
 
         // -------------------------------------------------------------------------

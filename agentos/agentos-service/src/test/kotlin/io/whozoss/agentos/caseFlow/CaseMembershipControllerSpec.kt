@@ -10,9 +10,11 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.membership.CaseGuestInviteRequest
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.api.user.UserMembershipRole
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
@@ -98,6 +100,7 @@ class CaseMembershipControllerSpec :
         "getMembers returns the current member list" {
             every { caseService.getById(caseId) } returns caseEntity
             stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            stubRelations(onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
             val targetUser =
                 User(
                     metadata = EntityMetadata(id = targetUserId),
@@ -112,6 +115,24 @@ class CaseMembershipControllerSpec :
             result.size shouldBe 1
             result[0].id shouldBe targetUserId
             result[0].role shouldBe "MEMBER"
+            result[0].guest shouldBe false
+        }
+
+        "getMembers flags a member without a namespace relation as guest, and a super-admin never" {
+            val superAdminId = UUID.randomUUID()
+            val superAdmin = targetUser.copy(metadata = EntityMetadata(id = superAdminId), externalId = "root@example.com", isAdmin = true)
+            val namespaceMemberId = UUID.randomUUID()
+            val namespaceMember = targetUser.copy(metadata = EntityMetadata(id = namespaceMemberId), externalId = "ns@example.com")
+            every { caseService.getById(caseId) } returns caseEntity
+            stubCurrentMembers(
+                memberIds = listOf(targetUserId.toString(), superAdminId.toString(), namespaceMemberId.toString()),
+            )
+            stubRelations(onNamespace = mapOf(namespaceMemberId.toString() to PermissionRelation.MEMBER))
+            every { userService.findByIds(any()) } returns listOf(targetUser, superAdmin, namespaceMember)
+
+            val result = controller.getMembers(caseId).associate { it.id to it.guest }
+
+            result shouldBe mapOf(targetUserId to true, superAdminId to false, namespaceMemberId to false)
         }
 
         "getMembers returns 404 when case not found" {
@@ -269,13 +290,50 @@ class CaseMembershipControllerSpec :
             verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
         }
 
-        "updateMembers does not require namespace membership to change the role of an existing case member" {
+        "updateMembers does not require namespace membership to change the role of an existing case member to MEMBER" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onCase = mapOf(targetUserId.toString() to PermissionRelation.ADMIN))
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers() // nobody left to resolve, so the result needs no namespace lookup
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "MEMBER")))
+
+            verify(exactly = 1) {
+                permissionService.applyShareBatch(
+                    EntityType.CASE,
+                    caseId.toString(),
+                    listOf(targetUserId.toString() to PermissionRelation.MEMBER),
+                )
+            }
+            verify(exactly = 0) {
+                permissionService.listRelationsForUsers(EntityType.NAMESPACE, any(), any())
+            }
+        }
+
+        "updateMembers rejects promoting a guest of the case (no namespace relation) to ADMIN" {
             every { caseService.getById(caseId) } returns caseEntity
             every { userService.getCurrentUser() } returns caller
             stubRelations(onCase = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            val ex =
+                shouldThrow<UnprocessableEntityException> {
+                    controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "ADMIN")))
+                }
+
+            ex.message shouldContain targetUserId.toString()
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "updateMembers lets a super-admin without a namespace relation be promoted to ADMIN" {
+            val superAdminTarget = targetUser.copy(isAdmin = true)
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onCase = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(superAdminTarget)
             every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
             stubCurrentMembers(adminIds = listOf(targetUserId.toString()))
-            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
 
             controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "ADMIN")))
 
@@ -285,9 +343,6 @@ class CaseMembershipControllerSpec :
                     caseId.toString(),
                     listOf(targetUserId.toString() to PermissionRelation.ADMIN),
                 )
-            }
-            verify(exactly = 0) {
-                permissionService.listRelationsForUsers(EntityType.NAMESPACE, any(), any())
             }
         }
 
@@ -304,5 +359,90 @@ class CaseMembershipControllerSpec :
 
             ex.message shouldContain targetUserId.toString()
             verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        // -------------------------------------------------------------------------
+        // POST /{entityId}/guests
+        // -------------------------------------------------------------------------
+
+        fun invite(
+            externalId: String = targetUser.externalId,
+            acknowledged: Boolean = true,
+        ) = controller.inviteGuest(caseId, CaseGuestInviteRequest(externalId, acknowledged))
+
+        "inviteGuest refuses an invitation without the risk acknowledgement, with a 400 and no write" {
+            shouldThrow<BadRequestException> { invite(acknowledged = false) }
+
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "inviteGuest refuses a blank externalId with a 400 and no write" {
+            shouldThrow<BadRequestException> { invite(externalId = "   ") }
+
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "inviteGuest returns 404 when the case is not found" {
+            every { caseService.getById(caseId) } throws ResourceNotFoundException("Case not found: $caseId")
+
+            shouldThrow<ResourceNotFoundException> { invite() }
+        }
+
+        "inviteGuest refuses an unknown user with a 422, without creating it" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId("ghost@example.com") } returns null
+
+            shouldThrow<UnprocessableEntityException> { invite(externalId = "ghost@example.com") }
+
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+            verify(exactly = 0) { userService.resolveOrCreateByExternalId(any()) }
+        }
+
+        "inviteGuest refuses the caller with a 422" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId(caller.externalId) } returns caller
+            every { userService.getCurrentUser() } returns caller
+
+            shouldThrow<UnprocessableEntityException> { invite(externalId = caller.externalId) }
+
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "inviteGuest gives the MEMBER role to a user outside the namespace, and flags them as guest" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId(targetUser.externalId) } returns targetUser
+            every { userService.getCurrentUser() } returns caller
+            stubRelations() // no relation on the case nor on the namespace
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            val result = invite(externalId = "  ${targetUser.externalId}  ")
+
+            verify(exactly = 1) {
+                permissionService.applyShareBatch(
+                    EntityType.CASE,
+                    caseId.toString(),
+                    listOf(targetUserId.toString() to PermissionRelation.MEMBER),
+                )
+            }
+            result.map { it.id to it.guest } shouldBe listOf(targetUserId to true)
+        }
+
+        "inviteGuest does not write nor downgrade a user already on the case" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId(targetUser.externalId) } returns targetUser
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(
+                onCase = mapOf(targetUserId.toString() to PermissionRelation.ADMIN),
+                onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER),
+            )
+            stubCurrentMembers(adminIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            val result = invite()
+
+            verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
+            result.map { it.role } shouldBe listOf("ADMIN")
         }
     })

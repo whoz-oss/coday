@@ -239,7 +239,7 @@ class ShareCaseToolUnitSpec :
 
             schema["type"].asText() shouldBe "array"
             schema["items"]["properties"].fieldNames().asSequence().toList() shouldBe
-                listOf("id", "externalId", "email", "firstname", "lastname", "role")
+                listOf("id", "externalId", "email", "firstname", "lastname", "role", "guest")
         }
 
         "every refusal reason reaches the LLM as its errorType, with the message of the service" {
