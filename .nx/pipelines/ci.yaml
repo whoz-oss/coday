@@ -48,6 +48,26 @@ workflows:
     # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
     # workers: 3
     steps:
-      - name: Run affected tasks
+      # Same checks as .github/workflows/validate.yml (validate-ts + validate-jvm).
+      # No --base/--head: Nx uses defaultBase (master). Check the affected list in the first run's log.
+      - name: Lint and test TypeScript projects
         script: |
-          pnpm exec nx affected -t lint test build
+          pnpm exec nx affected -t lint test --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=4 --verbose
+
+      # nx affected cannot take --projects="tag:platform:jvm-*" directly: the tag filter gets forwarded
+      # to the underlying Gradle/Jest commands. Resolve the affected JVM project names first via
+      # nx show projects, then pass the explicit names to nx run-many.
+      - name: Test JVM projects
+        script: |
+          AFFECTED_AGENTOS=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]' || true)
+          AFFECTED_FACTORY=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]' || true)
+          AFFECTED_JVM=$(echo "$AFFECTED_AGENTOS $AFFECTED_FACTORY" | tr ' ' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
+          if [ -n "$AFFECTED_JVM" ]; then
+            pnpm exec nx run-many --targets=test --projects="$AFFECTED_JVM" --parallel=4 --verbose
+          else
+            echo "No affected JVM projects"
+          fi
+
+      - name: Check OpenAPI spec is up to date
+        script: |
+          pnpm exec nx affected -t check-openapi-spec --verbose
