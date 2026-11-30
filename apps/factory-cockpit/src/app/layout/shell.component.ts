@@ -11,7 +11,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle'
 import { ThemePickerComponent } from '@whoz-oss/design-system'
 import { FactoryStore } from '../core/factory.store'
 import { ShellState } from '../core/shell-state'
-import { UsdPipe } from '../shared/pipes/format.pipes'
+import { TokensPipe, UsdPipe } from '../shared/pipes/format.pipes'
 
 /** Below this width the navigation rail becomes an overlay drawer (aligned with the card-level 760px rules). */
 export const HANDSET_QUERY = '(max-width: 760px)'
@@ -35,6 +35,7 @@ interface NavItem {
     MatSlideToggleModule,
     ThemePickerComponent,
     UsdPipe,
+    TokensPipe,
   ],
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss',

@@ -87,6 +87,30 @@ class WorkflowRealCostMetricsTest {
     }
 
     @Test
+    fun `a waiting workflow with no attempt and no controller case reports zero usage instead of unavailable`() {
+        // Nothing has been spawned yet: the true usage is zero, and AgentOS must not be asked about it.
+        prepare(null, emptyMap())
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns emptyList()
+        val cost = service.metrics(scope, "ns", "wf", "self", "reader")["realCost"] as Map<*, *>
+        assertThat(cost["cost"]).isEqualTo(0.0)
+        for (field in listOf("unknownCostCount", "liveTokens", "totalTokens", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens")) {
+            assertThat(cost[field]).describedAs(field).isEqualTo(0L)
+        }
+        verify(exactly = 0) { proxy.getCumulativeUsage(any(), any()) }
+    }
+
+    @Test
+    fun `a code-only workflow whose only attempt has a blank case reports zero usage without an AgentOS call`() {
+        // A durable attempt exists but carries no case id: no usage case is resolvable, so the true usage is zero.
+        prepare(null, emptyMap())
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns listOf(DurableAgentAttempt("one", "", "ns", "wf", "step", 1, "Dev"))
+        val cost = service.metrics(scope, "ns", "wf", "self", "reader")["realCost"] as Map<*, *>
+        assertThat(cost["cost"]).isEqualTo(0.0)
+        assertThat(cost["totalTokens"]).isEqualTo(0L)
+        verify(exactly = 0) { proxy.getCumulativeUsage(any(), any()) }
+    }
+
+    @Test
     fun `missing cumulative endpoint never falls back to budget-window cost or fake zero tokens`() {
         prepare(null)
         val cost = service.metrics(scope, "ns", "wf", "self", "reader")["realCost"] as Map<*, *>

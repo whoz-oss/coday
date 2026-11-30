@@ -381,6 +381,26 @@ describe('HistoryPageComponent', () => {
     expect(costCells).toEqual(['≥ $4.0000', '$1.0000'])
   })
 
+  it('keeps a lower-bound footer total when one row has an unavailable cost and another a known cost', async () => {
+    const unavailable: FactoryRun = {
+      ...activeRun,
+      id: 'wf-unavailable',
+      title: 'wf-unavailable',
+      costUsd: null,
+      run: { ...activeRun.run!, costUsd: null, unknownCostCount: null },
+    }
+    const known: FactoryRun = {
+      ...otherNamespaceRun,
+      run: { ...otherNamespaceRun.run!, costUsd: 2.5, unknownCostCount: 0 },
+    }
+    const { host, c } = await setup([unavailable, known])
+
+    // The known row is summed; the unavailable one is a lower-bound unit, never a collapse to —.
+    expect(c.totalCost()).toBe(2.5)
+    expect(c.totalUnknownCostCount()).toBe(1)
+    expect(host.querySelector('.table-foot')?.textContent).toContain('≥ $2.50')
+  })
+
   it('keeps the footer total completeness unknown when a row cannot establish its own', async () => {
     const unknown: FactoryRun = {
       ...activeRun,

@@ -27,6 +27,7 @@ import io.whozoss.factory.workflow.domain.WorkflowDecision
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
+import io.whozoss.factory.proxy.CumulativeUsageDto
 import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.sdk.spi.FactoryWorkflowExecutionPolicy
 import io.whozoss.factory.workflow.domain.LegacyStepContract
@@ -1741,9 +1742,24 @@ class WorkflowService(
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
         val realCost = aggregateRealCost(scope, namespaceId, workflowId, actorId)
         val caseIds = resolveWorkflowUsageCaseIds(scope, namespaceId, workflowId)
-        val usage = if (caseIds.isEmpty()) null else runCatching {
-            agentOsProxyClient?.getCumulativeUsage(caseIds, actorId)
-        }.getOrNull()
+        val usage = when {
+            caseIds.isNotEmpty() -> runCatching {
+                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId)
+            }.getOrNull()
+            // A parent-Run fragment without attempts shares its root case with its siblings: unavailable, not zero (D1).
+            repository.findInstance(scope, namespaceId, workflowId)?.let(::isParentRunFragment) == true -> null
+            // No AgentOS case has been spawned yet (waiting or code-only): zero usage is the true value, no AgentOS call.
+            else -> CumulativeUsageDto(
+                cost = 0.0,
+                unknownCostCount = 0L,
+                totalTokens = 0L,
+                inputTokens = 0L,
+                outputTokens = 0L,
+                cacheReadTokens = 0L,
+                cacheWriteTokens = 0L,
+                liveTokens = 0L,
+            )
+        }
         val cumulativeCost = realCost.toJson() + mapOf(
             "cost" to usage?.cost,
             "liveTokens" to usage?.liveTokens,
@@ -1812,14 +1828,20 @@ class WorkflowService(
             ?.forEach { attempt -> attempt.caseId.takeIf { it.isNotBlank() }?.let(attemptCaseIds::add) }
         if (attemptCaseIds.isNotEmpty()) return attemptCaseIds.toList()
         val record = repository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
-        val parentRunFragment = ((record.instance["runId"] as? String) ?: (
-            (record.instance["relations"] as? Map<*, *>)?.get("runId") as? String
-            )).orEmpty().isNotBlank()
-        if (parentRunFragment) return emptyList()
+        if (isParentRunFragment(record)) return emptyList()
         return listOfNotNull(
             ((record.instance["controllerExecution"] as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() },
         )
     }
+
+    /**
+     * Whether the persisted workflow is a fragment of a parent Run (its instance carries a non-blank `runId`,
+     * directly or through its relations). Its controller case is the Run's shared root, so it never owns usage.
+     */
+    private fun isParentRunFragment(record: WorkflowInstanceRecord): Boolean =
+        ((record.instance["runId"] as? String) ?: (
+            (record.instance["relations"] as? Map<*, *>)?.get("runId") as? String
+            )).orEmpty().isNotBlank()
 
     /**
      * Root-case resolution of a workflow (trusted boundary only — persisted

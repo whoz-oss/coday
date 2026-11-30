@@ -9,7 +9,7 @@ import { MatSelectModule } from '@angular/material/select'
 import { FactoryStore } from '../../core/factory.store'
 import { WorkstreamView } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
-import { UsdPipe } from '../../shared/pipes/format.pipes'
+import { TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../admin/confirm-dialog.component'
 import { RUN_STATUS_OPTIONS, RunStatusFilter, RunStatusKey, runStatusKey } from './run-status-filter'
 import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-card/workstream-card.component'
@@ -25,6 +25,7 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
     MatSelectModule,
     WorkstreamCardComponent,
     UsdPipe,
+    TokensPipe,
   ],
   templateUrl: './workstreams-page.component.html',
   styleUrl: './workstreams-page.component.scss',
