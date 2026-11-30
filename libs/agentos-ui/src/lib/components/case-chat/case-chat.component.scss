@@ -823,7 +823,7 @@
     }
   }
 
-  // Spinner of a call (or group) that is still running.
+  // Spinner of a call that is still running.
   &__tool-call-spinner {
     display: inline-block;
     width: 10px;
@@ -897,19 +897,6 @@
     background: transparent;
     font-size: 12px;
     overflow: hidden;
-    transition: border-color 0.15s ease;
-
-    &--failed {
-      border-color: var(--color-error);
-    }
-
-    // Live accent: a shimmering left border while the agent works through the group.
-    &--running {
-      border-color: var(--color-warning);
-      border-left-width: 3px;
-      border-left-color: var(--color-warning);
-      animation: case-chat-tool-group-shimmer 1.6s ease-in-out infinite;
-    }
   }
 
   &__tool-group-header {
@@ -1584,19 +1571,8 @@
   }
 }
 
-@keyframes case-chat-tool-group-shimmer {
-  0%,
-  100% {
-    border-left-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
-  }
-  50% {
-    border-left-color: var(--color-warning);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .case-chat__tool-call-spinner,
-  .case-chat__tool-group--running {
+  .case-chat__tool-call-spinner {
     animation: none;
   }
 }
