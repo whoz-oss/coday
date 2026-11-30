@@ -35,8 +35,8 @@ conversation (`CASE_FILE_EXCHANGE`) and the shared folder of the namespace (`NAM
 
 - Lists the agents it may delegate to as `- name: description`, sorted by name (stable prompt prefix). Write a
   useful `description` on any agent that others may delegate to.
-- Returns, per delegation, the last message of the sub-agent, cut in the middle past 24 000 characters. The full
-  answer stays in the sub-case, which the delegating agent can resume through its `subCaseId`.
+- Returns, per delegation, the last message of the sub-agent, in full. The delegating agent can resume the
+  sub-case through its `subCaseId`.
 - Accepts at most 10 delegations per call.
 - Teaches the model how to write a task (it stands alone, never hands over the understanding), when to fan out
   and when to read itself, when to resume a sub-case and when to start a new one, and to check a result before
