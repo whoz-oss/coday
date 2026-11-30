@@ -4,6 +4,7 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
   ElementRef,
   inject,
   Injector,
@@ -11,6 +12,7 @@ import {
   output,
   signal,
   Signal,
+  untracked,
   viewChild,
   WritableSignal,
 } from '@angular/core'
@@ -27,6 +29,7 @@ import {
   ExchangeScope,
   ExchangeScopeStatus,
   ExchangeSelectionAction,
+  validateEntryName,
 } from '../../services/exchange-state.service'
 import { EmptyStateComponent, IconButtonComponent, SpinnerComponent } from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
@@ -42,6 +45,19 @@ export type ExchangeManifestStatus = 'idle' | 'loading' | 'ready' | 'error'
 export interface ExchangeReferenceToggle {
   ref: ExchangeFileRef
   referenced: boolean
+}
+
+/** The inline form that asks for the name of a new folder, or the new name of an item. */
+interface ExchangeNameForm {
+  scope: ExchangeScope
+  mode: 'create' | 'rename'
+  /** Path of the item being renamed. */
+  path?: string
+  value: string
+  /** Local validation message. */
+  error: string | null
+  /** The name last sent to the parent: the server's answer applies to that name only. */
+  submitted?: string
 }
 
 /**
@@ -124,6 +140,10 @@ export class ExchangeDrawerComponent {
   readonly namespaceId = input<string>('')
   /** The agent request about the open file, if any. */
   readonly request = input<ExchangeSelectionRequest | null>(null)
+  /** Why the last create / rename was refused (the server's answer), shown in the open name form. */
+  readonly nameFormError = input<string | null>(null)
+  /** Bumped by the parent when a create / rename went through: the name form closes. */
+  readonly nameFormClosedSeq = input<number>(0)
 
   readonly fileSelected = output<ExchangeFileRef>()
   readonly referenceToggled = output<ExchangeReferenceToggle>()
@@ -145,6 +165,12 @@ export class ExchangeDrawerComponent {
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
   readonly deleteRequested = output<ExchangeFileRef>()
+  /** A new folder was named, in the folder being browsed of [scope]. */
+  readonly folderCreateRequested = output<{ scope: ExchangeScope; name: string }>()
+  /** A file or folder was given a new name (same parent). */
+  readonly renameRequested = output<{ ref: ExchangeFileRef; newName: string }>()
+  /** The delete button of a folder was pressed: the parent confirms it with the user. */
+  readonly folderDeleteRequested = output<ExchangeFileRef>()
   readonly retryRequested = output<void>()
   readonly filterChanged = output<{ scope: ExchangeScope; query: string }>()
   readonly filterRetry = output<ExchangeScope>()
@@ -195,6 +221,100 @@ export class ExchangeDrawerComponent {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.timers.forEach((timer) => clearTimeout(timer)))
+    // The parent bumps the counter when its create / rename succeeded.
+    effect(() => {
+      if (this.nameFormClosedSeq() > 0) untracked(() => this.nameForm.set(null))
+    })
+    // Another section's form, or one left behind by a scope that became read-only, must not stay open.
+    effect(() => {
+      const form = this.nameForm()
+      if (!form) return
+      const canWrite = form.scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+      if (!canWrite) untracked(() => this.nameForm.set(null))
+    })
+  }
+
+  // ── Name form (new folder, rename) ────────────────────────────────────────────
+  protected readonly nameForm = signal<ExchangeNameForm | null>(null)
+  /** Local message first, then what the server answered about the name as it was sent. */
+  protected readonly nameFormMessage = computed(() => {
+    const form = this.nameForm()
+    if (!form) return null
+    return form.error ?? (form.submitted === form.value ? this.nameFormError() : null)
+  })
+
+  protected openCreateForm(scope: ExchangeScope): void {
+    this.nameForm.set({ scope, mode: 'create', value: '', error: null })
+    this.focusNameInput()
+  }
+
+  protected openRenameForm(ref: ExchangeFileRef): void {
+    const name = ref.path.split('/').pop() ?? ref.path
+    this.nameForm.set({ scope: ref.scope, mode: 'rename', path: ref.path, value: name, error: null })
+    this.focusNameInput()
+  }
+
+  protected onNameInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value
+    this.nameForm.update((form) => (form ? { ...form, value, error: null } : form))
+  }
+
+  protected onNameKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      this.submitNameForm()
+    } else if (event.key === 'Escape') {
+      // The panel closes on Escape: this one only cancels the form.
+      event.stopPropagation()
+      event.preventDefault()
+      this.cancelNameForm()
+    }
+  }
+
+  protected submitNameForm(): void {
+    const form = this.nameForm()
+    if (!form) return
+    const error = validateEntryName(form.value)
+    if (error) {
+      this.nameForm.set({ ...form, error })
+      return
+    }
+    const name = form.value.trim()
+    if (form.mode === 'create') {
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.folderCreateRequested.emit({ scope: form.scope, name })
+    } else if (form.path !== undefined) {
+      // Same name: nothing to change.
+      if (name === (form.path.split('/').pop() ?? form.path)) {
+        this.nameForm.set(null)
+        return
+      }
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.renameRequested.emit({ ref: { scope: form.scope, path: form.path }, newName: name })
+    }
+  }
+
+  protected cancelNameForm(): void {
+    this.nameForm.set(null)
+  }
+
+  private focusNameInput(): void {
+    afterNextRender(
+      () => {
+        const input = this.host.nativeElement.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
+        input?.focus()
+        input?.select()
+      },
+      { injector: this.injector }
+    )
+  }
+
+  protected onFolderRename(scope: ExchangeScope, path: string): void {
+    this.openRenameForm({ scope, path })
+  }
+
+  protected onFolderDelete(scope: ExchangeScope, path: string): void {
+    this.folderDeleteRequested.emit({ scope, path })
   }
 
   private tree(

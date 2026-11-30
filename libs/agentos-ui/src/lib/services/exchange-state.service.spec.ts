@@ -8,7 +8,7 @@ import {
   ExchangeFileEntryScopeEnum,
 } from '@whoz-oss/agentos-api-client'
 import { firstValueFrom, of, Subject, throwError } from 'rxjs'
-import { ExchangeStateService } from './exchange-state.service'
+import { ExchangeStateService, joinEntryPath, parentEntryPath, validateEntryName } from './exchange-state.service'
 import { CaseWorkspaceService } from './case-workspace.service'
 
 describe('ExchangeStateService', () => {
@@ -25,6 +25,14 @@ describe('ExchangeStateService', () => {
     downloadNamespaceFileExchange: jest.Mock
     getCaseFilesManifestExchange: jest.Mock
     getNamespaceFilesManifestExchange: jest.Mock
+    createCaseFolderExchange: jest.Mock
+    createNamespaceFolderExchange: jest.Mock
+    moveCaseFileExchange: jest.Mock
+    moveNamespaceFileExchange: jest.Mock
+    getCaseFolderSummaryExchange: jest.Mock
+    getNamespaceFolderSummaryExchange: jest.Mock
+    deleteCaseFolderExchange: jest.Mock
+    deleteNamespaceFolderExchange: jest.Mock
   }
   let service: ExchangeStateService
   let workspaces: { watch: jest.Mock }
@@ -74,6 +82,14 @@ describe('ExchangeStateService', () => {
       downloadNamespaceFileExchange: jest.fn(),
       getCaseFilesManifestExchange: jest.fn(),
       getNamespaceFilesManifestExchange: jest.fn(),
+      createCaseFolderExchange: jest.fn(),
+      createNamespaceFolderExchange: jest.fn(),
+      moveCaseFileExchange: jest.fn(),
+      moveNamespaceFileExchange: jest.fn(),
+      getCaseFolderSummaryExchange: jest.fn(),
+      getNamespaceFolderSummaryExchange: jest.fn(),
+      deleteCaseFolderExchange: jest.fn(),
+      deleteNamespaceFolderExchange: jest.fn(),
     }
     workspaces = { watch: jest.fn().mockReturnValue(of({ view: { equipped: false } })) }
     TestBed.configureTestingModule({
@@ -489,7 +505,7 @@ describe('ExchangeStateService', () => {
       controller.browseCaseFilesExchange.mockClear()
       const result = await service.uploadFile(ExchangeFileEntryScopeEnum.CASE, new File(['x'], 'a.txt'))
       expect(result.success).toBe(true)
-      expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File))
+      expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), undefined)
       expect(controller.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0, undefined, 'NAME')
       expect(service.caseUploading()).toBe(false)
       // a case upload must not have flipped the namespace flag (per-scope isolation)
@@ -639,7 +655,7 @@ describe('ExchangeStateService', () => {
       controller.browseNamespaceFilesExchange.mockClear()
       const result = await service.uploadFile(ExchangeFileEntryScopeEnum.NAMESPACE, new File(['x'], 'shared.md'))
       expect(result.success).toBe(true)
-      expect(controller.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File))
+      expect(controller.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File), undefined)
       expect(controller.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0, undefined, 'NAME')
     })
 
@@ -675,7 +691,7 @@ describe('ExchangeStateService', () => {
       const result = await service.uploadFile(ExchangeFileEntryScopeEnum.NAMESPACE, new File(['x'], 'shared.md'))
 
       expect(result.success).toBe(true)
-      expect(controller.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File))
+      expect(controller.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File), undefined)
     })
 
     it('clear() then initializeForNamespace re-inits cleanly (chat to home transition)', () => {
@@ -1018,6 +1034,263 @@ describe('ExchangeStateService', () => {
 
       expect(restored.caseSort()).toBe('NAME')
       expect(restored.namespaceSort()).toBe('NAME')
+    })
+  })
+
+  describe('file manager', () => {
+    const CASE = ExchangeFileEntryScopeEnum.CASE
+    const NAMESPACE = ExchangeFileEntryScopeEnum.NAMESPACE
+    const entry = (path: string): ExchangeDirectoryEntry => ({
+      path,
+      name: path.split('/').pop() ?? path,
+      directory: true,
+    })
+
+    describe('name helpers', () => {
+      it.each([
+        ['', 'Enter a name.'],
+        ['   ', 'Enter a name.'],
+        ['.', 'This name is not valid.'],
+        ['..', 'This name is not valid.'],
+        ['a/b', 'A name cannot contain / or \\.'],
+        ['a\\b', 'A name cannot contain / or \\.'],
+      ])('refuses %j', (name, message) => {
+        expect(validateEntryName(name)).toBe(message)
+      })
+
+      it('refuses a name longer than 255 characters, accepts one of 255', () => {
+        expect(validateEntryName('x'.repeat(256))).toBe('A name is limited to 255 characters.')
+        expect(validateEntryName('x'.repeat(255))).toBeNull()
+      })
+
+      it.each(['docs', ' docs ', 'report v2.md', '.gitignore', 'café'])('accepts %j', (name) => {
+        expect(validateEntryName(name)).toBeNull()
+      })
+
+      it('joins and splits paths without doubled or leading separators', () => {
+        expect(joinEntryPath('', 'a')).toBe('a')
+        expect(joinEntryPath('docs', 'a')).toBe('docs/a')
+        expect(joinEntryPath('/docs/sub/', 'a')).toBe('docs/sub/a')
+        expect(parentEntryPath('a')).toBe('')
+        expect(parentEntryPath('docs/a.md')).toBe('docs')
+        expect(parentEntryPath('docs/sub/a.md')).toBe('docs/sub')
+      })
+    })
+
+    describe('upload into the folder being browsed', () => {
+      it.each([
+        [CASE, 'c-1', () => controller.uploadCaseFileExchange, () => service.browseCase('docs/sub')],
+        [NAMESPACE, 'ns-1', () => controller.uploadNamespaceFileExchange, () => service.browseNamespace('docs/sub')],
+      ])('passes the %s folder as path', async (scope, id, upload, browse) => {
+        init()
+        browse()
+        upload().mockReturnValue(of(caseFile))
+
+        await service.uploadFile(scope, new File(['x'], 'a.txt'))
+
+        expect(upload()).toHaveBeenCalledWith(id, expect.any(File), 'docs/sub')
+      })
+
+      it('uses the folder it was given, whatever the folder browsed since', async () => {
+        init()
+        service.browseCase('other')
+        controller.uploadCaseFileExchange.mockReturnValue(of(caseFile))
+
+        await service.uploadFile(CASE, new File(['x'], 'a.txt'), 'where-the-batch-started')
+
+        expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith(
+          'c-1',
+          expect.any(File),
+          'where-the-batch-started'
+        )
+      })
+
+      it('sends no path at the root', async () => {
+        init()
+        controller.uploadCaseFileExchange.mockReturnValue(of(caseFile))
+
+        await service.uploadFile(CASE, new File(['x'], 'a.txt'))
+
+        expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), undefined)
+      })
+    })
+
+    describe('createFolder', () => {
+      it('creates the folder inside the folder being browsed, then reloads that scope only', async () => {
+        init()
+        service.browseCase('docs')
+        controller.createCaseFolderExchange.mockReturnValue(of(entry('docs/new')))
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        const result = await service.createFolder(CASE, '  new  ')
+
+        expect(result).toEqual({ success: true })
+        expect(controller.createCaseFolderExchange).toHaveBeenCalledWith('c-1', { path: 'docs/new' })
+        expect(controller.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', 'docs', 0, undefined, 'NAME')
+        expect(controller.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('creates at the root of the namespace', async () => {
+        init()
+        controller.createNamespaceFolderExchange.mockReturnValue(of(entry('new')))
+
+        await service.createFolder(NAMESPACE, 'new')
+
+        expect(controller.createNamespaceFolderExchange).toHaveBeenCalledWith('ns-1', { path: 'new' })
+      })
+
+      it('fails without a request when no scope is active', async () => {
+        const result = await service.createFolder(CASE, 'x')
+        expect(result).toEqual({ success: false, error: 'No active scope' })
+        expect(controller.createCaseFolderExchange).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('rename', () => {
+      it('keeps the parent folder of a file, in the case scope', async () => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(of(entry('docs/b.md')))
+
+        const result = await service.rename(CASE, 'docs/a.md', ' b.md ')
+
+        expect(result).toEqual({ success: true })
+        expect(controller.moveCaseFileExchange).toHaveBeenCalledWith('c-1', { from: 'docs/a.md', to: 'docs/b.md' })
+      })
+
+      it('renames a root item of the namespace', async () => {
+        init()
+        controller.moveNamespaceFileExchange.mockReturnValue(of(entry('b')))
+
+        await service.rename(NAMESPACE, 'a', 'b')
+
+        expect(controller.moveNamespaceFileExchange).toHaveBeenCalledWith('ns-1', { from: 'a', to: 'b' })
+      })
+
+      it('reloads only the renamed scope', async () => {
+        init()
+        controller.moveNamespaceFileExchange.mockReturnValue(of(entry('b')))
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        await service.rename(NAMESPACE, 'a', 'b')
+
+        expect(controller.browseNamespaceFilesExchange).toHaveBeenCalledTimes(1)
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('does not reload another case when the answer comes after the user left', async () => {
+        init()
+        const pending = new Subject<ExchangeDirectoryEntry>()
+        controller.moveCaseFileExchange.mockReturnValue(pending)
+        const result = service.rename(CASE, 'a', 'b')
+        service.initializeForCase('ns-1', 'c-2')
+        controller.browseCaseFilesExchange.mockClear()
+
+        pending.next(entry('b'))
+        pending.complete()
+
+        expect((await result).success).toBe(true)
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('error messages', () => {
+      it.each([
+        [
+          400,
+          { error: { message: 'Invalid name: it must be a single, non-reserved name' } },
+          'Invalid name: it must be a single, non-reserved name',
+        ],
+        [400, {}, 'This name is not valid.'],
+        [403, {}, 'You do not have permission to change these files.'],
+        [404, {}, 'This item no longer exists.'],
+        [409, {}, 'An item with this name already exists.'],
+        [
+          409,
+          { error: { message: 'An item with this name already exists: /srv/x' } },
+          'An item with this name already exists.',
+        ],
+        [
+          409,
+          { error: { message: 'The workspace for this case is still being prepared.' } },
+          'The workspace for this case is still being prepared.',
+        ],
+      ])('%s is shown as a clear message and not refreshed', async (status, extra, message) => {
+        init()
+        controller.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status, ...extra })))
+        controller.browseCaseFilesExchange.mockClear()
+
+        const result = await service.rename(CASE, 'a', 'b')
+
+        expect(result).toEqual({ success: false, error: message })
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('folderSummary', () => {
+      it.each([
+        [CASE, 'c-1', () => controller.getCaseFolderSummaryExchange],
+        [NAMESPACE, 'ns-1', () => controller.getNamespaceFolderSummaryExchange],
+      ])('reads the counts of a %s folder without reloading anything', async (scope, id, summary) => {
+        init()
+        summary().mockReturnValue(of({ path: 'docs', files: 3, directories: 2 }))
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        const result = await service.folderSummary(scope, 'docs')
+
+        expect(result).toEqual({ success: true, files: 3, directories: 2 })
+        expect(summary()).toHaveBeenCalledWith(id, 'docs')
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+        expect(controller.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('reports why a folder cannot be inspected', async () => {
+        init()
+        controller.getCaseFolderSummaryExchange.mockReturnValue(
+          throwError(() => ({
+            status: 400,
+            error: { message: 'Folder contains protected entries and cannot be deleted' },
+          }))
+        )
+
+        const result = await service.folderSummary(CASE, 'repo')
+
+        expect(result).toEqual({ success: false, error: 'Folder contains protected entries and cannot be deleted' })
+      })
+    })
+
+    describe('deleteFolder', () => {
+      it.each([
+        [CASE, 'c-1', () => controller.deleteCaseFolderExchange],
+        [NAMESPACE, 'ns-1', () => controller.deleteNamespaceFolderExchange],
+      ])('deletes a %s folder then reloads that scope', async (scope, id, remove) => {
+        init()
+        remove().mockReturnValue(of({ success: true, message: 'Deleted 4 items' }))
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        const result = await service.deleteFolder(scope, 'docs')
+
+        expect(result).toEqual({ success: true })
+        expect(remove()).toHaveBeenCalledWith(id, 'docs')
+        const reloaded = scope === CASE ? controller.browseCaseFilesExchange : controller.browseNamespaceFilesExchange
+        const untouched = scope === CASE ? controller.browseNamespaceFilesExchange : controller.browseCaseFilesExchange
+        expect(reloaded).toHaveBeenCalledTimes(1)
+        expect(untouched).not.toHaveBeenCalled()
+      })
+
+      it('reports a refusal and does not reload', async () => {
+        init()
+        controller.deleteCaseFolderExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+        controller.browseCaseFilesExchange.mockClear()
+
+        const result = await service.deleteFolder(CASE, 'docs')
+
+        expect(result).toEqual({ success: false, error: 'You do not have permission to change these files.' })
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
     })
   })
 

@@ -1,5 +1,7 @@
 package io.whozoss.agentos.exchange
 
+import io.swagger.v3.oas.annotations.media.Schema
+
 /**
  * Thrown when [ExchangeStorageService.writeNew] targets a path that already exists.
  * Callers map this to HTTP 409 Conflict.
@@ -35,4 +37,32 @@ data class ExchangeFileUpdateRequest(
     val path: String,
     val content: String,
     val etag: String? = null,
+)
+
+/**
+ * Body of the `POST .../folders` endpoints: the folder to create, relative to the scope root.
+ * The parent folder must already exist. Service-only, like [ExchangeFileUpdateRequest].
+ */
+data class ExchangeFolderCreateRequest(
+    val path: String,
+)
+
+/**
+ * Body of the `POST .../files/move` endpoints: move or rename the file or folder [from] to [to], both
+ * relative to the scope root. Create-only: an existing destination is a conflict, never overwritten.
+ */
+data class ExchangeMoveRequest(
+    val from: String,
+    val to: String,
+)
+
+/**
+ * What a folder holds, as answered by `GET .../folders/summary`: the figures a client shows before it
+ * asks to delete the folder. The folder itself is not counted.
+ */
+@Schema(description = "The number of files and sub-folders held by a folder, at any depth. The folder itself is not counted.")
+data class ExchangeFolderSummary(
+    val path: String,
+    val files: Int,
+    val directories: Int,
 )

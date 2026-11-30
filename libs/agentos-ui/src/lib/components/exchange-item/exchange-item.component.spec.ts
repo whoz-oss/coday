@@ -82,6 +82,44 @@ describe('ExchangeItemComponent copy relative path', () => {
   })
 })
 
+describe('ExchangeItemComponent rename', () => {
+  const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
+
+  function setup(inputs: { canWrite?: boolean; canRename?: boolean; missing?: boolean }) {
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
+    const fixture = TestBed.createComponent(ExchangeItemComponent)
+    fixture.componentRef.setInput('row', { ...row, missing: inputs.missing })
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
+    fixture.componentRef.setInput('canRename', inputs.canRename ?? false)
+    const renamed = jest.fn()
+    const viewed = jest.fn()
+    fixture.componentInstance.renameRequested.subscribe(renamed)
+    fixture.componentInstance.viewRequested.subscribe(viewed)
+    fixture.detectChanges()
+    const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+      'ds-icon-button[icon="drive_file_rename_outline"] button'
+    )
+    return { button, renamed, viewed }
+  }
+
+  it('offers rename only with write permission and a row that can be renamed', () => {
+    expect(setup({ canWrite: true, canRename: true }).button).not.toBeNull()
+    expect(setup({ canWrite: false, canRename: true }).button).toBeNull()
+    expect(setup({ canWrite: true, canRename: false }).button).toBeNull()
+    expect(setup({ canWrite: true, canRename: true, missing: true }).button).toBeNull()
+  })
+
+  it('names the file in the title and emits renameRequested without previewing it', () => {
+    const { button, renamed, viewed } = setup({ canWrite: true, canRename: true })
+    expect(button?.title).toBe('Rename guide.md')
+    button!.click()
+    expect(renamed).toHaveBeenCalledTimes(1)
+    expect(viewed).not.toHaveBeenCalled()
+  })
+})
+
 describe('ExchangeItemComponent selection', () => {
   const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
 

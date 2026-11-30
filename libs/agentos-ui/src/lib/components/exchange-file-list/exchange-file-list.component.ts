@@ -32,6 +32,7 @@ export class ExchangeFileListComponent {
   readonly fileSelected = output<ExchangeFileRef>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly deleteRequested = output<ExchangeFileRef>()
+  readonly renameRequested = output<ExchangeFileRef>()
   readonly diffRequested = output<ExchangeFileRef>()
 
   protected isActive(row: ExchangeFileRow): boolean {
@@ -58,5 +59,9 @@ export class ExchangeFileListComponent {
 
   protected onDelete(row: ExchangeFileRow): void {
     this.deleteRequested.emit({ scope: this.scope(), path: row.path })
+  }
+
+  protected onRename(row: ExchangeFileRow): void {
+    this.renameRequested.emit({ scope: this.scope(), path: row.path })
   }
 }

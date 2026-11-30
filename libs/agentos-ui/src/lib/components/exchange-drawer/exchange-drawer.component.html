@@ -37,6 +37,13 @@
             <div class="exchange-drawer__section-actions">
               @if (canWriteCase()) {
                 <ds-icon-button
+                  icon="create_new_folder"
+                  variant="default"
+                  title="New folder"
+                  inputTrack="ExchangeDrawer-caseNewFolder"
+                  (action)="openCreateForm(CASE)"
+                />
+                <ds-icon-button
                   icon="upload_file"
                   variant="primary"
                   title="Upload a file"
@@ -98,6 +105,9 @@
                 </div>
               }
               @default {
+                @if (nameForm()?.scope === CASE) {
+                  <ng-container [ngTemplateOutlet]="nameFormTpl" />
+                }
                 <ng-container
                   [ngTemplateOutlet]="filterField"
                   [ngTemplateOutletContext]="{ scope: CASE, value: caseInput(), status: caseAnnouncement() }"
@@ -123,7 +133,7 @@
                   @if (caseFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of caseFolders(); track folder.path) {
-                        <li role="listitem">
+                        <li role="listitem" class="exchange-drawer__folder-row">
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -151,6 +161,24 @@
                               >chevron_right</span
                             >
                           </button>
+                          @if (canWriteCase()) {
+                            <div class="exchange-drawer__folder-actions">
+                              <ds-icon-button
+                                icon="drive_file_rename_outline"
+                                variant="default"
+                                [title]="'Rename ' + folder.name"
+                                [inputTrack]="'ExchangeDrawer-folderRename_CASE:' + folder.path"
+                                (action)="onFolderRename(CASE, folder.path)"
+                              />
+                              <ds-icon-button
+                                icon="delete"
+                                variant="danger"
+                                [title]="'Delete ' + folder.name"
+                                [inputTrack]="'ExchangeDrawer-folderDelete_CASE:' + folder.path"
+                                (action)="onFolderDelete(CASE, folder.path)"
+                              />
+                            </div>
+                          }
                         </li>
                       }
                     </ul>
@@ -160,7 +188,7 @@
                     <ds-empty-state
                       icon="folder_open"
                       title="No case files"
-                      [hint]="canWriteCase() ? 'Upload a file to share it with this case.' : undefined"
+                      [hint]="canWriteCase() ? 'Upload a file or create a folder.' : undefined"
                     />
                   } @else {
                     <agentos-exchange-file-list
@@ -175,6 +203,7 @@
                       (diffRequested)="openFileDiff($event)"
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
+                      (renameRequested)="openRenameForm($event)"
                     />
                     @if (caseHasMore()) {
                       <button
@@ -200,6 +229,13 @@
             <h3 class="exchange-drawer__section-title" tabindex="-1">Namespace files</h3>
             <div class="exchange-drawer__section-actions">
               @if (canWriteNamespace()) {
+                <ds-icon-button
+                  icon="create_new_folder"
+                  variant="default"
+                  title="New folder"
+                  inputTrack="ExchangeDrawer-namespaceNewFolder"
+                  (action)="openCreateForm(NAMESPACE)"
+                />
                 <ds-icon-button
                   icon="upload_file"
                   variant="primary"
@@ -242,6 +278,9 @@
                 </div>
               }
               @default {
+                @if (nameForm()?.scope === NAMESPACE) {
+                  <ng-container [ngTemplateOutlet]="nameFormTpl" />
+                }
                 @if (showNamespaceFilter()) {
                   <ng-container
                     [ngTemplateOutlet]="filterField"
@@ -273,7 +312,7 @@
                   @if (namespaceFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of namespaceFolders(); track folder.path) {
-                        <li role="listitem">
+                        <li role="listitem" class="exchange-drawer__folder-row">
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -288,6 +327,24 @@
                               >chevron_right</span
                             >
                           </button>
+                          @if (canWriteNamespace()) {
+                            <div class="exchange-drawer__folder-actions">
+                              <ds-icon-button
+                                icon="drive_file_rename_outline"
+                                variant="default"
+                                [title]="'Rename ' + folder.name"
+                                [inputTrack]="'ExchangeDrawer-folderRename_NAMESPACE:' + folder.path"
+                                (action)="onFolderRename(NAMESPACE, folder.path)"
+                              />
+                              <ds-icon-button
+                                icon="delete"
+                                variant="danger"
+                                [title]="'Delete ' + folder.name"
+                                [inputTrack]="'ExchangeDrawer-folderDelete_NAMESPACE:' + folder.path"
+                                (action)="onFolderDelete(NAMESPACE, folder.path)"
+                              />
+                            </div>
+                          }
                         </li>
                       }
                     </ul>
@@ -297,7 +354,11 @@
                     <ds-empty-state
                       icon="folder_shared"
                       title="No namespace files"
-                      [hint]="canWriteNamespace() ? 'Upload a file to share it across this namespace.' : undefined"
+                      [hint]="
+                        canWriteNamespace()
+                          ? 'Upload a file or create a folder to share across this namespace.'
+                          : undefined
+                      "
                     />
                   } @else {
                     <agentos-exchange-file-list
@@ -311,6 +372,7 @@
                       (fileSelected)="onFileSelected($event)"
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
+                      (renameRequested)="openRenameForm($event)"
                     />
                     @if (namespaceHasMore()) {
                       <button
@@ -341,6 +403,40 @@
       </div>
     }
   }
+
+  <ng-template #nameFormTpl>
+    @if (nameForm(); as form) {
+      <form class="exchange-drawer__name-form" novalidate (submit)="$event.preventDefault(); submitNameForm()">
+        <input
+          class="exchange-drawer__name-input"
+          type="text"
+          autocomplete="off"
+          maxlength="255"
+          data-track="ExchangeDrawer-nameInput"
+          [attr.aria-label]="form.mode === 'create' ? 'New folder name' : 'New name for ' + (form.path ?? '')"
+          [attr.aria-invalid]="nameFormMessage() ? 'true' : null"
+          [placeholder]="form.mode === 'create' ? 'New folder name' : 'New name'"
+          [value]="form.value"
+          (input)="onNameInput($event)"
+          (keydown)="onNameKeydown($event)"
+        />
+        <button type="submit" class="exchange-drawer__retry" data-track="ExchangeDrawer-nameSave">
+          {{ form.mode === 'create' ? 'Create' : 'Rename' }}
+        </button>
+        <button
+          type="button"
+          class="exchange-drawer__retry"
+          data-track="ExchangeDrawer-nameCancel"
+          (click)="cancelNameForm()"
+        >
+          Cancel
+        </button>
+      </form>
+      @if (nameFormMessage(); as message) {
+        <p class="exchange-drawer__name-error" role="alert">{{ message }}</p>
+      }
+    }
+  </ng-template>
 
   <ng-template #filterField let-scope="scope" let-value="value" let-status="status">
     <div class="exchange-drawer__filter">

@@ -99,8 +99,11 @@ model/exchange-file-content.ts
 model/exchange-file-diff.ts
 model/exchange-file-entry.ts
 model/exchange-file-update-request.ts
+model/exchange-folder-create-request.ts
+model/exchange-folder-summary.ts
 model/exchange-git-changes.ts
 model/exchange-manifest.ts
+model/exchange-move-request.ts
 model/feedback-input.ts
 model/feedback.ts
 model/filesystem-cache-clear-result.ts

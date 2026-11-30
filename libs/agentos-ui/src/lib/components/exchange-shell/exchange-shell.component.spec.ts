@@ -1458,6 +1458,280 @@ describe('ExchangeShellComponent filters', () => {
   })
 })
 
+describe('ExchangeShellComponent file manager', () => {
+  const browseListing = (path: string, capability = 'READ_WRITE') => ({
+    ...listing,
+    path,
+    capability,
+    entries: [{ path: `${path ? `${path}/` : ''}a.md`, name: 'a.md', directory: false, size: 1, lastModified: '' }],
+    totalEntries: 1,
+  })
+
+  function setup(capability = 'READ_WRITE') {
+    const route = new BehaviorSubject<Record<string, string>>({ ns: 'ns-1', case: 'c-1' })
+    const api = {
+      browseCaseFilesExchange: jest
+        .fn()
+        .mockImplementation((_id: string, path: string) => of(browseListing(path, capability))),
+      browseNamespaceFilesExchange: jest
+        .fn()
+        .mockImplementation((_id: string, path: string) => of(browseListing(path, capability))),
+      getCaseFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getNamespaceFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getCaseFileContentExchange: jest.fn().mockReturnValue(of({ content: 'body', etag: 'e' })),
+      getNamespaceFileContentExchange: jest.fn().mockReturnValue(of({ content: 'body', etag: 'e' })),
+      uploadCaseFileExchange: jest.fn().mockReturnValue(of({})),
+      uploadNamespaceFileExchange: jest.fn().mockReturnValue(of({})),
+      createCaseFolderExchange: jest.fn().mockReturnValue(of({})),
+      createNamespaceFolderExchange: jest.fn().mockReturnValue(of({})),
+      moveCaseFileExchange: jest.fn().mockReturnValue(of({})),
+      moveNamespaceFileExchange: jest.fn().mockReturnValue(of({})),
+      getCaseFolderSummaryExchange: jest.fn().mockReturnValue(of({ path: 'docs', files: 3, directories: 2 })),
+      getNamespaceFolderSummaryExchange: jest.fn().mockReturnValue(of({ path: 'docs', files: 1, directories: 0 })),
+      deleteCaseFolderExchange: jest.fn().mockReturnValue(of({ success: true })),
+      deleteNamespaceFolderExchange: jest.fn().mockReturnValue(of({ success: true })),
+    }
+    TestBed.configureTestingModule({
+      imports: [ExchangeShellComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { queryParams: route } },
+        { provide: ExchangeControllerService, useValue: api },
+        { provide: CaseWorkspaceService, useValue: { watch: jest.fn(), enabled$: of(false) } },
+      ],
+    })
+    const fixture = TestBed.createComponent(ExchangeShellComponent)
+    fixture.componentRef.setInput('active', true)
+    fixture.detectChanges()
+    const state = TestBed.inject(ExchangeStateService)
+    const shell = fixture.componentInstance
+    const dialog = () => (fixture.nativeElement as HTMLElement).querySelector('[role=dialog]')
+    return { fixture, shell, state, api, dialog, route }
+  }
+
+  describe('delete a folder', () => {
+    it.each([
+      [CASE, 3 + 2, 'Delete folder "docs" and the 5 items it contains? This action cannot be undone.'],
+      [NAMESPACE, 1, 'Delete folder "docs" and the 1 item it contains? This action cannot be undone.'],
+    ])('counts the items of a %s folder, asks, then deletes and reloads', async (scope, items, message) => {
+      const { fixture, shell, api, dialog } = setup()
+      const remove = scope === CASE ? api.deleteCaseFolderExchange : api.deleteNamespaceFolderExchange
+
+      await shell['onFolderDeleteRequest']({ scope, path: 'docs' })
+      fixture.detectChanges()
+
+      expect(shell['deleteMessage']()).toBe(message)
+      expect(dialog()?.textContent).toContain(`${items === 1 ? '1 item' : `${items} items`}`)
+      expect(remove).not.toHaveBeenCalled()
+
+      await shell['onConfirmDelete']()
+
+      expect(remove).toHaveBeenCalledWith(scope === CASE ? 'c-1' : 'ns-1', 'docs')
+      expect(shell['confirmOpen']()).toBe(false)
+    })
+
+    it('says so for an empty folder', async () => {
+      const { shell, api } = setup()
+      api.getCaseFolderSummaryExchange.mockReturnValue(of({ path: 'empty', files: 0, directories: 0 }))
+
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'empty' })
+
+      expect(shell['deleteMessage']()).toBe('Delete empty folder "empty"?')
+    })
+
+    it('closes the viewer when the open file is inside the deleted folder, not when it only looks alike', async () => {
+      const { shell } = setup()
+      shell['selectedFile'].set({ scope: CASE, path: 'docs/deep/a.md' })
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+      await shell['onConfirmDelete']()
+      expect(shell['selectedFile']()).toBeNull()
+
+      shell['selectedFile'].set({ scope: CASE, path: 'docs-old/a.md' })
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+      await shell['onConfirmDelete']()
+      expect(shell['selectedFile']()).toEqual({ scope: CASE, path: 'docs-old/a.md' })
+    })
+
+    it('shows the error and opens no dialog when the folder cannot be inspected', async () => {
+      const { fixture, shell, api, dialog } = setup()
+      api.getCaseFolderSummaryExchange.mockReturnValue(
+        throwError(() => ({
+          status: 400,
+          error: { message: 'Folder contains protected entries and cannot be deleted' },
+        }))
+      )
+
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'repo' })
+      fixture.detectChanges()
+
+      expect(shell['actionError']()).toBe('Folder contains protected entries and cannot be deleted')
+      expect(shell['confirmOpen']()).toBe(false)
+      expect(dialog()).toBeNull()
+    })
+
+    it('deletes nothing when the user cancels', async () => {
+      const { shell, api } = setup()
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+
+      shell['onCancelDelete']()
+
+      expect(shell['confirmOpen']()).toBe(false)
+      expect(api.deleteCaseFolderExchange).not.toHaveBeenCalled()
+    })
+
+    it('reports a refused delete', async () => {
+      const { shell, api } = setup()
+      api.deleteCaseFolderExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+
+      await shell['onConfirmDelete']()
+
+      expect(shell['actionError']()).toBe('You do not have permission to change these files.')
+    })
+
+    it('drops a pending folder confirmation when the case changes', async () => {
+      const { fixture, shell, api, route } = setup()
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+      expect(shell['confirmOpen']()).toBe(true)
+
+      route.next({ ns: 'ns-1', case: 'c-2' })
+      fixture.detectChanges()
+
+      expect(shell['confirmOpen']()).toBe(false)
+      await shell['onConfirmDelete']()
+      expect(api.deleteCaseFolderExchange).not.toHaveBeenCalled()
+    })
+
+    it('does not delete a folder of a scope that became forbidden while the dialog was open', async () => {
+      const { fixture, shell, api, state } = setup()
+      await shell['onFolderDeleteRequest']({ scope: CASE, path: 'docs' })
+      api.browseCaseFilesExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+      state.refreshCase()
+      fixture.detectChanges()
+
+      expect(shell['confirmOpen']()).toBe(false)
+      await shell['onConfirmDelete']()
+      expect(api.deleteCaseFolderExchange).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('rename', () => {
+    it('renames and closes the name form, reloading the scope', async () => {
+      const { shell, api } = setup()
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onRename']({ ref: { scope: CASE, path: 'docs/a.md' }, newName: 'b.md' })
+
+      expect(api.moveCaseFileExchange).toHaveBeenCalledWith('c-1', { from: 'docs/a.md', to: 'docs/b.md' })
+      expect(shell['nameFormClosedSeq']()).toBe(closed + 1)
+      expect(shell['nameFormError']()).toBeNull()
+    })
+
+    it('gives a 409 back to the form and never closes it', async () => {
+      const { shell, api } = setup()
+      api.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onRename']({ ref: { scope: CASE, path: 'a.md' }, newName: 'b.md' })
+
+      expect(shell['nameFormError']()).toBe('An item with this name already exists.')
+      expect(shell['nameFormClosedSeq']()).toBe(closed)
+    })
+
+    it('closes the viewer when the open file is renamed, or lies under the renamed folder', async () => {
+      const { shell } = setup()
+      shell['selectedFile'].set({ scope: CASE, path: 'docs/a.md' })
+      await shell['onRename']({ ref: { scope: CASE, path: 'docs/a.md' }, newName: 'b.md' })
+      expect(shell['selectedFile']()).toBeNull()
+
+      shell['selectedFile'].set({ scope: CASE, path: 'docs/deep/a.md' })
+      await shell['onRename']({ ref: { scope: CASE, path: 'docs' }, newName: 'papers' })
+      expect(shell['selectedFile']()).toBeNull()
+    })
+
+    it('keeps the viewer on another file, and on the same path of the other scope', async () => {
+      const { shell } = setup()
+      shell['selectedFile'].set({ scope: NAMESPACE, path: 'docs/a.md' })
+
+      await shell['onRename']({ ref: { scope: CASE, path: 'docs/a.md' }, newName: 'b.md' })
+      await shell['onRename']({ ref: { scope: CASE, path: 'docs/c.md' }, newName: 'd.md' })
+
+      expect(shell['selectedFile']()).toEqual({ scope: NAMESPACE, path: 'docs/a.md' })
+    })
+
+    it('keeps the viewer when the rename is refused', async () => {
+      const { shell, api } = setup()
+      api.moveCaseFileExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      shell['selectedFile'].set({ scope: CASE, path: 'a.md' })
+
+      await shell['onRename']({ ref: { scope: CASE, path: 'a.md' }, newName: 'b.md' })
+
+      expect(shell['selectedFile']()).toEqual({ scope: CASE, path: 'a.md' })
+    })
+  })
+
+  describe('new folder', () => {
+    it('creates it in the folder being browsed and closes the form', async () => {
+      const { shell, state, api } = setup()
+      state.browseCase('docs')
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onFolderCreate']({ scope: CASE, name: 'new' })
+
+      expect(api.createCaseFolderExchange).toHaveBeenCalledWith('c-1', { path: 'docs/new' })
+      expect(shell['nameFormClosedSeq']()).toBe(closed + 1)
+    })
+
+    it('keeps the form open and shows the reason when the folder exists', async () => {
+      const { shell, api } = setup()
+      api.createNamespaceFolderExchange.mockReturnValue(throwError(() => ({ status: 409 })))
+      const closed = shell['nameFormClosedSeq']()
+
+      await shell['onFolderCreate']({ scope: NAMESPACE, name: 'docs' })
+
+      expect(shell['nameFormError']()).toBe('An item with this name already exists.')
+      expect(shell['nameFormClosedSeq']()).toBe(closed)
+    })
+  })
+
+  describe('upload', () => {
+    it('puts every file of a batch in the folder where it started, even after browsing on', async () => {
+      const { shell, state, api } = setup()
+      state.browseCase('docs')
+      let calls = 0
+      api.uploadCaseFileExchange.mockImplementation(() => {
+        // The user moves on while the first file is being sent.
+        if (calls++ === 0) state.browseCase('elsewhere')
+        return of({})
+      })
+
+      await shell['onUpload']({ scope: CASE, files: [new File(['1'], 'one.txt'), new File(['2'], 'two.txt')] })
+
+      expect(api.uploadCaseFileExchange).toHaveBeenCalledTimes(2)
+      expect(api.uploadCaseFileExchange.mock.calls.map((call) => call[2])).toEqual(['docs', 'docs'])
+    })
+
+    it('uploads to the namespace folder being browsed', async () => {
+      const { shell, state, api } = setup()
+      state.browseNamespace('shared/sub')
+
+      await shell['onUpload']({ scope: NAMESPACE, files: [new File(['1'], 'one.txt')] })
+
+      expect(api.uploadNamespaceFileExchange).toHaveBeenCalledWith('ns-1', expect.any(File), 'shared/sub')
+    })
+  })
+
+  describe('read-only', () => {
+    it('shows no file manager action, in either scope', () => {
+      const { fixture } = setup('READ')
+      const el = fixture.nativeElement as HTMLElement
+      expect(el.querySelector('ds-icon-button[title="New folder"]')).toBeNull()
+      expect(el.querySelector('ds-icon-button[icon="drive_file_rename_outline"]')).toBeNull()
+      expect(el.querySelector('ds-icon-button[icon="delete"]')).toBeNull()
+      expect(el.querySelector('ds-icon-button[icon="upload_file"]')).toBeNull()
+    })
+  })
+})
+
 describe('ExchangeShellComponent editing', () => {
   const ref = { scope: CASE, path: 'notes/todo.md' }
   const entry = (lastModified: string, path = 'notes/todo.md') => ({

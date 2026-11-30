@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -317,7 +318,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
-            every { exchangeStorageService.writeNew(any(), "report.txt", any(), ExchangeScope.CASE) } returns
+            every { exchangeStorageService.writeNewIn(any(), "", "report.txt", any(), ExchangeScope.CASE) } returns
                 entry("report.txt", ExchangeScope.CASE)
 
             val file = MockMultipartFile("file", "report.txt", "text/plain", "data".toByteArray())
@@ -328,12 +329,42 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.scope").value("CASE"))
         }
 
+        "POST case file with ?path= uploads into that folder" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "docs/sub", "report.txt", any(), ExchangeScope.CASE) } returns
+                entry("docs/sub/report.txt", ExchangeScope.CASE)
+
+            val file = MockMultipartFile("file", "report.txt", "text/plain", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/cases/$caseId/files").file(file).param("path", "docs/sub"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs/sub/report.txt"))
+            verify { exchangeStorageService.writeNewIn(any(), "docs/sub", "report.txt", any(), ExchangeScope.CASE) }
+        }
+
+        "POST case file returns 400 when the file name is not a plain name" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "", "../x.txt", any(), ExchangeScope.CASE) } throws
+                InvalidExchangePathException("Invalid name: it must be a single, non-reserved name")
+
+            val file = MockMultipartFile("file", "../x.txt", "text/plain", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/cases/$caseId/files").file(file))
+                .andExpect(status().isBadRequest)
+        }
+
         "POST case file returns 409 when the target already exists" {
             val caseId = UUID.randomUUID()
             stubCase(caseId)
             every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
-            every { exchangeStorageService.writeNew(any(), "report.txt", any(), ExchangeScope.CASE) } throws
+            every { exchangeStorageService.writeNewIn(any(), "", "report.txt", any(), ExchangeScope.CASE) } throws
                 FileExistsException("File already exists: report.txt")
 
             val file = MockMultipartFile("file", "report.txt", "text/plain", "data".toByteArray())
@@ -350,7 +381,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             // e.g. createDirectories on a parent segment that is an existing file: the raw NIO exception's
             // message is the absolute server path, which must not reach the 409 response.
             val leakyPath = "/srv/exchange/$caseId/report.txt"
-            every { exchangeStorageService.writeNew(any(), "report.txt", any(), ExchangeScope.CASE) } throws
+            every { exchangeStorageService.writeNewIn(any(), "", "report.txt", any(), ExchangeScope.CASE) } throws
                 FileAlreadyExistsException(leakyPath)
 
             val file = MockMultipartFile("file", "report.txt", "text/plain", "data".toByteArray())
@@ -633,7 +664,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             every { userService.getCurrentUser() } returns user
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
-            every { exchangeStorageService.writeNew(any(), "doc.md", any(), ExchangeScope.NAMESPACE) } returns
+            every { exchangeStorageService.writeNewIn(any(), "", "doc.md", any(), ExchangeScope.NAMESPACE) } returns
                 entry("doc.md", ExchangeScope.NAMESPACE)
 
             val file = MockMultipartFile("file", "doc.md", "text/markdown", "data".toByteArray())
@@ -660,7 +691,7 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             every { userService.getCurrentUser() } returns user
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
             every { exchangeStorageService.isUploadAllowed(any()) } returns true
-            every { exchangeStorageService.writeNew(any(), "doc.md", any(), ExchangeScope.NAMESPACE) } throws
+            every { exchangeStorageService.writeNewIn(any(), "", "doc.md", any(), ExchangeScope.NAMESPACE) } throws
                 FileExistsException("File already exists: doc.md")
 
             val file = MockMultipartFile("file", "doc.md", "text/markdown", "data".toByteArray())
@@ -698,6 +729,213 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
 
             mockMvc.perform(delete("/api/namespaces/$namespaceId/files").param("path", "shared.md"))
+                .andExpect(status().isForbidden)
+        }
+
+        // -------------------------------------------------------------------------
+        // File manager: create folder, move / rename, folder summary, delete folder (both scopes)
+        // -------------------------------------------------------------------------
+
+        "POST namespace file with ?path= uploads into that folder for an admin" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNewIn(any(), "docs", "doc.md", any(), ExchangeScope.NAMESPACE) } returns
+                entry("docs/doc.md", ExchangeScope.NAMESPACE)
+
+            val file = MockMultipartFile("file", "doc.md", "text/markdown", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/namespaces/$namespaceId/files").file(file).param("path", "docs"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs/doc.md"))
+        }
+
+        "POST case folder creates the folder and returns its entry" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.createDirectory(any(), "docs/new") } returns
+                ExchangeDirectoryEntry(path = "docs/new", name = "new", directory = true)
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs/new"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs/new"))
+                .andExpect(jsonPath("$.directory").value(true))
+        }
+
+        "POST case folder returns 403 when WRITE is denied" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs/new"}"""),
+            )
+                .andExpect(status().isForbidden)
+            verify(exactly = 0) { exchangeStorageService.createDirectory(any(), any()) }
+        }
+
+        "POST case folder maps conflict, missing parent and traversal without leaking the absolute path" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.createDirectory(any(), "dup") } throws FileAlreadyExistsException("/srv/exchange/$caseId/dup")
+            every { exchangeStorageService.createDirectory(any(), "no/parent") } throws NoSuchFileException("/srv/exchange/$caseId/no")
+            every { exchangeStorageService.createDirectory(any(), "../x") } throws InvalidExchangePathException("Invalid path: path traversal not allowed (../x)")
+
+            val conflict = mockMvc.perform(
+                post("/api/cases/$caseId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"dup"}"""),
+            ).andExpect(status().isConflict).andReturn()
+            conflict.resolvedException?.message shouldBe "File already exists"
+            mockMvc.perform(
+                post("/api/cases/$caseId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"no/parent"}"""),
+            ).andExpect(status().isNotFound)
+            mockMvc.perform(
+                post("/api/cases/$caseId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"../x"}"""),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST namespace folder creates the folder for an admin and is a 403 for a member" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { exchangeStorageService.createDirectory(any(), "docs") } returns
+                ExchangeDirectoryEntry(path = "docs", name = "docs", directory = true)
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+
+            mockMvc.perform(
+                post("/api/namespaces/$namespaceId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs"))
+
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(
+                post("/api/namespaces/$namespaceId/folders").contentType(MediaType.APPLICATION_JSON).content("""{"path":"docs"}"""),
+            )
+                .andExpect(status().isForbidden)
+        }
+
+        "POST case move renames and returns the destination entry" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.move(any(), "docs/a.md", "docs/b.md") } returns
+                ExchangeDirectoryEntry(path = "docs/b.md", name = "b.md", directory = false)
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/files/move")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"from":"docs/a.md","to":"docs/b.md"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs/b.md"))
+        }
+
+        "POST case move returns 403 without WRITE, 409 on an existing destination, 400 on a protected folder" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            val body = """{"from":"a","to":"b"}"""
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/cases/$caseId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden)
+            verify(exactly = 0) { exchangeStorageService.move(any(), any(), any()) }
+
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.move(any(), "a", "b") } throws FileExistsException("An item with this name already exists: b")
+            mockMvc.perform(post("/api/cases/$caseId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict)
+
+            every { exchangeStorageService.move(any(), "a", "b") } throws
+                InvalidExchangePathException("Folder contains protected entries and cannot be moved")
+            mockMvc.perform(post("/api/cases/$caseId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest)
+        }
+
+        "POST namespace move renames for an admin and is a 403 for a member" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            val body = """{"from":"a.md","to":"b.md"}"""
+            every { exchangeStorageService.move(any(), "a.md", "b.md") } returns
+                ExchangeDirectoryEntry(path = "b.md", name = "b.md", directory = false)
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            mockMvc.perform(post("/api/namespaces/$namespaceId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("b.md"))
+
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/namespaces/$namespaceId/files/move").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden)
+        }
+
+        "GET case folder summary returns the counts, and 404 when READ is denied" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.folderSummary(any(), "docs") } returns ExchangeFolderSummary("docs", 3, 2)
+
+            mockMvc.perform(get("/api/cases/$caseId/folders/summary").param("path", "docs"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.files").value(3))
+                .andExpect(jsonPath("$.directories").value(2))
+
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns false
+            mockMvc.perform(get("/api/cases/$caseId/folders/summary").param("path", "docs"))
+                .andExpect(status().isNotFound)
+        }
+
+        "GET namespace folder summary returns the counts, and 404 when READ is denied" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { exchangeStorageService.folderSummary(any(), "docs") } returns ExchangeFolderSummary("docs", 1, 0)
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns true
+            mockMvc.perform(get("/api/namespaces/$namespaceId/folders/summary").param("path", "docs"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.files").value(1))
+
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns false
+            mockMvc.perform(get("/api/namespaces/$namespaceId/folders/summary").param("path", "docs"))
+                .andExpect(status().isNotFound)
+        }
+
+        "DELETE case folder returns the deleted count, 403 without WRITE, 404 and 400 mapped" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(delete("/api/cases/$caseId/folders").param("path", "docs"))
+                .andExpect(status().isForbidden)
+            verify(exactly = 0) { exchangeStorageService.deleteDirectory(any(), any()) }
+
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.deleteDirectory(any(), "docs") } returns 5
+            mockMvc.perform(delete("/api/cases/$caseId/folders").param("path", "docs"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("Deleted 5 items"))
+
+            every { exchangeStorageService.deleteDirectory(any(), "gone") } throws NoSuchFileException("/srv/exchange/gone")
+            mockMvc.perform(delete("/api/cases/$caseId/folders").param("path", "gone"))
+                .andExpect(status().isNotFound)
+
+            every { exchangeStorageService.deleteDirectory(any(), "repo") } throws
+                InvalidExchangePathException("Folder contains protected entries and cannot be deleted")
+            mockMvc.perform(delete("/api/cases/$caseId/folders").param("path", "repo"))
+                .andExpect(status().isBadRequest)
+        }
+
+        "DELETE namespace folder returns the deleted count for an admin and is a 403 for a member" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { exchangeStorageService.deleteDirectory(any(), "docs") } returns 2
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            mockMvc.perform(delete("/api/namespaces/$namespaceId/folders").param("path", "docs"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.message").value("Deleted 2 items"))
+
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(delete("/api/namespaces/$namespaceId/folders").param("path", "docs"))
                 .andExpect(status().isForbidden)
         }
     }

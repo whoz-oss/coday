@@ -45,6 +45,8 @@
     [saveError]="saveError()"
     [namespaceId]="activeNamespace() ?? ''"
     [request]="request()"
+    [nameFormError]="nameFormError()"
+    [nameFormClosedSeq]="nameFormClosedSeq()"
     (requestCleared)="selectionRequests.clear($event)"
     (fileSelected)="onFileSelected($event)"
     (saveRequested)="onSaveRequested($event)"
@@ -58,6 +60,9 @@
     (downloadRequested)="onDownload($event)"
     (downloadAllRequested)="onDownloadAll($event)"
     (deleteRequested)="onDeleteRequest($event)"
+    (folderCreateRequested)="onFolderCreate($event)"
+    (renameRequested)="onRename($event)"
+    (folderDeleteRequested)="onFolderDeleteRequest($event)"
     (retryRequested)="onRetry()"
     (filterChanged)="onFilterChanged($event)"
     (filterRetry)="onFilterRetry($event)"
@@ -68,7 +73,7 @@
 
 <ds-confirm-dialog
   [open]="confirmOpen()"
-  title="Delete file"
+  [title]="confirmTitle()"
   [message]="deleteMessage()"
   confirmLabel="Delete"
   cancelLabel="Cancel"

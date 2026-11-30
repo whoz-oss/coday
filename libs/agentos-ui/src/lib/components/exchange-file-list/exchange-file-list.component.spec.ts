@@ -44,6 +44,34 @@ describe('Exchange file list selection', () => {
   })
 })
 
+describe('Exchange file list rename', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
+
+  function setup(canWrite: boolean) {
+    const fixture = TestBed.createComponent(ExchangeFileListComponent)
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.NAMESPACE)
+    fixture.componentRef.setInput('canWrite', canWrite)
+    fixture.componentRef.setInput('rows', [{ path: 'docs/a.md', filename: 'a.md', meta: '', icon: 'description' }])
+    const renamed = jest.fn()
+    fixture.componentInstance.renameRequested.subscribe(renamed)
+    fixture.detectChanges()
+    const button = fixture.nativeElement.querySelector(
+      'ds-icon-button[icon="drive_file_rename_outline"] button'
+    ) as HTMLButtonElement | null
+    return { button, renamed }
+  }
+
+  it('relays a rename with the scope-qualified file', () => {
+    const { button, renamed } = setup(true)
+    button!.click()
+    expect(renamed).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.NAMESPACE, path: 'docs/a.md' })
+  })
+
+  it('offers no rename without write permission', () => {
+    expect(setup(false).button).toBeNull()
+  })
+})
+
 describe('Exchange file Git indicators', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
 
