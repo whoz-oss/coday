@@ -33,7 +33,9 @@ const fs = require('fs') as typeof import('fs')
 // ---------------------------------------------------------------------------
 
 const PROTOCOL_NAME = 'coday'
-const CODAY_PORT = '3049'
+// Express port of the PROD block of the port scheme (same as `npx @whoz-oss/coday-web`), fixed so the window origin
+// and the OAuth redirect URI never move.
+const CODAY_PORT = '3000'
 
 const STORAGE_FILE = join(app.getPath('userData'), 'preferences.json')
 const LOG_FILE = join(app.getPath('userData'), 'coday-desktop.log')

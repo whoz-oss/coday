@@ -183,8 +183,7 @@ An explicit choice is just as strict: if the port is taken, Coday stops with the
 | choose a whole block | `CODAY_PORT_BASE=<n>` (for example a third checkout on 3050) |
 | choose one internal service | `CODAY_AGENTOS_PORT`, `CODAY_FACTORY_PORT`, `CODAY_AGENTOS_BOLT_PORT` |
 
-The desktop app always uses port 3049 (a spare port of the prod block 3040), on purpose: the app keeps its saved
-preferences per address, so that address must not change.
+The desktop app uses the prod block like `npx @whoz-oss/coday-web` (Express 3000): the two cannot run at the same time.
 
 #### Why not 5000 or 7000?
 
