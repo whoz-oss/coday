@@ -470,26 +470,13 @@
                 <agentos-delegation-card [delegation]="item.delegation" [namespaceId]="namespaceId" />
               } @else if (item.kind === 'toolGroup') {
                 @let summary = toolGroupSummary(item.calls);
-                <div
-                  class="case-chat__tool-group"
-                  [class.case-chat__tool-group--running]="summary.pending > 0"
-                  [class.case-chat__tool-group--failed]="summary.pending === 0 && summary.failed > 0"
-                >
+                <div class="case-chat__tool-group">
                   <button
                     type="button"
                     class="case-chat__tool-group-header"
                     (click)="toggleToolGroup(item.groupId)"
                     [attr.aria-expanded]="isToolGroupExpanded(item.groupId)"
                   >
-                    <span class="case-chat__tool-call-icon" aria-hidden="true">
-                      @if (summary.pending > 0) {
-                        <span class="case-chat__tool-call-spinner"></span>
-                      } @else if (summary.failed > 0) {
-                        <span class="material-icons case-chat__tool-call-icon--error">error</span>
-                      } @else {
-                        <span class="material-icons case-chat__tool-call-icon--success">check_circle</span>
-                      }
-                    </span>
                     <span class="case-chat__tool-group-label">{{ summary.label }}</span>
                     <span class="case-chat__tool-group-count">
                       {{ summary.total }} tools

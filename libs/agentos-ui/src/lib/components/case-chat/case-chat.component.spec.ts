@@ -2921,6 +2921,154 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  /**
+   * A group of tool calls is a neutral card in every state (#1863): no status border, no shimmer, no status icon in its
+   * header. The calls inside an expanded group keep their own status look.
+   */
+  describe('tool-call group look (#1863)', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const toolName = 'FILES__readFile'
+    const request = (id: string): ToolRequestEvent => ({
+      ...base,
+      id: `req-${id}`,
+      type: 'ToolRequestEvent',
+      toolName,
+      toolRequestId: id,
+      args: '{"filePath":"a.ts"}',
+    })
+    const response = (id: string, success = true): ToolResponseEvent => ({
+      ...base,
+      id: `res-${id}`,
+      type: 'ToolResponseEvent',
+      toolName,
+      toolRequestId: id,
+      output: { content: 'ok' },
+      success,
+      images: [],
+      toolMetadata: {},
+    })
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function renderChat(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const ref = makeComponent()
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** The one group of the timeline, checked to carry no status class, and its header, checked to carry no icon. */
+    function expectNeutralGroup(host: HTMLElement): HTMLElement {
+      const groups = host.querySelectorAll<HTMLElement>('.case-chat__tool-group')
+      expect(groups).toHaveLength(1)
+      const group = groups[0]!
+      expect(group.classList.contains('case-chat__tool-group--running')).toBe(false)
+      expect(group.classList.contains('case-chat__tool-group--failed')).toBe(false)
+      const header = group.querySelector<HTMLElement>('.case-chat__tool-group-header')!
+      expect(header.querySelector('.case-chat__tool-call-icon')).toBeNull()
+      expect(header.querySelector('.case-chat__tool-call-spinner')).toBeNull()
+      expect(header.querySelector('.material-icons')).toBeNull()
+      // What stays: the label, the count and the chevron.
+      expect(header.querySelector('.case-chat__tool-group-label')).not.toBeNull()
+      expect(header.querySelector('.case-chat__tool-group-count')).not.toBeNull()
+      expect(header.querySelector('.case-chat__tool-call-chevron')).not.toBeNull()
+      return group
+    }
+
+    it('has no running look nor header spinner while a call is pending', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2')])
+      try {
+        expectNeutralGroup(host)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('has no failed look nor header icon when a call failed, collapsed, and keeps the textual failure count', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+      try {
+        const group = expectNeutralGroup(host)
+        expect(group.querySelector('.case-chat__tool-group-label')?.textContent).toBe('Used 2 tools')
+        const count = group.querySelector('.case-chat__tool-group-count')?.textContent ?? ''
+        expect(count).toContain('2 tools')
+        expect(count).toContain('1 failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('stays neutral once expanded, while each call keeps its own status look and icon', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+      try {
+        ref.instance['toggleToolGroup']('group-t-1')
+        ref.changeDetectorRef.detectChanges()
+
+        const group = expectNeutralGroup(host)
+        const calls = Array.from(
+          group.querySelectorAll<HTMLElement>('.case-chat__tool-group-calls .case-chat__tool-call')
+        )
+        expect(calls).toHaveLength(2)
+        const [ok, failed] = calls as [HTMLElement, HTMLElement]
+        expect(ok.classList.contains('case-chat__tool-call--success')).toBe(true)
+        expect(ok.classList.contains('case-chat__tool-call--error')).toBe(false)
+        expect(ok.querySelector('.case-chat__tool-call-icon')?.textContent?.trim()).toBe('check_circle')
+        expect(failed.classList.contains('case-chat__tool-call--error')).toBe(true)
+        expect(failed.classList.contains('case-chat__tool-call--success')).toBe(false)
+        expect(failed.querySelector('.case-chat__tool-call-icon')?.textContent?.trim()).toBe('error')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('has no success icon in its header when every call succeeded', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2')])
+      try {
+        const group = expectNeutralGroup(host)
+        expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
+        expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
   describe('guest tag next to the author of a turn', () => {
     const metadata = { id: '', created: '', modified: '', removed: false }
     const GUEST_INFO =
