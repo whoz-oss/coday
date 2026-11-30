@@ -210,7 +210,7 @@ function hasActiveSelection(): boolean {
   selector: 'agentos-case-chat',
   host: {
     // Files pasted anywhere on the chat screen, not only into the textarea (see ComposerAttachmentsService).
-    '(document:paste)': 'canStageFiles() && attachments.onDocumentPaste($event)',
+    '(document:paste)': 'onDocumentPaste($event)',
   },
   imports: [
     AgentActivityComponent,
@@ -1810,6 +1810,20 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       event.preventDefault()
       this.submit()
     }
+  }
+
+  /**
+   * A paste in the composer: images are staged when files can be, and the text paste is never cancelled. The guard
+   * must not be a `&&` expression in the template: a listener that returns `false` makes Angular cancel the event,
+   * which refused every paste while the agent runs, when /btw is used (#1847).
+   */
+  protected onComposerPaste(event: ClipboardEvent): void {
+    if (this.canStageFiles()) this.attachments.onPaste(event)
+  }
+
+  /** The same for a paste anywhere on the chat screen (see ComposerAttachmentsService.onDocumentPaste). */
+  protected onDocumentPaste(event: ClipboardEvent): void {
+    if (this.canStageFiles()) this.attachments.onDocumentPaste(event)
   }
 
   protected onPromptSelected(prompt: Prompt): void {
