@@ -21,9 +21,12 @@ launch-templates:
         inputs:
           tools: |
             java=temurin-25
-      - name: Expose JDK to Gradle
+            jq=1.7.1
+      - name: Expose JDK and jq
         script: |
           echo "JAVA_HOME=$(mise where java)" >> $NX_CLOUD_ENV
+          # mise tools are not on PATH by default: add jq's directory for the following steps
+          dirname "$(mise which jq)" >> $NX_CLOUD_PATH
       - name: Check Java version
         script: |
           echo "JAVA_HOME=$(mise where java)"
@@ -39,9 +42,11 @@ launch-templates:
       - name: Install Node Modules
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
 
+# Two jobs without `needs`, so they start together on two machines (as validate-ts / validate-jvm did).
 workflows:
-  main:
-    runs-on: linux-large-js-jdk25
+  validate-ts:
+    runs-on: linux-large-js
+    # No JDK needed: the JVM projects are excluded from this job.
     # Tasks run on this one machine, which fits most workspaces.
     # For a large workspace, uncomment workers to add 3 more machines like this one.
     # They start with every run: large runs can finish sooner, and runs usually use more credits.
@@ -54,11 +59,16 @@ workflows:
         script: |
           pnpm exec nx affected -t lint test --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=4 --verbose
 
+  validate-jvm:
+    runs-on: linux-large-js-jdk25
+    steps:
       # nx affected cannot take --projects="tag:platform:jvm-*" directly: the tag filter gets forwarded
       # to the underlying Gradle/Jest commands. Resolve the affected JVM project names first via
       # nx show projects, then pass the explicit names to nx run-many.
       - name: Test JVM projects
         script: |
+          # Fail loudly if jq is missing: the `|| true` below would otherwise turn it into a silent "No affected JVM projects".
+          command -v jq >/dev/null || { echo "::error::jq is not installed"; exit 1; }
           AFFECTED_AGENTOS=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]' || true)
           AFFECTED_FACTORY=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]' || true)
           AFFECTED_JVM=$(echo "$AFFECTED_AGENTOS $AFFECTED_FACTORY" | tr ' ' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
