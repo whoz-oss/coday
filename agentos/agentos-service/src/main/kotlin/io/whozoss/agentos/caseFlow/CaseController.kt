@@ -14,8 +14,11 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.api.case.CaseApi
 import io.whozoss.agentos.sdk.api.case.CaseDto
+import io.whozoss.agentos.sdk.api.case.CaseModelRequest
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
+import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
@@ -95,6 +98,12 @@ class CaseController(
      * 2. Otherwise → permission-filtered listing via [CaseService.findAccessibleByUserInNamespace]
      *    which respects FR15 (MEMBERs see only their own cases or those they were directly
      *    granted READ on).
+     *
+     * The case list of the UI uses this endpoint when a namespace administrator sees all the cases, either by
+     * choosing "All" or because the namespace shows them all
+     * ([io.whozoss.agentos.namespace.NamespaceService.resolveAdminCaseListing], `agentos.case.admin-case-listing-default`).
+     * That setting only drives the drawer: the authorization and the paths above do not depend on it. In that
+     * listing a case the caller has no direct relation on has no `role`.
      */
     @GetMapping("/by-parentId/{parentId}")
     @PreAuthorize("hasPermission(#parentId, 'Namespace', 'READ')")
@@ -185,15 +194,16 @@ class CaseController(
         val userId = userService.getCurrentUser().id.toString()
         resource.parentCaseId?.let { checkParentCasePermission(userId, it) }
         val metadata = EntityMetadata(id = resource.id ?: UUID.randomUUID())
-        val runCostThreshold = namespaceService.resolveRunCostThreshold(resource.namespaceId)
         val domain =
             Case(
                 metadata = metadata,
                 namespaceId = resource.namespaceId,
                 status = CaseStatus.CREATED,
                 title = resource.title ?: "Case ${metadata.id}",
-                runCostThreshold = resource.runCostThreshold ?: runCostThreshold,
+                // Left unset when the caller gives none: the service materialises the inherited value.
+                runCostThreshold = resource.runCostThreshold,
                 reasoningEffort = resource.reasoningEffort,
+                modelName = resource.modelName?.trim()?.takeIf { it.isNotEmpty() },
                 parentCaseId = resource.parentCaseId,
             )
         val saved = caseService.create(domain, resource.worktree)
@@ -245,6 +255,9 @@ class CaseController(
                     runCostThreshold = resource.runCostThreshold ?: existing.runCostThreshold,
                     // reasoningEffort is not changed here: an absent field must not erase the
                     // override, and null is a meaningful value. See setReasoningEffort.
+                    // modelName is not changed here for the same reason. See setModel.
+                    // summary and summaryMessageCount are not changed here either: they belong to
+                    // CaseSummaryService, a client cannot overwrite them.
                 )
             }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
@@ -262,6 +275,21 @@ class CaseController(
     ): CaseDto {
         val updated = caseService.setReasoningEffort(id, request.reasoningEffort)
         logger.info { "Case $id reasoning effort set to ${request.reasoningEffort}" }
+        return updated.withCallerMeta(userService.getCurrentUser().id.toString())
+    }
+
+    /**
+     * PUT /api/cases/{id}/model — set the case-level AI model override, or remove it with a null value. An unknown
+     * model name is refused with 400. Same permission as renaming the case.
+     */
+    @PutMapping("/{id}/model", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#id, 'Case', 'WRITE')")
+    override fun setModel(
+        @PathVariable id: UUID,
+        @RequestBody request: CaseModelRequest,
+    ): CaseDto {
+        val updated = caseService.setModel(id, request.modelName)
+        logger.info { "Case $id model set to ${request.modelName}" }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
     }
 
@@ -319,13 +347,25 @@ class CaseController(
         return if (caller.id == user.id) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
     }
 
+    /**
+     * POST /api/cases/{caseId}/messages — add a user message.
+     *
+     * `HUMAN` (team discussion, no agent runs) needs Case READ, so that a case MEMBER, a guest included, can chat
+     * with the people of the case. Every other body (legacy, `AGENT`, answer to a question, re-run) can start an
+     * agent turn and needs Case WRITE: refused with 403, and not hidden as a 404 since the caller can read the case.
+     */
     @PostMapping("/{caseId}/messages")
-    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     override fun addMessage(
         @PathVariable caseId: UUID,
         @RequestBody request: AddMessageRequest,
     ) {
         val user = userService.getCurrentUser()
+        if (request.mode != CaseMessageMode.HUMAN &&
+            !permissionService.hasPermission(user.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE)
+        ) {
+            throw AccessDeniedException("Only a case admin can address an agent")
+        }
         logger.info { "Adding message to case: $caseId" }
         val displayName =
             listOfNotNull(user.firstname, user.lastname)
@@ -333,10 +373,13 @@ class CaseController(
                 .ifBlank { user.metadata.id.toString() }
         val userActor = Actor(id = user.metadata.id.toString(), displayName = displayName, role = ActorRole.USER)
         caseService.addMessage(
-            caseId = caseId,
             actor = userActor,
-            content = listOf(MessageContent.Text(request.content)),
+            agentName = request.agentName,
             answerToEventId = request.answerToEventId,
+            caseId = caseId,
+            content = listOf(MessageContent.Text(request.content)),
+            mode = request.mode,
+            rerunOf = request.rerunOf,
             sessionContext = request.sessionContext,
         )
         logger.info { "Message added to case: $caseId" }
@@ -374,6 +417,20 @@ class CaseController(
         val reopened = caseService.reopenCase(caseId)
         logger.info { "Case reopened: $caseId" }
         return reopened.withCallerMeta(userId)
+    }
+
+    /** POST /api/cases/{caseId}/rewind — rewind an idle case to one of its user messages. */
+    @PostMapping("/{caseId}/rewind", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @ResponseStatus(HttpStatus.OK)
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    override fun rewindCase(
+        @PathVariable caseId: UUID,
+        @RequestBody request: RewindCaseRequest,
+    ): CaseDto {
+        logger.info { "Rewinding case: $caseId to event ${request.eventId}" }
+        val userId = userService.getCurrentUser().id.toString()
+        val rewound = caseService.rewindCase(caseId, request.eventId)
+        return rewound.withCallerMeta(userId)
     }
 
     /** POST /api/cases/{caseId}/read — record that the current user has read this case. Returns the updated case. */
@@ -480,6 +537,8 @@ internal fun toDto(entity: Case) =
         scheduledPromptId = entity.scheduledPromptId,
         runCostThreshold = entity.runCostThreshold,
         reasoningEffort = entity.reasoningEffort,
+        modelName = entity.modelName,
+        summary = entity.summary,
         created = entity.metadata.created,
         modified = entity.metadata.modified,
         // lastMessageAt is not stored on Case — it is resolved at list time by

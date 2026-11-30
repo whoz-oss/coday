@@ -8,11 +8,23 @@ import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
+import io.whozoss.factory.agentattempt.domain.AgentStepResultClaim
+import io.whozoss.factory.workflow.domain.WorkflowStepContract
+import io.whozoss.factory.workflow.domain.WorkflowDecision
+import io.whozoss.factory.workflow.domain.WorkflowTicket
+import io.whozoss.factory.sdk.spi.WorkspaceCaptureStatus
+import io.whozoss.factory.sdk.spi.NewFinding
+import io.whozoss.factory.sdk.spi.FindingSeverity
+import io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle
+import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.workflow.service.codeVerificationFacts
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.AttemptClaimConflictException
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
+import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
@@ -34,6 +46,7 @@ import io.whozoss.factory.sdk.spi.StepValidationContext
 import io.whozoss.factory.sdk.spi.StepValidationVerdict
 import io.whozoss.factory.sdk.spi.ToolEventView
 import io.whozoss.factory.sdk.spi.WorkspaceDelta
+import io.whozoss.factory.workflow.domain.LegacyStepContract
 import io.whozoss.factory.workflow.domain.HumanInteractionEventRecord
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.ResponsibilityKind
@@ -147,8 +160,8 @@ class CapabilityExecutionService(
      * tests may omit it and the phases then run inline.
      */
     private val transactionManager: PlatformTransactionManager? = null,
-    /** Wall-clock observation budget handed to the adapter turn observer. */
-    private val agentObservationTimeoutMs: Long = 600_000L,
+    /** Wall-clock / activity observation budget handed to the adapter turn observer (optional override over [agentOsAdapterProperties]). */
+    private val agentObservationTimeoutMs: Long? = null,
     /** Lease TTL of the durable attempt claim (a live lease fences a competing worker). */
     private val agentLeaseTtlMs: Long? = 3_600_000L,
     /**
@@ -177,21 +190,23 @@ class CapabilityExecutionService(
     private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
     /** Factory-authoritative PR file scope used by scoped review agents. */
     private val pullRequestReviewScopeResolver: PullRequestReviewScopeResolver? = null,
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val workspaceDeltaCollector: WorkspaceDeltaCollector? = null,
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val pluginManager: PluginManager? = null,
-    @Lazy
-    @Autowired(required = false)
+    @param:Lazy
+    @param:Autowired(required = false)
     private val runService: RunService? = null,
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val registeredBriefContributors: List<FactoryBriefContributor> = emptyList(),
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val registeredStepResultValidators: List<FactoryStepResultValidator> = emptyList(),
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val agentOsWorkspaceIdentityValidator: AgentOsWorkspaceIdentityValidator? = null,
-    @Autowired(required = false)
+    @param:Autowired(required = false)
     private val worktreeExecutionOccupancyService: WorktreeExecutionOccupancyService? = null,
+    @param:Autowired(required = false)
+    private val standaloneWorkspaceProvisioning: io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -211,6 +226,24 @@ class CapabilityExecutionService(
 
     /** The durable ids produced by the agent claim phase (Phase 1). */
     private data class AgentClaim(val attemptId: String, val capabilityToken: String?)
+
+    /** Pre-claim preparation. Never dispatches an agent and never touches an existing attempt. */
+    fun prepareAgentWorkspace(scope: TenantScope, namespaceId: String, workflowId: String, step: WorkflowStepDefinition) {
+        val provisioning = standaloneWorkspaceProvisioning?.takeIf { it.enabled } ?: return
+        if (!agentOsAdapterProperties.enabled &&
+            projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE }) {
+            throw io.whozoss.factory.workspace.TerminalWorkspaceAdoptionException(
+                "AGENT_POLLING_WORKSPACE_UNSUPPORTED: code workflows require the durable AgentOS bridge")
+        }
+        val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        if (parentRunIdOf(instance) != null ||
+            !projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE } ||
+            durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, step.id) != null) return
+        val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
+        val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
+        provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
+            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance))
+    }
 
     fun resolveAndRecord(
         scope: TenantScope,
@@ -232,6 +265,8 @@ class CapabilityExecutionService(
     /**
      * True when the latest attempt of [stepId] has an accepted PASS or FAIL result
      * (e.g. submitted after an out-of-band resumption of a NEEDS_RESEARCH step).
+     * NEEDS_RESEARCH and IN_PROGRESS are not final: the former is blocked on research, the latter is a poll
+     * the sequencer parks in `waiting_external`.
      */
     fun hasAcceptedFinalResult(
         scope: TenantScope,
@@ -241,8 +276,95 @@ class CapabilityExecutionService(
     ): Boolean {
         val latest = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
         val accepted = agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, stepId, latest.attemptId) ?: return false
-        return accepted.status != io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.NEEDS_RESEARCH
+        return accepted.status == AgentStepResultStatus.PASS || accepted.status == AgentStepResultStatus.FAIL
     }
+
+    /** A finalized durable attempt may be replayed without dispatching a second turn. */
+    fun hasFinalizedAttempt(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String): Boolean {
+        val attempt = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
+        return attempt.status.terminal
+    }
+
+    /** Every durable attempt of the workflow, read once so a caller can check several steps without rereading. */
+    fun attemptsOf(scope: TenantScope, namespaceId: String, workflowId: String): List<DurableAgentAttempt> =
+        durableAgentAttemptService.findByWorkflow(scope, namespaceId, workflowId)
+
+    /**
+     * Id of the attempt a user cancelled (Stop) that the step must now be sealed `cancelled` for, or
+     * `null` when there is none.
+     *
+     * The recognition is bound to the attempt being sealed, never to "some old attempt of the step":
+     * the latest attempt of the step must be `interrupted` with failure code [USER_CANCELLED] and,
+     * when the step state carries an `execution` (outcome-managed run), that attempt must be pinned
+     * to the step's current execution (`contextEnvelope.inputs.stepExecutionId`). A legitimate re-arm
+     * (retry, research or answer resumption) registers a new attempt or starts a new execution, so it
+     * is never re-sealed by the cancellation of a previous one. The caller additionally restricts the
+     * check to a step whose status a live attempt holds (`running` or `waiting_human`).
+     *
+     * [attempts] are the attempts of the workflow when the caller already loaded them (the sequencer prelude
+     * loads them once for all steps); otherwise they are read here. The attempt status and failure code are
+     * checked BEFORE the context envelope is read, and an unreadable envelope means "not bound" (logged at
+     * WARN), never an exception: a step that is not cancelled must never fail because of an old envelope.
+     */
+    fun userCancelledAttemptId(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        attempts: List<DurableAgentAttempt>? = null,
+    ): String? {
+        val latest = (attempts ?: durableAgentAttemptService.findByWorkflow(scope, namespaceId, workflowId))
+            .filter { it.stepId == stepId }
+            .maxByOrNull { it.attemptNumber }
+            ?: return null
+        if (latest.status != AgentAttemptStatus.INTERRUPTED || latest.failureCode != USER_CANCELLED) return null
+        val currentExecutionId = currentExecution(scope, namespaceId, workflowId, stepId)?.get("executionId")
+        val boundToCurrentExecution = currentExecutionId == null ||
+            pinnedExecutionId(latest) == currentExecutionId
+        return latest.attemptId.takeIf { boundToCurrentExecution }
+    }
+
+    /** The execution an attempt is pinned to, or `null` when it has none or its context envelope cannot be read. */
+    private fun pinnedExecutionId(attempt: DurableAgentAttempt): Any? {
+        val envelope = attempt.contextEnvelope ?: return null
+        return try {
+            AttemptContextEnvelope.fromJson(envelope).inputs["stepExecutionId"]
+        } catch (error: Exception) {
+            logger.warn { "Context envelope of attempt '${attempt.attemptId}' is unreadable (${error.javaClass.simpleName}); treated as not bound to the current execution" }
+            null
+        }
+    }
+
+    /**
+     * A waiting step may resume a completed turn, a standard queryUser turn returned to
+     * RUNNING, or the fresh pending N+1 registered by a legacy question answer.
+     * A pending first attempt or an unanswered WAITING_HUMAN attempt is not resumable.
+     */
+    fun canResumeWaitingAgentStep(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String): Boolean {
+        val attempt = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
+        return attempt.status.terminal || attempt.status == AgentAttemptStatus.RUNNING ||
+            (attempt.attemptNumber > 1 && attempt.status == AgentAttemptStatus.PENDING)
+    }
+
+    /** Recovery uses the same validators for every workflow, never a raw PASS shortcut. */
+    fun finalizeRecoveredAttempt(
+        scope: TenantScope, attempt: DurableAgentAttempt, ownerToken: String, observation: AgentOsObservationResult,
+    ): Boolean {
+        val steps = projectedSteps(scope, attempt.namespaceId, attempt.workflowId)
+        val step = steps.find { it.id == attempt.stepId } ?: return false
+        newTransaction<Unit> {
+            finalizeAgentAttempt(
+                scope, attempt.namespaceId, attempt.workflowId, step,
+                AgentReservation(attempt.attemptId, attempt.caseId, ownerToken, attempt.capabilityToken, attempt.parentCaseId, turnStarted = true),
+                observation.verdict, runtimeProof = observation.runtimeProof,
+            )
+        }
+        return true
+    }
+
+    /** Exact structured result of the capability execution; never derive decisions from output prose. */
+    fun acceptedStepResult(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String, attemptId: String) =
+        agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, stepId, attemptId)
 
     /**
      * Code capability: external process execution (Phase 2) then a short
@@ -257,14 +379,26 @@ class CapabilityExecutionService(
     ): CapabilityExecution {
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
         val parentRunId = parentRunIdOf(instance)
-        val occupancyService = if (parentRunId != null) {
+        // The CI check only reads `.git` files and calls GitHub: it never writes the worktree, so it must not take
+        // the exclusive occupancy (a writer holding it would otherwise fail every poll).
+        val readOnlyCiCheck = step.responsibility.name == GITHUB_PR_CHECKS
+        val occupancyService = if (!readOnlyCiCheck && (parentRunId != null || hasAdoptedStandaloneWorkspace(scope, instance))) {
             worktreeExecutionOccupancyService
                 ?: error("Worktree execution occupancy service is required for parent Run code fragments")
         } else null
         val ownerId = "code:${UUID.randomUUID()}"
         val occupancy = try {
-            occupancyService?.acquireForWorkflow(scope, parentRunId!!, "code", ownerId, repoRoot)
+            occupancyService?.acquireForWorkflow(scope, parentRunId ?: workflowId, "code", ownerId, repoRoot)
         } catch (_: WorktreeExecutionOccupancyConflict) {
+            // Second safeguard: a read-only CI poll never fails because of a writer, it just polls again.
+            if (readOnlyCiCheck) {
+                return CapabilityExecution(
+                    CapabilityOutcome.ExternalPending(
+                        stepId = step.id, source = "ci-checks", reason = "CI_WORKTREE_OCCUPIED",
+                        summary = "The run worktree is occupied by another writer; the CI check will be retried.",
+                    ),
+                )
+            }
             return CapabilityExecution(
                 CapabilityOutcome.CodeRefused(
                     stepId = step.id,
@@ -289,6 +423,8 @@ class CapabilityExecutionService(
         val execution = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
             is CapabilityOutcome.BranchPrepared -> newTransaction { recordBranchPreparation(scope, namespaceId, workflowId, step, outcome) }
+            is CapabilityOutcome.CiChecksCompleted -> newTransaction { recordCiChecks(scope, namespaceId, workflowId, step, outcome) }
+            is CapabilityOutcome.ExternalPending -> newTransaction { recordCiChecks(scope, namespaceId, workflowId, step, outcome) }
             else -> CapabilityExecution(outcome)
         }
         // Release only on outcomes whose contract proves that no process was spawned, or that
@@ -298,6 +434,8 @@ class CapabilityExecutionService(
         val safelyFinished = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> !outcome.timedOut
             is CapabilityOutcome.CodeRefused -> outcome.code in PRE_SPAWN_CODE_REFUSALS
+            // The CI check only reads the worktree and calls GitHub: no process was spawned.
+            is CapabilityOutcome.CiChecksCompleted, is CapabilityOutcome.ExternalPending -> true
             else -> false
         }
         if (occupancy != null && safelyFinished) {
@@ -357,7 +495,7 @@ class CapabilityExecutionService(
             if (!eligibleIds.add(id)) continue
             steps[id]?.dependsOn?.forEach(queue::addLast)
         }
-        return evidenceRepository.list(scope, namespaceId, workflowId)
+        return applicableEvidence(scope, namespaceId, workflowId)
             .asReversed()
             .firstNotNullOfOrNull { evidence ->
                 if (evidence.stepId !in eligibleIds || evidence.kind != AGENT_RESULT_EVIDENCE_KIND || evidence.outcome != "pass") {
@@ -365,7 +503,7 @@ class CapabilityExecutionService(
                 }
                 val outputs = evidence.facts["outputs"] as? Map<*, *> ?: return@firstNotNullOfOrNull null
                 when (val claims = outputs["claims"]) {
-                    is io.whozoss.factory.agentattempt.domain.AgentStepResultClaim -> claims.modifiedFiles
+                    is AgentStepResultClaim -> claims.modifiedFiles
                     is Map<*, *> -> (claims["modifiedFiles"] as? List<*>)?.filterIsInstance<String>()
                     else -> null
                 }
@@ -406,14 +544,11 @@ class CapabilityExecutionService(
         namespaceId: String,
         ticket: String?,
         workflowId: String,
-    ): String {
-        val trustedComponent = trustedWorkflowTicket(scope, namespaceId, workflowId)
-            ?.takeIf { TRUSTED_TICKET.matches(it) }
-            ?: ticket?.takeIf { TRUSTED_TICKET.matches(it) }
-            ?: workflowId
-        val sanitized = trustedComponent.replace(Regex("[^A-Za-z0-9._-]"), "-").trim('-', '.').take(100)
-        return "factory/$sanitized"
-    }
+    ): String = WorkflowTicket.branchName(
+        trustedTicket = trustedWorkflowTicket(scope, namespaceId, workflowId),
+        fallbackTicket = ticket,
+        workflowId = workflowId,
+    )
 
     /**
      * Builds the brief handed to the agent persona. It is assembled by Factory
@@ -464,8 +599,12 @@ class CapabilityExecutionService(
     ): BriefAssembly {
         val ticketInstruction = briefFromTicket(ticket)
         val entryStep = step.dependsOn.isEmpty()
-        val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
+        val evidence = applicableEvidence(scope, namespaceId, workflowId)
         val inputs = LinkedHashMap<String, Any?>()
+        currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")?.let { inputs["stepExecutionId"] = it }
+        workflowRepository.findInstance(scope, namespaceId, workflowId)?.projection?.get("correctionContext")?.let {
+            inputs["correctionContext"] = it
+        }
         if (step.dependsOn.isNotEmpty()) {
             for (dependency in step.dependsOn) {
                 val item = evidence.lastOrNull {
@@ -500,7 +639,12 @@ class CapabilityExecutionService(
                     val kind = ResponsibilityKind.fromWire(kindWire) ?: ResponsibilityKind.AGENT
                     val name = s["name"] as? String ?: id
                     val respName = respMap?.get("name") as? String
-                    id to WorkflowStepDefinition(id, name, WorkflowStepResponsibility(kind, respName), deps)
+                    id to WorkflowStepDefinition(
+                        id, name, WorkflowStepResponsibility(kind, respName), deps,
+                        WorkflowStepContract.fromJson(s),
+                        WorkflowDecision.parse(s["decision"]),
+                        s["join"] as? String,
+                    )
                 }?.toMap()
                 if (definitionSteps == null) return@run null
                 val ancestors = transitiveAncestors(step.dependsOn, definitionSteps)
@@ -654,14 +798,14 @@ class CapabilityExecutionService(
 
         // §6.1 step 3: strict distinction between unavailable workspace evidence
         // and business/artifact rejection.
-        if (workspaceDelta.captureStatus != io.whozoss.factory.sdk.spi.WorkspaceCaptureStatus.COMPLETE) {
+        if (workspaceDelta.captureStatus != WorkspaceCaptureStatus.COMPLETE) {
             val reason = workspaceDelta.degradedReason ?: "Workspace evidence is ${workspaceDelta.captureStatus}"
             return StepValidationVerdict.Rejected(
                 reasonCode = "WORKSPACE_EVIDENCE_UNAVAILABLE",
                 findings = listOf(
-                    io.whozoss.factory.sdk.spi.NewFinding(
+                    NewFinding(
                         code = "WORKSPACE_EVIDENCE_UNAVAILABLE",
-                        severity = io.whozoss.factory.sdk.spi.FindingSeverity.MAJOR,
+                        severity = FindingSeverity.MAJOR,
                         message = "Workspace delta could not be captured ($reason); cannot validate step '${step.id}'.",
                         stepId = step.id,
                     ),
@@ -694,9 +838,9 @@ class CapabilityExecutionService(
                 StepValidationVerdict.Rejected(
                     reasonCode = "STEP_VALIDATOR_EXCEPTION",
                     findings = listOf(
-                        io.whozoss.factory.sdk.spi.NewFinding(
+                        NewFinding(
                             code = "STEP_VALIDATOR_EXCEPTION",
-                            severity = io.whozoss.factory.sdk.spi.FindingSeverity.MAJOR,
+                            severity = FindingSeverity.MAJOR,
                             message = error.message ?: error.javaClass.simpleName,
                             stepId = step.id,
                         ),
@@ -732,6 +876,7 @@ class CapabilityExecutionService(
     }
 
     private fun renderBrief(step: WorkflowStepDefinition, assembly: BriefAssembly): String {
+        if (step.contract != null) return renderExplicitBrief(step, assembly)
         val ticketInstruction = assembly.ticketInstruction
         val entryStep = assembly.entryStep
         val inputs = assembly.inputs
@@ -753,16 +898,8 @@ class CapabilityExecutionService(
             if (!entryStep && runBrief != null) appendLine("Run brief handoff: ${renderValue(runBrief)}")
             appendLine()
             appendLine("## Execution contract")
-            if (entryStep) {
-                appendLine("- This is an entry step. Frame the handoff before completing it: objective, scope and exclusions, criteria explicitly supplied by the user or workflow, constraints, and open questions.")
-                appendLine("- If the initial intention is absent or ambiguous, call queryUser and wait for the answer. Do not submit FAIL merely because clarification is needed.")
-                appendLine("- If queryUser is unavailable, do not bypass clarification by guessing or silently widening scope; report the clarification blocker only as a justified terminal failure when no supported continuation exists.")
-                appendLine("- Include one durable Markdown artifact in the normal artifacts list with kind 'run-brief', encoding 'markdown', and content sections: Objectif, Périmètre et exclusions, Critères, Contraintes, Questions ouvertes.")
-                appendLine("- Do not invent criteria or turn a request for analysis into an implementation task.")
-            } else {
-                appendLine("- Consume the structured dependency inputs and the run-brief handoff above while following this step's own instructions; the original user request remains the governing intention.")
-                appendLine("- Preserve every run-brief artifact received from direct dependencies unchanged in this step's artifacts so later steps can relay the correct branch framing. Add separate artifacts for this step's own work; never rewrite or merge independent framings.")
-            }
+            val legacyContract = LegacyStepContract.obligations(step)
+            append(legacyContract.renderHandoff())
             if (step.responsibility.name == A11Y_REVIEWER_AGENT) {
                 appendLine()
                 appendLine("## Accessibility review scope")
@@ -794,18 +931,64 @@ class CapabilityExecutionService(
                     appendLine(section)
                 }
             }
-            appendLine("- Choose deliverables from the work actually requested when the definition has no explicit deliverable metadata:")
-            appendLine("  - Analysis or design: provide reasoned findings, decisions/options, constraints, open questions, and a durable Markdown artifact; do not implement unless requested.")
-            appendLine("  - Implementation: provide the scoped changes and concrete verification evidence available under the run policy; do not claim checks that were not run.")
-            appendLine("  - Review: provide prioritized findings with locations/evidence and residual risks; do not modify code unless requested.")
-            appendLine("- If clarification is required, call queryUser, wait for the answer, then continue the same step. If that tool is unavailable, do not guess or bypass the clarification requirement.")
-            appendLine(resultSubmissionInstruction())
-            appendLine("- Submit NEEDS_RESEARCH only when missing research blocks a reliable PASS/FAIL decision; identify the missing business information and useful references in the summary/findings.")
-            appendLine("- Otherwise use PASS or FAIL according to this step's criteria. Do not invent criteria.")
-            appendLine("- Call the tool with its structured arguments. Do not return free-form JSON as the result.")
-            appendLine("- If Factory rejects the result schema, correct the tool payload and retry; that rejection is not a step verdict.")
-            append("- Once Factory accepts the result, stop working on this step.")
+            append(legacyContract.renderDeliverables())
+            append(routingInstruction(step))
+            append(resultProtocol())
         }
+    }
+
+    /** Explicit contracts replace legacy business defaults, never the Factory result protocol. */
+    private fun renderExplicitBrief(step: WorkflowStepDefinition, assembly: BriefAssembly): String = buildString {
+        val contract = requireNotNull(step.contract)
+        assembly.controllerRequest?.let {
+            appendLine("## User request")
+            appendLine(it)
+            appendLine()
+        }
+        appendLine("## Current step")
+        appendLine("Id: ${step.id}")
+        appendLine("Name: ${step.name}")
+        appendLine("Role: ${step.responsibility.name ?: step.responsibility.kind.wire}")
+        appendLine("Scope: Work only on this step.")
+        assembly.ticketInstruction?.let { appendLine("Ticket context: $it") }
+        if (assembly.inputs.isNotEmpty()) appendLine("Inputs: ${renderValue(assembly.inputs)}")
+        assembly.runBrief?.let { appendLine("Run brief handoff: ${renderValue(it)}") }
+        appendLine()
+        appendLine("## Entry / Preparation")
+        contract.entry.forEach { appendLine("- $it") }
+        appendLine()
+        appendLine("## Mission")
+        appendLine(contract.mission)
+        appendLine()
+        appendLine("## Exit / Deliverables")
+        contract.exit.forEach { appendLine("- $it") }
+        if (assembly.pluginSections.isNotEmpty()) {
+            appendLine()
+            appendLine("## Context contributions")
+            assembly.pluginSections.forEach { appendLine(it) }
+        }
+        appendLine()
+        appendLine("## Factory execution protocol")
+        appendLine("- Entry and exit prose are agent obligations, not machine-verified predicates. Factory still validates the structured result and configured validators.")
+        appendLine("- If clarification is required, call queryUser, wait for the answer, then continue the same step. If unavailable, report the blocker; do not guess.")
+        append(routingInstruction(step))
+        append(resultProtocol())
+    }
+
+    private fun routingInstruction(step: WorkflowStepDefinition): String = step.decision?.let { decision ->
+        "\n## Route decision\nSubmit selectedRoutes on PASS: ${decision.routes.joinToString { it.name }}. " +
+            "Mode: ${decision.mode}; select ${if (decision.mode == "single") "exactly one" else "one or more"} named routes. " +
+            "Return route names, never step IDs. Do not include selectedRoutes on FAIL or NEEDS_RESEARCH.\n"
+    }.orEmpty()
+
+    private fun resultProtocol(): String = buildString {
+        appendLine(resultSubmissionInstruction())
+        appendLine("- Submit NEEDS_RESEARCH only when missing research blocks a reliable PASS/FAIL decision; identify the missing business information and useful references in the summary/findings.")
+        appendLine("- Submit IN_PROGRESS only when this step's instructions ask you to wait for an external condition that is still pending; Factory will call you again later (optional retryAfterSeconds 30-300).")
+        appendLine("- Otherwise use PASS or FAIL according to this step's criteria. Do not invent criteria.")
+        appendLine("- Call the tool with its structured arguments. Do not return free-form JSON as the result.")
+        appendLine("- If Factory rejects the result schema, correct the tool payload and retry; that rejection is not a step verdict.")
+        append("- Once Factory accepts the result, stop working on this step.")
     }
 
     private fun buildBrief(
@@ -816,7 +999,7 @@ class CapabilityExecutionService(
         ticket: String?,
     ): String {
         val assembly = assembleBrief(scope, namespaceId, workflowId, step, ticket)
-        return if (step.responsibility.name == GITAY_AGENT) {
+        return if (step.contract == null && step.responsibility.name == GITAY_AGENT) {
             renderGitayBrief(step, assembly, expectedFactoryBranch(scope, namespaceId, ticket, workflowId))
         } else {
             renderBrief(step, assembly)
@@ -850,6 +1033,7 @@ class CapabilityExecutionService(
         appendLine("- A final detached HEAD, existing/divergent branch, another unexpected state, changed or unreadable HEAD, tool refusal, or unverifiable state requires structured FAIL.")
         appendLine("- Do not infer success from prose. Factory accepts success only through its configured structured result tool.")
         appendLine("- Forbidden: file edits, add, commit, push, fetch, stash, reset, merge, branch deletion, and worktree creation/removal.")
+        append(routingInstruction(step))
         appendLine("- Once Factory accepts the structured result, stop.")
     }
 
@@ -884,7 +1068,7 @@ class CapabilityExecutionService(
         expectedAmendmentSeq: Long? = null,
     ): Pair<String, AttemptContextEnvelope> {
         val assembly = assembleBrief(scope, namespaceId, workflowId, step, ticket)
-        val brief = if (step.responsibility.name == GITAY_AGENT) {
+        val brief = if (step.contract == null && step.responsibility.name == GITAY_AGENT) {
             renderGitayBrief(step, assembly, expectedFactoryBranch(scope, namespaceId, ticket, workflowId))
         } else {
             renderBrief(step, assembly)
@@ -906,6 +1090,110 @@ class CapabilityExecutionService(
         )
         return brief to envelope
     }
+
+    /** Allocate a fresh, context-pinned attempt once per correction execution, before any dispatch. */
+    private fun prepareCorrectionAttempt(scope: TenantScope, namespace: String, workflow: String,
+                                         step: WorkflowStepDefinition, ticket: String?) {
+        val execution = currentExecution(scope, namespace, workflow, step.id) ?: return
+        if (((execution["executionNumber"] as? Number)?.toInt() ?: 1) <= 1) return
+        check(agentOsAdapterProperties.enabled) { "OUTCOME_REPLAY_REQUIRES_DURABLE_BRIDGE" }
+        val executionId = execution["executionId"] as String
+        withReservationLock("${scope.organizationId}|${scope.workstreamId}|$namespace|$workflow|${step.id}") {
+            newTransaction<Unit> {
+                val predecessor = durableAgentAttemptService.findLatestForStep(scope, namespace, workflow, step.id)
+                if (predecessor?.resumptionContext == "outcome-execution:$executionId") return@newTransaction
+                // Questions/research may have created successors within the same execution.
+                if (predecessor?.contextEnvelope?.let { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] } == executionId) return@newTransaction
+                check(predecessor == null || predecessor.status.terminal) { "CORRECTION_PREDECESSOR_ACTIVE" }
+                val number = durableAgentAttemptService.nextAttemptNumber(scope, namespace, workflow, step.id)
+                val attemptId = retryAttemptId(workflow, step.id, number)
+                val instance = requireNotNull(workflowRepository.findInstance(scope, namespace, workflow))
+                val (template, envelope) = buildContextEnvelope(scope, namespace, workflow, step, ticket, number,
+                    step.responsibility.name ?: "agent", instance.amendmentSeq)
+                val brief = renderSubmissionIdentifiers(template, attemptId)
+                val family = resolveCaseFamily(scope, namespace, workflow, step, requireSingleEntryAgentStep(scope, namespace, workflow)?.id)
+                val environment = workEnvironmentRepository?.findLatestByWorkflowId(scope, parentRunIdOf(instance) ?: workflow)
+                val token = issueDurableCapability(scope, namespace, workflow, step, attemptId, family.caseId,
+                    step.responsibility.name ?: "agent", brief)
+                durableAgentAttemptService.registerRetry(scope, DurableAgentAttempt(
+                    attemptId, family.caseId, namespace, workflow, step.id, number, step.responsibility.name ?: "agent",
+                    capabilityToken = token, brief = brief,
+                    contextEnvelope = envelope.copy(briefHash = CanonicalJsonHash.sha256(brief)).toJson(),
+                    resumptionContext = "{\"reason\":\"outcome-correction\",\"executionId\":\"$executionId\"}", expectedAmendmentSeq = instance.amendmentSeq,
+                    environmentRef = environment?.environmentId ?: predecessor?.environmentRef,
+                    expectedEnvironmentRevision = environment?.revision ?: predecessor?.expectedEnvironmentRevision,
+                    rootCaseId = family.rootCaseId, parentCaseId = family.parentCaseId,
+                ))
+            }
+        }
+    }
+
+    /**
+     * Re-arms an `IN_PROGRESS` agent step for its next poll: registers attempt N+1 on the SAME case family as the
+     * predecessor, with a fresh capability and a successor brief carrying an `External poll continuation` section.
+     *
+     * It only acts when the sequencer actually parked the step on the latest attempt (the step payload `poll` entry
+     * names that very attempt), so a crash-replay of a finalized attempt replays its outcome instead of dispatching
+     * a poll early. Nothing is dispatched here: the attempt is only registered.
+     */
+    private fun preparePollAttempt(scope: TenantScope, namespace: String, workflow: String, step: WorkflowStepDefinition) {
+        val poll = workflowRepository.findStepStates(scope, namespace, workflow).firstOrNull { it.stepId == step.id }
+            ?.payload?.get("poll") as? Map<*, *> ?: return
+        val parkedAttemptId = poll["attemptId"] as? String ?: return
+        withReservationLock("${scope.organizationId}|${scope.workstreamId}|$namespace|$workflow|${step.id}") {
+            newTransaction<Unit> {
+                val predecessor = durableAgentAttemptService.findLatestForStep(scope, namespace, workflow, step.id)
+                    ?: return@newTransaction
+                if (predecessor.attemptId != parkedAttemptId || !predecessor.status.terminal ||
+                    predecessor.failureCode != AGENT_IN_PROGRESS_CODE
+                ) return@newTransaction
+                val number = durableAgentAttemptService.nextAttemptNumber(scope, namespace, workflow, step.id)
+                val attemptId = retryAttemptId(workflow, step.id, number)
+                val pollNumber = ((poll["pollCount"] as? Number)?.toInt() ?: 1) + 1
+                val supplement = buildString {
+                    appendLine("## External poll continuation")
+                    appendLine("This is poll #$pollNumber of an external condition this step waits for. The previous attempt reported IN_PROGRESS:")
+                    appendLine("<<<")
+                    appendLine((poll["reason"] as? String).orEmpty().take(POLL_SUMMARY_IN_BRIEF))
+                    appendLine(">>>")
+                    append("Re-check the external condition. Submit IN_PROGRESS again only if it is still pending; ")
+                    append("submit PASS or FAIL once it has settled. Use the identifiers above and never reuse those of a previous attempt.")
+                }
+                val brief = SuccessorAttempts.brief(predecessor, attemptId, supplement)
+                durableAgentAttemptService.registerRetry(scope, DurableAgentAttempt(
+                    attemptId = attemptId,
+                    caseId = predecessor.caseId,
+                    namespaceId = namespace,
+                    workflowId = workflow,
+                    stepId = step.id,
+                    attemptNumber = number,
+                    agentName = predecessor.agentName,
+                    capabilityToken = SuccessorAttempts.issueCapability(
+                        agentStepResultService, attemptRepository, scope, predecessor, attemptId, brief, namespace, workflow, step.id,
+                    ),
+                    brief = brief,
+                    contextEnvelope = SuccessorAttempts.envelope(predecessor, brief, number),
+                    resumptionContext = "{\"reason\":\"external-poll\",\"pollNumber\":$pollNumber}",
+                    expectedAmendmentSeq = predecessor.expectedAmendmentSeq,
+                    environmentRef = predecessor.environmentRef,
+                    expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
+                    rootCaseId = predecessor.rootCaseId,
+                    parentCaseId = predecessor.parentCaseId,
+                ))
+            }
+        }
+    }
+
+    private fun applicableEvidence(scope: TenantScope, namespace: String, workflow: String): List<WorkflowEvidenceItem> {
+        val states = workflowRepository.findStepStates(scope, namespace, workflow).associateBy { it.stepId }
+        return evidenceRepository.list(scope, namespace, workflow).filter { item ->
+            val execution = states[item.stepId]?.payload?.get("execution") as? Map<*, *>
+            execution == null || item.facts["executionId"] == execution["executionId"]
+        }
+    }
+
+    private fun currentExecution(scope: TenantScope, namespace: String, workflow: String, step: String): Map<*, *>? =
+        workflowRepository.findStepStates(scope, namespace, workflow).firstOrNull { it.stepId == step }?.payload?.get("execution") as? Map<*, *>
 
     /** The frozen brief + serialized envelope of an attempt, reused verbatim on replay. */
     private data class FrozenContext(val brief: String, val envelopeJson: String)
@@ -1031,13 +1319,63 @@ class CapabilityExecutionService(
                 // Reuse the same bounded/redacted representation as the terminal
                 // session evidence. This improves new runs while the cockpit still
                 // correlates legacy rich session evidence through evidenceId.
-                facts = mapOf("stepId" to step.id, "verdict" to outcome.verdict) +
-                    io.whozoss.factory.workflow.service.codeVerificationFacts(outcome),
+                facts = mapOf("stepId" to step.id, "verdict" to outcome.verdict,
+                    "executionId" to currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")) +
+                    codeVerificationFacts(outcome),
                 idempotencyKey = null,
                 createdAt = null,
             ),
         )
         return CapabilityExecution(outcome, codeTransitionId = codeTransitionId, evidenceId = evidenceId)
+    }
+
+    /**
+     * Records the verdict of the deterministic CI check as a `ci-checks` evidence bound to the current step
+     * execution. A pending poll is recorded too (outcome `pending`) so the cockpit can show the last observation,
+     * but only a `failed` verdict of the current execution can ever trigger a correction return.
+     */
+    private fun recordCiChecks(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+        outcome: CapabilityOutcome,
+    ): CapabilityExecution {
+        val executionId = currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")
+        val (label, facts) = when (outcome) {
+            is CapabilityOutcome.CiChecksCompleted -> (if (outcome.passed) "pass" else "fail") to mapOf<String, Any?>(
+                "verdict" to if (outcome.passed) "passed" else "failed",
+                "prNumber" to outcome.prNumber,
+                "prUrl" to outcome.prUrl,
+                "headSha" to outcome.headSha,
+                "branch" to outcome.branch,
+                "checks" to outcome.checks.take(MAX_CI_CHECKS),
+                "failedChecks" to outcome.failedChecks.take(MAX_CI_CHECKS),
+            )
+            is CapabilityOutcome.ExternalPending -> "pending" to (
+                mapOf<String, Any?>("verdict" to "pending", "reason" to outcome.reason, "summary" to outcome.summary) + outcome.facts
+                )
+            else -> error("Not a CI checks outcome: ${outcome.javaClass.simpleName}")
+        }
+        val evidenceId = UUID.randomUUID().toString()
+        evidenceRepository.append(
+            scope,
+            namespaceId,
+            workflowId,
+            WorkflowEvidenceItem(
+                evidenceId = evidenceId,
+                namespaceId = namespaceId,
+                workflowId = workflowId,
+                stepId = step.id,
+                kind = CI_CHECKS_EVIDENCE_KIND,
+                outcome = label,
+                source = mapOf("kind" to "factory-ci-checks"),
+                facts = mapOf("stepId" to step.id, "executionId" to executionId).filterValues { it != null } + facts,
+                idempotencyKey = null,
+                createdAt = null,
+            ),
+        )
+        return CapabilityExecution(outcome, evidenceId = evidenceId)
     }
 
     private fun recordHuman(
@@ -1060,6 +1398,7 @@ class CapabilityExecutionService(
                 revision = 1,
                 payload = linkedMapOf(
                     "stepId" to step.id,
+                    "executionId" to currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId"),
                     "role" to outcome.role,
                     "actions" to listOf(
                         mapOf("id" to "approve", "label" to "Approuver"),
@@ -1103,6 +1442,11 @@ class CapabilityExecutionService(
             resolveAgentViaAdapter(scope, namespaceId, workflowId, step, ticket, durableAgentAttemptService, agentOsExecutionAdapter, onAgentObservation)
         } else {
             val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+            if (parentRunIdOf(instance) == null && standaloneWorkspaceProvisioning?.enabled == true &&
+                projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE }) {
+                return CapabilityExecution(CapabilityOutcome.AgentFailed(step.id, step.responsibility.name,
+                    "AGENT_POLLING_WORKSPACE_UNSUPPORTED", "Standalone agent/code workflows require the durable AgentOS bridge."))
+            }
             if (parentRunIdOf(instance) != null) {
                 CapabilityExecution(
                     CapabilityOutcome.AgentDeferred(
@@ -1133,7 +1477,7 @@ class CapabilityExecutionService(
         /** Set when a live competing lease owns the attempt: the turn must not start. */
         val conflicted: Boolean = false,
         /** Exact physical-worktree claim, persisted in the durable attempt before remote effects. */
-        val occupancy: io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle? = null,
+        val occupancy: WorktreeExecutionOccupancyHandle? = null,
     )
 
     /**
@@ -1167,6 +1511,8 @@ class CapabilityExecutionService(
         // registers N+1. The DAG must follow that authoritative successor;
         // otherwise only the recovery scanner can drive N+1 while this path
         // remains anchored to the terminal predecessor.
+        prepareCorrectionAttempt(scope, namespaceId, workflowId, step, ticket)
+        preparePollAttempt(scope, namespaceId, workflowId, step)
         val latestAttempt = attempts.findLatestForStep(scope, namespaceId, workflowId, step.id)
         val attemptId = latestAttempt?.attemptId ?: stableAttemptId(workflowId, step.id)
         val ownerToken = UUID.randomUUID().toString()
@@ -1191,7 +1537,7 @@ class CapabilityExecutionService(
             )
             FrozenContext(brief, envelope.toJson())
         }
-        val context = if (latestAttempt == null) {
+        val context = if (latestAttempt == null || latestAttempt.contextEnvelope == null) {
             val renderedBrief = renderSubmissionIdentifiers(contextTemplate.brief, attemptId)
             val renderedEnvelope = AttemptContextEnvelope.fromJson(contextTemplate.envelopeJson)
                 .copy(briefHash = CanonicalJsonHash.sha256(renderedBrief))
@@ -1250,17 +1596,20 @@ class CapabilityExecutionService(
             ?.associate { it.key.toString() to it.value }
             .orEmpty()
         val (_, watchedPaths) = resolveBriefContributions(scope, namespaceId, workflowInstance, step, fragmentInputs)
+        val externalUserId = resolveExternalUserId(scope, workflowInstance)
         val workspaceCaseId = reservation.parentCaseId ?: reservation.caseId
         val beforeSnapshot = workspaceDeltaCollector?.captureSnapshot(
             caseId = workspaceCaseId,
             watchedPaths = watchedPaths,
+            externalUserId = externalUserId,
         )
         val observation = executeRemoteTurn(
-            adapter, attempts, scope, namespaceId, workflowId, step, occupiedReservation, agentId, brief, onAgentObservation,
+            adapter, attempts, scope, namespaceId, workflowId, step, occupiedReservation, agentId, brief, externalUserId, onAgentObservation,
         )
         val afterSnapshot = workspaceDeltaCollector?.captureSnapshot(
             caseId = workspaceCaseId,
             watchedPaths = watchedPaths,
+            externalUserId = externalUserId,
         )
         val workspaceDelta = if (workspaceDeltaCollector != null && beforeSnapshot != null && afterSnapshot != null) {
             workspaceDeltaCollector.computeDelta(beforeSnapshot, afterSnapshot, watchedPaths)
@@ -1316,7 +1665,7 @@ class CapabilityExecutionService(
      * before any remote call.
      */
     private data class AgentWorktreeAcquisition(
-        val handle: io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle? = null,
+        val handle: WorktreeExecutionOccupancyHandle? = null,
         val deferred: CapabilityExecution? = null,
     )
 
@@ -1329,7 +1678,7 @@ class CapabilityExecutionService(
         attempts: DurableAgentAttemptService,
     ): AgentWorktreeAcquisition {
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
-        if (parentRunIdOf(instance) == null) return AgentWorktreeAcquisition()
+        if (parentRunIdOf(instance) == null && !hasAdoptedStandaloneWorkspace(scope, instance)) return AgentWorktreeAcquisition()
         val service = worktreeExecutionOccupancyService
             ?: error("Worktree execution occupancy service is required for parent Run agent fragments")
         val attempt = attempts.find(scope, namespaceId, workflowId, step.id, attemptId)
@@ -1381,7 +1730,8 @@ class CapabilityExecutionService(
         attempts: DurableAgentAttemptService,
     ) {
         val service = worktreeExecutionOccupancyService ?: return
-        if (parentRunIdOf(workflowRepository.findInstance(scope, namespaceId, workflowId)) == null) return
+        val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        if (parentRunIdOf(instance) == null && !hasAdoptedStandaloneWorkspace(scope, instance)) return
         val resultService = agentStepResultService ?: return
         try {
             if (resultService.acceptedResult(scope, namespaceId, workflowId, step.id, attemptId) == null) return
@@ -1391,7 +1741,7 @@ class CapabilityExecutionService(
             val ownerId = attempt.occupancyOwnerId ?: return
             val generation = attempt.occupancyGeneration ?: return
             service.releaseOwned(
-                io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle(
+                WorktreeExecutionOccupancyHandle(
                     environmentId = attempt.environmentRef ?: "",
                     resourceIdentity = resourceIdentity,
                     ownerScope = scope,
@@ -1460,11 +1810,29 @@ class CapabilityExecutionService(
         return entries.single()
     }
 
+    private fun hasAdoptedStandaloneWorkspace(scope: TenantScope, instance: WorkflowInstanceRecord?): Boolean =
+        instance != null && workEnvironmentRepository?.findLatestByWorkflowId(scope, instance.workflowId)?.envType ==
+            io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService.ENV_TYPE
+
     private fun parentRunIdOf(instance: WorkflowInstanceRecord?): String? {
         if (instance == null) return null
         (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
         val relations = instance.instance["relations"] as? Map<*, *>
         return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Resolves the authenticated external user identity to relay to AgentOS as
+     * `X-External-User-Id` exclusively from the boundary-authenticated persisted
+     * controllerRequest. Body-supplied execution actors and old environment owners are not credentials.
+     */
+    private fun resolveExternalUserId(scope: TenantScope, instance: WorkflowInstanceRecord?): String? {
+        if (instance != null) {
+            val controllerRequest = instance.instance["controllerRequest"] as? Map<*, *>
+            (controllerRequest?.get("actorId") as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        // No body-derived execution actor or legacy environment attribution fallback.
+        return null
     }
 
     /**
@@ -1486,7 +1854,13 @@ class CapabilityExecutionService(
             val kind = ResponsibilityKind.fromWire(respMap?.get("kind") as? String) ?: ResponsibilityKind.AGENT
             val name = raw["name"] as? String ?: id
             val respName = respMap?.get("name") as? String
-            WorkflowStepDefinition(id, name, WorkflowStepResponsibility(kind, respName), deps)
+            WorkflowStepDefinition(
+                id, name, WorkflowStepResponsibility(kind, respName), deps,
+                WorkflowStepContract.fromJson(raw),
+                WorkflowDecision.parse(raw["decision"]),
+                raw["join"] as? String,
+                io.whozoss.factory.workflow.domain.OutcomeTransitions.parse(raw["outcomeTransitions"]),
+            )
         }
     }
 
@@ -1547,10 +1921,11 @@ class CapabilityExecutionService(
     ): AgentReservation {
         val existing = attempts.find(scope, namespaceId, workflowId, step.id, attemptId)
         if (existing != null && existing.status.terminal) {
-            if (existing.status == AgentAttemptStatus.INDETERMINATE && existing.failureCode == "AGENT_NEEDS_RESEARCH") {
+            if (existing.status == AgentAttemptStatus.INDETERMINATE && existing.failureCode == "AGENT_NEEDS_RESEARCH" && step.decision == null) {
                 val accepted = agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, step.id, attemptId)
-                if (accepted != null && accepted.status != io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.NEEDS_RESEARCH) {
-                    val outcome = if (accepted.status == io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.PASS) {
+                // Only a final PASS/FAIL is replayed here: an accepted IN_PROGRESS is a poll, never an AgentFailed.
+                if (accepted != null && (accepted.status == AgentStepResultStatus.PASS || accepted.status == AgentStepResultStatus.FAIL)) {
+                    val outcome = if (accepted.status == AgentStepResultStatus.PASS) {
                         CapabilityOutcome.AgentCompleted(
                             step.id,
                             step.responsibility.name,
@@ -1560,7 +1935,7 @@ class CapabilityExecutionService(
                                 "claims" to accepted.claims,
                                 "findings" to accepted.findings,
                                 "artifacts" to accepted.artifacts,
-                            ),
+                            ).let { outputs -> accepted.selectedRoutes?.let { outputs + ("selectedRoutes" to it) } ?: outputs },
                         )
                     } else {
                         CapabilityOutcome.AgentFailed(
@@ -1571,6 +1946,9 @@ class CapabilityExecutionService(
                             mapOf("resultId" to accepted.resultId),
                         )
                     }
+                    // Compatibility: this replays an accepted out-of-band resolution, not a new
+                    // turn. No before/after workspace snapshots exist, so do not re-run validators
+                    // with fabricated/unavailable evidence. Normal turn finalization still validates.
                     val evidenceId = UUID.randomUUID().toString()
                     evidenceRepository.append(
                         scope,
@@ -1582,16 +1960,19 @@ class CapabilityExecutionService(
                             workflowId = workflowId,
                             stepId = step.id,
                             kind = AGENT_RESULT_EVIDENCE_KIND,
-                            outcome = if (accepted.status == io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.PASS) "pass" else "fail",
+                            outcome = if (accepted.status == AgentStepResultStatus.PASS) "pass" else "fail",
                             source = mapOf("kind" to "agentos-adapter", "agentId" to agentId, "attemptId" to attemptId),
                             facts = mapOf(
                                 "status" to accepted.status.name,
+                                "validatorsAccepted" to false,
+                                "validationSource" to "accepted-late-result-compatibility",
                                 "summary" to accepted.summary,
                                 "outputs" to mapOf(
                                     "summary" to accepted.summary,
                                     "claims" to accepted.claims,
                                     "findings" to accepted.findings,
                                     "artifacts" to accepted.artifacts,
+                                    "selectedRoutes" to accepted.selectedRoutes,
                                 ),
                                 "attemptId" to attemptId,
                                 "stepId" to step.id,
@@ -1607,7 +1988,7 @@ class CapabilityExecutionService(
                         capabilityToken = existing.capabilityToken,
                         parentCaseId = existing.parentCaseId,
                         turnStarted = true,
-                        terminalStatus = if (accepted.status == io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.PASS) {
+                        terminalStatus = if (accepted.status == AgentStepResultStatus.PASS) {
                             AgentAttemptStatus.SUCCEEDED
                         } else {
                             AgentAttemptStatus.FAILED
@@ -1649,6 +2030,14 @@ class CapabilityExecutionService(
             val environmentOwnerId = parentRunIdOf(instance) ?: workflowId
             val environment = workEnvironmentRepository?.findLatestByWorkflowId(scope, environmentOwnerId)
                 ?: workEnvironmentRepository?.findLatestByWorkflowId(scope, workflowId)
+            if (parentRunIdOf(instance) == null && standaloneWorkspaceProvisioning?.enabled == true &&
+                projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE }) {
+                check(environment != null && environment.workflowId == workflowId && environment.namespaceId == namespaceId &&
+                    environment.parentCaseId == family.rootCaseId && environment.provisioningFailure == null &&
+                    environment.lifecycleState == io.whozoss.factory.environment.domain.WorkEnvironmentState.READY) {
+                    "Standalone workspace must be prepared before agent claim"
+                }
+            }
             val capabilityToken = issueDurableCapability(
                 scope, namespaceId, workflowId, step, attemptId, family.caseId, agentId, brief,
             )
@@ -1723,11 +2112,18 @@ class CapabilityExecutionService(
         reservation: AgentReservation,
         agentId: String,
         brief: String,
+        externalUserId: String?,
         onAgentObservation: (AgentObservationUpdate) -> Unit,
     ): AgentOsObservationResult {
         val persistedAttempt = attempts.find(
             scope, namespaceId, workflowId, step.id, reservation.attemptId,
         ) ?: error("Durable attempt '${reservation.attemptId}' vanished before AgentOS execution")
+        val executionId = currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")
+        if (executionId != null) {
+            check(persistedAttempt.contextEnvelope?.let { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] } == executionId) {
+                "EXECUTION_GENERATION_FENCED"
+            }
+        }
         val binding = TrustedCaseBinding(
             caseId = reservation.caseId,
             namespaceId = namespaceId,
@@ -1753,6 +2149,8 @@ class CapabilityExecutionService(
             agentName = agentId,
             environmentRef = persistedAttempt.environmentRef,
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
+            externalUserId = externalUserId,
+            scope = scope,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an
@@ -1797,7 +2195,7 @@ class CapabilityExecutionService(
                 adapter.startTurn(binding.copy(caseId = caseId), agentId, brief)
             } catch (error: Exception) {
                 // Ambiguous dispatch: reconcile before deciding; never a false success.
-                runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId)) }
+                runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId, scope)) }
                     .getOrNull()
                     ?.let { return it }
             }
@@ -1816,8 +2214,8 @@ class CapabilityExecutionService(
         var waitingQuestion: String? = null
         val observed = try {
             adapter.observeTurnResult(
-                turn = TurnToken.unbaselined(caseId, reservation.attemptId),
-                timeoutMs = agentObservationTimeoutMs,
+                turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope),
+                timeoutMs = agentObservationTimeoutMs ?: agentOsAdapterProperties.observationTimeoutMs,
                 onIntermediateVerdict = { waiting ->
                 if (waitingQuestion != waiting.questionRef) {
                     waitingQuestion = waiting.questionRef
@@ -1858,7 +2256,7 @@ class CapabilityExecutionService(
                 },
             )
         } catch (error: Exception) {
-            runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId)) }.getOrElse {
+            runCatching { adapter.reconcileResult(TurnToken.unbaselined(caseId, reservation.attemptId, scope)) }.getOrElse {
                 AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate(
                     reason = "AGENT_OBSERVATION_ERROR: ${error.message ?: error.toString()}",
                     evidence = mapOf("caseId" to caseId, "attemptId" to reservation.attemptId),
@@ -1870,7 +2268,7 @@ class CapabilityExecutionService(
                 val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                 if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
                     val persistedAnswer = adapter.persistedEvents(caseId).lastOrNull {
-                        it.type == io.whozoss.factory.adapter.agentos.CaseEventView.ANSWER_EVENT &&
+                        it.type == CaseEventView.ANSWER_EVENT &&
                             it.answeredQuestionId == waitingQuestion
                     }
                     if (persistedAnswer != null) {
@@ -1879,7 +2277,7 @@ class CapabilityExecutionService(
                             reservation.ownerToken, AgentAttemptStatus.RUNNING,
                             lastObservedEventId = persistedAnswer.eventId,
                         )
-                        refreshCapabilityAfterHumanWait(scope, attempts, running, waitingQuestion!!)
+                        refreshCapabilityAfterHumanWait(scope, attempts, running, waitingQuestion)
                         onAgentObservation(AgentObservationUpdate(status = "running"))
                     }
                 }
@@ -1893,23 +2291,23 @@ class CapabilityExecutionService(
         )
         if (acceptedResult != null) {
             val businessVerdict = when (acceptedResult.status) {
-                io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.PASS ->
+                AgentStepResultStatus.PASS ->
                     AgentOsExecutionVerdict.Succeeded(
                         outputs = mapOf(
                             "summary" to acceptedResult.summary,
                             "claims" to acceptedResult.claims,
                             "findings" to acceptedResult.findings,
                             "artifacts" to acceptedResult.artifacts,
-                        ),
+                        ).let { outputs -> acceptedResult.selectedRoutes?.let { outputs + ("selectedRoutes" to it) } ?: outputs },
                         evidence = mapOf("resultId" to acceptedResult.resultId, "source" to "factory-step-result"),
                     )
-                io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.FAIL ->
+                AgentStepResultStatus.FAIL ->
                     AgentOsExecutionVerdict.Failed(
                         code = "FACTORY_STEP_RESULT_FAILED",
                         message = acceptedResult.summary,
                         evidence = mapOf("resultId" to acceptedResult.resultId, "source" to "factory-step-result"),
                     )
-                io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.NEEDS_RESEARCH ->
+                AgentStepResultStatus.NEEDS_RESEARCH ->
                     // Blocked, not failed: the Succeeded carrier is used ONLY to
                     // hand the authoritative result to the finalize phase, which
                     // detects the `NEEDS_RESEARCH` marker and emits
@@ -1926,6 +2324,22 @@ class CapabilityExecutionService(
                             "resultId" to acceptedResult.resultId,
                             "source" to "factory-step-result",
                             "status" to NEEDS_RESEARCH_MARKER,
+                        ),
+                    )
+                AgentStepResultStatus.IN_PROGRESS ->
+                    // Waiting for an external condition, not failed: same carrier technique as NEEDS_RESEARCH.
+                    AgentOsExecutionVerdict.Succeeded(
+                        outputs = mapOf(
+                            "summary" to acceptedResult.summary,
+                            "claims" to acceptedResult.claims,
+                            "findings" to acceptedResult.findings,
+                            "artifacts" to acceptedResult.artifacts,
+                            "retryAfterSeconds" to acceptedResult.retryAfterSeconds,
+                        ).filterValues { it != null },
+                        evidence = mapOf(
+                            "resultId" to acceptedResult.resultId,
+                            "source" to "factory-step-result",
+                            "status" to IN_PROGRESS_MARKER,
                         ),
                     )
             }
@@ -2006,6 +2420,12 @@ class CapabilityExecutionService(
         runtimeProof: VerdictDeriver.RuntimeCaseTerminationProof? = null,
     ): CapabilityExecution {
         val agentId = step.responsibility.name ?: "agent"
+        val executionId = currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")
+        if (executionId != null) {
+            val attempt = requireNotNull(durableAgentAttemptService.find(scope, namespaceId, workflowId, step.id, reservation.attemptId))
+            val pinned = attempt.contextEnvelope?.let { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] }
+            check(pinned == executionId) { "EXECUTION_GENERATION_FENCED" }
+        }
         if (workspaceDeltaCollector != null && ( workspaceDelta.changedFilesDuringTurn.isNotEmpty() || workspaceDelta.watchedFiles.isNotEmpty())) {
             evidenceRepository.append(
                 scope,
@@ -2022,6 +2442,7 @@ class CapabilityExecutionService(
                     facts = mapOf(
                         "attemptId" to reservation.attemptId,
                         "stepId" to step.id,
+                        "executionId" to executionId,
                         "captureStatus" to workspaceDelta.captureStatus.name,
                         "headShaBefore" to workspaceDelta.headShaBefore,
                         "headShaAfter" to workspaceDelta.headShaAfter,
@@ -2057,7 +2478,7 @@ class CapabilityExecutionService(
                     kind = AGENT_RESULT_EVIDENCE_KIND,
                     outcome = outcome,
                     source = mapOf("kind" to "agentos-adapter", "agentId" to agentId, "attemptId" to reservation.attemptId),
-                    facts = facts + mapOf("attemptId" to reservation.attemptId, "stepId" to step.id) + runtimeProofFacts(runtimeProof),
+                    facts = facts + mapOf("attemptId" to reservation.attemptId, "stepId" to step.id, "executionId" to executionId) + runtimeProofFacts(runtimeProof),
                     idempotencyKey = null,
                     createdAt = null,
                 ),
@@ -2066,7 +2487,38 @@ class CapabilityExecutionService(
         }
         return when (verdict) {
             is AgentOsExecutionVerdict.Succeeded -> {
-                if (verdict.evidence["status"] == NEEDS_RESEARCH_MARKER) {
+                if (verdict.evidence["status"] == IN_PROGRESS_MARKER) {
+                    // Accepted IN_PROGRESS: the external condition is still pending. The attempt is closed as
+                    // `indeterminate` (terminal, neither success nor failure) with a dedicated code; the sequencer
+                    // parks the step in `waiting_external` and re-arms attempt N+1 at the next poll.
+                    val evidenceId = persistEvidence(
+                        "in_progress",
+                        mapOf(
+                            "status" to IN_PROGRESS_MARKER,
+                            "summary" to verdict.outputs["summary"],
+                            "outputs" to verdict.outputs,
+                            "evidence" to verdict.evidence,
+                        ),
+                    )
+                    durableAgentAttemptService.finalize(
+                        scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
+                        AgentAttemptStatus.INDETERMINATE,
+                        failureCode = AGENT_IN_PROGRESS_CODE,
+                        resultEvidenceId = evidenceId,
+                    )
+                    CapabilityExecution(
+                        CapabilityOutcome.AgentInProgress(
+                            stepId = step.id,
+                            persona = step.responsibility.name,
+                            attemptId = reservation.attemptId,
+                            resultId = verdict.evidence["resultId"]?.toString(),
+                            summary = verdict.outputs["summary"]?.toString() ?: "",
+                            retryAfterSeconds = (verdict.outputs["retryAfterSeconds"] as? Number)?.toInt(),
+                        ),
+                        evidenceId = evidenceId,
+                        attemptId = reservation.attemptId,
+                    )
+                } else if (verdict.evidence["status"] == NEEDS_RESEARCH_MARKER) {
                     // Authoritative NEEDS_RESEARCH verdict: the step is BLOCKED, not
                     // failed. Persist the original proof and record the predecessor
                     // attempt as `indeterminate` (terminal, but neither a success nor
@@ -2096,7 +2548,7 @@ class CapabilityExecutionService(
                             summary = verdict.outputs["summary"]?.toString() ?: "",
                             findings = (verdict.outputs["findings"] as? List<Any?>) ?: emptyList(),
                             artifacts = (verdict.outputs["artifacts"] as? List<Any?>) ?: emptyList(),
-                            claims = (verdict.outputs["claims"] as? Map<String, Any?>) ?: emptyMap(),
+                            claims = (verdict.outputs["claims"] as? Map<*, *>)?.toCheckedJsonObject() ?: emptyMap(),
                         ),
                         evidenceId = evidenceId,
                         attemptId = reservation.attemptId,
@@ -2169,7 +2621,7 @@ class CapabilityExecutionService(
                     }
                     val evidenceId = persistEvidence(
                         "pass",
-                        mapOf("status" to "PASS", "outputs" to verdict.outputs, "evidence" to verdict.evidence),
+                        mapOf("status" to "PASS", "outputs" to verdict.outputs, "evidence" to verdict.evidence, "validatorsAccepted" to true),
                     )
                     durableAgentAttemptService.finalize(
                         scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
@@ -2198,16 +2650,25 @@ class CapabilityExecutionService(
                 )
             }
             is AgentOsExecutionVerdict.Interrupted -> {
+                // An interruption that records a user Stop is the user's cancellation, not a failure: the attempt
+                // keeps the USER_CANCELLED code (so a replay recognises it) and the step is sealed `cancelled`.
+                val userCancelled = verdict.reason.startsWith(VerdictDeriver.USER_CANCELLED_PREFIX)
                 val evidenceId = persistEvidence(
                     "fail",
                     mapOf("status" to "INTERRUPTED", "reason" to verdict.reason, "evidence" to verdict.evidence),
                 )
                 durableAgentAttemptService.finalize(
                     scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
-                    AgentAttemptStatus.INTERRUPTED, failureCode = "AGENT_INTERRUPTED", resultEvidenceId = evidenceId,
+                    AgentAttemptStatus.INTERRUPTED,
+                    failureCode = if (userCancelled) USER_CANCELLED else "AGENT_INTERRUPTED",
+                    resultEvidenceId = evidenceId,
                 )
                 CapabilityExecution(
-                    CapabilityOutcome.AgentFailed(step.id, step.responsibility.name, "AGENT_INTERRUPTED", verdict.reason, verdict.evidence),
+                    if (userCancelled) {
+                        CapabilityOutcome.AgentCancelled(step.id, step.responsibility.name, reservation.attemptId)
+                    } else {
+                        CapabilityOutcome.AgentFailed(step.id, step.responsibility.name, "AGENT_INTERRUPTED", verdict.reason, verdict.evidence)
+                    },
                     evidenceId = evidenceId,
                     attemptId = reservation.attemptId,
                 )
@@ -2261,8 +2722,30 @@ class CapabilityExecutionService(
         reservation: AgentReservation,
     ): CapabilityExecution {
         val status = reservation.terminalStatus ?: AgentAttemptStatus.INDETERMINATE
-        val evidence = evidenceRepository.list(scope, namespaceId, workflowId, step.id)
-            .lastOrNull { it.kind == AGENT_RESULT_EVIDENCE_KIND }
+        val results = evidenceRepository.list(scope, namespaceId, workflowId, step.id)
+            .filter { it.kind == AGENT_RESULT_EVIDENCE_KIND }
+        val evidence = results.lastOrNull { it.facts["attemptId"] == reservation.attemptId }
+            ?: results.lastOrNull { it.facts["attemptId"] == null }
+        if (evidence?.outcome == "in_progress") {
+            val accepted = acceptedStepResult(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+            if (accepted?.status == AgentStepResultStatus.IN_PROGRESS) {
+                return CapabilityExecution(
+                    CapabilityOutcome.AgentInProgress(step.id, step.responsibility.name, reservation.attemptId,
+                        accepted.resultId, accepted.summary, accepted.retryAfterSeconds),
+                    evidenceId = evidence.evidenceId, attemptId = reservation.attemptId,
+                )
+            }
+        }
+        if (evidence?.outcome == "needs_research") {
+            val accepted = acceptedStepResult(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+            if (accepted?.status == AgentStepResultStatus.NEEDS_RESEARCH) {
+                return CapabilityExecution(
+                    CapabilityOutcome.AgentNeedsResearch(step.id, step.responsibility.name, reservation.attemptId,
+                        accepted.resultId, accepted.summary, accepted.findings, accepted.artifacts),
+                    evidenceId = evidence.evidenceId, attemptId = reservation.attemptId,
+                )
+            }
+        }
         return when (status) {
             AgentAttemptStatus.SUCCEEDED -> CapabilityExecution(
                 CapabilityOutcome.AgentCompleted(step.id, step.responsibility.name, "PASS", evidence?.facts ?: emptyMap()),
@@ -2508,10 +2991,23 @@ class CapabilityExecutionService(
     companion object {
         /** Evidence kind carrying the durable, structured outputs of an agent step. */
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
+        /** Evidence kind of the deterministic GitHub PR checks step. */
+        const val CI_CHECKS_EVIDENCE_KIND = "ci-checks"
+        private const val MAX_CI_CHECKS = 100
+
+        /** Failure code of an agent attempt closed by an accepted IN_PROGRESS result (not a failure: a poll). */
+        const val AGENT_IN_PROGRESS_CODE = "AGENT_IN_PROGRESS"
+        private const val POLL_SUMMARY_IN_BRIEF = 1_000
+
+        /** Evidence marker of an accepted IN_PROGRESS verdict (waiting for an external condition, not a failure). */
+        const val IN_PROGRESS_MARKER = "IN_PROGRESS"
+
+
+        /** Failure code of an attempt sealed by an explicit user cancellation (Stop). */
+        const val USER_CANCELLED = "USER_CANCELLED"
         private const val RUN_BRIEF_KIND = "run-brief"
         private const val GITAY_AGENT = "Gitay"
         private const val A11Y_REVIEWER_AGENT = "A11yReviewer"
-        private val TRUSTED_TICKET = Regex("^[A-Z][A-Z0-9]{1,15}-[0-9]{1,12}$")
 
         /** Evidence marker of an authoritative NEEDS_RESEARCH verdict (blocked, not failed). */
         const val NEEDS_RESEARCH_MARKER = "NEEDS_RESEARCH"

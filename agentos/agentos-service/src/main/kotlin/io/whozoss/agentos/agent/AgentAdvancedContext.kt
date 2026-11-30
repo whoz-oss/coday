@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -73,15 +74,19 @@ data class AgentAdvancedContext(
     /**
      * Convert case events to Spring AI messages for the LLM prompt.
      *
-     * When the last user [MessageEvent] carries a non-null [MessageEvent.sessionContext],
+     * When the last invoking user [MessageEvent] carries a non-null [MessageEvent.sessionContext],
      * it is injected as a [UserMessage] immediately before that message to maintain the
      * alternating user/assistant pattern expected by most LLM APIs. Session context on
-     * earlier messages is ignored.
+     * earlier or passive messages is ignored. Passive text remains discussion history.
+     *
+     * Only the events since the last context reset (ClearContext or CompactContext tool of the CASE integration)
+     * are converted, see [sinceContextReset]; the case log itself is untouched.
      */
     internal fun convertEventsToMessages(
-        events: List<CaseEvent>,
+        allEvents: List<CaseEvent>,
         maxDetailedChars: Int = 300_000,
     ): List<Message> {
+        val events = allEvents.sinceContextReset()
         val plan =
             ToolReplayPlanner(
                 maxDetailedChars = maxDetailedChars,
@@ -91,7 +96,7 @@ data class AgentAdvancedContext(
 
         val lastUserMsgIndex =
             events.indexOfLast {
-                it is MessageEvent && it.actor.role == ActorRole.USER
+                it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn
             }
 
         val responsesByRequestId = events.filterIsInstance<ToolResponseEvent>().associateBy { it.toolRequestId }
@@ -219,5 +224,6 @@ data class AgentAdvancedContext(
         when (content) {
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image ${content.mimeType} ${content.width}x${content.height}]"
+            is MessageContent.Audio -> "[audio ${content.mimeType}]"
         }
 }

@@ -29,6 +29,8 @@
       <div class="meta-row">
         @if (s.executionState === 'waiting_human') {
           <sf-status-chip tone="amber" icon="person_alert">waiting for human</sf-status-chip>
+        } @else if (s.executionState === 'waiting_external') {
+          <sf-status-chip tone="blue" icon="schedule">Polling</sf-status-chip>
         } @else {
           @switch (s.status) {
             @case ('running') {
@@ -51,13 +53,19 @@
         >
         <span class="sf-workflow">{{ s.workflow }}</span>
         <span class="sf-spacer"></span>
-        <sf-metric icon="paid" label="Cost" [unknownCostCount]="s.unknownCostCount ?? 0">{{
+        <sf-metric icon="paid" label="Cost" [unknownCostCount]="s.unknownCostCount">{{
           s.costUsd | usd: 2 : s.unknownCostCount
         }}</sf-metric>
         <sf-metric icon="timer" label="Active time">{{ s.durationSec | duration }}</sf-metric>
-        <sf-metric icon="link" label="Context tokens">{{ s.tokens | tokens }}</sf-metric>
-        <sf-metric icon="menu_book" label="Tokens read">{{ s.tokensRead | tokens }}</sf-metric>
-        <sf-metric icon="edit" label="Tokens written">{{ s.tokensWritten | tokens }}</sf-metric>
+        <sf-metric icon="link" label="Total tokens">{{ s.tokens | tokens }}</sf-metric>
+        <sf-metric icon="menu_book" label="Input tokens">{{ s.tokensRead | tokens }}</sf-metric>
+        <sf-metric icon="edit" label="Output tokens">{{ s.tokensWritten | tokens }}</sf-metric>
+        @if (s.cacheReadTokens !== undefined && s.cacheReadTokens !== null) {
+          <sf-metric icon="cached" label="Cache read">{{ s.cacheReadTokens | tokens }}</sf-metric>
+        }
+        @if (s.cacheWriteTokens !== undefined && s.cacheWriteTokens !== null) {
+          <sf-metric icon="save" label="Cache write">{{ s.cacheWriteTokens | tokens }}</sf-metric>
+        }
       </div>
     </section>
 
@@ -74,6 +82,9 @@
       [questionFeedback]="store.questionFeedback()"
       [resumingResearchStepId]="store.resumingResearchStepId()"
       [researchResumptionFeedback]="store.researchResumptionFeedback()"
+      [stopFeedback]="sessionStopFeedback()"
+      [retryingStepId]="store.retryingStepId()"
+      [retryFeedback]="store.retryFeedback()"
       (reply)="onReply($event)"
       (agentQuestionAnswered)="onAgentQuestionAnswered($event)"
       (retryRequested)="onRetry($event)"
@@ -159,13 +170,36 @@
       </section>
     }
 
+    @if (s.routingSteps; as routingSteps) {
+      <section class="sf-panel" aria-label="Conditional routing state">
+        <h2>Routes and convergence</h2>
+        <p>Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.</p>
+        <sf-workflow-definition-diagram
+          [steps]="routingSteps"
+          [selectedId]="selectedStepId()"
+          [executions]="s.stepExecutions ?? []"
+          [correction]="s.correction"
+          (selected)="selectRoutingStep($event)"
+        />
+      </section>
+    }
+    @if (s.correction; as correction) {
+      <section class="sf-panel" aria-label="Correction cycle">
+        <h2>Correction cycle {{ correction.cycleNumber }} of {{ correction.maxCycles }}</h2>
+        <p>
+          {{ correction.status }} · FAIL from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
+          <b class="sf-mono">{{ correction.returnTargetStepId }}</b
+          >.
+        </p>
+      </section>
+    }
     <!-- Timeline -->
     <sf-agent-timeline
       [lanes]="s.lanes"
       [nowSec]="s.nowSec"
       [activelyRunning]="s.activelyRunning"
       [timelineOriginAt]="s.timelineOriginAt"
-      [selected]="selectedBlock()"
+      [selected]="selection()"
       (blockSelect)="selectBlock($event)"
     />
 
@@ -177,10 +211,14 @@
             <h2 id="phase-title">{{ phase.name }}</h2>
             @if (phase.stepStatus === 'waiting_human') {
               <sf-status-chip tone="amber" size="sm" icon="person_alert">waiting for human</sf-status-chip>
+            } @else if (phase.stepStatus === 'waiting_external') {
+              <sf-status-chip tone="blue" size="sm" icon="schedule">Polling</sf-status-chip>
             } @else if (phase.stepStatus === 'running') {
               <sf-status-chip tone="blue" size="sm" icon="progress_activity" spin>running</sf-status-chip>
             } @else if (phase.stepStatus === 'failed') {
               <sf-status-chip tone="red" size="sm" icon="close">failed</sf-status-chip>
+            } @else if (phase.stepStatus === 'skipped') {
+              <sf-status-chip tone="neutral" size="sm">skipped · not executed</sf-status-chip>
             } @else if (phase.stepStatus === 'completed') {
               <sf-status-chip tone="green" size="sm" icon="check">completed</sf-status-chip>
             } @else {
@@ -201,25 +239,28 @@
             }
           </header>
           <div class="phase-tags">
-            <span class="tag"
+            <span class="phase-tag"
               >step <b class="sf-mono">{{ phase.stepId ?? phase.name }}</b></span
             >
             @if (phase.agentName) {
-              <span class="tag"
+              <span class="phase-tag"
                 >agent <b>{{ phase.agentName }}</b></span
               >
             }
-            <span class="tag"
+            <span class="phase-tag"
               >owner <b>{{ phase.owner }}</b></span
             >
-            <span class="tag"
+            <span class="phase-tag"
               >kind <b>{{ phase.kind }}</b></span
             >
-            <span class="tag"
+            <span class="phase-tag"
               >attempt <b class="sf-mono">{{ phase.attempt }}</b></span
             >
+            @if (phase.attemptsLoadError) {
+              <span class="phase-tag phase-tag--failure">attempts may be stale: {{ phase.attemptsLoadError }}</span>
+            }
             @if (phase.failureCode) {
-              <span class="tag tag--failure"
+              <span class="phase-tag phase-tag--failure"
                 >failure <b class="sf-mono">{{ phase.failureCode }}</b></span
               >
             }

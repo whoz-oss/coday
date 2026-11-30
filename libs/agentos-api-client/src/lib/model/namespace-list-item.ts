@@ -7,14 +7,27 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { AdminCaseListing } from './admin-case-listing'
 
 export interface NamespaceListItem {
+  /**
+   * Resolved cases admins see. Read-only.
+   */
+  adminCaseListingEffective?: AdminCaseListing
   configPath?: string
   defaultAgentName?: string
   description?: string
   externalId?: string
+  /**
+   * Whether the caller starred this namespace. Read-only, per user.
+   */
+  favorite: boolean
   id: string
   name: string
+  /**
+   * Whether this is the caller\'s personal namespace (externalId user:<caller externalId>). Read-only.
+   */
+  personal: boolean
   /**
    * The caller\'s effective role on this namespace.
    */

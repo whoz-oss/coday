@@ -12,8 +12,10 @@ import io.mockk.verify
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
 import io.whozoss.agentos.sdk.api.namespace.NamespaceDto
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
@@ -39,7 +41,8 @@ class NamespaceControllerSpec : StringSpec({
     val namespaceService = mockk<NamespaceService>()
     val userService = mockk<UserService>()
     val permissionService = mockk<PermissionService>()
-    val controller = NamespaceController(namespaceService, userService, permissionService)
+    val favoriteService = mockk<FavoriteService>()
+    val controller = NamespaceController(namespaceService, userService, permissionService, favoriteService)
 
     val superAdminId = UUID.randomUUID()
     val superAdmin = User(
@@ -86,7 +89,11 @@ class NamespaceControllerSpec : StringSpec({
         defaultAgentName = defaultAgentName,
     )
 
-    beforeTest { clearAllMocks() }
+    beforeTest {
+        clearAllMocks()
+        every { namespaceService.resolveAdminCaseListing(any<Namespace>()) } returns AdminCaseListing.OWN
+        every { favoriteService.listFavoriteIds(any(), any()) } returns emptySet()
+    }
 
     // -------------------------------------------------------------------------
     // Mapping
@@ -105,6 +112,13 @@ class NamespaceControllerSpec : StringSpec({
     "toDto exposes maxToolRounds, null when the namespace sets none" {
         ns().copy(maxToolRounds = 250).toDto().maxToolRounds shouldBe 250
         ns().toDto().maxToolRounds shouldBe null
+    }
+
+    "toDto exposes the adminCaseListing override as is, null to inherit" {
+        AdminCaseListing.entries.forEach { value ->
+            ns().copy(adminCaseListing = value).toDto().adminCaseListing shouldBe value
+        }
+        ns().toDto().adminCaseListing shouldBe null
     }
 
     // -------------------------------------------------------------------------
@@ -169,6 +183,29 @@ class NamespaceControllerSpec : StringSpec({
         result.map { it.role } shouldBe listOf("SUPER-ADMIN", "SUPER-ADMIN")
     }
 
+    "listAll carries the resolved adminCaseListing of each namespace, not the raw override" {
+        val switch = ns(name = "switch")
+        val all = ns(name = "all")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(switch, all)
+        every { namespaceService.resolveAdminCaseListing(switch) } returns AdminCaseListing.SWITCH
+        every { namespaceService.resolveAdminCaseListing(all) } returns AdminCaseListing.ALL
+
+        controller.listAll().associate { it.id to it.adminCaseListingEffective } shouldBe
+            mapOf(switch.id to AdminCaseListing.SWITCH, all.id to AdminCaseListing.ALL)
+    }
+
+    "listAll carries the resolved adminCaseListing for a regular user too" {
+        val member = ns(name = "member-ns")
+        every { userService.getCurrentUser() } returns regularUser
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(member.id)
+        every { namespaceService.findByIds(listOf(member.id)) } returns listOf(member)
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns emptyList()
+        every { namespaceService.resolveAdminCaseListing(member) } returns AdminCaseListing.SWITCH
+
+        controller.listAll().single().adminCaseListingEffective shouldBe AdminCaseListing.SWITCH
+    }
+
     "listAll returns empty list for a regular user with no permissions" {
         every { userService.getCurrentUser() } returns regularUser
         every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns emptyList()
@@ -192,6 +229,98 @@ class NamespaceControllerSpec : StringSpec({
 
         result[adminNs.id] shouldBe "ADMIN"
         result[memberNs.id] shouldBe "MEMBER"
+    }
+
+    // -------------------------------------------------------------------------
+    // listAll — caller-relative flags (favorite, personal)
+    // -------------------------------------------------------------------------
+
+    "listAll flags as favorite only the namespaces the caller starred, for a super-admin" {
+        val starred = ns(name = "starred")
+        val other = ns(name = "other")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(starred, other)
+        every { favoriteService.listFavoriteIds(superAdminId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
+
+        controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+    }
+
+    "listAll flags as favorite only the namespaces the caller starred, for a regular user" {
+        val starred = ns(name = "starred")
+        val other = ns(name = "other")
+        every { userService.getCurrentUser() } returns regularUser
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(starred.id, other.id)
+        every { namespaceService.findByIds(listOf(starred.id, other.id)) } returns listOf(starred, other)
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns emptyList()
+        every { favoriteService.listFavoriteIds(regularUserId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
+
+        controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+    }
+
+    "listAll flags as personal only the caller's own personal namespace, not another user's seen by a super-admin" {
+        val mine = ns(name = "super", externalId = "user:super@example.com")
+        val theirs = ns(name = "user", externalId = "user:user@example.com")
+        val plain = ns(name = "plain")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(mine, theirs, plain)
+
+        controller.listAll().associate { it.id to it.personal } shouldBe
+            mapOf(mine.id to true, theirs.id to false, plain.id to false)
+    }
+
+    "listAll flags as personal the caller's own personal namespace for a regular user" {
+        val mine = ns(name = "user", externalId = "user:user@example.com")
+        val shared = ns(name = "shared", externalId = "fed-shared")
+        every { userService.getCurrentUser() } returns regularUser
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(mine.id, shared.id)
+        every { namespaceService.findByIds(listOf(mine.id, shared.id)) } returns listOf(mine, shared)
+        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns listOf(mine.id)
+
+        controller.listAll().associate { it.id to it.personal } shouldBe mapOf(mine.id to true, shared.id to false)
+    }
+
+    "listAll defaults favorite and personal to false when nothing is starred and there is no personal namespace" {
+        val plain = ns(name = "plain")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(plain)
+
+        val item = controller.listAll().single()
+
+        item.favorite shouldBe false
+        item.personal shouldBe false
+    }
+
+    // -------------------------------------------------------------------------
+    // starNamespace / unstarNamespace
+    // -------------------------------------------------------------------------
+
+    "starNamespace stars the namespace for the caller" {
+        val id = UUID.randomUUID()
+        every { userService.getCurrentUser() } returns regularUser
+        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns true
+
+        controller.starNamespace(id)
+
+        verify(exactly = 1) { favoriteService.setFavorite(regularUserId.toString(), EntityType.NAMESPACE, id.toString(), true) }
+    }
+
+    "unstarNamespace unstars the namespace for the caller" {
+        val id = UUID.randomUUID()
+        every { userService.getCurrentUser() } returns regularUser
+        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns true
+
+        controller.unstarNamespace(id)
+
+        verify(exactly = 1) { favoriteService.setFavorite(regularUserId.toString(), EntityType.NAMESPACE, id.toString(), false) }
+    }
+
+    "starNamespace and unstarNamespace answer 404 when the favorite store finds no such namespace" {
+        val id = UUID.randomUUID()
+        every { userService.getCurrentUser() } returns regularUser
+        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns false
+
+        shouldThrow<ResourceNotFoundException> { controller.starNamespace(id) }
+        shouldThrow<ResourceNotFoundException> { controller.unstarNamespace(id) }
     }
 
     // -------------------------------------------------------------------------
@@ -289,6 +418,63 @@ class NamespaceControllerSpec : StringSpec({
         controller.update(existing.id, r)
 
         verify(exactly = 1) { namespaceService.update(match { it.maxToolRounds == null }) }
+    }
+
+    "update carries adminCaseListing from resource into the saved entity" {
+        val existing = ns()
+        val r = resource(id = existing.id).copy(adminCaseListing = AdminCaseListing.SWITCH)
+        every { namespaceService.findById(existing.id) } returns existing
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.update(any()) } answers { firstArg() }
+
+        controller.update(existing.id, r).adminCaseListing shouldBe AdminCaseListing.SWITCH
+
+        verify(exactly = 1) { namespaceService.update(match { it.adminCaseListing == AdminCaseListing.SWITCH }) }
+    }
+
+    "update replaces an existing adminCaseListing with another value" {
+        val existing = ns().copy(adminCaseListing = AdminCaseListing.ALL)
+        val r = resource(id = existing.id).copy(adminCaseListing = AdminCaseListing.OWN)
+        every { namespaceService.findById(existing.id) } returns existing
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.update(any()) } answers { firstArg() }
+
+        controller.update(existing.id, r)
+
+        verify(exactly = 1) { namespaceService.update(match { it.adminCaseListing == AdminCaseListing.OWN }) }
+    }
+
+    "update clears adminCaseListing when resource sends null" {
+        val existing = ns().copy(adminCaseListing = AdminCaseListing.ALL)
+        val r = resource(id = existing.id).copy(adminCaseListing = null)
+        every { namespaceService.findById(existing.id) } returns existing
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.update(any()) } answers { firstArg() }
+
+        controller.update(existing.id, r)
+
+        verify(exactly = 1) { namespaceService.update(match { it.adminCaseListing == null }) }
+    }
+
+    "update does not need super-admin rights to set adminCaseListing (unlike sharedExchangePath)" {
+        val existing = ns()
+        val r = resource(id = existing.id).copy(adminCaseListing = AdminCaseListing.ALL)
+        every { namespaceService.findById(existing.id) } returns existing
+        every { userService.getCurrentUser() } returns regularUser
+        every { namespaceService.update(any()) } answers { firstArg() }
+
+        controller.update(existing.id, r).adminCaseListing shouldBe AdminCaseListing.ALL
+    }
+
+    "create carries adminCaseListing from resource into the saved entity" {
+        val r = resource(id = null, name = "with-listing").copy(adminCaseListing = AdminCaseListing.SWITCH)
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.create(any()) } answers { firstArg() }
+        every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+        controller.create(r).adminCaseListing shouldBe AdminCaseListing.SWITCH
+
+        verify(exactly = 1) { namespaceService.create(match { it.adminCaseListing == AdminCaseListing.SWITCH }) }
     }
 
     "update clears defaultAgentName when resource sends null" {

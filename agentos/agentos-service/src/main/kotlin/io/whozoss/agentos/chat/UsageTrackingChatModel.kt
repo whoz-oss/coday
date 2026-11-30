@@ -2,6 +2,7 @@ package io.whozoss.agentos.chat
 
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.agent.AgentInterrupt
+import io.whozoss.agentos.agent.ToolImagesProduced
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
@@ -41,6 +42,8 @@ import java.util.concurrent.atomic.AtomicReference
  * summary never ends on a dropped tool call, and it carries [MAX_ITERATIONS_REACHED] in its
  * metadata so the agent can tell the user it stopped early. A response without tool calls at
  * that point completes the run normally.
+ *
+ * A cost reported by the provider for a request ([providerCost]) replaces the pricing estimate.
  */
 class UsageTrackingChatModel(
     private val delegate: ChatModel,
@@ -49,6 +52,7 @@ class UsageTrackingChatModel(
     private val model: AiModel,
     private val toolManager: ToolCallingManager = DefaultToolCallingManager.builder().build(),
     private val maxToolRounds: Int = LimitsConfigProperties().agentMaxIterations,
+    private val providerCost: ProviderReportedCost? = null,
 ) : ChatModel by delegate {
     /**
      * Kotlin `by delegate` does not forward Java interface default methods: without this override,
@@ -123,7 +127,10 @@ class UsageTrackingChatModel(
 
     private fun trackedCall(prompt: Prompt): ChatResponse {
         awaitPermission()
-        return delegate.call(prompt).also { accumulator.record(CostCalculator.extract(it, apiType, model)) }
+        providerCost?.clear()
+        return delegate.call(prompt).also {
+            accumulator.record(withProviderCost(CostCalculator.extract(it, apiType, model)), model.contextWindow)
+        }
     }
 
     /** Keeps the provider's metadata (usage, id, model) and its generation unless the text must be completed. */
@@ -209,15 +216,26 @@ class UsageTrackingChatModel(
         val lastUsage = AtomicReference<LlmUsage?>(null)
         return Mono
             .fromFuture(accumulator.beforeCall())
-            .thenMany(Flux.defer { delegate.stream(prompt) })
-            .doOnNext { response ->
+            .thenMany(
+                Flux.defer {
+                    providerCost?.clear()
+                    delegate.stream(prompt)
+                },
+            ).doOnNext { response ->
                 val usage = CostCalculator.extract(response, apiType, model)
                 if (usage != LlmUsage.ZERO) lastUsage.set(usage)
-            }.doOnComplete { lastUsage.getAndSet(null)?.let(accumulator::record) }
-            .doOnError {
-                lastUsage.getAndSet(null)?.let(accumulator::record)
-            }.doOnCancel { lastUsage.getAndSet(null)?.let(accumulator::record) }
+            }.doOnComplete { recordLast(lastUsage) }
+            .doOnError { recordLast(lastUsage) }
+            .doOnCancel { recordLast(lastUsage) }
     }
+
+    private fun recordLast(lastUsage: AtomicReference<LlmUsage?>) {
+        lastUsage.getAndSet(null)?.let { accumulator.record(withProviderCost(it), model.contextWindow) }
+    }
+
+    /** The provider's own figure is authoritative; the estimate remains the fallback. */
+    private fun withProviderCost(usage: LlmUsage): LlmUsage =
+        providerCost?.take()?.let { usage.copy(estimatedCostUsd = it) } ?: usage
 
     /** The summary is streamed as it comes; a last chunk adds what completes it, and the limit marker. */
     private fun streamSummary(prompt: Prompt): Flux<ChatResponse> =
@@ -273,7 +291,7 @@ class UsageTrackingChatModel(
     private fun markFailure(error: Throwable) {
         val interrupted =
             generateSequence(error) { it.cause }.any {
-                it is AgentInterrupt || it is CostRunStopped || it is CancellationException
+                it is AgentInterrupt || it is ToolImagesProduced || it is CostRunStopped || it is CancellationException
             }
         if (!interrupted) accumulator.failed = true
     }

@@ -183,6 +183,12 @@ data class AgentFinishedEvent(
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     val maxIterationsReached: Int? = null,
+    /** Tokens in the context of the last LLM call of this run (prompt incl. cache + its output). Null when not tracked. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val contextTokens: Long? = null,
+    /** Context window (tokens) of the model this run used, from AiModel.contextWindow. Null when not configured. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val contextWindow: Long? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.AGENT_FINISHED
 }
@@ -233,6 +239,17 @@ data class MessageEvent(
      * null, the level was not applied: the provider takes no effort (Anthropic, Gemini).
      */
     val requestedReasoningEffort: ReasoningEffort? = null,
+    /** False for passive human discussion; legacy messages start an agent turn. */
+    val startsAgentTurn: Boolean = true,
+    /**
+     * Id of the user [MessageEvent] this message re-runs, null for a regular message.
+     *
+     * The history of a case is an append-only log: nothing is ever removed or edited. A USER message
+     * with `rerunOf = X` says that the conversation restarts from just before X and that this message
+     * takes its place: X and everything recorded after it, up to this message, is no longer part of the
+     * effective conversation (see `effectiveConversation` in the service). The full log stays readable.
+     */
+    val rerunOf: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.MESSAGE
 }

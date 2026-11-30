@@ -1,5 +1,11 @@
 package io.whozoss.factory.agentattempt
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import java.nio.file.Path
+import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
@@ -183,6 +189,39 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         assertThat(adapter.reconcileCalls.get()).isEqualTo(1)
         assertThat(adapter.observeCalls.get()).isZero()
         assertThat(adapter.startTurns).isEmpty()
+    }
+
+    @Test
+    fun `recovery finalizes before continuation with missing proxy throwing proxy and failed enqueue`() {
+        for (mode in listOf("absent", "unavailable", "enqueue-fails")) {
+            val id = "continuation-$mode"
+            attempts.register(scope, attempt(id))
+            claimToRunning(id, "crashed-worker", leaseTtlMs = 0)
+            val adapter = FakeAdapter(
+                reconcileVerdict = { AgentOsExecutionVerdict.Succeeded(emptyMap()) },
+                observeVerdict = { error("must not observe") },
+            )
+            val proxy = if (mode == "absent") null else mockk<AgentOsProxyClient>()
+            proxy?.let { client ->
+                every { client.resolveRepoRoot(namespace, any()) } answers {
+                    assertThat(status(id)).isEqualTo(AgentAttemptStatus.SUCCEEDED)
+                    error("AgentOS unavailable")
+                }
+            }
+            val submitter = mockk<SessionRunSubmissionService>()
+            val root = Path.of(".").toAbsolutePath().normalize().toString()
+            every { submitter.submit(scope, namespace, "wf-recovery", root, "attempt-recovered:$id", null) } answers {
+                assertThat(status(id)).isEqualTo(AgentAttemptStatus.SUCCEEDED)
+                if (mode == "enqueue-fails") error("outbox unavailable")
+                SessionRunSubmissionService.SubmissionResult("submission", true, false, "pending")
+            }
+            val report = BridgeRecoveryWorker(attempts, adapter,
+                sessionRunSubmissionService = submitter, agentOsProxyClient = proxy).recover()
+            assertThat(report.finalized).isEqualTo(1)
+            assertThat(report.skipped).isZero()
+            assertThat(status(id)).isEqualTo(AgentAttemptStatus.SUCCEEDED)
+            verify(exactly = 1) { submitter.submit(scope, namespace, "wf-recovery", root, "attempt-recovered:$id", null) }
+        }
     }
 
     @Test
@@ -535,6 +574,34 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `accepted PASS overrides runtime failure during recovery`() {
         assertAcceptedRecovery(AgentOsExecutionVerdict.Failed("RUNTIME_ERROR", "runtime failed after submission"))
+    }
+
+    @Test
+    fun `accepted IN_PROGRESS is recovered as indeterminate AGENT_IN_PROGRESS and never failed`() {
+        val id = "accepted-in-progress-recovery"
+        attempts.register(scope, attempt(id))
+        claimToRunning(id, "crashed", leaseTtlMs = 0)
+        val results = io.mockk.mockk<io.whozoss.factory.agentattempt.service.AgentStepResultService>()
+        io.mockk.every { results.acceptedResult(scope, namespace, "wf-recovery", "step-1", id) } returns io.mockk.mockk(relaxed = true) {
+            io.mockk.every { status } returns io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.IN_PROGRESS
+            io.mockk.every { selectedRoutes } returns null
+            io.mockk.every { retryAfterSeconds } returns 90
+        }
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("OBSERVATION_TIMEOUT") },
+            observeVerdict = { error("an accepted result must avoid re-observation") },
+        )
+
+        val report = BridgeRecoveryWorker(attempts, adapter, evidenceRepository, resultService = results).recover()
+
+        assertThat(report.finalized).isEqualTo(1)
+        val recovered = attempts.find(scope, namespace, "wf-recovery", "step-1", id)!!
+        assertThat(recovered.status).isEqualTo(AgentAttemptStatus.INDETERMINATE)
+        assertThat(recovered.failureCode).isEqualTo("AGENT_IN_PROGRESS")
+        val evidence = evidenceRepository.list(scope, namespace, "wf-recovery", "step-1").single { it.facts["attemptId"] == id }
+        assertThat(evidence.outcome).isEqualTo("in_progress")
+        assertThat(adapter.observeCalls.get()).isZero()
+        assertThat(adapter.startTurns).isEmpty()
     }
 
     @Test

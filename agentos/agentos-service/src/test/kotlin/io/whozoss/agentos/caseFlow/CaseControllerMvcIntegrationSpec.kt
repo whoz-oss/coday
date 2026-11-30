@@ -1,9 +1,24 @@
 package io.whozoss.agentos.caseFlow
 
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
+import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.aiModel.AiModelService
+import io.whozoss.agentos.aiProvider.AiProviderService
+import io.whozoss.agentos.sdk.aiProvider.AiApiType
+import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.WarnEvent
+import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.UserRepository
@@ -45,10 +60,111 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var mockMvc: MockMvc
     @Autowired lateinit var namespaceService: NamespaceService
     @Autowired lateinit var userService: UserService
+    @Autowired lateinit var caseService: CaseService
+    @Autowired lateinit var caseEventService: CaseEventService
     @Autowired lateinit var userRepository: UserRepository
     @Autowired lateinit var permissionNodeRepository: PermissionNodeNeo4jRepository
+    @Autowired lateinit var aiProviderService: AiProviderService
+    @Autowired lateinit var aiModelService: AiModelService
+
+    /** A model of [namespaceId] that [alias] resolves to, as the case-level model override needs. */
+    private fun createModel(namespaceId: UUID, alias: String) {
+        val provider = aiProviderService.create(
+            AiProvider(
+                metadata = EntityMetadata(id = UUID.randomUUID()),
+                namespaceId = namespaceId,
+                name = "provider-${UUID.randomUUID()}",
+                apiType = AiApiType.Anthropic,
+            ),
+        )
+        aiModelService.create(
+            AiModel(
+                metadata = EntityMetadata(id = UUID.randomUUID()),
+                aiProviderId = provider.id,
+                namespaceId = namespaceId,
+                apiModelName = "claude-$alias-test",
+                alias = alias,
+            ),
+        )
+    }
 
     init {
+
+        "two collaborative MVC readers receive passive messages and unavailable invocation is denied without AI" {
+            val ns = namespaceService.create(Namespace(name = "collaborative-two-readers"))
+            val case = caseService.create(Case(namespaceId = ns.id, title = "Team smoke"))
+            val readers = List(2) {
+                mockMvc.perform(get("/api/cases/${case.id}/events")
+                    .param("includePreviousEvents", "true")
+                    .param("collaborative", "true"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+                    .andReturn()
+            }
+            try {
+                val runtime = caseService.getCaseRuntime(case.id)
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (runtime.subscriptionCount.value < 2) kotlinx.coroutines.delay(10)
+                }
+                listOf("first passive message", "second passive message").forEach { text ->
+                    mockMvc.perform(post("/api/cases/${case.id}/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{"content":"$text","mode":"HUMAN"}"""))
+                        .andExpect(status().isOk)
+                }
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (readers.any { !it.response.contentAsString.contains("second passive message") }) {
+                        kotlinx.coroutines.delay(10)
+                    }
+                }
+                readers.forEach { reader ->
+                    val frames = reader.response.contentAsString
+                    frames.contains("event:case-event") shouldBe true
+                    frames.contains("first passive message") shouldBe true
+                    frames.contains("\"startsAgentTurn\":false") shouldBe true
+                    reader.request.isAsyncStarted shouldBe true
+                }
+                mockMvc.perform(post("/api/cases/${case.id}/messages")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"content":"invoke","mode":"AGENT","agentName":"unavailable-smoke-agent"}"""))
+                    .andExpect(status().isBadRequest)
+                val stored = caseEventService.findByParent(case.id)
+                stored.filterIsInstance<io.whozoss.agentos.sdk.caseEvent.MessageEvent>().size shouldBe 2
+                stored.filterIsInstance<io.whozoss.agentos.sdk.caseEvent.MessageEvent>().all { !it.startsAgentTurn } shouldBe true
+                stored.filterIsInstance<io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent>().size shouldBe 0
+                caseService.getById(case.id).status shouldBe io.whozoss.agentos.sdk.caseFlow.CaseStatus.CREATED
+            } finally {
+                readers.forEach { it.request.asyncContext?.complete() }
+            }
+        }
+
+        "HUMAN JSON request persists passive message in embedded Neo4j without AI" {
+            val ns = namespaceService.create(Namespace(name = "collaborative-json"))
+            val case = caseService.create(Case(namespaceId = ns.id, title = "Team discussion"))
+            mockMvc.perform(post("/api/cases/${case.id}/messages")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"content":"@helper does not trigger AI","mode":"HUMAN"}"""))
+                .andExpect(status().isOk)
+            val events = caseEventService.findByParent(case.id)
+            val message = events.filterIsInstance<io.whozoss.agentos.sdk.caseEvent.MessageEvent>().single()
+            message.startsAgentTurn shouldBe false
+            message.actor.id shouldBe userService.getCurrentUser().id.toString()
+            events.filterIsInstance<io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent>().size shouldBe 0
+            caseService.getById(case.id).status shouldBe io.whozoss.agentos.sdk.caseFlow.CaseStatus.CREATED
+        }
+
+        "invalid explicit mode payload is rejected through MVC before message persistence" {
+            val ns = namespaceService.create(Namespace(name = "collaborative-invalid"))
+            val case = caseService.create(Case(namespaceId = ns.id, title = "Team discussion"))
+            listOf(
+                """{"content":"hello","mode":"AGENT"}""",
+                """{"content":"hello","mode":"HUMAN","agentName":"helper"}""",
+                """{"content":"hello","mode":"UNKNOWN"}""",
+            ).forEach { body ->
+                mockMvc.perform(post("/api/cases/${case.id}/messages").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest)
+            }
+            caseEventService.findByParent(case.id).size shouldBe 0
+        }
 
         "POST /api/cases with missing namespaceId returns 400" {
             mockMvc.perform(
@@ -237,6 +353,91 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             ).andExpect(status().isBadRequest)
         }
 
+        "PUT /api/cases/{id}/model sets and clears the override, which PUT /api/cases/{id} keeps" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-model"),
+            )
+            createModel(ns.id, "BIG")
+            createModel(ns.id, "SMALL")
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "title": "initial", "modelName": "SMALL" }""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.modelName").value("SMALL"))
+                .andReturn().response.contentAsString
+            val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
+
+            mockMvc.perform(
+                put("/api/cases/$caseId/model")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "modelName": "BIG" }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.modelName").value("BIG"))
+
+            mockMvc.perform(
+                put("/api/cases/$caseId")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "id": "$caseId", "namespaceId": "${ns.id}", "title": "renamed" }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.title").value("renamed"))
+                .andExpect(jsonPath("$.modelName").value("BIG"))
+
+            mockMvc.perform(
+                put("/api/cases/$caseId/model")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "modelName": null }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.modelName").doesNotExist())
+        }
+
+        "PUT /api/cases/{id}/model with an unknown model returns 400 and keeps the current override" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-model-400"),
+            )
+            createModel(ns.id, "BIG")
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "modelName": "BIG" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1]
+
+            mockMvc.perform(
+                put("/api/cases/$caseId/model")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "modelName": "no-such-model" }""")
+            ).andExpect(status().isBadRequest)
+
+            mockMvc.perform(get("/api/cases/$caseId"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.modelName").value("BIG"))
+        }
+
+        "POST /api/cases with an unknown model returns 400" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-create-model-400"),
+            )
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "modelName": "no-such-model" }""")
+            ).andExpect(status().isBadRequest)
+        }
+
+        "PUT /api/cases/{id}/model returns 404 when the case does not exist" {
+            mockMvc.perform(
+                put("/api/cases/${UUID.randomUUID()}/model")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "modelName": null }""")
+            ).andExpect(status().isNotFound)
+        }
+
         "PUT /api/cases/{id} returns 404 when case does not exist" {
             val ns = namespaceService.create(
                 Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-put-404"),
@@ -328,8 +529,84 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         // -------------------------------------------------------------------------
-        // DELETE /api/cases/{id} returns 404 on a second attempt (already soft-deleted)
+        // POST /api/cases/{caseId}/rewind
         // -------------------------------------------------------------------------
+
+        "POST /api/cases/{id}/rewind returns 200 with status IDLE and removes the message and what follows" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-rewind"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val actor = Actor(id = UUID.randomUUID().toString(), displayName = "User", role = ActorRole.USER)
+            val message = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = actor, content = listOf(MessageContent.Text("hi"))),
+            )
+            caseEventService.create(WarnEvent(namespaceId = ns.id, caseId = caseId, message = "after"))
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/rewind")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "eventId": "${message.id}" }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.id").value(caseId.toString()))
+                .andExpect(jsonPath("$.status").value("IDLE"))
+
+            caseEventService.findByParent(caseId).none { it is MessageEvent || it is WarnEvent } shouldBe true
+            caseEventService.findByParent(caseId).last().shouldBeInstanceOf<CaseStatusEvent>().status shouldBe CaseStatus.IDLE
+        }
+
+        "POST /api/cases/{id}/rewind returns 409 on a KILLED case" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-rewind-killed"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val actor = Actor(id = UUID.randomUUID().toString(), displayName = "User", role = ActorRole.USER)
+            val message = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = actor, content = listOf(MessageContent.Text("hi"))),
+            )
+            caseService.killCase(caseId)
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/rewind")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "eventId": "${message.id}" }""")
+            ).andExpect(status().isConflict)
+        }
+
+        "POST /api/cases/{id}/rewind returns 404 for an unknown event and 400 for a non-user-message event" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-rewind-errors"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val warn = caseEventService.create(WarnEvent(namespaceId = ns.id, caseId = caseId, message = "warn"))
+
+            mockMvc.perform(
+                post("/api/cases/$caseId/rewind")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "eventId": "${UUID.randomUUID()}" }""")
+            ).andExpect(status().isNotFound)
+            mockMvc.perform(
+                post("/api/cases/$caseId/rewind")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "eventId": "${warn.id}" }""")
+            ).andExpect(status().isBadRequest)
+        }
 
         // -------------------------------------------------------------------------
         // PUT /api/cases/{id}/star and DELETE /api/cases/{id}/star

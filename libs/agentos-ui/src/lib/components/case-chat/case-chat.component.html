@@ -1,9 +1,24 @@
-<ds-drawer position="end" [(open)]="exchangeOpen" drawerWidth="400px" [mobileFullWidth]="true">
+<ds-drawer
+  position="end"
+  [(open)]="exchangeOpen"
+  [drawerWidth]="drawerWidth.width() + 'px'"
+  [mobileFullWidth]="true"
+  [resizable]="true"
+  (widthChange)="drawerWidth.setWidth($event)"
+>
   <div dsDrawerSide class="case-chat__drawer-side">
     @if (drawerPanel() === 'members') {
-      <agentos-case-members [caseId]="caseId" (closeRequested)="exchangeOpen.set(false)" />
+      <agentos-case-members [caseId]="caseId" [namespaceId]="namespaceId" (closeRequested)="onMembersPanelClosed()" />
     } @else {
-      <agentos-exchange-shell [active]="exchangeOpen()" (closeRequested)="exchangeOpen.set(false)" />
+      <agentos-exchange-shell
+        [active]="exchangeOpen()"
+        [selectable]="!isGuest()"
+        [referenced]="referencedFiles()"
+        [openRequest]="fileOpenRequest()"
+        (referenceToggled)="onReferenceToggled($event)"
+        (closeRequested)="exchangeOpen.set(false)"
+        (selectionActionRequested)="onSelectionAction($event)"
+      />
     }
   </div>
 
@@ -57,6 +72,16 @@
             [class.case-chat__header-badge--killed]="caseStatus() === CaseStatusEnum.KILLED"
             >{{ caseStatus().toLowerCase() }}</span
           >
+          @if (conversationMode(); as mode) {
+            <span
+              class="case-chat__header-mode"
+              [class.case-chat__header-mode--team]="mode === 'team'"
+              [title]="conversationModeHint()"
+            >
+              <span class="material-icons" aria-hidden="true">{{ mode === 'team' ? 'groups' : 'person' }}</span>
+              {{ mode === 'team' ? 'Team' : 'Solo' }}
+            </span>
+          }
           @if (activeCase()?.runCostThreshold !== null && activeCase()?.runCostThreshold !== undefined) {
             <span class="case-chat__header-cost-threshold" title="Run cost threshold">
               max {{ activeCase()!.runCostThreshold }}
@@ -64,11 +89,23 @@
           }
         </div>
 
+        <!-- Who else has this shared case open right now: first of the icons, like a document editor's -->
+        @if (presentPeople().length > 0) {
+          <ul class="case-chat__presence" [attr.aria-label]="presenceTitle()" [title]="presenceTitle()">
+            @for (person of presentPeople(); track person.id) {
+              <li class="case-chat__presence-person" [style.--presence-hue]="person.hue" [title]="person.label">
+                <ds-avatar [src]="memberAvatars().get(person.id.toLowerCase()) ?? null" [initials]="person.initials" />
+              </li>
+            }
+          </ul>
+        }
+
         <!-- Exchange toggle -->
         <div class="case-chat__header-exchange">
           <ds-icon-button
             icon="folder"
             variant="default"
+            inputTrack="CaseChat-openFiles"
             [title]="'Files (' + exchangeFileCount() + ')'"
             (action)="openFilesPanel()"
           />
@@ -77,8 +114,10 @@
           }
         </div>
 
-        <!-- Share case -->
-        <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        <!-- Share case: a guest cannot share, the case is not theirs to manage -->
+        @if (!isGuest()) {
+          <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        }
 
         <!-- Separator -->
         <span class="case-chat__header-sep"></span>
@@ -94,8 +133,10 @@
             [class.case-chat__header-star--active]="activeCase()?.favorite"
             (action)="starToggled.emit({ id: caseId, starred: !activeCase()?.favorite })"
           />
-          <!-- Delete -->
-          <ds-icon-button icon="delete" variant="danger" title="Delete case" (action)="confirmingDelete.set(true)" />
+          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation. A guest has none. -->
+          @if (!isGuest()) {
+            <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
+          }
         } @else {
           <!-- Confirmation inline -->
           <span class="case-chat__header-confirm">
@@ -122,11 +163,7 @@
       }
     </header>
     @if (caseId) {
-      <agentos-case-usage
-        [caseId]="caseId"
-        [canWrite]="canAttach()"
-        [running]="isRunning() || caseStatus() === 'RUNNING'"
-      />
+      <agentos-case-usage [context]="contextUsage()" />
     }
 
     <div
@@ -154,16 +191,32 @@
               @if (item.kind === 'message') {
                 <div
                   class="case-chat__turn"
-                  [class.case-chat__turn--user]="item.event.actor.role === 'USER'"
-                  [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT'"
+                  [class.case-chat__turn--user]="item.event.actor.role === 'USER' && !isTeammate(item.event.actor)"
+                  [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT' || isTeammate(item.event.actor)"
+                  [class.case-chat__turn--teammate]="isTeammate(item.event.actor)"
+                  [class.case-chat__turn--ai]="item.event.actor.role === 'AGENT'"
+                  [class.case-chat__turn--team]="isTeamMessage(item.event)"
+                  [style.--teammate-hue]="authorHue(item.event.actor)"
+                  [class.case-chat__turn--pending]="item.pending"
                 >
                   @if (item.isFirstInGroup) {
-                    <span class="case-chat__role-label">
-                      {{ item.event.actor.role === 'USER' ? 'You' : item.event.actor.displayName || 'Agent' }}
-                      @if (agentModelAttribution(item.event); as modelAttribution) {
-                        <span class="case-chat__role-model">({{ modelAttribution }})</span>
-                      }
-                    </span>
+                    @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
+                      <ng-container
+                        *ngTemplateOutlet="
+                          teammateAuthor;
+                          context: { $implicit: item.event.actor, label: actorLabel(item.event.actor) }
+                        "
+                      />
+                    } @else if (item.event.actor.role === 'AGENT') {
+                      <ng-container
+                        *ngTemplateOutlet="
+                          agentAuthor;
+                          context: { label: actorLabel(item.event.actor), model: agentModelAttribution(item.event) }
+                        "
+                      />
+                    } @else {
+                      <span class="case-chat__role-label">{{ actorLabel(item.event.actor) }}</span>
+                    }
                   }
                   @if (showTechnical() && item.event.sessionContext) {
                     <div class="case-chat__session-context">
@@ -172,25 +225,92 @@
                     </div>
                   }
                   <div class="case-chat__bubble-wrapper">
-                    @if (item.event.actor.role === 'USER') {
-                      <div
-                        class="case-chat__bubble case-chat__message-text--markdown"
-                        dsBlueprint
-                        [innerHTML]="item.html"
-                      ></div>
+                    @if (isEditingMessage(item.event)) {
+                      <!-- The bubble is the editor: the message is edited where it stands, not in the composer. -->
+                      <div class="case-chat__bubble case-chat__bubble--editing">
+                        <agentos-message-editor
+                          [text]="editText(item.event)"
+                          [files]="item.files"
+                          [busy]="isRunning()"
+                          (rerun)="rerunMessage(item.event, $event)"
+                          (cancelled)="cancelMessageEdit()"
+                        />
+                      </div>
                     } @else {
-                      <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="item.html"></div>
-                    }
-                    <ds-copy-button class="case-chat__bubble-copy" [text]="messageText(item)" title="Copy message" />
-                    @if (item.isLastInGroup) {
-                      <time
-                        class="case-chat__message-time"
-                        [attr.datetime]="item.event.timestamp"
-                        [title]="formatMessageTimestampTitle(item.event.timestamp)"
-                        >{{ formatMessageTime(item.event.timestamp) }}</time
-                      >
+                      @if (item.event.actor.role === 'USER') {
+                        @if (audioOf(item.event); as audio) {
+                          <!-- A voice message: the player, then its transcript like a normal user bubble. -->
+                          <!-- The transcript is spoken text, not markdown: shown as plain text so a leading space or an
+                               indented line can never turn into a code block or shift the text. -->
+                          <div class="case-chat__bubble case-chat__bubble--audio" dsBlueprint>
+                            <agentos-audio-message [caseId]="caseId" [audio]="audio" />
+                            <p class="case-chat__transcript">{{ messageText(item).trim() }}</p>
+                          </div>
+                        } @else if (item.files.length > 0) {
+                          <!-- The files the message carries, as chips under its text: the lines that tell them to the agent
+                               are not shown. A message of files only has no text to render. -->
+                          <div class="case-chat__bubble case-chat__bubble--with-files" dsBlueprint>
+                            @if (messageText(item).trim()) {
+                              <div class="case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                            }
+                            <div class="case-chat__bubble-files">
+                              @for (file of item.files; track file.scope + ':' + file.path) {
+                                @if (isImage(file)) {
+                                  <agentos-message-image
+                                    [caseId]="caseId"
+                                    [namespaceId]="namespaceId"
+                                    [scope]="file.scope"
+                                    [path]="file.path"
+                                    [name]="file.name"
+                                  />
+                                } @else {
+                                  <agentos-file-chip
+                                    [name]="file.name"
+                                    [path]="file.path"
+                                    [scope]="file.scope"
+                                    [openable]="true"
+                                    (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                  />
+                                }
+                              }
+                            </div>
+                          </div>
+                        } @else {
+                          <div
+                            class="case-chat__bubble case-chat__message-text--markdown"
+                            dsBlueprint
+                            [innerHTML]="item.html"
+                          ></div>
+                        }
+                      } @else {
+                        <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                      }
+                      @if (item.isLastInGroup) {
+                        <time
+                          class="case-chat__message-time"
+                          [attr.datetime]="item.event.timestamp"
+                          [title]="formatMessageTimestampTitle(item.event.timestamp)"
+                          >{{ formatMessageTime(item.event.timestamp) }}
+                        </time>
+                      }
                     }
                   </div>
+                  <!-- Under the bubble, always visible: copy for every message, reload and the pencil for the user's own,
+                       rewind for any user message while the case can be rewound. -->
+                  @if (!isEditingMessage(item.event) && hasMessageActions(item.event)) {
+                    <agentos-message-actions
+                      class="case-chat__message-actions"
+                      [text]="messageText(item)"
+                      [editable]="canEditMessage(item.event)"
+                      [rewindable]="canRewindMessage(item.event)"
+                      (reloadRequested)="reloadMessage(item.event)"
+                      (editRequested)="startMessageEdit(item.event)"
+                      (rewindRequested)="askRewind(item.event)"
+                    />
+                  }
+                  @if (rerunErrorOf(item.event); as rerunFailure) {
+                    <p class="case-chat__rerun-error" role="alert">{{ rerunFailure }}</p>
+                  }
                   <!-- What this answer cost, from the usage the service attached to the turn. -->
                   @if (item.metrics; as metrics) {
                     <dl class="case-chat__turn-metrics" role="group" aria-label="Usage for this answer">
@@ -222,8 +342,8 @@
                   }
                 </div>
               } @else if (item.kind === 'streaming') {
-                <div class="case-chat__turn case-chat__turn--agent case-chat__turn--streaming">
-                  <span class="case-chat__role-label">{{ agentDisplayName() }}</span>
+                <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai case-chat__turn--streaming">
+                  <ng-container *ngTemplateOutlet="agentAuthor; context: { label: agentDisplayName(), model: null }" />
                   <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="streamingHtml()"></div>
                 </div>
               } @else if (item.kind === 'notice') {
@@ -240,7 +360,11 @@
                     <span class="case-chat__execution-notice-detail">{{ item.notice.detail }}</span>
                   }
                   @if (
-                    item.eventId === continuableStopId() && !isRunning() && !isTerminal() && !attachments.isUploading()
+                    item.eventId === continuableStopId() &&
+                    !isGuest() &&
+                    !isRunning() &&
+                    !composerClosed() &&
+                    !attachments.isUploading()
                   ) {
                     <button type="button" class="case-chat__execution-notice-action" (click)="continueAfterLimit()">
                       Continue
@@ -256,8 +380,8 @@
                         class="case-chat__log-time"
                         [attr.datetime]="logTimestamp"
                         [title]="formatMessageTimestampTitle(logTimestamp)"
-                        >{{ formatMessageDateTime(logTimestamp) }}</time
-                      >
+                        >{{ formatMessageDateTime(logTimestamp) }}
+                      </time>
                     }
                   </summary>
                   @if (item.item.detail) {
@@ -272,37 +396,35 @@
                   oauthPendingQuestion()?.id === item.event.id
                 ) {
                   <!-- The question is an agent turn (left), with its answer controls attached under the bubble. -->
-                  <div class="case-chat__turn case-chat__turn--agent">
-                    <span class="case-chat__role-label">{{ item.event.agentName || 'Agent' }}</span>
+                  <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai">
+                    <ng-container
+                      *ngTemplateOutlet="agentAuthor; context: { label: item.event.agentName || 'Agent', model: null }"
+                    />
                     <div class="case-chat__bubble-wrapper">
                       <div class="case-chat__bubble case-chat__bubble--plain" [id]="questionElementId(item.event)">
                         {{ item.event.question }}
                       </div>
-                      <ds-copy-button
-                        class="case-chat__bubble-copy"
-                        [text]="item.event.question"
-                        title="Copy message"
-                      />
                       <time
                         class="case-chat__message-time"
                         [attr.datetime]="item.event.timestamp"
                         [title]="formatMessageTimestampTitle(item.event.timestamp)"
-                        >{{ formatMessageTime(item.event.timestamp) }}</time
-                      >
+                        >{{ formatMessageTime(item.event.timestamp) }}
+                      </time>
                     </div>
+                    <agentos-message-actions class="case-chat__message-actions" [text]="item.event.question" />
                     @if (!item.answer) {
                       <div [attr.data-question-controls]="item.event.id" class="case-chat__question-controls">
                         @if (configChangeQuestionIds().has(item.event.id)) {
                           <agentos-config-change-card
                             [caseId]="caseId"
                             [questionId]="item.event.id"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                           />
                         } @else {
                           <agentos-question-panel
                             variant="inline"
                             [questionEvent]="item.event"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                             (answered)="onQuestionAnswered(item.event, $event)"
                             (cancelled)="onQuestionCancelled()"
                           />
@@ -312,158 +434,91 @@
                   </div>
                   @if (item.answer; as answer) {
                     <!-- The answer is a user turn (right), like any other user message. -->
-                    <div class="case-chat__turn case-chat__turn--user">
-                      <span class="case-chat__role-label">{{ answerLabel(answer) }}</span>
+                    <div
+                      class="case-chat__turn"
+                      [class.case-chat__turn--user]="!isTeammate(answer.actor)"
+                      [class.case-chat__turn--agent]="isTeammate(answer.actor)"
+                      [class.case-chat__turn--teammate]="isTeammate(answer.actor)"
+                      [style.--teammate-hue]="authorHue(answer.actor)"
+                    >
+                      @if (isTeammate(answer.actor)) {
+                        <ng-container
+                          *ngTemplateOutlet="
+                            teammateAuthor;
+                            context: { $implicit: answer.actor, label: answerLabel(answer) }
+                          "
+                        />
+                      } @else {
+                        <span class="case-chat__role-label">{{ answerLabel(answer) }}</span>
+                      }
                       <div class="case-chat__bubble-wrapper">
                         <div class="case-chat__bubble case-chat__bubble--plain">{{ answer.answer }}</div>
-                        <ds-copy-button class="case-chat__bubble-copy" [text]="answer.answer" title="Copy message" />
                         <time
                           class="case-chat__message-time"
                           [attr.datetime]="answer.timestamp"
                           [title]="formatMessageTimestampTitle(answer.timestamp)"
-                          >{{ formatMessageTime(answer.timestamp) }}</time
-                        >
+                          >{{ formatMessageTime(answer.timestamp) }}
+                        </time>
                       </div>
+                      @if (!isTeammate(answer.actor)) {
+                        <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                      }
                     </div>
                   }
                 }
               } @else if (item.kind === 'delegation') {
                 <agentos-delegation-card [delegation]="item.delegation" [namespaceId]="namespaceId" />
-              } @else {
+              } @else if (item.kind === 'toolGroup') {
+                @let summary = toolGroupSummary(item.calls);
                 <div
-                  class="case-chat__tool-call"
-                  [class.case-chat__tool-call--pending]="!item.call.response"
-                  [class.case-chat__tool-call--success]="item.call.response?.success === true"
-                  [class.case-chat__tool-call--error]="item.call.response?.success === false"
+                  class="case-chat__tool-group"
+                  [class.case-chat__tool-group--running]="summary.pending > 0"
+                  [class.case-chat__tool-group--failed]="summary.pending === 0 && summary.failed > 0"
                 >
                   <button
                     type="button"
-                    class="case-chat__tool-call-header"
-                    (click)="toggleToolCall(item.call.requestId)"
-                    [attr.aria-expanded]="isToolCallExpanded(item.call.requestId)"
+                    class="case-chat__tool-group-header"
+                    (click)="toggleToolGroup(item.groupId)"
+                    [attr.aria-expanded]="isToolGroupExpanded(item.groupId)"
                   >
-                    <span class="case-chat__tool-call-icon">
-                      @if (!item.call.response) {
-                        ⏳
-                      } @else if (item.call.response.success) {
-                        ✅
+                    <span class="case-chat__tool-call-icon" aria-hidden="true">
+                      @if (summary.pending > 0) {
+                        <span class="case-chat__tool-call-spinner"></span>
+                      } @else if (summary.failed > 0) {
+                        <span class="material-icons case-chat__tool-call-icon--error">error</span>
                       } @else {
-                        ❌
+                        <span class="material-icons case-chat__tool-call-icon--success">check_circle</span>
                       }
                     </span>
-                    <span class="case-chat__tool-call-name">{{ item.call.toolName }}</span>
-                    <span class="case-chat__tool-call-status">
-                      @if (!item.call.response) {
-                        Running
-                      } @else if (item.call.response.success) {
-                        Completed
-                      } @else {
-                        Failed
+                    <span class="case-chat__tool-group-label">{{ summary.label }}</span>
+                    <span class="case-chat__tool-group-count">
+                      {{ summary.total }} tools
+                      @if (summary.failed > 0) {
+                        · {{ summary.failed }} failed
                       }
                     </span>
-                    @if (item.call.timestamp) {
-                      <time
-                        class="case-chat__tool-call-time"
-                        [attr.datetime]="item.call.timestamp"
-                        [title]="formatMessageTimestampTitle(item.call.timestamp)"
-                        >{{ formatMessageTime(item.call.timestamp) }}</time
-                      >
+                    @if (summary.detail) {
+                      <span class="case-chat__tool-group-detail">{{ summary.detail }}</span>
                     }
                     <span class="case-chat__tool-call-chevron">{{
-                      isToolCallExpanded(item.call.requestId) ? '▼' : '▶'
+                      isToolGroupExpanded(item.groupId) ? '▼' : '▶'
                     }}</span>
                   </button>
 
-                  @if (isToolCallExpanded(item.call.requestId)) {
-                    <div class="case-chat__tool-call-output">
-                      @if (showTechnical()) {
-                        <div class="case-chat__tool-call-section case-chat__enrichment-section">
-                          <span class="case-chat__tool-call-label">Enrichment phases</span>
-                          @if (item.call.enrichmentPhases?.length) {
-                            @for (phase of item.call.enrichmentPhases; track phase.phaseIndex) {
-                              <div
-                                class="case-chat__enrichment-phase"
-                                [class.case-chat__enrichment-phase--failed]="!phase.success"
-                              >
-                                <div class="case-chat__enrichment-phase-header">
-                                  <span class="case-chat__enrichment-phase-index">Phase {{ phase.phaseIndex }}</span>
-                                  <span class="case-chat__enrichment-phase-status">{{
-                                    phase.success ? '✅' : '❌'
-                                  }}</span>
-                                </div>
-                                <div class="case-chat__enrichment-phase-row">
-                                  <span class="case-chat__enrichment-phase-label">Prompt</span>
-                                  <pre>{{ phase.prompt }}</pre>
-                                </div>
-                                <div class="case-chat__enrichment-phase-row">
-                                  <span class="case-chat__enrichment-phase-label">LLM output</span>
-                                  <pre>{{ phase.llmOutput }}</pre>
-                                </div>
-                                @if (phase.enrichmentContent) {
-                                  <div class="case-chat__enrichment-phase-row">
-                                    <span class="case-chat__enrichment-phase-label">Enrichment content</span>
-                                    <pre>{{ phase.enrichmentContent }}</pre>
-                                  </div>
-                                }
-                              </div>
-                            }
-                          } @else {
-                            <span class="case-chat__tool-call-empty">No enrichment trace was provided.</span>
-                          }
-                        </div>
-                      }
-                      @if (formatToolArguments(item.call.args); as args) {
-                        <div class="case-chat__tool-call-section">
-                          <span class="case-chat__tool-call-label">
-                            Arguments
-                            @if (!isStructuredPayload(item.call.args)) {
-                              · Text
-                            }
-                          </span>
-                          <pre [class.case-chat__tool-call-code--text]="!isStructuredPayload(item.call.args)">{{
-                            args
-                          }}</pre>
-                        </div>
-                      }
-                      @if (showTechnical() && formatToolDuration(item.call); as duration) {
-                        <div class="case-chat__tool-call-section">
-                          <span class="case-chat__tool-call-label">Duration</span>
-                          <span>{{ duration }}</span>
-                        </div>
-                      }
-                      <div class="case-chat__tool-call-section">
-                        <span class="case-chat__tool-call-label">
-                          {{ item.call.response?.success === false ? 'Error' : 'Output' }}
-                          @if (!isToolOutputStructured(item.call)) {
-                            · Text
-                          }
-                        </span>
-                        @if (extractToolOutput(item.call); as output) {
-                          <pre [class.case-chat__tool-call-code--text]="!isToolOutputStructured(item.call)">{{
-                            output
-                          }}</pre>
-                        } @else if (!item.call.response) {
-                          <span class="case-chat__tool-call-pending">Running…</span>
-                        } @else {
-                          <span class="case-chat__tool-call-empty">No output</span>
-                        }
-                      </div>
-                      @if (showTechnical() && formatToolMetadata(item.call); as metadata) {
-                        <div class="case-chat__tool-call-section">
-                          <span class="case-chat__tool-call-label">
-                            Metadata
-                            @if (!isToolMetadataStructured(item.call)) {
-                              · Text
-                            }
-                          </span>
-                          <pre [class.case-chat__tool-call-code--text]="!isToolMetadataStructured(item.call)">{{
-                            metadata
-                          }}</pre>
-                        </div>
+                  @if (writtenFilesOfCalls(item.calls); as writtenFiles) {
+                    <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: writtenFiles }" />
+                  }
+
+                  @if (isToolGroupExpanded(item.groupId)) {
+                    <div class="case-chat__tool-group-calls">
+                      @for (call of item.calls; track call.requestId) {
+                        <ng-container *ngTemplateOutlet="toolCallCard; context: { $implicit: call }" />
                       }
                     </div>
                   }
                 </div>
+              } @else {
+                <ng-container *ngTemplateOutlet="toolCallCard; context: { $implicit: item.call }" />
               }
             }
           }
@@ -486,106 +541,381 @@
         }
       </div>
 
-      <div class="case-chat__composer" dsBlueprint>
-        @if (autocomplete.atSuggestions().length > 0) {
-          <div class="case-chat__autocomplete">
-            <agentos-agent-autocomplete
-              [agents]="autocomplete.atSuggestions()"
-              (selected)="onAgentSelected($event)"
-              (dismissed)="closeAtAutocomplete()"
-            />
-          </div>
-        }
-        @if (autocomplete.effortSuggestions().length > 0) {
-          <div class="case-chat__autocomplete">
-            <agentos-effort-autocomplete
-              [options]="autocomplete.effortSuggestions()"
-              [current]="activeCase()?.reasoningEffort ?? null"
-              (selected)="onEffortSelected($event)"
-              (dismissed)="closeEffortAutocomplete()"
-            />
-          </div>
-        }
-        @if (autocomplete.slashSuggestions().length > 0) {
-          <div class="case-chat__autocomplete">
-            <agentos-prompt-autocomplete
-              [prompts]="autocomplete.slashSuggestions()"
-              (selected)="onPromptSelected($event)"
-              (dismissed)="closeSlashAutocomplete()"
-            />
-          </div>
-        }
-        <agentos-composer-attachments
-          #attachmentsUi
-          [attachments]="attachments.attachments()"
-          [namespaceBadge]="namespaceTargeted()"
-          [limitError]="attachments.limitError()"
-          [disabled]="attachments.isUploading()"
-          (removed)="attachments.remove($event)"
-          (filesSelected)="attachments.addFiles($event)"
-        />
-        <textarea
-          #composerInput
-          class="case-chat__input"
-          placeholder="Reply…"
-          rows="3"
-          [value]="inputValue()"
-          [disabled]="isRunning() || isTerminal() || attachments.isUploading()"
-          (input)="onInput($event)"
-          (keydown)="onKeydown($event)"
-        ></textarea>
-        <div class="case-chat__actions">
-          @if (canAttach()) {
+      @if (sideQuestions.visible()) {
+        <!-- The aside of a /btw side question: not a timeline item, nothing of it is saved in the case. -->
+        <section
+          class="case-chat__aside"
+          role="complementary"
+          aria-label="Side question"
+          [attr.aria-busy]="sideQuestions.pending()"
+          (keydown.escape)="sideQuestions.dismiss()"
+        >
+          <header class="case-chat__aside-header">
+            <span class="case-chat__aside-label">By the way</span>
+            <span class="case-chat__aside-note">Not saved in the case</span>
             <ds-icon-button
-              icon="attach_file"
+              class="case-chat__aside-close"
+              icon="close"
               variant="default"
-              title="Attach files"
-              [disabled]="!canStageFiles()"
-              (action)="attachmentsUi.openPicker()"
+              title="Dismiss (Esc)"
+              (action)="sideQuestions.dismiss()"
             />
+          </header>
+          <p class="case-chat__aside-question">{{ sideQuestions.question() }}</p>
+          @if (sideQuestions.pending()) {
+            <p class="case-chat__aside-pending" role="status">Thinking…</p>
+          } @else if (sideQuestions.error(); as sideError) {
+            <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
+          } @else if (sideQuestions.answer(); as sideAnswer) {
+            <div class="case-chat__aside-answer case-chat__message-text--markdown" [innerHTML]="sideAnswerHtml()"></div>
+            <ds-copy-button class="case-chat__aside-copy" [text]="sideAnswer" title="Copy answer" />
           }
-          @if (activeCase()) {
-            <span
-              class="case-chat__effort"
-              title="Type /effort to change it. Not applied to Anthropic and Gemini providers."
-            >
-              effort: {{ caseEffortLabel() }}
-            </span>
-          }
-          <span class="case-chat__actions-hint">{{ preferences.composerHint() }}</span>
+        </section>
+      }
 
-          @if (isRunning()) {
-            <ds-icon-button icon="stop" variant="danger" title="Interrupt" (action)="interrupt()" />
-          } @else {
-            <ds-icon-button
-              icon="send"
-              variant="primary"
-              [title]="preferences.composerHint()"
-              [disabled]="!canSend"
-              (action)="submit()"
-            />
+      <div class="case-chat__composer" dsBlueprint [class.case-chat__composer--paused]="runCostPaused()">
+        @if (runCostPaused()) {
+          <!-- A run stopped at its cost threshold asks its decision in place of the composer, like a question to the
+               user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
+          <agentos-cost-pause-card />
+        } @else {
+          @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
+            <div class="case-chat__autocomplete">
+              <agentos-agent-autocomplete
+                [agents]="autocomplete.atSuggestions()"
+                [members]="autocomplete.memberSuggestions()"
+                (selected)="onAgentSelected($event)"
+                (memberSelected)="onMemberMentioned($event)"
+                (dismissed)="closeAtAutocomplete()"
+              />
+            </div>
           }
-          <ds-icon-button
-            icon="cancel"
-            variant="danger"
-            title="Stop case — terminates the agent and all running sub-cases"
-            [disabled]="isTerminal()"
-            (action)="confirmingKill.set(true)"
+          @if (autocomplete.fileSuggestions().length > 0) {
+            <div class="case-chat__autocomplete">
+              <agentos-file-autocomplete
+                [files]="autocomplete.fileSuggestions()"
+                (selected)="onFileSelected($event)"
+                (dismissed)="closeFileAutocomplete()"
+              />
+            </div>
+          }
+          @if (autocomplete.slashSuggestions().length > 0) {
+            <div class="case-chat__autocomplete">
+              <agentos-prompt-autocomplete
+                [prompts]="autocomplete.slashSuggestions()"
+                (selected)="onPromptSelected($event)"
+                (dismissed)="closeSlashAutocomplete()"
+              />
+            </div>
+          }
+          <agentos-composer-attachments
+            #attachmentsUi
+            [attachments]="attachments.attachments()"
+            [namespaceBadge]="namespaceTargeted()"
+            [limitError]="attachments.limitError()"
+            [disabled]="attachments.isUploading()"
+            [references]="referencedFiles()"
+            (removed)="attachments.remove($event)"
+            [referencesOpenable]="true"
+            (referenceRemoved)="removeReference($event)"
+            (referenceOpened)="openExchangeFile($event)"
+            (filesSelected)="attachments.addFiles($event)"
           />
-        </div>
+          <textarea
+            #composerInput
+            class="case-chat__input"
+            [placeholder]="
+              isGuest()
+                ? 'Message the people of this case. As a guest, you cannot address agents.'
+                : teamChat()
+                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
+                  : isRunning()
+                    ? 'Agent is working — use /btw to ask a side question'
+                    : 'Reply…'
+            "
+            rows="3"
+            [value]="inputValue()"
+            [hidden]="voice.isActive()"
+            [disabled]="composerClosed() || attachments.isUploading()"
+            (input)="onInput($event)"
+            (keydown)="onKeydown($event)"
+            (paste)="canStageFiles() && attachments.onPaste($event)"
+          ></textarea>
+          <agentos-voice-recorder
+            [state]="voice.state()"
+            [elapsedMs]="voice.elapsedMs()"
+            [error]="voice.error()"
+            [sendKey]="sendKeyLabel"
+            (keyPressed)="onRecordingKeydown($event)"
+          />
+          <div class="case-chat__actions">
+            @if (canAttach()) {
+              <ds-icon-button
+                icon="attach_file"
+                variant="default"
+                title="Attach files"
+                [disabled]="!canStageFiles()"
+                (action)="attachmentsUi.openPicker()"
+              />
+            }
+            @if (activeCase()) {
+              <agentos-case-settings
+                [model]="activeCase()?.modelName ?? null"
+                [effort]="activeCase()?.reasoningEffort ?? null"
+                [disabled]="isTerminal()"
+                (modelSelected)="onModelSelected($event)"
+                (effortSelected)="onEffortSelected($event)"
+              />
+            }
+            <span class="case-chat__actions-hint"></span>
+            @if (teamChat() && addressedAgent() && isRunning()) {
+              <div class="case-chat__notice-bar" role="status">
+                <span>Wait for the agent to finish before calling another one.</span>
+              </div>
+            }
+            @if (sendError()) {
+              <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
+            }
+            <agentos-voice-recorder
+              [state]="voice.state()"
+              [elapsedMs]="voice.elapsedMs()"
+              [error]="voice.error()"
+              [sendKey]="sendKeyLabel"
+              (keyPressed)="onRecordingKeydown($event)"
+            />
+            <div class="case-chat__actions">
+              <!-- Right next to the send button, on its left -->
+              @if (voiceCapability.available() && !isGuest()) {
+                <ds-icon-button
+                  icon="mic"
+                  variant="default"
+                  title="Record a voice message"
+                  [disabled]="!canRecord"
+                  (action)="startRecording()"
+                />
+              }
 
+              @if (isRunning() && !isGuest()) {
+                <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
+              }
+              @if (!isRunning() || teamChat()) {
+                <ds-icon-button
+                  icon="send"
+                  variant="primary"
+                  [title]="voice.isRecording() ? 'Send voice message' : preferences.composerHint()"
+                  [disabled]="!canSendNow"
+                  (action)="onSendClick()"
+                />
+              }
+            </div>
+          </div>
+        }
         @if (isTerminal()) {
-          <div class="case-chat__reopen-bar">
-            <span class="case-chat__reopen-label"
+          <div class="case-chat__notice-bar">
+            <span class="case-chat__notice-label"
               >This case has ended. You can reopen it to continue the conversation.</span
             >
-            <button type="button" class="case-chat__reopen-btn" (click)="reopen()">Reopen</button>
+            <button type="button" class="case-chat__notice-btn" (click)="reopen()">Reopen</button>
+          </div>
+        } @else if (streamUnavailable()) {
+          <div class="case-chat__notice-bar">
+            <span class="case-chat__notice-label"
+              >Live updates stopped: the case may no longer exist, or the connection was refused.</span
+            >
+            <button type="button" class="case-chat__notice-btn" (click)="retryStream()">Retry</button>
           </div>
         }
       </div>
     </div>
   </div>
 </ds-drawer>
+
+<!-- Who wrote a human turn of a shared case: their avatar (the colour of the header's) and their name. -->
+<ng-template #teammateAuthor let-actor let-label="label">
+  <span class="case-chat__teammate-author">
+    <span class="case-chat__teammate-avatar">
+      <ds-avatar [src]="teammateAvatar(actor)" [initials]="authorInitials(actor)" />
+    </span>
+    <span class="case-chat__teammate-name">{{ label }}</span>
+    @if (isGuestAuthor(actor)) {
+      <span class="case-chat__guest-tag">(Guest)</span>
+      <span
+        class="material-icons case-chat__guest-info"
+        role="img"
+        tabindex="0"
+        [title]="guestInfo"
+        [attr.aria-label]="guestInfo"
+        >info_outline</span
+      >
+    }
+  </span>
+</ng-template>
+
+<!-- Who wrote an agent's turn: a robot avatar, to tell it at a glance from a person's, and its name. -->
+<ng-template #agentAuthor let-label="label" let-model="model">
+  <span class="case-chat__agent-author">
+    <span class="case-chat__agent-avatar" aria-hidden="true">
+      <span class="material-icons">smart_toy</span>
+    </span>
+    <span class="case-chat__role-label">
+      {{ label }}
+      @if (model) {
+        <span class="case-chat__role-model">({{ model }})</span>
+      }
+    </span>
+  </span>
+</ng-template>
+
+<!-- The Open buttons of the exchange files a tool call, or a group of them, wrote. -->
+<ng-template #openFilesRow let-files>
+  @if (files.length > 0) {
+    <div class="case-chat__tool-call-files">
+      @for (file of files; track file.scope + ':' + file.path) {
+        <button
+          type="button"
+          class="case-chat__tool-call-open"
+          [title]="openFileTitle(file)"
+          [attr.aria-label]="openFileTitle(file)"
+          (click)="openExchangeFile(file)"
+        >
+          <span class="material-icons" aria-hidden="true">open_in_new</span>
+          <span class="case-chat__tool-call-open-name">{{ fileLabel(file) }}</span>
+        </button>
+      }
+    </div>
+  }
+</ng-template>
+
+<!-- One tool call: standalone in the timeline, or inside an expanded group. -->
+<ng-template #toolCallCard let-call>
+  <div
+    class="case-chat__tool-call"
+    [class.case-chat__tool-call--pending]="!call.response"
+    [class.case-chat__tool-call--success]="call.response?.success === true"
+    [class.case-chat__tool-call--error]="call.response?.success === false"
+  >
+    <button
+      type="button"
+      class="case-chat__tool-call-header"
+      (click)="toggleToolCall(call.requestId)"
+      [attr.aria-expanded]="isToolCallExpanded(call.requestId)"
+      [title]="call.toolName"
+    >
+      <span class="case-chat__tool-call-icon" aria-hidden="true">
+        @if (!call.response) {
+          <span class="case-chat__tool-call-spinner"></span>
+        } @else if (call.response.success) {
+          <span class="material-icons case-chat__tool-call-icon--success">check_circle</span>
+        } @else {
+          <span class="material-icons case-chat__tool-call-icon--error">error</span>
+        }
+      </span>
+      <span class="case-chat__tool-call-name">{{ toolCallLabel(call) }}</span>
+      <span class="case-chat__tool-call-raw-name">{{ call.toolName }}</span>
+      <span class="case-chat__tool-call-status">
+        @if (!call.response) {
+          Running
+        } @else if (call.response.success) {
+          Completed
+        } @else {
+          Failed
+        }
+      </span>
+      @if (call.timestamp) {
+        <time
+          class="case-chat__tool-call-time"
+          [attr.datetime]="call.timestamp"
+          [title]="formatMessageTimestampTitle(call.timestamp)"
+          >{{ formatMessageTime(call.timestamp) }}
+        </time>
+      }
+      <span class="case-chat__tool-call-chevron">{{ isToolCallExpanded(call.requestId) ? '▼' : '▶' }}</span>
+    </button>
+
+    @if (call.writtenFiles?.length) {
+      <ng-container *ngTemplateOutlet="openFilesRow; context: { $implicit: call.writtenFiles }" />
+    }
+
+    @if (isToolCallExpanded(call.requestId)) {
+      <div class="case-chat__tool-call-output">
+        @if (showTechnical()) {
+          <div class="case-chat__tool-call-section case-chat__enrichment-section">
+            <span class="case-chat__tool-call-label">Enrichment phases</span>
+            @if (call.enrichmentPhases?.length) {
+              @for (phase of call.enrichmentPhases; track phase.phaseIndex) {
+                <div class="case-chat__enrichment-phase" [class.case-chat__enrichment-phase--failed]="!phase.success">
+                  <div class="case-chat__enrichment-phase-header">
+                    <span class="case-chat__enrichment-phase-index">Phase {{ phase.phaseIndex }}</span>
+                    <span class="case-chat__enrichment-phase-status">{{ phase.success ? '✅' : '❌' }}</span>
+                  </div>
+                  <div class="case-chat__enrichment-phase-row">
+                    <span class="case-chat__enrichment-phase-label">Prompt</span>
+                    <pre>{{ phase.prompt }}</pre>
+                  </div>
+                  <div class="case-chat__enrichment-phase-row">
+                    <span class="case-chat__enrichment-phase-label">LLM output</span>
+                    <pre>{{ phase.llmOutput }}</pre>
+                  </div>
+                  @if (phase.enrichmentContent) {
+                    <div class="case-chat__enrichment-phase-row">
+                      <span class="case-chat__enrichment-phase-label">Enrichment content</span>
+                      <pre>{{ phase.enrichmentContent }}</pre>
+                    </div>
+                  }
+                </div>
+              }
+            } @else {
+              <span class="case-chat__tool-call-empty">No enrichment trace was provided.</span>
+            }
+          </div>
+        }
+        @if (formatToolArguments(call.args); as args) {
+          <div class="case-chat__tool-call-section">
+            <span class="case-chat__tool-call-label">
+              Arguments
+              @if (!isStructuredPayload(call.args)) {
+                · Text
+              }
+            </span>
+            <pre [class.case-chat__tool-call-code--text]="!isStructuredPayload(call.args)">{{ args }}</pre>
+          </div>
+        }
+        @if (showTechnical() && formatToolDuration(call); as duration) {
+          <div class="case-chat__tool-call-section">
+            <span class="case-chat__tool-call-label">Duration</span>
+            <span>{{ duration }}</span>
+          </div>
+        }
+        <div class="case-chat__tool-call-section">
+          <span class="case-chat__tool-call-label">
+            {{ call.response?.success === false ? 'Error' : 'Output' }}
+            @if (!isToolOutputStructured(call)) {
+              · Text
+            }
+          </span>
+          @if (extractToolOutput(call); as output) {
+            <pre [class.case-chat__tool-call-code--text]="!isToolOutputStructured(call)">{{ output }}</pre>
+          } @else if (!call.response) {
+            <span class="case-chat__tool-call-pending">Running…</span>
+          } @else {
+            <span class="case-chat__tool-call-empty">No output</span>
+          }
+        </div>
+        @if (showTechnical() && formatToolMetadata(call); as metadata) {
+          <div class="case-chat__tool-call-section">
+            <span class="case-chat__tool-call-label">
+              Metadata
+              @if (!isToolMetadataStructured(call)) {
+                · Text
+              }
+            </span>
+            <pre [class.case-chat__tool-call-code--text]="!isToolMetadataStructured(call)">{{ metadata }}</pre>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</ng-template>
 
 <ds-confirm-dialog
   [open]="confirmingKill()"
@@ -595,4 +925,14 @@
   cancelLabel="Cancel"
   (confirmed)="kill()"
   (cancelled)="confirmingKill.set(false)"
+/>
+
+<ds-confirm-dialog
+  [open]="rewindTarget() !== null"
+  title="Rewind to this message?"
+  message="This message and everything after it will be removed from the conversation. Its text goes back in the composer so you can edit and resend it. Files, sub-cases and costs already spent are kept."
+  confirmLabel="Rewind"
+  cancelLabel="Cancel"
+  (confirmed)="rewind()"
+  (cancelled)="rewindTarget.set(null)"
 />

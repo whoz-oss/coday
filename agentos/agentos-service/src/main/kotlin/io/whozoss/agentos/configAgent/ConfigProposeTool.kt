@@ -43,15 +43,22 @@ class ConfigProposeTool(
         it unable to delegate); a prompt has name, content [..], agentConfigId;
         an integration has name, integrationType, description, parameters, authSettingName; a skill has name, description,
         body; a namespace has name, description, defaultAgentName (the agent that answers a message without @mention),
-        runCostThreshold, maxToolRounds (cap on the tool rounds of one agent run; absent inherits the platform default);
+        runCostThreshold, maxToolRounds (cap on the tool rounds of one agent run; absent inherits the platform default),
+        adminCaseListing (OWN, SWITCH or ALL: which cases the namespace's administrators see in their list, their own, their own with a switch to all, or all; absent inherits the platform default);
         an auth setting has name, description, authType and the fields of that type:
         ${ConfigAuthSettingTypes.description}, where * marks a secret).
+        An AI provider (kind AI_PROVIDER) has name, description, apiType (OpenAI, Anthropic, Gemini, vLLM or Ollama: fixed once created),
+        baseUrl, apiKey* and headers {"Name": "value"}: declare /apiKey as a secret, and /headers/<name> too for a header that
+        carries a credential (Authorization, X-Api-Key...). An AI model (kind AI_MODEL) has aiProviderId (required: the id of its
+        provider, or {"${'$'}op": "<ref>"} of a provider created earlier in the plan), apiModelName (required), alias (e.g. BIG,
+        SMALL: what an agent's modelName refers to), description, priority, temperature, maxCompletionTokens, contextWindow,
+        pricing, reasoningEffort, supportsAdvancedExecution. A model has no scope of its own: it takes its provider's, so give
+        it no 'scope', namespaceId or userId.
         A namespace's Git repository, which gives each case its worktree, is an integration of type
         ${GitRepositoryIntegration.TYPE} (one per namespace, shared) with parameters ${GitRepositoryIntegration.PARAM_REPOSITORY_URL},
-        ${GitRepositoryIntegration.PARAM_MAIN_BRANCH}, ${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID} (id of a shared auth setting of
-        that namespace), ${GitRepositoryIntegration.PARAM_AUTO_WORKTREE}, ${GitRepositoryIntegration.PARAM_SETUP_COMMAND}.
+        ${GitRepositoryIntegration.PARAM_MAIN_BRANCH}, ${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME} (name of an auth setting, resolved like an integration's authSettingName), ${GitRepositoryIntegration.PARAM_AUTO_WORKTREE}, ${GitRepositoryIntegration.PARAM_SETUP_COMMAND}.
         To copy an integration exactly, give 'copyFrom' its id: the server copies its real parameters, which you never
-        see, and 'value' only overrides some fields (e.g. {"parameters": {"${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID}": {"${'$'}op": "<ref>"}}}).
+        see, and 'value' only overrides some fields (e.g. {"parameters": {"${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}": "<auth setting name>"}}).
         To use the id of an entity created earlier in the same plan, write {"${'$'}op": "<ref>"}.
         Never write a secret (API key, token, password, client secret): declare its path in 'secrets' and the user types it in the card.
         A new agent needs 'enabled' (true, or false for a draft nobody can use) and 'deployTo': NAMESPACE so members can
@@ -78,12 +85,12 @@ class ConfigProposeTool(
                 "type": "object",
                 "properties": {
                   "ref": { "type": "string", "description": "Short unique name of this operation, used by {\"${'$'}op\": ref}." },
-                  "kind": { "type": "string", "enum": ["AGENT", "SKILL", "PROMPT", "INTEGRATION", "AUTH_SETTING", "NAMESPACE"], "description": "NAMESPACE: CREATE and UPDATE only." },
+                  "kind": { "type": "string", "enum": ["AGENT", "SKILL", "PROMPT", "INTEGRATION", "AUTH_SETTING", "AI_PROVIDER", "AI_MODEL", "NAMESPACE"], "description": "NAMESPACE, AI_PROVIDER and AI_MODEL: CREATE and UPDATE only." },
                   "action": { "type": "string", "enum": ["CREATE", "UPDATE", "ENABLE", "DISABLE", "DEPLOY", "UNDEPLOY"] },
                   "id": { "type": "string", "description": "Target id, for every action but CREATE." },
                   "scope": {
                     "type": "object",
-                    "description": "CREATE (but not of a NAMESPACE), and DEPLOY or UNDEPLOY on another namespace. namespaceId: \"current\" for this namespace, the id of a namespace the user administers, {\"${'$'}op\": \"<ref>\"} for a namespace created by this plan, null for platform. userId: \"me\" for a personal entity, null for a shared one.",
+                    "description": "CREATE (but not of a NAMESPACE or an AI_MODEL, which takes its provider's scope), and DEPLOY or UNDEPLOY on another namespace. namespaceId: \"current\" for this namespace, the id of a namespace the user administers, {\"${'$'}op\": \"<ref>\"} for a namespace created by this plan, null for platform. userId: \"me\" for a personal entity, null for a shared one.",
                     "properties": {
                       "namespaceId": { "type": ["string", "object", "null"] },
                       "userId": { "type": ["string", "null"] }
@@ -191,12 +198,7 @@ class ConfigProposeTool(
 
     companion object {
         fun describe(op: PlannedOperation): String {
-            val subject =
-                op.target?.name
-                    ?: op.value
-                        ?.path("name")
-                        ?.asText()
-                        .orEmpty()
+            val subject = op.target?.name ?: ConfigJson.nameOf(op.kind, op.value)
             return "${op.ref}: ${op.action} ${op.kind} $subject".trimEnd()
         }
     }

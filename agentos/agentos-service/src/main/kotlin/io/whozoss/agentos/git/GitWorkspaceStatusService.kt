@@ -136,7 +136,7 @@ class GitWorkspaceStatusService(
             GitInvocation(
                 listOf("ls-remote", settings.repositoryUrl, GitRefs.head(branch)),
                 gitDir = commonGitDir(current),
-                credentials = accounts.resolve(settings),
+                credentials = accounts.resolve(settings, current.familyUserId),
             ),
         ).lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('\t')
         val summary = when (remote) {
@@ -166,7 +166,7 @@ class GitWorkspaceStatusService(
             GitInvocation(
                 listOf("fetch", "--quiet", settings.repositoryUrl, "+${GitRefs.head(branch)}:$observed"),
                 gitDir = common,
-                credentials = accounts.resolve(settings),
+                credentials = accounts.resolve(settings, current.familyUserId),
             ),
         )
         val remote = runner.runOrThrow(
@@ -187,7 +187,7 @@ class GitWorkspaceStatusService(
         // A PR checkout can use a local alias (e.g. pr-1301) instead of its remote branch name.
         // Do not infer a PR from the untouched starting commit shared by every new workspace.
         val head = progress.summary.headSha.takeUnless { it == current.baseSha }
-        val pr = hosting.inspect(settings(current), branch, head)
+        val pr = hosting.inspect(settings(current), branch, head, current.familyUserId)
         return progress.copy(
             summary = progress.summary.copy(
                 prState = pr.prState,

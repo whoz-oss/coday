@@ -13,6 +13,7 @@ import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
+import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata
 import org.springframework.ai.chat.metadata.ChatResponseMetadata
@@ -110,7 +111,7 @@ class ChatClientUsageSwitchSpec :
                             }
                         val factory =
                             mockk<ChatModelFactory> {
-                                every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
+                                every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
                             }
                         val provider =
                             AiProvider(
@@ -135,7 +136,7 @@ class ChatClientUsageSwitchSpec :
                             }
                         val client =
                             ChatClientProvider(factory, usageConfig = UsageConfigProperties(enabled))
-                                .getChatClient(model, provider, accumulator = accumulator)
+                                .getChatClient(model, provider, accumulator = accumulator, promptCacheTtl = PromptCacheTtl.STANDARD)
                         // AgentSimple attaches resolved tool callbacks to each prompt, not to model defaults.
                         val prompt = client.prompt("Hello")
                         if (withTool) prompt.toolCallbacks(callback)

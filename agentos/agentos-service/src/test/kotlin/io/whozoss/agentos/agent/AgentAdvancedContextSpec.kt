@@ -8,6 +8,8 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
+import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
+import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
@@ -450,6 +452,21 @@ class AgentAdvancedContextSpec :
         // sessionContext injection
         // -------------------------------------------------------------------------
 
+        listOf<Map<String, Any?>?>(null, mapOf("entityId" to "bob-entity")).forEach { passiveContext ->
+            "passive discussion preserves invoking session context passiveContext=$passiveContext" {
+                val invoking = userMessage("Alice invokes").copy(
+                    sessionContext = mapOf("entityId" to "alice-entity"))
+                val passive = userMessage("Bob discusses").copy(startsAgentTurn = false,
+                    sessionContext = passiveContext)
+                val messages = context.convertEventsToMessages(listOf(invoking, passive))
+                val text = messages.joinToString("\n") { it.text }
+                text shouldContain "entityId: alice-entity"
+                text.shouldNotContain("entityId: bob-entity")
+                text shouldContain "Alice invokes"
+                text shouldContain "Bob discusses"
+            }
+        }
+
         "session context on last user message is merged into that user message" {
             val events =
                 listOf(
@@ -804,5 +821,89 @@ class AgentAdvancedContextSpec :
             val toolRespMsg = messages[1].shouldBeInstanceOf<ToolResponseMessage>()
             toolRespMsg.responses[0].responseData() shouldBe "[image image/jpeg 100x80]"
             toolRespMsg.responses[0].responseData() shouldNotContain "aGVsbG8="
+        }
+
+        // -------------------------------------------------------------------------
+        // Context reset (CASE__ClearContext / CASE__CompactContext)
+        // -------------------------------------------------------------------------
+
+        fun resetResponse(
+            reqId: String,
+            summary: String,
+        ) = ToolResponseEvent(
+            namespaceId = ns,
+            caseId = case,
+            toolRequestId = reqId,
+            toolName = "CASE__CompactContext",
+            output = MessageContent.Text("Context compacted. Summary of the earlier conversation:\n$summary"),
+            success = true,
+            toolMetadata = mapOf(CONTEXT_RESET_METADATA_KEY to ContextResetKind.COMPACT.name),
+        )
+
+        "messages start at the user message of the turn of a context reset, and keep its summary" {
+            val events =
+                listOf(
+                    userMessage("turn 1"),
+                    agentMessage(agentId, "Agent", "answer 1"),
+                    userMessage("turn 2"),
+                    toolRequest("c1", "CASE__CompactContext", """{"summary":"the gist"}"""),
+                    resetResponse("c1", "the gist"),
+                    agentMessage(agentId, "Agent", "answer 2"),
+                    MessageEvent(
+                        namespaceId = ns,
+                        caseId = case,
+                        actor = Actor("user1", "User", ActorRole.USER),
+                        content = listOf(MessageContent.Text("turn 3")),
+                        sessionContext = mapOf("pageType" to "project"),
+                    ),
+                )
+            val messages = context.convertEventsToMessages(events)
+
+            val texts = messages.map { it.text.orEmpty() }
+            texts.none { it.contains("turn 1") || it.contains("answer 1") } shouldBe true
+            messages[0].shouldBeInstanceOf<UserMessage>()
+            messages[0].text shouldContain "turn 2"
+            messages[1].shouldBeInstanceOf<AssistantMessage>()
+            (messages[1] as AssistantMessage).toolCalls[0].name() shouldBe "CASE__CompactContext"
+            val toolResponse = messages[2].shouldBeInstanceOf<ToolResponseMessage>()
+            toolResponse.responses[0].responseData() shouldContain "the gist"
+            (messages[3] as AssistantMessage).text shouldBe "answer 2"
+            // The session context of the last turn is still merged into its user message
+            val last = messages.last().shouldBeInstanceOf<UserMessage>()
+            last.text shouldContain "pageType: project"
+            last.text shouldContain "turn 3"
+            messages shouldHaveSize 5
+        }
+
+        "buildMessages sends only what follows the reset, the system prompt still first" {
+            val ctx =
+                AgentAdvancedContext(
+                    chatClient = mockk(),
+                    tools = emptyList(),
+                    instructions = null,
+                    agentId = agentId,
+                    confirmationManager = mockk(relaxed = true),
+                    systemPrompt = "namespace context",
+                )
+            val events =
+                listOf(
+                    userMessage("old"),
+                    userMessage("now"),
+                    toolRequest("c1", "CASE__CompactContext"),
+                    resetResponse("c1", "gist"),
+                )
+            val messages = ctx.buildMessages(events, prompt = "next step?")
+
+            messages[0].text shouldBe "namespace context"
+            messages.map { it.text.orEmpty() }.none { it.contains("old") } shouldBe true
+            messages.last().text shouldBe "next step?"
+        }
+
+        "a history without any reset is converted whole, as before" {
+            val events = listOf(userMessage("turn 1"), agentMessage(agentId, "Agent", "answer 1"), userMessage("turn 2"))
+            val messages = context.convertEventsToMessages(events)
+
+            messages shouldHaveSize 3
+            messages[0].text shouldContain "turn 1"
         }
     })

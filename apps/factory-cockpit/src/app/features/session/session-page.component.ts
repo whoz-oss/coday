@@ -31,6 +31,7 @@ import {
 import { AgentTimelineComponent } from './agent-timeline/agent-timeline.component'
 import { EventLogComponent } from './event-log/event-log.component'
 import { SessionPageState } from './session-page.state'
+import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-definition-diagram.component'
 
 @Component({
   selector: 'sf-session-page',
@@ -44,6 +45,7 @@ import { SessionPageState } from './session-page.state'
     ActionBarComponent,
     AgentTimelineComponent,
     EventLogComponent,
+    WorkflowDefinitionDiagramComponent,
     UsdPipe,
     DurationPipe,
     TokensPipe,
@@ -97,17 +99,8 @@ export class SessionPageComponent implements OnDestroy {
     { initialValue: '' }
   )
 
-  /**
-   * Stable step id from the current selection. Forwarded to the timeline
-   * for the block highlight and to the action-bar for step-scoped actions.
-   */
+  /** Stable logical step id for step-scoped actions and graph selection. */
   protected readonly selectedStepId = this.pageState.selectedStepId
-
-  /**
-   * Block highlight key for the timeline (plain string, not the full
-   * selection object, so the timeline component stays decoupled).
-   */
-  protected readonly selectedBlock = computed(() => this.selectedStepId())
 
   /**
    * Phase detail for the currently selected step, falling back to the
@@ -156,6 +149,12 @@ export class SessionPageComponent implements OnDestroy {
    */
   protected readonly selectedEvents = this.pageState.selectedEvents
 
+  /** The last refused, unreachable or unconfirmed Stop, when it targets the run shown here. */
+  protected readonly sessionStopFeedback = computed(() => {
+    const feedback = this.store.stopFeedback()
+    return feedback && feedback.workflowId === this.effectiveRunId() ? feedback : null
+  })
+
   constructor() {
     effect(() => {
       // Component input binding may supply the id without a paramMap emission.
@@ -164,13 +163,13 @@ export class SessionPageComponent implements OnDestroy {
     })
     effect(() => {
       const s = this.session()
-      // Auto-select the active step on first load only (when nothing is selected).
-      // After that, the user's selection is preserved through SSE refreshes.
-      if (s?.phase.stepId && !this.selection()) {
+      // Follow the backend's active phase after every SSE-driven projection
+      // refresh until the user explicitly selects a diagram node or timeline
+      // block. The page state keeps that explicit selection pinned.
+      if (s?.phase.stepId) {
         this.pageState.selectDefaultStep()
-      } else if (s) {
-        this.pageState.reconcileSelection()
       }
+      this.pageState.reconcileSelection()
       const run = this.run()
       const namespaceId = run?.namespaceId
       const workstreamName = namespaceId
@@ -190,6 +189,10 @@ export class SessionPageComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.pageState.destroy()
+  }
+
+  protected selectRoutingStep(stepId: string): void {
+    this.pageState.selectStep(stepId)
   }
 
   protected selectBlock(b: TimelineBlock): void {
@@ -248,11 +251,15 @@ export class SessionPageComponent implements OnDestroy {
   protected onRetry(intent: RetryIntent): void {
     const id = this.effectiveRunId()
     if (!id) return
-    this.store.retry(id, {
-      stepId: intent.stepId,
-      expectedRevision: intent.expectedRevision,
-      reasonCode: intent.reasonCode,
-    })
+    this.store.retryFailedStep(
+      id,
+      {
+        stepId: intent.stepId,
+        expectedRevision: intent.expectedRevision,
+        additionalContext: intent.additionalContext,
+      },
+      this.currentNamespaceId()
+    )
   }
 
   protected onResearchResumption(intent: ResearchResumptionIntent): void {

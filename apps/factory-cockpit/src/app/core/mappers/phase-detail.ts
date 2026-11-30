@@ -4,7 +4,16 @@
  * and buildPhaseDetailForStep by using an optional targetStepId parameter.
  */
 
-import { AgentAttempt, HumanInteraction, PhaseDetail, PhaseSection, PhaseSectionItem, RunStatus } from '../models'
+import {
+  AgentAttempt,
+  HumanInteraction,
+  PhaseDetail,
+  PhaseSection,
+  PhaseSectionItem,
+  RunEvent,
+  RunEventType,
+  RunStatus,
+} from '../models'
 import { asObject, getString, formatClock } from './utils'
 import { classifyActorKind, actorName, resolveStepState, stepDurationSec } from './step-classification'
 import { mapWorkflowStateToRunStatus } from './timeline'
@@ -31,7 +40,8 @@ function evidenceToItems(evidenceItems: unknown[]): PhaseSectionItem[] {
   return evidenceItems.map((entry, index) => {
     const obj = asObject(entry) ?? {}
     const facts = asObject(obj['facts']) ?? {}
-    const kind = getString(obj, 'kind') ?? getString(obj, 'evidenceId') ?? `sortie-${index + 1}`
+    const kind = getString(obj, 'kind') ?? getString(obj, 'evidenceId') ?? `output-${index + 1}`
+    if (kind === CI_CHECKS_KIND) return ciChecksToItem(obj, facts)
     const item: PhaseSectionItem = { title: kind }
     const outcome = getString(obj, 'outcome')
     if (outcome) item.status = outcome
@@ -39,6 +49,129 @@ function evidenceToItems(evidenceItems: unknown[]): PhaseSectionItem[] {
     if (message) item.subtitle = message
     return item
   })
+}
+
+const CI_CHECKS_KIND = 'ci-checks'
+const SHORT_SHA = 8
+const MAX_CI_FAILED_NAMES = 20
+
+/** Verdict, PR and failed check names of a `ci-checks` evidence. The log excerpts are never read here. */
+function ciChecksFacts(obj: Record<string, unknown>, facts: Record<string, unknown>) {
+  const verdict = getString(facts, 'verdict') ?? getString(obj, 'outcome') ?? 'pending'
+  const prNumber = typeof facts['prNumber'] === 'number' ? facts['prNumber'] : undefined
+  const headSha = getString(facts, 'headSha')
+  const failed = (Array.isArray(facts['failedChecks']) ? facts['failedChecks'] : [])
+    .map((raw) => asObject(raw))
+    .filter((check): check is Record<string, unknown> => check !== undefined && getString(check, 'name') !== undefined)
+    .slice(0, MAX_CI_FAILED_NAMES)
+    .map((check) => ({ name: getString(check, 'name') ?? '', conclusion: getString(check, 'conclusion') }))
+  return { verdict, prNumber, headSha, failed }
+}
+
+function ciChecksToItem(obj: Record<string, unknown>, facts: Record<string, unknown>): PhaseSectionItem {
+  const { verdict, prNumber, headSha, failed } = ciChecksFacts(obj, facts)
+  const item: PhaseSectionItem = { title: 'CI checks', status: verdict }
+  const subtitle = [prNumber !== undefined ? `PR #${prNumber}` : undefined, headSha?.slice(0, SHORT_SHA)]
+    .filter((part): part is string => part !== undefined)
+    .join(' · ')
+  if (subtitle) item.subtitle = subtitle
+  if (failed.length > 0) {
+    item.details = failed
+      .map((check) => (check.conclusion ? `${check.name}: ${check.conclusion}` : check.name))
+      .join('\n')
+  }
+  return item
+}
+
+/** One short line per `ci-checks` evidence; the failure log excerpts are deliberately not inlined. */
+function ciChecksEventText(obj: Record<string, unknown>, facts: Record<string, unknown>): string {
+  const { verdict, prNumber, failed } = ciChecksFacts(obj, facts)
+  const head = `CI checks ${verdict}${prNumber !== undefined ? ` on PR #${prNumber}` : ''}`
+  return failed.length > 0 ? `${head}: ${failed.map((check) => check.name).join(', ')}` : head
+}
+
+/** Polling state of a step parked in `waiting_external` (CI checks, agent IN_PROGRESS). */
+export function buildExternalWaitSection(obj: Record<string, unknown>): PhaseSection | null {
+  const poll = asObject(obj['poll'])
+  if (!poll) return null
+  const items: PhaseSectionItem[] = []
+  const count = poll['pollCount']
+  if (typeof count === 'number') items.push({ title: 'Poll', subtitle: `#${count}` })
+  const lastPollAt = getString(poll, 'lastPollAt')
+  if (lastPollAt) items.push({ title: 'Last check', subtitle: lastPollAt })
+  const nextPollAt = getString(poll, 'nextPollAt')
+  if (nextPollAt) items.push({ title: 'Next check', subtitle: nextPollAt })
+  const deadlineAt = getString(poll, 'deadlineAt')
+  if (deadlineAt) items.push({ title: 'Deadline', subtitle: deadlineAt })
+  const reason = getString(poll, 'reason')
+  if (reason) items.push({ title: 'Reason', subtitle: reason })
+  const source = getString(poll, 'source')
+  if (source) items.push({ title: 'Source', subtitle: source })
+  return { label: 'External wait', items }
+}
+
+/** Presentation of routing facts; status codes remain machine-readable. */
+export function buildRoutingSection(obj: Record<string, unknown>): PhaseSection | null {
+  const decision = asObject(obj['decision'])
+  const accepted = asObject(obj['routeDecision'])
+  const activation = getString(obj, 'activation')
+  const join = getString(obj, 'join')
+  if (!decision && !accepted && !activation && !join) return null
+
+  const items: PhaseSectionItem[] = []
+  if (decision) {
+    const mode = getString(decision, 'mode')
+    items.push({ title: 'Selection mode', subtitle: mode === 'single' ? 'One route' : 'One or more routes' })
+    const routes = Array.isArray(decision['routes']) ? decision['routes'] : []
+    const selectedRoutes = accepted?.['selectedRoutes']
+    const selected = Array.isArray(selectedRoutes) ? selectedRoutes : []
+    for (const raw of routes) {
+      const route = asObject(raw)
+      const name = getString(route, 'name') ?? '?'
+      let status = 'undecided'
+      if (accepted) status = selected.includes(name) ? 'selected' : 'not_selected'
+      items.push({ title: name, subtitle: getString(route, 'target'), status })
+    }
+  }
+  if (activation) {
+    items.push({
+      title: 'Activation',
+      subtitle: activation === 'selected' ? 'Selected' : 'Not selected',
+      status: getString(obj, 'status'),
+    })
+    items.push({ title: 'Executed', subtitle: obj['executed'] === true ? 'Yes' : 'No' })
+  }
+  if (join) items.push({ title: 'Convergence decision', subtitle: join })
+  if (accepted) {
+    items.push({ title: 'Selected attempt', subtitle: getString(accepted, 'attemptId') })
+    items.push({ title: 'Selected result', subtitle: getString(accepted, 'resultId') })
+  }
+  return { label: 'Conditional routing', items }
+}
+
+/** Configured prose only; never reconstruct an attempt's dispatched mandate. */
+export function stepContractSections(step: Record<string, unknown>): PhaseSection[] {
+  const mission = getString(step, 'mission')
+  if (!mission) {
+    return [
+      {
+        label: 'Preparation / Mission / Deliverables',
+        body: 'No configured step contract is recorded. Consult the attempt mandate for instructions actually dispatched.',
+      },
+    ]
+  }
+  const lines = (value: unknown): string =>
+    Array.isArray(value)
+      ? value
+          .filter((line): line is string => typeof line === 'string')
+          .map((line) => `• ${line}`)
+          .join('\n') || 'No configured requirements.'
+      : 'Not recorded'
+  return [
+    { label: 'Preparation (configured)', body: lines(step['entry']) },
+    { label: 'Mission (configured)', body: mission },
+    { label: 'Deliverables (configured)', body: lines(step['exit']) },
+  ]
 }
 
 // ---------------------------------------------------------------------------
@@ -58,24 +191,24 @@ export interface LaunchRequestDetailInput {
 /** Build the real run-creation request detail without borrowing step/attempt data. */
 export function buildLaunchRequestDetail(input: LaunchRequestDetailInput): PhaseDetail {
   const identityItems: PhaseSectionItem[] = [
-    { title: 'Type', subtitle: 'demande lancement' },
+    { title: 'Type', subtitle: 'launch request' },
     { title: 'Run', subtitle: input.title },
-    { title: 'Créée le', subtitle: input.createdAt },
-    { title: 'Namespace', subtitle: input.namespaceId ?? 'non renseigné' },
+    { title: 'Created', subtitle: input.createdAt },
+    { title: 'Namespace', subtitle: input.namespaceId ?? 'Not recorded' },
     { title: 'Workflow', subtitle: input.workflowType ?? input.workflowId },
-    { title: 'Auteur', subtitle: input.author ?? 'non renseigné' },
+    { title: 'Author', subtitle: input.author ?? 'Not recorded' },
   ]
   return {
     name: input.title,
     status: 'succeeded',
     stepStatus: 'completed',
     durationSec: 0,
-    owner: input.author ?? 'non renseigné',
-    kind: 'demande lancement',
+    owner: input.author ?? 'Not recorded',
+    kind: 'launch request',
     attempt: '—',
     sections: [
-      { label: 'Demande de lancement', items: identityItems },
-      { label: 'Commentaire initial', body: input.text ?? 'Aucun commentaire initial' },
+      { label: 'Launch request', items: identityItems },
+      { label: 'Initial comment', body: input.text ?? 'No initial comment recorded.' },
     ],
   }
 }
@@ -94,7 +227,8 @@ export function buildPhaseDetail(
   attempts: AgentAttempt[] = [],
   evidenceItems: unknown[] = [],
   targetStepId?: string,
-  targetAttemptId?: string
+  targetAttemptId?: string,
+  attemptsLoadError?: string
 ): PhaseDetail {
   // Resolve the target step
   let active: unknown
@@ -131,7 +265,8 @@ export function buildPhaseDetail(
     durationSec: Math.round(duration),
     owner,
     kind,
-    attempt: '1/1',
+    attempt: 'No attempt recorded',
+    ...(attemptsLoadError ? { attemptsLoadError } : {}),
     sections: [],
   }
 
@@ -146,16 +281,22 @@ export function buildPhaseDetail(
     detail.attemptStatus = currentAttempt.status
     detail.caseId = currentAttempt.caseId
     if (currentAttempt.failureCode) detail.failureCode = currentAttempt.failureCode
+  } else {
+    detail.attempt = attemptsLoadError
+      ? 'Attempts unavailable'
+      : ['pending', 'ready'].includes(detail.stepStatus)
+        ? 'Not dispatched'
+        : 'No attempt recorded'
   }
 
   // Gates
   const stepInteractions = stepId ? interactions.filter((interaction) => interaction.stepId === stepId) : interactions
   const gates: PhaseSection = {
-    label: 'Gates',
+    label: 'Validations',
     count: stepInteractions.length,
     items: interactionToItems(stepInteractions),
   }
-  if (stepInteractions.length === 0) gates.body = "Aucune gate d'interaction pour cette phase."
+  if (stepInteractions.length === 0) gates.body = 'No interaction validation recorded for this phase.'
 
   // Sorties
   const stepEvidence = evidenceItems.filter((entry) => {
@@ -167,26 +308,44 @@ export function buildPhaseDetail(
       currentAttempt?.resultEvidenceId !== undefined && evidenceId === currentAttempt.resultEvidenceId
     return matchesStep || matchesAttempt
   })
-  const outputs: PhaseSection = { label: 'Sorties', count: stepEvidence.length, items: evidenceToItems(stepEvidence) }
-  if (stepEvidence.length === 0) outputs.body = 'Aucune sortie enregistr\u00e9e pour cette phase.'
+  const outputs: PhaseSection = { label: 'Outputs', count: stepEvidence.length, items: evidenceToItems(stepEvidence) }
+  if (stepEvidence.length === 0) outputs.body = 'No output recorded for this phase.'
 
-  // Configuration de l'agent
+  // Agent configuration
   const agentItems: PhaseSectionItem[] = []
   if (detail.agentName ?? owner) agentItems.push({ title: 'Agent', subtitle: detail.agentName ?? owner })
-  if (owner) agentItems.push({ title: 'R\u00f4le', subtitle: `${owner} (${kind})` })
+  if (owner) agentItems.push({ title: 'Role', subtitle: `${owner} (${kind})` })
   if (detail.caseId) agentItems.push({ title: 'Case', subtitle: detail.caseId })
-  if (detail.totalAttempts) agentItems.push({ title: 'Tentatives', subtitle: detail.attempt })
-  const agentConfig: PhaseSection = { label: "Configuration de l'agent", items: agentItems }
-  if (agentItems.length === 0) agentConfig.body = 'Information agent non disponible'
+  if (detail.totalAttempts) agentItems.push({ title: 'Attempts', subtitle: detail.attempt })
+  const agentConfig: PhaseSection = { label: 'Agent configuration', items: agentItems }
+  if (agentItems.length === 0) agentConfig.body = 'No agent configuration recorded.'
 
-  detail.sections = [gates, outputs, agentConfig]
+  detail.sections = [...stepContractSections(obj), gates, outputs, agentConfig]
+  const externalWait = buildExternalWaitSection(obj)
+  if (externalWait) detail.sections.unshift(externalWait)
+  const routing = buildRoutingSection(obj)
+  if (routing) detail.sections.unshift(routing)
   if (description) detail.sections.push({ label: 'Description', body: description })
   detail.sections.push(
-    { label: 'Prompts compil\u00e9s', notAvailable: true, body: 'Non disponible (n\u00e9cessite exposition backend)' },
     {
-      label: 'Mod\u00e8le LLM r\u00e9solu',
-      notAvailable: true,
-      body: 'Non disponible (n\u00e9cessite exposition backend)',
+      label: 'Attempt mandate',
+      notAvailable: !currentAttempt?.effectiveMandate,
+      body: currentAttempt
+        ? (currentAttempt.effectiveMandate ?? 'Not recorded for this attempt.')
+        : attemptsLoadError
+          ? 'Unavailable because attempts could not be loaded.'
+          : detail.attempt === 'Not dispatched'
+            ? 'No attempt has been dispatched for this step.'
+            : 'No attempt is recorded for this step.',
+    },
+    {
+      label: 'Resolved LLM model',
+      notAvailable: !currentAttempt?.resolvedModel,
+      body: currentAttempt?.resolvedModel
+        ? `${currentAttempt.resolvedModel.provider} / ${currentAttempt.resolvedModel.model}`
+        : currentAttempt
+          ? 'Not recorded for this attempt.'
+          : 'No attempt is available to resolve a model.',
     }
   )
 
@@ -202,14 +361,27 @@ export function mapProjectionToPhaseByStepId(
   fallbackStatus: RunStatus,
   interactions: HumanInteraction[] = [],
   attempts: AgentAttempt[] = [],
-  evidenceItems: unknown[] = []
+  evidenceItems: unknown[] = [],
+  attemptsLoadError?: string
 ): Map<string, PhaseDetail> {
   const result = new Map<string, PhaseDetail>()
   for (const step of steps) {
     const obj = asObject(step)
     const stepId = getString(obj, 'id') ?? getString(obj, 'key')
     if (!stepId) continue
-    result.set(stepId, buildPhaseDetail(steps, fallbackStatus, interactions, attempts, evidenceItems, stepId))
+    result.set(
+      stepId,
+      buildPhaseDetail(
+        steps,
+        fallbackStatus,
+        interactions,
+        attempts,
+        evidenceItems,
+        stepId,
+        undefined,
+        attemptsLoadError
+      )
+    )
   }
   return result
 }
@@ -220,14 +392,24 @@ export function mapProjectionToPhaseByAttemptId(
   fallbackStatus: RunStatus,
   interactions: HumanInteraction[] = [],
   attempts: AgentAttempt[] = [],
-  evidenceItems: unknown[] = []
+  evidenceItems: unknown[] = [],
+  attemptsLoadError?: string
 ): Map<string, PhaseDetail> {
   const result = new Map<string, PhaseDetail>()
   for (const attempt of attempts) {
     if (!attempt.attemptId || !attempt.stepId) continue
     result.set(
       attempt.attemptId,
-      buildPhaseDetail(steps, fallbackStatus, interactions, attempts, evidenceItems, attempt.stepId, attempt.attemptId)
+      buildPhaseDetail(
+        steps,
+        fallbackStatus,
+        interactions,
+        attempts,
+        evidenceItems,
+        attempt.stepId,
+        attempt.attemptId,
+        attemptsLoadError
+      )
     )
   }
   return result
@@ -236,8 +418,6 @@ export function mapProjectionToPhaseByAttemptId(
 // ---------------------------------------------------------------------------
 // Events (needed by workflow.ts)
 // ---------------------------------------------------------------------------
-
-import { RunEvent, RunEventType } from '../models'
 
 function eventTypeFor(kind: string): RunEventType {
   const normalized = kind.toLowerCase()
@@ -386,8 +566,12 @@ export function mapEvidenceToEvents(items: unknown[], steps: unknown[]): RunEven
       time: formatClock(getString(obj, 'createdAt') ?? getString(facts, 'startedAt')),
       type: eventTypeFor(kind),
       text:
-        clean(diagnostic?.message ?? facts['message'] ?? facts['text'] ?? obj['outcome'] ?? kind, MAX_EVENT_TEXT) ??
-        kind,
+        kind === CI_CHECKS_KIND
+          ? ciChecksEventText(obj, facts)
+          : (clean(
+              diagnostic?.message ?? facts['message'] ?? facts['text'] ?? obj['outcome'] ?? kind,
+              MAX_EVENT_TEXT
+            ) ?? kind),
     }
     if (diagnostic) event.codeDiagnostic = diagnostic
     const tool = getString(facts, 'tool')
@@ -419,7 +603,7 @@ export function mapInteractionsToEvents(interactions: HumanInteraction[]): RunEv
   return interactions.map((interaction) => ({
     time: formatClock(interaction.createdAt),
     type: 'agent_message',
-    text: `[Human Gate - ${interaction.interactionType}] ${interaction.prompt ?? interaction.status}`,
+    text: `[Human validation - ${interaction.interactionType}] ${interaction.prompt ?? interaction.status}`,
   }))
 }
 

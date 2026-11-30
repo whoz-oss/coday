@@ -1,5 +1,6 @@
 package io.whozoss.factory.run.service
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
@@ -101,9 +102,12 @@ class RunService(
         TransactionTemplate(it).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
     }
 
-    private fun <T : Any?> inTransaction(block: () -> T): T {
+    private class TransactionResult<T>(val value: T)
+
+    private fun <T> inTransaction(block: () -> T): T {
         val template = txTemplate ?: return block()
-        return template.execute { block() } as T
+        // The callback result is non-null even when T itself is nullable.
+        return checkNotNull(template.execute { TransactionResult(block()) }).value
     }
 
     /**
@@ -162,7 +166,7 @@ class RunService(
         ensureCatalogDefinitionsSeeded(scope)
 
         val rootCaseId = existing?.rootCaseId ?: UUID.nameUUIDFromBytes(
-            com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes(listOf(
+            ObjectMapper().writeValueAsBytes(listOf(
                 "factory-run-root-case", scope.organizationId, scope.workstreamId, namespaceId, command.runId,
             )),
         ).toString()
@@ -215,6 +219,7 @@ class RunService(
                 rawDecision = rawDecision,
                 decisionKey = START_DECISION_KEY,
                 repoRoot = readyRepoRoot,
+                actorId = authenticatedActor,
             )
         }
 
@@ -278,6 +283,16 @@ class RunService(
 
             notifyFragmentFinished(run, outcome)
 
+            // A user Stop is final for the whole parent Run (see SessionRunService): the selector is
+            // never consulted, no next fragment exists, and the Run is sealed `cancelled`.
+            if (sessionResult.status == WorkflowStatuses.CANCELLED) {
+                val sealed = inTransaction { sealRunCancelled(scope, namespaceId, runId, fragmentWorkflowId) }
+                if (RunStatuses.isTerminal(sealed.status)) {
+                    notifyRunFinished(sealed)
+                }
+                return@withRunWriteLock committedRepositoryState(scope, namespaceId, runId) ?: sealed
+            }
+
             val completedFragments = run.fragments.map {
                 if (it.fragmentId == fragmentWorkflowId) {
                     it.copy(status = sessionResult.status, completedAt = nowIso())
@@ -320,6 +335,7 @@ class RunService(
                 val freshUpdate = compatibleSelector.reduce(freshCompleted.toView(), outcome)
                 val updatedAfterReduce = freshCompleted.applyUpdate(freshUpdate, sourceFragmentId = fragmentWorkflowId)
                 val freshDecision = compatibleSelector.next(updatedAfterReduce.toView())
+                val inheritedActorId = instanceActorId(instance)
                 applyDecisionTransactionally(
                     scope = scope,
                     namespaceId = namespaceId,
@@ -328,6 +344,7 @@ class RunService(
                     rawDecision = freshDecision,
                     decisionKey = fragmentWorkflowId,
                     repoRoot = repoRoot.toString(),
+                    actorId = inheritedActorId,
                 )
             }
 
@@ -344,6 +361,81 @@ class RunService(
             }
             return@withRunWriteLock committedRepositoryState(scope, namespaceId, runId) ?: committed
         }
+    }
+
+    /**
+     * Seals the parent Run as `cancelled` after the user stopped fragment [fragmentId]: the fragment
+     * becomes `cancelled`, a `cancelled` decision is recorded under the fragment id (so a replay is a
+     * no-op through the same `decisions` guard as every other transition), the audit evidence is
+     * appended and the update is published. Never creates a next fragment and never calls the selector.
+     * Must run inside a transaction: it re-reads the Run and commits through the revision CAS.
+     */
+    private fun sealRunCancelled(
+        scope: TenantScope,
+        namespaceId: String,
+        runId: String,
+        fragmentId: String,
+    ): RunRecord {
+        val fresh = runRepository.find(scope, namespaceId, runId)
+            ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_NOT_FOUND, "Run '$runId' not found.")
+        if (fresh.decisions.containsKey(fragmentId)) return fresh
+
+        val reason = "USER_CANCELLED: fragment $fragmentId stopped by the user"
+        val decision = RunDecisionRecord(
+            decisionKey = fragmentId,
+            decisionType = "cancelled",
+            reason = reason,
+            domainRevisionAfter = fresh.domainRevision,
+        )
+        val nextFragments = fresh.fragments.map {
+            if (it.fragmentId == fragmentId) it.copy(status = WorkflowStatuses.CANCELLED, completedAt = nowIso()) else it
+        }
+        val nextRun = fresh.copy(
+            status = RunStatuses.CANCELLED,
+            revision = fresh.revision + 1,
+            fragments = nextFragments,
+            decisions = LinkedHashMap(fresh.decisions).apply { put(fragmentId, decision) },
+            activeEscalation = null,
+        )
+        if (!runRepository.update(scope, namespaceId, runId, fresh.revision, nextRun)) {
+            throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "Concurrent update on Run '$runId'.")
+        }
+
+        evidenceRepository.append(
+            scope,
+            namespaceId,
+            fragmentId,
+            WorkflowEvidenceItem(
+                evidenceId = UUID.randomUUID().toString(),
+                namespaceId = namespaceId,
+                workflowId = fragmentId,
+                stepId = null,
+                kind = "run-flow-decision",
+                outcome = decision.decisionType,
+                source = mapOf("kind" to "factory-run-selector", "runId" to runId, "selectorVersion" to fresh.selectorVersion),
+                facts = mapOf(
+                    "runId" to runId,
+                    "decisionKey" to fragmentId,
+                    "decisionType" to decision.decisionType,
+                    "reason" to reason,
+                    "domainRevision" to fresh.domainRevision,
+                ),
+                idempotencyKey = "run-decision:$runId:$fragmentId",
+                createdAt = null,
+            ),
+        )
+        sseHub?.publish(
+            scope,
+            namespaceId,
+            mapOf(
+                "runId" to runId,
+                "workflowId" to fragmentId,
+                "namespaceId" to namespaceId,
+                "status" to nextRun.status,
+                "revision" to nextRun.revision,
+            ),
+        )
+        return nextRun
     }
 
     /**
@@ -435,7 +527,7 @@ class RunService(
         }
 
         val updatedAfterReduce = runForSelector.applyUpdate(update, sourceFragmentId = escalationId)
-        val effectiveRoot = repoRoot ?: resolveRepoRoot(namespaceId)
+        val effectiveRoot = repoRoot ?: resolveRepoRoot(namespaceId, actorId)
 
         val committed = inTransaction {
             applyDecisionTransactionally(
@@ -446,6 +538,7 @@ class RunService(
                 rawDecision = rawDecision,
                 decisionKey = decisionKey,
                 repoRoot = effectiveRoot.toString(),
+                actorId = actorId,
             )
         }
 
@@ -529,7 +622,14 @@ class RunService(
         rawDecision: FlowDecision,
         decisionKey: String,
         repoRoot: String?,
+        actorId: String? = null,
     ): RunRecord {
+        // Lock only newly created pins, in deterministic order before materializing a fragment.
+        // Existing immutable pins are already protected by their durable parent Run.
+        val newPins = updatedAfterReduce.flowVersions.filter { (type, version) -> baseRun.flowVersions[type] != version }
+        if (newPins.isNotEmpty()) {
+            workflowRepository.lockDefinitionPins(scope, newPins, updatedAfterReduce.flowDefinitionHashes)
+        }
         val nextLoopCounts = LinkedHashMap(updatedAfterReduce.loopCounts)
         val effectiveDecision: FlowDecision = when (rawDecision) {
             is FlowDecision.Apply -> {
@@ -585,6 +685,7 @@ class RunService(
                     ordinal = ordinal,
                     flowType = effectiveDecision.flowType,
                     inputs = effectiveDecision.inputs,
+                    actorId = actorId,
                 )
 
                 nextFragments.add(
@@ -714,6 +815,7 @@ class RunService(
         ordinal: Int,
         flowType: String,
         inputs: Map<String, Any?>,
+        actorId: String? = null,
     ) {
         val definitionRecord = resolveFlowDefinition(scope, flowType, run)
         val executionPolicy = definitionRecord.executionPolicy ?: executionPolicyOf(definitionRecord.definition)
@@ -742,12 +844,16 @@ class RunService(
             relations = relations,
             ticket = run.ticket,
             expectedAmendmentSeq = run.amendmentSeq,
+            controllerRequest = actorId?.let { io.whozoss.factory.workflow.domain.ControllerRequestInput(
+                text = "", namespaceId = namespaceId, observedAt = nowIso(), actorId = it, source = "factory-run-driver",
+            ) },
         )
         val controllerExecution = ControllerExecutionInput(
             runtimeId = "factory-run-driver",
             kind = "factory-run",
             agentId = "factory-run-selector",
             caseId = run.rootCaseId,
+            actorId = actorId,
             namespaceId = namespaceId,
         )
         val created = createWorkflowInstance(startCommand, definitionInput, controllerExecution)
@@ -985,15 +1091,20 @@ class RunService(
         submitter.submit(scope, namespaceId, fragmentWorkflowId, resolvedRoot, operation, ticket)
     }
 
-    private fun resolveRepoRoot(namespaceId: String): Path =
+    private fun resolveRepoRoot(namespaceId: String, actorId: String? = null): Path =
         agentOsProxyClient
             ?.let { client ->
-                runCatching { client.resolveRepoRoot(namespaceId, null) }
+                runCatching { client.resolveRepoRoot(namespaceId, actorId) }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?.let(Path::of)
             }
             ?: Path.of(".").toAbsolutePath().normalize()
+
+    private fun instanceActorId(instance: WorkflowInstanceRecord): String? {
+        val controllerRequest = instance.instance["controllerRequest"] as? Map<*, *>
+        return (controllerRequest?.get("actorId") as? String)?.takeIf { it.isNotBlank() }
+    }
 
     private fun committedRepositoryState(scope: TenantScope, namespaceId: String, runId: String): RunRecord? =
         runRepository.find(scope, namespaceId, runId)

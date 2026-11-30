@@ -2,6 +2,10 @@ package io.whozoss.factory.workflow.web
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttemptDto
 import io.whozoss.factory.agentattempt.domain.toDto
@@ -9,6 +13,7 @@ import io.whozoss.factory.agentattempt.service.AgentStepQuestionService
 import io.whozoss.factory.agentattempt.service.BridgeCancellationService
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.config.SessionProperties
+import io.whozoss.factory.error.ErrorResponse
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.web.AuthenticatedUser
@@ -17,6 +22,7 @@ import io.whozoss.factory.workflow.domain.ControllerRequestInput
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowExecution
+import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.workflowException
@@ -44,6 +50,7 @@ import java.nio.file.Paths
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import mu.KotlinLogging
 
 /**
  * Canonical HTTP surface of the workflow aggregate.
@@ -88,6 +95,8 @@ class WorkflowController(
      */
     private val bridgeCancellationService: BridgeCancellationService? = null,
 ) {
+
+    private val logger = KotlinLogging.logger {}
 
     // ----- collection / detail ------------------------------------------
 
@@ -192,7 +201,7 @@ class WorkflowController(
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
         val request = requireBody(body)
-        val allowedFields = setOf("namespaceId", "caseId", "workflowType", "title", "initialRequest", "parameters")
+        val allowedFields = setOf("namespaceId", "caseId", "workflowType", "title", "initialRequest", "parameters", "definitionVersion", "definitionHash")
         if (request.keys.any { it !in allowedFields }) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         }
@@ -200,6 +209,11 @@ class WorkflowController(
             ?: throw workflowException(WorkflowErrorCodes.INVALID_NAMESPACE_ID, "A valid namespaceId is required.")
         val workflowType = request["workflowType"] as? String
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        for (field in listOf("definitionVersion", "definitionHash")) {
+            if (request.containsKey(field) && (request[field] !is String || (request[field] as String).isBlank())) {
+                throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "$field must be a nonblank string.")
+            }
+        }
         val suppliedKey = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "Idempotency-Key is required.")
         val parameters = (request["parameters"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
@@ -223,6 +237,8 @@ class WorkflowController(
                     initialRequest = request["initialRequest"] as? String,
                     parameters = parameters,
                     idempotencyKey = suppliedKey,
+                    definitionVersion = request["definitionVersion"] as? String,
+                    definitionHash = request["definitionHash"] as? String,
                 ),
                 repoRoot,
             ),
@@ -299,7 +315,7 @@ class WorkflowController(
             title = workflow["title"] as String,
             relations = relations,
             ticket = ticket,
-            controllerRequest = requestText?.let {
+            controllerRequest = (requestText ?: "").let {
                 ControllerRequestInput(
                     text = it,
                     namespaceId = caller.namespaceId,
@@ -311,7 +327,7 @@ class WorkflowController(
         )
         val repoRoot = resolveRepoRoot(caller.namespaceId, user.userId)
             ?: sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() }
-        return respond(service.start(caller.scope, caller.namespaceId, command, execution, repoRoot))
+        return respond(service.start(caller.scope, caller.namespaceId, command, execution.copy(actorId = caller.actorId), repoRoot))
     }
 
     // ----- transitions ---------------------------------------------------
@@ -522,15 +538,35 @@ class WorkflowController(
     }
 
     /**
-     * Explicit business cancellation of a durable agent attempt.
+     * Explicit business cancellation of a durable agent attempt (Stop).
      *
      * Closing the SSE stream (or a browser tab) only stops *observing* the run;
      * it never cancels it. Cancellation requires this explicit, revision-fenced
-     * command, which interrupts/kills the AgentOS case, reconciles its post-kill
-     * state and moves the attempt to the durable terminal `interrupted` status.
+     * command. AgentOS decides who may stop the run: the kill is sent with the caller's identity
+     * (`403 STOP_NOT_AUTHORIZED` when refused, `503 STOP_RUNTIME_UNAVAILABLE` when AgentOS cannot be
+     * reached for a caller who is not the run owner; nothing is changed in both cases). A Stop on an
+     * attempt already stopped is a retry of the kill, which a cockpit offers while the kill is not proven.
      */
     @PostMapping(path = ["/{workflowId}/attempts/{attemptId}/cancel"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Explicitly cancel a durable agent attempt (revision-fenced, interrupt/kill + reconcile).")
+    @Operation(summary = "Explicitly cancel a durable agent attempt (Stop): authenticated kill, durable cancel, kill proof; also retries a Stop whose kill is not proven.")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "Stop recorded; killResult and killProven report what AgentOS did"),
+        ApiResponse(
+            responseCode = "403",
+            description = "STOP_NOT_AUTHORIZED: AgentOS refused the caller's kill; nothing was changed",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "ATTEMPT_INVALID_TRANSITION or REVISION_CONFLICT; nothing was sent",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "503",
+            description = "STOP_RUNTIME_UNAVAILABLE: AgentOS could not be reached to authorize the caller; nothing was changed",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
     fun cancelAttempt(
         @PathVariable workflowId: String,
         @PathVariable attemptId: String,
@@ -558,7 +594,12 @@ class WorkflowController(
             attemptId,
             expectedRevision,
             reason,
+            caller.actorId,
         )
+        // The cancellation is committed. Enqueue a durable continuation (also on an idempotent
+        // replay or a retry of the Stop, which heals a run left stuck by an earlier Stop) so the
+        // sequencer seals the step and the run as cancelled even when no live sequencer observed the kill.
+        enqueueCancellationContinuation(caller, user, workflowId, attemptId)
         return WorkflowDataEnvelope(
             mapOf(
                 "workflowId" to outcome.workflowId,
@@ -568,8 +609,39 @@ class WorkflowController(
                 "revision" to outcome.revision,
                 "idempotent" to outcome.idempotent,
                 "reconciledVerdict" to outcome.reconciledVerdict,
+                "killResult" to outcome.killResult.name,
+                "killProven" to outcome.killProven,
             ),
         )
+    }
+
+    /**
+     * Best-effort durable continuation after a committed cancellation: never turns it into an error.
+     */
+    private fun enqueueCancellationContinuation(
+        caller: WorkflowCaller,
+        user: AuthenticatedUser,
+        workflowId: String,
+        attemptId: String,
+    ) {
+        val repoRoot = resolveRepoRoot(caller.namespaceId, user.userId)
+            ?: sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() }
+        if (repoRoot == null) {
+            logger.warn { "No repository root resolvable: no continuation enqueued after cancelling attempt '$attemptId' of workflow '$workflowId'" }
+            return
+        }
+        runCatching {
+            sessionRunSubmissionService.submit(
+                caller.scope,
+                caller.namespaceId,
+                workflowId,
+                repoRoot,
+                "attempt-cancelled:$attemptId",
+                null,
+            )
+        }.onFailure { error ->
+            logger.warn(error) { "Continuation after cancelling attempt '$attemptId' of workflow '$workflowId' could not be enqueued" }
+        }
     }
 
     @GetMapping(path = ["/{workflowId}/session"], produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -632,6 +704,62 @@ class WorkflowController(
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
         val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
         return respond(service.resumeResearch(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, additionalContext, caller.actorId, key))
+    }
+
+    // ----- failed-step retry ----------------------------------------------
+
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/failed-step-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Retry a failed agent step as a new attempt of the same run and case.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = FailedStepRetryRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "Retry created: the step re-runs as the returned attempt."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay of an identical retry (`idempotent: true`)."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_REQUEST (unknown field, context over 4000 characters, missing Idempotency-Key, repository root not resolvable)",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE (run still active, step not failed, " +
+                "attempt not finished or without frozen context), ACTION_NOT_ALLOWED (not an agent step, outcome-managed run or " +
+                "parent Run fragment) or WORKFLOW_SEALED (completed or cancelled run)",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun retryFailedStep(
+        @PathVariable workflowId: String,
+        @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(
+            required = true,
+            description = "Client-chosen key making the command replay-safe (1 to 128 characters).",
+        )
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "expectedRevision", "additionalContext") }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Only namespaceId, expectedRevision and additionalContext are accepted.")
+        }
+        val expectedRevision = (request["expectedRevision"] as? Number)?.toInt()
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "expectedRevision is required.")
+        // additionalContext is optional: absent, null and blank all mean "no extra information".
+        val rawContext = request["additionalContext"]
+        if (rawContext != null && rawContext !is String) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext must be a string.")
+        }
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(
+            service.retryFailedStep(
+                caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, rawContext, caller.actorId, key,
+            ),
+        )
     }
 
     // ----- lifecycle -----------------------------------------------------
@@ -711,7 +839,7 @@ class WorkflowController(
         if (resolvedScope !in setOf("self", "descendants")) {
             throw workflowException("INVALID_METRICS_SCOPE", "scope must be self or descendants.")
         }
-        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope))
+        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId))
     }
 
     // ----- evidence ------------------------------------------------------
@@ -957,7 +1085,7 @@ class WorkflowController(
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<WorkflowActionsResponseDto> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
-        return WorkflowDataEnvelope(service.workflowActions(caller.scope, caller.namespaceId, workflowId, canReply = true))
+        return WorkflowDataEnvelope(service.workflowActions(caller.scope, caller.namespaceId, workflowId, canReply = true, actorId = caller.actorId))
     }
 
     @PostMapping(path = ["/{workflowId}/cost/continue"], produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -1073,7 +1201,7 @@ class WorkflowController(
         )
     }
 
-    private fun parseEvidence(raw: Any?, workflowId: String, namespaceId: String): io.whozoss.factory.workflow.domain.WorkflowEvidenceItem {
+    private fun parseEvidence(raw: Any?, workflowId: String, namespaceId: String): WorkflowEvidenceItem {
         val evidence = (raw as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_EVIDENCE)
         val allowed = setOf("workflowId", "stepId", "kind", "outcome", "facts", "idempotencyKey")
@@ -1082,7 +1210,7 @@ class WorkflowController(
         }
         val kind = evidence["kind"] as? String
         if (kind.isNullOrBlank()) throw workflowException(WorkflowErrorCodes.INVALID_EVIDENCE)
-        if (kind in setOf("oracle-result", "human-decision")) {
+        if (kind in setOf("oracle-result", "human-decision", "branch-preparation")) {
             throw workflowException(
                 WorkflowErrorCodes.FACTORY_ONLY_EVIDENCE,
                 "$kind evidence is produced only by a trusted Factory control-plane route.",
@@ -1090,7 +1218,7 @@ class WorkflowController(
         }
         val stepId = evidence["stepId"] as? String
         val outcome = evidence["outcome"] as? String
-        return io.whozoss.factory.workflow.domain.WorkflowEvidenceItem(
+        return WorkflowEvidenceItem(
             evidenceId = UUID.randomUUID().toString(),
             namespaceId = namespaceId,
             workflowId = workflowId,

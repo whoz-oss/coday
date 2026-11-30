@@ -2,6 +2,7 @@ package io.whozoss.factory.agentattempt.persistence
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.factory.agentattempt.domain.AgentStepResultBusiness
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapability
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.AgentStepResultLimits
@@ -252,6 +253,8 @@ class Neo4jAgentStepResultRepository(
             submittedAt = now.toString(),
             resultHash = resultHash,
             expectedAmendmentSeq = parsed.expectedAmendmentSeq,
+            selectedRoutes = parsed.selectedRoutes,
+            retryAfterSeconds = parsed.retryAfterSeconds,
         )
         val payload = serialize(submitted)
         val resultStatus = DB_RESULT_STATUS.getValue(parsed.status)
@@ -291,8 +294,8 @@ class Neo4jAgentStepResultRepository(
             }
         } else {
             logger.info {
-                "NEEDS_RESEARCH result '${submitted.resultId}' for attempt '${capability.attemptId}' " +
-                    "is blocked (not terminal); the step stays open for Searcher re-arm"
+                "${parsed.status} result '${submitted.resultId}' for attempt '${capability.attemptId}' " +
+                    "is not terminal; the step stays open (research re-arm or external poll)"
             }
         }
         insertOutbox(scope, submitted, now)
@@ -528,7 +531,7 @@ class Neo4jAgentStepResultRepository(
     private fun validateAmendmentSequence(
         scope: TenantScope,
         capability: AgentStepResultCapability,
-        parsed: io.whozoss.factory.agentattempt.domain.AgentStepResultBusiness,
+        parsed: AgentStepResultBusiness,
     ) {
         val expected = parsed.expectedAmendmentSeq ?: return
         val repository = workflowRepository ?: return
@@ -597,6 +600,7 @@ class Neo4jAgentStepResultRepository(
             AgentStepResultStatus.PASS to "success",
             AgentStepResultStatus.FAIL to "failure",
             AgentStepResultStatus.NEEDS_RESEARCH to "needs_research",
+            AgentStepResultStatus.IN_PROGRESS to "in_progress",
         )
         val ATTEMPT_TERMINAL_STATUS: Map<AgentStepResultStatus, String> = mapOf(
             AgentStepResultStatus.PASS to "completed",

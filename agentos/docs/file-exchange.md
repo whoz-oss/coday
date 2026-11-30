@@ -46,8 +46,8 @@ agent read cap can never drift from the one the REST path enforces.
 
 | Property | Env var | Default | Purpose |
 |---|---|---|---|
-| `agentos.exchange.tools.case-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_CASE_ENABLED_BY_DEFAULT` | `false` | Grants `CASE_FILE_EXCHANGE` to every agent that does not mention it. |
-| `agentos.exchange.tools.namespace-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT` | `false` | Same for `NAMESPACE_FILE_EXCHANGE`; the invoking user must also hold Namespace `READ`, and write follows Namespace `WRITE`. |
+| `agentos.exchange.tools.case-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_CASE_ENABLED_BY_DEFAULT` | `true` | Grants `CASE_FILE_EXCHANGE` to every agent that does not mention it. |
+| `agentos.exchange.tools.namespace-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT` | `true` | Same for `NAMESPACE_FILE_EXCHANGE`; the invoking user must also hold Namespace `READ`, and write follows Namespace `WRITE`. |
 | `agentos.exchange.tools.extra-deny-patterns` | `AGENTOS_EXCHANGE_TOOLS_EXTRA_DENY_PATTERNS` | empty | Extra patterns blocked on top of the built-in sensitive-file list (additive only). Matched against file names only, see below. |
 | `agentos.exchange.tools.image-max-dimension` | `AGENTOS_EXCHANGE_TOOLS_IMAGE_MAX_DIMENSION` | `1024` | Longest edge (px) of images `readAsImage` / `readDocument` send to the LLM. |
 | `agentos.exchange.tools.image-jpeg-quality` | `AGENTOS_EXCHANGE_TOOLS_IMAGE_JPEG_QUALITY` | `0.80` | JPEG re-encoding quality, clamped to `[0, 1]`. |
@@ -110,7 +110,7 @@ boolean flags), with a platform-level fallback for an agent that says nothing:
 
 | `integrations` entry | Result |
 |---|---|
-| key absent | the platform default (`agentos.exchange.tools.*-enabled-by-default`, off by default) decides; when on, every tool is granted |
+| key absent | the platform default (`agentos.exchange.tools.*-enabled-by-default`, on by default) decides; when on, every tool is granted |
 | `CASE_FILE_EXCHANGE:` (null) | granted, every tool |
 | `CASE_FILE_EXCHANGE: [readFile, listFiles]` | granted, restricted to those names (bare or `case-exchange__readFile`) |
 | `CASE_FILE_EXCHANGE: []` | **opt-out** — nothing granted, and no scope directory is created |
@@ -131,9 +131,11 @@ namespace exchange tools.
 
 The default agent `Coday`, created in each personal namespace (a namespace-scoped agent), declares both
 built-in types in its own `integrations` map, so it reaches the shared folder of a personal namespace (the
-files folder picked in the first-run wizard, stored as `sharedExchangePath`) without
-`namespace-enabled-by-default` being switched on for every agent. An existing `Coday` is never rewritten:
-add `NAMESPACE_FILE_EXCHANGE` to it through the UI or the API.
+files folder picked in the first-run wizard, stored as `sharedExchangePath`). Both are on by default for
+every agent anyway; the explicit declaration is what keeps `Coday`'s access when an operator turns
+`namespace-enabled-by-default` (or the case one) off. An existing `Coday` is never rewritten; one that
+predates the declaration is covered by the platform default while it is on, and needs
+`NAMESPACE_FILE_EXCHANGE` added through the UI or the API otherwise.
 
 The three states are what the agent form in `agentos-ui` renders, per built-in type: *Platform
 default*, *Enabled*, *Disabled*. "Platform default" is a state the user can see and keep, not a
@@ -173,7 +175,8 @@ namespace get rewritten by a run that only meant to produce its own.
 | `buildBlock` | a `## File scopes` block in the agent's instructions | the advanced intention prompt explicitly orders the model to reason from `<instructions>`, and prose can afford to say what a case and a namespace are |
 | `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of `editFiles`, `moveFile` and `remove` | restates the decision where the choice is actually made |
 
-Both carriers are written **only when both scopes are granted**: one file surface cannot be confused
+Both carriers are written **only when both scopes are granted**, which with both platform defaults on is
+now the usual case for an agent run by a user holding Namespace `READ`: one file surface cannot be confused
 with another, so a single-scope agent pays neither the tokens nor the risk of being told about a
 scope it does not have, and its write tools keep the file-plugin's own descriptions byte for byte
 — and with them the provider's cached prompt prefix, which a changed description would invalidate
@@ -269,6 +272,50 @@ This shares the `{{TOKEN}}` spelling of `{{NAMESPACE_CONFIG_PATH}}`
 ([plugin-system.md](plugin-system.md)) but not its lifecycle: that one is resolved once, when a
 filesystem YAML config is loaded, and only for those; these are resolved on every run, for configs
 of every origin.
+
+### Environment tokens
+
+The exchange tokens name directories that exist per case. A value that belongs to the *deployment* — where
+the Factory is, a default path — is a different need, served by **environment tokens**, resolved per run by
+`EnvironmentTokenRunIntegration` in the same places (any text of an integration's parameters, nested
+objects and arrays included):
+
+```yaml
+# HTTP_API pointing at the Factory of whatever instance it runs on
+baseUrl: "{{FACTORY_URL}}"
+```
+
+`{{FACTORY_URL}}` is declared by default, and takes the value of the `FACTORY_URL` environment variable.
+The Coday launcher sets it to the managed Factory (`http://127.0.0.1:<factory port>`) unless one is already
+defined or the managed Factory is disabled (`CODAY_NO_FACTORY=1`). For the namespace's shared directory,
+there is nothing to declare: `{{NAMESPACE_EXCHANGE}}` above already is it.
+
+An operator declares more under `agentos.integrations.environment-tokens`, each key `NAME` giving the token
+`{{NAME}}` the value it is bound to:
+
+```yaml
+agentos:
+  integrations:
+    environment-tokens:
+      "[FACTORY_URL]": ${FACTORY_URL:}
+      "[NAMESPACE_PATH]": ${SOME_ENV:/default/path}
+```
+
+or, without a file, with the environment variable `AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_<NAME>` (for
+example `AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_NAMESPACE_PATH=/data/ns`). In YAML the bracket notation
+is what keeps the name as written; without it Spring lower-cases the key and splits it on its underscores.
+
+- **It is an allowlist, on purpose.** Only declared tokens are resolved, never an arbitrary Spring
+  property or environment variable. Integration parameters are written by namespace admins, and by users
+  for some types: `{{ANY_PROPERTY}}` would let them copy `AGENTOS_ENCRYPTION_KEY` or a provider key into a
+  URL or a command they control. Declare values, not secrets.
+- Names are `[A-Z][A-Z0-9_]*`. Other names, and the reserved `CASE_EXCHANGE`, `NAMESPACE_EXCHANGE` and
+  `NAMESPACE_CONFIG_PATH`, are ignored with a warning at startup.
+- An undeclared `{{SOMETHING}}` is plain text and left as written.
+- **A declared token with no value removes its integration from the run**, like an unresolvable exchange
+  token: the environment variable is not set, and a literal `{{FACTORY_URL}}` would make a plugin call or
+  run somewhere nobody looks. Logged at `warn` on a real run, at `debug` otherwise; the other integrations
+  are untouched.
 
 ## Safety
 

@@ -26,6 +26,24 @@ paths:
         properties) of the service
       tags:
       - effective-configuration-controller
+  /api/admin/filesystem-caches/clear:
+    post:
+      description: "Forgets what was read from the configuration directories of the\
+        \ namespaces (agents, integrations, prompts, skills, AI models), so that the\
+        \ next read of each one reads its files again. Only the AgentOS instance that\
+        \ receives the call is cleared: with several instances, the others keep their\
+        \ caches until they expire."
+      operationId: clearFilesystemCache
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FilesystemCacheClearResult"
+          description: OK
+      summary: Clear the caches of the configuration files read from the filesystem
+      tags:
+      - filesystem-cache-controller
   /api/agent-configs:
     post:
       operationId: createAgentConfig
@@ -288,6 +306,9 @@ paths:
       responses:
         "200":
           content:
+            application/json:
+              schema:
+                type: string
             application/yaml:
               schema:
                 type: string
@@ -784,6 +805,92 @@ paths:
           description: OK
       tags:
       - auth-setting-controller
+  /api/auth-settings/{id}/connect:
+    post:
+      description: Starts an OAuth authorization for the caller and returns the URL
+        to open. Only OAuth settings can be connected (400 otherwise); 422 when the
+        instance has no OAuth redirect URI configured or the authorization could not
+        start. A new authorization replaces an existing connection only once it completes.
+      operationId: connectAuthSetting
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: namespaceId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSettingConnectResponse"
+          description: OK
+      summary: Connect my account to an AuthSetting
+      tags:
+      - auth-setting-controller
+  /api/auth-settings/{id}/connection:
+    get:
+      description: "Tells whether the caller holds a stored connection that can still\
+        \ serve a run. Pass the namespaceId the setting is used from: a connection\
+        \ belongs to the layer the runtime resolves the setting name to, which depends\
+        \ on the namespace."
+      operationId: getConnectionAuthSetting
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: namespaceId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSettingConnection"
+          description: OK
+      summary: Get my connection state for an AuthSetting
+      tags:
+      - auth-setting-controller
+  /api/auth-settings/{id}/credential:
+    delete:
+      description: "Deletes the caller's own stored credential for this AuthSetting\
+        \ (OAuth tokens), so the next use of an integration bound to it asks for a\
+        \ new authorization. Other users' credentials are never touched. Requires\
+        \ READ on the AuthSetting; idempotent (204 even when the caller had no credential)."
+      operationId: resetMyCredentialAuthSetting
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: namespaceId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Reset my connection to an AuthSetting
+      tags:
+      - auth-setting-controller
   /api/case-events/by-ids:
     post:
       operationId: getByIdsCaseEventRest
@@ -1065,6 +1172,27 @@ paths:
       summary: List cases by user
       tags:
       - case-controller
+  /api/cases/events/mine:
+    get:
+      description: "Server-Sent Events stream fanning in PendingConfirmationEvent,\
+        \ ConfirmationResolvedEvent, QuestionEvent, AnswerEvent, AgentFinishedEvent\
+        \ and ErrorEvent across every case the current user is directly related to\
+        \ and that is currently active. It also carries a 'namespace-case-list-updated'\
+        \ event, payload '{\"namespaceId\":\"...\"}', for every namespace the user\
+        \ can read: reload GET /api/cases/by-parentId/{namespaceId}/mine when it arrives,\
+        \ instead of opening a stream per namespace. Use the browser EventSource API\
+        \ to consume this endpoint, not a regular HTTP client."
+      operationId: streamMyEventsGlobalCaseEventSse
+      responses:
+        "200":
+          content:
+            text/event-stream: {}
+          description: "SSE stream — each event is a JSON-serialized CaseEvent subtype\
+            \ (PendingConfirmationEvent, QuestionEvent, AgentFinishedEvent, etc.)\
+            \ with a \"type\" discriminant field and its own \"caseId\"."
+      summary: Stream notifiable events across all of my active cases via SSE
+      tags:
+      - sse
   /api/cases/unread-count:
     get:
       description: GET /api/cases/unread-count?namespaceId= — number of unread cases
@@ -1179,7 +1307,8 @@ paths:
     get:
       description: Every SSE frame uses the stable event name 'case-event'. Its JSON
         CaseEvent payload carries the subtype in its 'type' discriminant. includePreviousEvents
-        defaults to true.
+        defaults to true. collaborative=true keeps inactive cases subscribed without
+        running an agent.
       operationId: streamEventsCaseEventSse
       parameters:
       - in: path
@@ -1194,6 +1323,12 @@ paths:
         schema:
           type: boolean
           default: true
+      - in: query
+        name: collaborative
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         "200":
           content:
@@ -1284,6 +1419,30 @@ paths:
                 $ref: "#/components/schemas/ExchangeFileContent"
           description: OK
       summary: Read case exchange file content
+      tags:
+      - exchange-controller
+    put:
+      operationId: updateCaseFileContentExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
       tags:
       - exchange-controller
   /api/cases/{caseId}/files/directory:
@@ -1477,6 +1636,39 @@ paths:
       summary: Reopen a case
       tags:
       - case-controller
+  /api/cases/{caseId}/rewind:
+    post:
+      description: "POST /api/cases/{caseId}/rewind — soft-delete the user message\
+        \ identified by eventId and every event after it, and put the case back to\
+        \ IDLE. The case must be IDLE (or CREATED): it is refused with 409 while the\
+        \ case is RUNNING or PENDING, or terminated (KILLED or ERROR). 404 when the\
+        \ event is unknown, already removed or belongs to another case; 400 when it\
+        \ is not a user message. Sub-cases, exchange files and usage records are left\
+        \ as they are. Returns the updated Case DTO."
+      operationId: rewindCase
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewindCaseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Rewind a case to a user message
+      tags:
+      - case-controller
   /api/cases/{caseId}/run-cost:
     get:
       operationId: getRunCost
@@ -1536,6 +1728,85 @@ paths:
           description: No Content
       tags:
       - run-cost-controller
+  /api/cases/{caseId}/side-questions:
+    post:
+      description: "POST /api/cases/{caseId}/side-questions: answers a quick question\
+        \ from the conversation of the case, without tools. Nothing is persisted or\
+        \ broadcast, and a running turn is not interrupted. 400 for a blank or too\
+        \ long question, 409 when the namespace has no default AI model, 502 when\
+        \ the model fails to answer, 403 for a guest of the case."
+      operationId: askSideQuestionCaseSideQuestion
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SideQuestionRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SideQuestionResponse"
+          description: OK
+      summary: Ask a side question about a case
+      tags:
+      - case-side-question-controller
+  /api/cases/{caseId}/voice-messages:
+    post:
+      operationId: postVoiceMessage
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: answerToEventId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: durationMs
+        required: false
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                answerToEventId:
+                  type: string
+                  format: uuid
+                audio:
+                  type: string
+                  format: binary
+                durationMs:
+                  type: integer
+                  format: int64
+              required:
+              - audio
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceMessageResponse"
+          description: OK
+      tags:
+      - voice-message-controller
   /api/cases/{caseId}/workspace:
     get:
       operationId: getCaseWorkspace
@@ -1641,6 +1912,60 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - case-membership-controller
+  /api/cases/{entityId}/guests:
+    post:
+      operationId: inviteGuestCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - case-membership-controller
   /api/cases/{entityId}/members:
     get:
       description: Returns all users holding a direct ADMIN or MEMBER relation on
@@ -1751,6 +2076,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/Case"
           description: OK
+      tags:
+      - case-controller
+  /api/cases/{id}/model:
+    put:
+      description: "PUT /api/cases/{id}/model — set the case-level override of the\
+        \ AI model (an alias or an API model name) of the agents running in the case,\
+        \ or remove it with a null value so each agent uses its own model again. An\
+        \ unknown name is refused with 400. Read at the start of each agent run. Replaces\
+        \ the model of every agent of the case; sub-cases do not inherit it. Returns\
+        \ the updated Case DTO."
+      operationId: setModelCase
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseModelRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Set the AI model of a case
       tags:
       - case-controller
   /api/cases/{id}/reasoning-effort:
@@ -1943,7 +2300,7 @@ paths:
         | null             | <currentUser.id>   | user-global   | authenticated only                   |
         | present          | <currentUser.id>   | user×namespace| READ on the namespace                |
 
-        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (default `HTTP_API`, `MCP_STDIO`, `MCP_HTTP`, `GIT`) cannot be created in either user scope (403).
+        `body.userId` (when supplied) MUST equal the authenticated user's id. A `namespaceId` that does not exist returns 404. Integration types listed in `agentos.integrations.user-scope-denied-types` (see `application.yml` for the default list) cannot be created in either user scope (403).
       operationId: createIntegrationConfig
       requestBody:
         content:
@@ -2057,6 +2414,9 @@ paths:
       responses:
         "200":
           content:
+            application/json:
+              schema:
+                type: string
             application/yaml:
               schema:
                 type: string
@@ -2299,6 +2659,35 @@ paths:
           description: OK
       tags:
       - namespace-controller
+  /api/namespaces/{id}/star:
+    delete:
+      operationId: unstarNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - namespace-controller
+    put:
+      operationId: starNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - namespace-controller
   /api/namespaces/{namespaceId}/admins/{targetUserId}:
     delete:
       operationId: revokeAdmin
@@ -2485,6 +2874,30 @@ paths:
                 $ref: "#/components/schemas/ExchangeFileContent"
           description: OK
       summary: Read namespace exchange file content
+      tags:
+      - exchange-controller
+    put:
+      operationId: updateNamespaceFileContentExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
       tags:
       - exchange-controller
   /api/namespaces/{namespaceId}/files/directory:
@@ -3126,6 +3539,9 @@ paths:
       responses:
         "200":
           content:
+            application/json:
+              schema:
+                type: string
             application/yaml:
               schema:
                 type: string
@@ -3706,6 +4122,27 @@ paths:
           description: OK
       tags:
       - usage-record-controller
+  /api/usage-records/aggregate/case-trees:
+    get:
+      operationId: cumulativeUsage
+      parameters:
+      - in: query
+        name: caseIds
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CumulativeUsageDto"
+          description: OK
+      tags:
+      - cumulative-usage-controller
   /api/usage-records/by-case/{caseId}:
     get:
       operationId: listByCaseIdUsageRecord
@@ -4052,6 +4489,18 @@ paths:
       summary: "Revoke a user's UserGroup and Namespace access, scoped to one namespace"
       tags:
       - user-controller
+  /api/voice-messages/capability:
+    get:
+      operationId: capabilityVoiceMessage
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceMessageCapabilityResponse"
+          description: OK
+      tags:
+      - voice-message-controller
 components:
   schemas:
     Actor:
@@ -4073,61 +4522,58 @@ components:
     AddMessageRequest:
       type: object
       properties:
+        agentName:
+          type: string
         answerToEventId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         content:
           type: string
+        mode:
+          type: string
+          enum:
+          - HUMAN
+          - AGENT
+        rerunOf:
+          type: string
+          format: uuid
         sessionContext:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties: {}
       required:
       - content
+    AdminCaseListing:
+      type: string
+      enum:
+      - OWN
+      - SWITCH
+      - ALL
     AgentConfig:
       type: object
       properties:
         advancedExecution:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           deprecated: true
           description: Use executionMode instead
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         createdOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         delegationTimeoutSeconds:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
           description: "Seconds each outgoing delegation waits without any activity\
             \ from its sub-case, nested delegations included, before stopping it.\
             \ Null or omitted inherits the server default; on PUT this clears an existing\
             \ override."
-          exclusiveMinimum: 0
           minimum: 1
         description:
-          type:
-          - string
-          - "null"
+          type: string
         enabled:
-          type:
-          - boolean
-          - "null"
+          type: boolean
         executionMode:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Execution mode: SIMPLE, ADVANCED or LOOP (LOOP is experimental\
             \ and may change or be removed without notice). Takes precedence over\
             \ advancedExecution on input; always resolved on output."
@@ -4136,52 +4582,36 @@ components:
           - ADVANCED
           - LOOP
         externalMetadata:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties: {}
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         instructions:
-          type:
-          - string
-          - "null"
+          type: string
         integrations:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties:
             type: array
             items:
               type: string
         loopConfig:
+          $ref: "#/components/schemas/JsonNode"
           description: Default AgentLoopPayload for LOOP-mode agents. Used when the
             triggering message carries no parseable payload. A payload in the first
             user message always takes precedence. Ignored for SIMPLE and ADVANCED
             agents.
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
         modelName:
-          type:
-          - string
-          - "null"
+          type: string
           minLength: 1
         name:
           type: string
           minLength: 1
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         skillSelectors:
-          type:
-          - array
-          - "null"
+          type: array
           items:
             type: string
             description: "Selectors controlling which skills are advertised to this\
@@ -4192,9 +4622,7 @@ components:
               \ never match."
             minLength: 1
         subAgents:
-          type:
-          - array
-          - "null"
+          type: array
           items:
             type: string
             description: "Glob patterns controlling which agents this agent may delegate\
@@ -4209,13 +4637,9 @@ components:
               \ BugFixer/StoryFixer, ['Fixer*'] matches FixerHelper/FixerV2."
             minLength: 1
         updatedBy:
-          type:
-          - string
-          - "null"
+          type: string
         updatedOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
       required:
       - modelName
@@ -4238,9 +4662,7 @@ components:
           type: string
           minLength: 1
         userId:
-          type:
-          - string
-          - "null"
+          type: string
       required:
       - namespaceId
       - userExternalId
@@ -4266,9 +4688,7 @@ components:
           - ADVANCED
           - LOOP
         instructions:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Final system instructions sent to the LLM, including injected\
             \ namespace / integration / user context blocks."
         name:
@@ -4293,9 +4713,7 @@ components:
           items:
             $ref: "#/components/schemas/SkillSummary"
         systemPrompt:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Privileged namespace context block sent as a separate system\
             \ message, before instructions. Null when no namespace context is available."
         tools:
@@ -4304,9 +4722,7 @@ components:
           items:
             $ref: "#/components/schemas/AgentDefinitionToolSummary"
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: "The user whose overlay was applied, or null for namespace-only\
             \ resolution."
@@ -4343,22 +4759,20 @@ components:
             format: uuid
           agentName:
             type: string
+          contextTokens:
+            type: integer
+            format: int64
+          contextWindow:
+            type: integer
+            format: int64
           llmModel:
-            type:
-            - string
-            - "null"
+            type: string
           llmProvider:
-            type:
-            - string
-            - "null"
+            type: string
           llmUsage:
-            oneOf:
-            - $ref: "#/components/schemas/LlmUsage"
-            - type: "null"
+            $ref: "#/components/schemas/LlmUsage"
           maxIterationsReached:
-            type:
-            - integer
-            - "null"
+            type: integer
             format: int32
       required:
       - agentId
@@ -4380,13 +4794,9 @@ components:
           agentName:
             type: string
           llmModel:
-            type:
-            - string
-            - "null"
+            type: string
           llmProvider:
-            type:
-            - string
-            - "null"
+            type: string
       required:
       - agentId
       - agentName
@@ -4407,9 +4817,7 @@ components:
           agentName:
             type: string
           questionId:
-            type:
-            - string
-            - "null"
+            type: string
             format: uuid
       required:
       - agentId
@@ -4424,65 +4832,41 @@ components:
       type: object
       properties:
         aiProviderId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         alias:
-          type:
-          - string
-          - "null"
+          type: string
         apiModelName:
           type: string
           minLength: 1
         contextWindow:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int64
         description:
-          type:
-          - string
-          - "null"
+          type: string
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         maxCompletionTokens:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         pricing:
-          oneOf:
-          - $ref: "#/components/schemas/ModelPricing"
-          - type: "null"
+          $ref: "#/components/schemas/ModelPricing"
         priority:
           type: integer
           format: int32
         reasoningEffort:
-          oneOf:
-          - $ref: "#/components/schemas/ReasoningEffort"
-          - type: "null"
+          $ref: "#/components/schemas/ReasoningEffort"
         supportsAdvancedExecution:
-          type:
-          - boolean
-          - "null"
+          type: boolean
         temperature:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
       required:
       - aiProviderId
@@ -4492,13 +4876,9 @@ components:
       type: object
       properties:
         apiKey:
-          type:
-          - string
-          - "null"
+          type: string
         apiType:
-          type:
-          - string
-          - "null"
+          type: string
           enum:
           - OpenAI
           - Anthropic
@@ -4506,23 +4886,15 @@ components:
           - vLLM
           - Ollama
         baseUrl:
-          type:
-          - string
-          - "null"
+          type: string
         description:
-          type:
-          - string
-          - "null"
+          type: string
         headers:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties:
             type: string
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         name:
           type: string
@@ -4568,30 +4940,7 @@ components:
       - type: object
         properties:
           apiKey:
-            type:
-            - string
-            - "null"
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
+            type: string
           name:
             type: string
             minLength: 1
@@ -4608,15 +4957,52 @@ components:
       required:
       - authType
       - name
+    Audio:
+      allOf:
+      - $ref: "#/components/schemas/MessageContent"
+      - type: object
+        properties:
+          durationMs:
+            type: integer
+            format: int64
+          mimeType:
+            type: string
+          path:
+            type: string
+      required:
+      - mimeType
+      - path
+    AuthSettingConnectResponse:
+      type: object
+      properties:
+        authorizationUrl:
+          type: string
+          description: Authorization URL to open in a popup; the flow waits for its
+            callback.
+      required:
+      - authorizationUrl
+    AuthSettingConnection:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          description: "True when the caller holds a stored connection that can still\
+            \ serve a run (valid access token, or expired but refreshable)."
+        connectedAt:
+          type: string
+          format: date-time
+          description: "When the stored connection was last written, null when not\
+            \ connected. A new authorization always moves it forward, which is how\
+            \ a client sees a reconnection complete."
+      required:
+      - connected
     AuthSettingDto:
       type: object
       discriminator:
         propertyName: authType
       properties:
         authType:
-          type:
-          - string
-          - "null"
+          type: string
           enum:
           - OAUTH_DISCOVERABLE
           - OAUTH_REGISTERED
@@ -4626,25 +5012,17 @@ components:
           - BASIC_AUTH
           - OAUTH_MCP_DISCOVERABLE
         description:
-          type:
-          - string
-          - "null"
+          type: string
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         name:
           type: string
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
       required:
       - authType
@@ -4654,27 +5032,6 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
           name:
             type: string
             minLength: 1
@@ -4684,18 +5041,14 @@ components:
             - "null"
             format: uuid
           password:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
             - "null"
             format: uuid
           username:
-            type:
-            - string
-            - "null"
+            type: string
       required:
       - authType
       - name
@@ -4704,27 +5057,6 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
           name:
             type: string
             minLength: 1
@@ -4734,9 +5066,7 @@ components:
             - "null"
             format: uuid
           token:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
@@ -4749,73 +5079,61 @@ components:
       type: object
       properties:
         created:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         favorite:
           type: boolean
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         lastMessageAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
+        modelName:
+          type: string
+          description: Per-case override of the AI model of the agents running in
+            the case (an alias or an API model name). Null means each agent uses its
+            own model. Replaces the model of every agent of the case; sub-cases do
+            not inherit it.
         modified:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         namespaceId:
           type: string
           format: uuid
         parentCaseId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         readAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
           description: Timestamp of the caller's last read. Null = never read (unread).
         reasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
           description: "Per-case override of the reasoning effort of the agents running\
             \ in the case. Null means each agent uses the effort of its model. Replaces\
             \ the model effort of every agent, whatever the model has configured;\
             \ not sent to Anthropic and Gemini providers."
-          oneOf:
-          - $ref: "#/components/schemas/ReasoningEffort"
-          - type: "null"
         removed:
           type: boolean
         role:
-          type:
-          - string
-          - "null"
+          type: string
           description: The caller's direct relation on this case
           enum:
           - ADMIN
           - MEMBER
         runCostThreshold:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
           description: "Per-case override of the run cost threshold, in the platform\
-            \ currency unit. Null means inherit from the namespace or platform default\
-            \ (never \"no limit\" or \"zero\"). Set upfront for costly runs, or written\
-            \ by the enforcement mechanism on continuation."
+            \ currency unit. On a root case, null means inherit from the namespace\
+            \ or platform default (never \"no limit\" or \"zero\"). A sub-case does\
+            \ not inherit: its root case's threshold covers the whole tree, and null\
+            \ means it has no threshold of its own. Set upfront for costly runs, or\
+            \ written by the enforcement mechanism on continuation."
           minimum: 0
         scheduledPromptId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         status:
           type: string
@@ -4826,14 +5144,15 @@ components:
           - IDLE
           - KILLED
           - ERROR
+        summary:
+          type: string
+          description: "Short server-generated summary of the case, refreshed after\
+            \ agent turns and matched by the case search. Null until the first one.\
+            \ Read-only: ignored on create and update."
         title:
-          type:
-          - string
-          - "null"
+          type: string
         worktree:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: "Create only. Whether a new top-level case gets the worktree\
             \ its namespace creates for every case. Null leaves it to the namespace's\
             \ settings, false creates an ordinary case, true requires it and refuses\
@@ -4893,13 +5212,51 @@ components:
       - namespaceId
       - timestamp
       - type
+    CaseGuestCandidate:
+      type: object
+      properties:
+        email:
+          type: string
+        externalId:
+          type: string
+          description: "External id of the user: what `POST /api/cases/{id}/guests`\
+            \ takes."
+        firstname:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lastname:
+          type: string
+      required:
+      - email
+      - externalId
+      - id
+    CaseGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedNamespaceRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ the whole conversation and the case files, including anything the agents\
+            \ took from the namespace files."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedNamespaceRisk
+      - externalId
+    CaseModelRequest:
+      type: object
+      properties:
+        modelName:
+          type: string
     CaseReasoningEffortRequest:
       type: object
       properties:
         reasoningEffort:
-          oneOf:
-          - $ref: "#/components/schemas/ReasoningEffort"
-          - type: "null"
+          $ref: "#/components/schemas/ReasoningEffort"
     CaseStatusEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -4928,9 +5285,7 @@ components:
       - type: object
         properties:
           title:
-            type:
-            - string
-            - "null"
+            type: string
       required:
       - caseId
       - id
@@ -4942,42 +5297,30 @@ components:
       type: object
       properties:
         branchName:
-          type:
-          - string
-          - "null"
+          type: string
           description: Last observed branch of the worktree. Null for a detached HEAD
             or a family that is not equipped
         cleanupReason:
-          type:
-          - string
-          - "null"
+          type: string
           description: Why the workspace of a deleted family is still kept. Never
             a secret
         equipped:
           type: boolean
           description: Whether the case's family owns a Git workspace
         failureReason:
-          type:
-          - string
-          - "null"
+          type: string
           description: Why the last preparation failed. Never a secret
         git:
+          $ref: "#/components/schemas/GitWorkspaceSummary"
           description: Last observed Git and pull request state of the worktree. Null
             until first observed
-          oneOf:
-          - $ref: "#/components/schemas/GitWorkspaceSummary"
-          - type: "null"
         rootCaseId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: Root case that owns the family's workspace. Null when the family
             is not equipped
         status:
-          type:
-          - string
-          - "null"
+          type: string
           description: Lifecycle of the workspace. Null when the family is not equipped
           enum:
           - REQUESTED
@@ -5007,9 +5350,7 @@ components:
       type: object
       properties:
         comment:
-          type:
-          - string
-          - "null"
+          type: string
     ConfigChangeReportDto:
       type: object
       properties:
@@ -5103,15 +5444,11 @@ components:
       type: object
       properties:
         after:
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
+          $ref: "#/components/schemas/JsonNode"
         before:
+          $ref: "#/components/schemas/JsonNode"
           description: "Current value, masked; null when absent or not visible to\
             \ the viewer."
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
         path:
           type: string
         remove:
@@ -5123,14 +5460,10 @@ components:
       type: object
       properties:
         entityId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         message:
-          type:
-          - string
-          - "null"
+          type: string
         ref:
           type: string
         status:
@@ -5172,15 +5505,11 @@ components:
           items:
             $ref: "#/components/schemas/ConfigFieldChangeDto"
         copyFrom:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Name of the integration this CREATE copies; the server reads\
             \ its fields at apply time, and value only overrides some of them."
         deployTo:
-          type:
-          - string
-          - "null"
+          type: string
           enum:
           - NAMESPACE
           - NONE
@@ -5193,19 +5522,17 @@ components:
           - INTEGRATION
           - AUTH_SETTING
           - NAMESPACE
+          - AI_PROVIDER
+          - AI_MODEL
         name:
           type: string
           description: Name of the entity created or targeted.
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: "Scope of the entity: null namespaceId and userId mean platform."
         namespaceName:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Name of the namespace the operation acts in when it is not\
             \ the case's: one the plan creates or another one the user administers."
         order:
@@ -5226,20 +5553,14 @@ components:
           - CONFLICT
           - NOT_VISIBLE
         targetId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         value:
+          $ref: "#/components/schemas/JsonNode"
           description: "CREATE only: the fields of the new entity, secrets excluded."
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
       required:
       - action
       - affects
@@ -5270,9 +5591,7 @@ components:
         configured:
           type: boolean
         description:
-          type:
-          - string
-          - "null"
+          type: string
         key:
           type: string
         sensitive:
@@ -5283,9 +5602,7 @@ components:
           - ENVIRONMENT
           - PROPERTY
         value:
-          type:
-          - string
-          - "null"
+          type: string
       required:
       - configured
       - key
@@ -5321,13 +5638,47 @@ components:
           format: double
       required:
       - expectedThreshold
+    CumulativeUsageDto:
+      type: object
+      properties:
+        cacheReadTokens:
+          type: integer
+          format: int64
+        cacheWriteTokens:
+          type: integer
+          format: int64
+        cost:
+          type: number
+          format: double
+        inputTokens:
+          type: integer
+          format: int64
+        liveTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        unknownCostCount:
+          type: integer
+          format: int64
+      required:
+      - cacheReadTokens
+      - cacheWriteTokens
+      - cost
+      - inputTokens
+      - liveTokens
+      - outputTokens
+      - totalTokens
+      - unknownCostCount
     EnrichmentPhaseTrace:
       type: object
       properties:
         enrichmentContent:
-          type:
-          - string
-          - "null"
+          type: string
         llmOutput:
           type: string
         phaseIndex:
@@ -5349,9 +5700,7 @@ components:
           type: string
           format: date-time
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         id:
           type: string
           format: uuid
@@ -5359,9 +5708,7 @@ components:
           type: string
           format: date-time
         modifiedBy:
-          type:
-          - string
-          - "null"
+          type: string
         removed:
           type: boolean
       required:
@@ -5401,14 +5748,10 @@ components:
       type: object
       properties:
         additions:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
         deletions:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
         path:
           type: string
@@ -5435,15 +5778,11 @@ components:
           type: boolean
           description: "True for a sub-directory, false for a file."
         lastModified:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
           description: Last modification timestamp.
         mimeType:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Detected MIME type for a file, null otherwise."
         name:
           type: string
@@ -5452,9 +5791,7 @@ components:
           type: string
           description: "Path relative to the exchange root, using forward slashes."
         size:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int64
           description: "File size in bytes; null for a directory, whose size is not\
             \ computed."
@@ -5510,31 +5847,19 @@ components:
       type: object
       properties:
         branch:
-          type:
-          - string
-          - "null"
+          type: string
         changes:
-          oneOf:
-          - $ref: "#/components/schemas/ExchangeGitChanges"
-          - type: "null"
+          $ref: "#/components/schemas/ExchangeGitChanges"
         equipped:
           type: boolean
         error:
-          type:
-          - string
-          - "null"
+          type: string
         git:
-          oneOf:
-          - $ref: "#/components/schemas/GitWorkspaceSummary"
-          - type: "null"
+          $ref: "#/components/schemas/GitWorkspaceSummary"
         path:
-          type:
-          - string
-          - "null"
+          type: string
         status:
-          type:
-          - string
-          - "null"
+          type: string
       required:
       - equipped
     ExchangeFileContent:
@@ -5545,14 +5870,10 @@ components:
           type: string
           description: UTF-8 text content of the file.
         etag:
-          type:
-          - string
-          - "null"
+          type: string
           description: Opaque entity tag derived from size and last-modified time.
         mimeType:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Detected MIME type, or null if it could not be determined."
         size:
           type: integer
@@ -5565,9 +5886,7 @@ components:
       type: object
       properties:
         message:
-          type:
-          - string
-          - "null"
+          type: string
         patch:
           type: string
       required:
@@ -5577,9 +5896,7 @@ components:
       description: Metadata for a single file in an exchange scope.
       properties:
         etag:
-          type:
-          - string
-          - "null"
+          type: string
           description: Opaque entity tag derived from size and last-modified time.
         filename:
           type: string
@@ -5589,9 +5906,7 @@ components:
           format: date-time
           description: Last modification timestamp.
         mimeType:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Detected MIME type, or null if it could not be determined."
         path:
           type: string
@@ -5613,6 +5928,18 @@ components:
       - path
       - scope
       - size
+    ExchangeFileUpdateRequest:
+      type: object
+      properties:
+        content:
+          type: string
+        etag:
+          type: string
+        path:
+          type: string
+      required:
+      - content
+      - path
     ExchangeGitChanges:
       type: object
       properties:
@@ -5662,13 +5989,9 @@ components:
           type: string
           format: uuid
         comment:
-          type:
-          - string
-          - "null"
+          type: string
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         createdOn:
           type: string
           format: date-time
@@ -5681,13 +6004,9 @@ components:
         positive:
           type: boolean
         type:
-          type:
-          - string
-          - "null"
+          type: string
         updatedBy:
-          type:
-          - string
-          - "null"
+          type: string
         updatedOn:
           type: string
           format: date-time
@@ -5706,20 +6025,24 @@ components:
           type: string
           format: uuid
         comment:
-          type:
-          - string
-          - "null"
+          type: string
           description: Optional free-text note. Ignored (cleared) when positive=true.
         positive:
           type: boolean
         type:
-          type:
-          - string
-          - "null"
+          type: string
           description: Optional category label. Ignored (cleared) when positive=true.
       required:
       - caseEventId
       - positive
+    FilesystemCacheClearResult:
+      type: object
+      properties:
+        clearedDirectories:
+          type: integer
+          format: int32
+      required:
+      - clearedDirectories
     GetByIdsRequest:
       type: object
       properties:
@@ -5746,38 +6069,26 @@ components:
           - UNPUSHED_COMMITS
           - UNKNOWN
         dirty:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: "Whether the worktree has local changes, untracked files included.\
             \ Null when it could not be read"
         error:
-          type:
-          - string
-          - "null"
+          type: string
           description: Why the observation failed. Null when it succeeded. Never a
             secret
         headSha:
-          type:
-          - string
-          - "null"
+          type: string
           description: Commit checked out in the workspace. Null when it could not
             be read
         observedAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
           description: When this observation started
         prHeadSha:
-          type:
-          - string
-          - "null"
+          type: string
           description: Head commit of the pull request. Null without one
         prNumber:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
           description: Number of the pull request. Null without one
         prState:
@@ -5792,20 +6103,14 @@ components:
           - NONE
           - UNKNOWN
         prUrl:
-          type:
-          - string
-          - "null"
+          type: string
           description: Web address of the pull request. Null without one
         remoteSha:
-          type:
-          - string
-          - "null"
+          type: string
           description: Commit of the remote branch. Null when the branch is not on
             the remote
         unpushedCommits:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
           description: Commits of the workspace branch missing from the remote. Null
             unless the branch is on the remote
@@ -5827,9 +6132,7 @@ components:
           items:
             type: string
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
       required:
       - externalIds
@@ -5856,19 +6159,13 @@ components:
       type: object
       properties:
         authSettingName:
-          type:
-          - string
-          - "null"
+          type: string
         autoGrant:
           type: boolean
         description:
-          type:
-          - string
-          - "null"
+          type: string
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         integrationType:
           type: string
@@ -5882,9 +6179,7 @@ components:
           - "null"
           format: uuid
         parameters:
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
+          $ref: "#/components/schemas/JsonNode"
         source:
           type: string
           description: Configuration origin. FILESYSTEM entries are read-only; no
@@ -5915,9 +6210,7 @@ components:
         builtIn:
           type: boolean
         configSchema:
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
+          $ref: "#/components/schemas/JsonNode"
         description:
           type: string
         displayName:
@@ -5984,9 +6277,7 @@ components:
           type: integer
           format: int64
         estimatedCostUsd:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         inputTokens:
           type: integer
@@ -6011,16 +6302,17 @@ components:
         externalId:
           type: string
         firstname:
-          type:
-          - string
-          - "null"
+          type: string
+        guest:
+          type: boolean
+          description: "Case members only: true when the user holds no role on the\
+            \ case's namespace (and is not a super-admin). Always false for other\
+            \ entities."
         id:
           type: string
           format: uuid
         lastname:
-          type:
-          - string
-          - "null"
+          type: string
         role:
           type: string
           description: The user's direct role on this entity.
@@ -6051,29 +6343,25 @@ components:
             type: array
             items:
               oneOf:
+              - $ref: "#/components/schemas/Audio"
               - $ref: "#/components/schemas/Image"
               - $ref: "#/components/schemas/Text"
           llmModel:
-            type:
-            - string
-            - "null"
+            type: string
           llmProvider:
-            type:
-            - string
-            - "null"
+            type: string
           reasoningEffort:
-            oneOf:
-            - $ref: "#/components/schemas/ReasoningEffort"
-            - type: "null"
+            $ref: "#/components/schemas/ReasoningEffort"
           requestedReasoningEffort:
-            oneOf:
-            - $ref: "#/components/schemas/ReasoningEffort"
-            - type: "null"
+            $ref: "#/components/schemas/ReasoningEffort"
+          rerunOf:
+            type: string
+            format: uuid
           sessionContext:
-            type:
-            - object
-            - "null"
+            type: object
             additionalProperties: {}
+          startsAgentTurn:
+            type: boolean
       required:
       - actor
       - caseId
@@ -6081,70 +6369,54 @@ components:
       - id
       - metadata
       - namespaceId
+      - startsAgentTurn
       - timestamp
       - type
     ModelPricing:
       type: object
       properties:
         cacheRead:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         cacheWrite:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         inputMTokens:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         isEmpty:
           type: boolean
         outputMTokens:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
       required:
       - isEmpty
     Namespace:
       type: object
       properties:
+        adminCaseListing:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Cases admins see. Null inherits the platform default.
         configPath:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Optional filesystem path to a directory containing base configuration\
             \ for this namespace (agents, tools, etc.)."
         defaultAgentName:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Logical name of the default agent for this namespace. Resolved\
             \ at runtime against AgentConfig entries (case-insensitive). When null,\
             \ messages without an @mention will produce an explicit error."
         description:
-          type:
-          - string
-          - "null"
+          type: string
         externalId:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Optional external identifier for this namespace, e.g. a federation\
             \ id from an external system"
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         maxToolRounds:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
           description: "Maximum number of tool rounds of one agent run in this namespace.\
             \ Null means inherit from the platform default (agentos.limits.agent-max-iterations).\
@@ -6154,19 +6426,15 @@ components:
           type: string
           minLength: 1
         runCostThreshold:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
           description: "Namespace-level default for the run cost threshold, in the\
             \ platform currency unit. Null means inherit from the platform default.\
-            \ Applies to all cases in this namespace that do not declare their own\
-            \ threshold."
+            \ Applies to all root cases in this namespace that do not declare their\
+            \ own threshold; a root case's threshold covers its sub-cases."
           minimum: 0
         sharedExchangePath:
-          type:
-          - string
-          - "null"
+          type: string
           description: Optional absolute path of a directory on the server host that
             replaces the default directory of the namespace-shared file exchange.
             Only super-admins may set or change it. Created on first use.
@@ -6190,13 +6458,9 @@ components:
         autoWorktreeForRootCases:
           type: boolean
         checkoutFailureReason:
-          type:
-          - string
-          - "null"
+          type: string
         checkoutStatus:
-          type:
-          - string
-          - "null"
+          type: string
           description: Preparation state of the namespace repository. Null while no
             clone has been attempted
           enum:
@@ -6204,27 +6468,19 @@ components:
           - READY
           - FAILED
         lastFetchedAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         mainBranch:
-          type:
-          - string
-          - "null"
+          type: string
         repositoryUrl:
-          type:
-          - string
-          - "null"
+          type: string
         serviceAuthSettingId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
+        serviceAuthSettingName:
+          type: string
         setupCommand:
-          type:
-          - string
-          - "null"
+          type: string
       required:
       - associated
       - autoWorktreeForRootCases
@@ -6234,47 +6490,53 @@ components:
         autoWorktreeForRootCases:
           type: boolean
         mainBranch:
-          type:
-          - string
-          - "null"
+          type: string
         repositoryUrl:
           type: string
           minLength: 1
         serviceAuthSettingId:
           type: string
           format: uuid
+          description: "Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName;\
+            \ saving by name drops the id."
+        serviceAuthSettingName:
+          type: string
+          description: "Name of the auth setting used for the association's Git operations,\
+            \ resolved like an integration's: user on this namespace > namespace >\
+            \ user > platform. Required unless the legacy serviceAuthSettingId is\
+            \ sent. Wins when both are sent."
         setupCommand:
-          type:
-          - string
-          - "null"
+          type: string
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
-      - serviceAuthSettingId
     NamespaceListItem:
       type: object
       properties:
+        adminCaseListingEffective:
+          $ref: "#/components/schemas/AdminCaseListing"
+          description: Resolved cases admins see. Read-only.
         configPath:
-          type:
-          - string
-          - "null"
+          type: string
         defaultAgentName:
-          type:
-          - string
-          - "null"
+          type: string
         description:
-          type:
-          - string
-          - "null"
+          type: string
         externalId:
-          type:
-          - string
-          - "null"
+          type: string
+        favorite:
+          type: boolean
+          description: "Whether the caller starred this namespace. Read-only, per\
+            \ user."
         id:
           type: string
           format: uuid
         name:
           type: string
+        personal:
+          type: boolean
+          description: Whether this is the caller's personal namespace (externalId
+            user:<caller externalId>). Read-only.
         role:
           type: string
           description: The caller's effective role on this namespace.
@@ -6283,8 +6545,10 @@ components:
           - ADMIN
           - MEMBER
       required:
+      - favorite
       - id
       - name
+      - personal
       - role
     NamespaceRoleEntry:
       type: object
@@ -6313,39 +6577,12 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
           authorizationUrl:
-            type:
-            - string
-            - "null"
+            type: string
           clientId:
-            type:
-            - string
-            - "null"
+            type: string
           clientSecret:
-            type:
-            - string
-            - "null"
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
+            type: string
           name:
             type: string
             minLength: 1
@@ -6355,13 +6592,9 @@ components:
             - "null"
             format: uuid
           scopes:
-            type:
-            - string
-            - "null"
+            type: string
           tokenUrl:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
@@ -6375,39 +6608,12 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
           clientId:
-            type:
-            - string
-            - "null"
+            type: string
           clientSecret:
-            type:
-            - string
-            - "null"
-          description:
-            type:
-            - string
-            - "null"
+            type: string
           discoveryUrl:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
+            type: string
           name:
             type: string
             minLength: 1
@@ -6417,9 +6623,7 @@ components:
             - "null"
             format: uuid
           scopes:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
@@ -6433,35 +6637,10 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
           clientId:
-            type:
-            - string
-            - "null"
+            type: string
           clientSecret:
-            type:
-            - string
-            - "null"
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
+            type: string
           name:
             type: string
             minLength: 1
@@ -6471,13 +6650,9 @@ components:
             - "null"
             format: uuid
           resourceUrl:
-            type:
-            - string
-            - "null"
+            type: string
           scopes:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
@@ -6491,39 +6666,12 @@ components:
       - $ref: "#/components/schemas/AuthSettingDto"
       - type: object
         properties:
-          authType:
-            type:
-            - string
-            - "null"
-            enum:
-            - OAUTH_DISCOVERABLE
-            - OAUTH_REGISTERED
-            - OAUTH_CUSTOM
-            - API_KEY
-            - BEARER_TOKEN
-            - BASIC_AUTH
-            - OAUTH_MCP_DISCOVERABLE
           authorizationUrl:
-            type:
-            - string
-            - "null"
+            type: string
           clientId:
-            type:
-            - string
-            - "null"
+            type: string
           clientSecret:
-            type:
-            - string
-            - "null"
-          description:
-            type:
-            - string
-            - "null"
-          id:
-            type:
-            - string
-            - "null"
-            format: uuid
+            type: string
           name:
             type: string
             minLength: 1
@@ -6533,13 +6681,9 @@ components:
             - "null"
             format: uuid
           scopes:
-            type:
-            - string
-            - "null"
+            type: string
           tokenUrl:
-            type:
-            - string
-            - "null"
+            type: string
           userId:
             type:
             - string
@@ -6598,9 +6742,7 @@ components:
       type: object
       properties:
         endDate:
-          type:
-          - string
-          - "null"
+          type: string
           format: date
         endType:
           type: string
@@ -6609,11 +6751,8 @@ components:
           - ON_DATE
           - OCCURRENCES
         maxOccurrenceCount:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
-          exclusiveMinimum: 0
         startDate:
           type: string
           format: date
@@ -6666,9 +6805,7 @@ components:
         message:
           type: string
         pluginId:
-          type:
-          - string
-          - "null"
+          type: string
         success:
           type: boolean
       required:
@@ -6689,27 +6826,17 @@ components:
             minLength: 1
           minItems: 1
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         createdOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         description:
-          type:
-          - string
-          - "null"
+          type: string
         externalMetadata:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties: {}
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         name:
           type: string
@@ -6729,20 +6856,14 @@ components:
             to 'en'.
           example: en
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Optional user-facing display label (e.g. starter button text).\
             \ Distinct from content, which is the message sent to the LLM. Null when\
             \ no explicit title has been set."
         updatedBy:
-          type:
-          - string
-          - "null"
+          type: string
         updatedOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         userId:
           type:
@@ -6767,16 +6888,12 @@ components:
           minItems: 1
           minLength: 1
         namespaceExternalId:
-          type:
-          - string
-          - "null"
+          type: string
           description: Namespace external ID for AI model resolution (resolved server-side).
             Required only when the batch contains platform-scoped prompts. Mutually
             exclusive with namespaceId.
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: Namespace UUID for AI model resolution. Required only when
             the batch contains platform-scoped prompts. Mutually exclusive with namespaceExternalId.
@@ -6795,13 +6912,16 @@ components:
           format: uuid
           description: ID of the prompt.
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: Translated display label. Null when the prompt has no title.
       required:
       - content
       - id
+    PromptCacheTtl:
+      type: string
+      enum:
+      - STANDARD
+      - EXTENDED
     PromptEffectiveRequest:
       type: object
       properties:
@@ -6826,9 +6946,7 @@ components:
           type: string
           minLength: 1
         description:
-          type:
-          - string
-          - "null"
+          type: string
         name:
           type: string
           minLength: 1
@@ -6839,9 +6957,7 @@ components:
       type: object
       properties:
         agentConfigIds:
-          type:
-          - array
-          - "null"
+          type: array
           items:
             type: string
             format: uuid
@@ -6867,15 +6983,11 @@ components:
       type: object
       properties:
         namespaceExternalId:
-          type:
-          - string
-          - "null"
+          type: string
           description: Namespace external ID for AI model resolution (resolved server-side).
             Required only for platform-scoped prompts. Mutually exclusive with namespaceId.
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: Namespace UUID for AI model resolution. Required only for platform-scoped
             prompts. Mutually exclusive with namespaceExternalId.
@@ -6888,9 +7000,7 @@ components:
           items:
             type: string
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: Translated display label. Null when the prompt has no title.
       required:
       - content
@@ -6905,9 +7015,7 @@ components:
           agentName:
             type: string
           options:
-            type:
-            - array
-            - "null"
+            type: array
             items:
               type: string
           question:
@@ -6920,9 +7028,7 @@ components:
             - OPEN_CHOICE
             - OAUTH_AUTHORIZE
           userId:
-            type:
-            - string
-            - "null"
+            type: string
             format: uuid
       required:
       - agentId
@@ -6961,7 +7067,6 @@ components:
             - SUNDAY
         timeUtc:
           type: string
-          format: time-local
         unit:
           type: string
           enum:
@@ -6971,6 +7076,14 @@ components:
       - days
       - timeUtc
       - unit
+    RewindCaseRequest:
+      type: object
+      properties:
+        eventId:
+          type: string
+          format: uuid
+      required:
+      - eventId
     RunCostDto:
       type: object
       properties:
@@ -6992,9 +7105,7 @@ components:
           items:
             $ref: "#/components/schemas/PausedCostDto"
         runCostThreshold:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
         since:
           type: string
@@ -7018,34 +7129,22 @@ components:
           type: string
           format: uuid
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         createdOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         description:
-          type:
-          - string
-          - "null"
+          type: string
         enabled:
           type: boolean
         externalMetadata:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties: {}
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         lastRunAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         name:
           type: string
@@ -7056,9 +7155,7 @@ components:
           - "null"
           format: uuid
         nextRunAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         planning:
           $ref: "#/components/schemas/Planning"
@@ -7070,13 +7167,9 @@ components:
         removed:
           type: boolean
         updatedBy:
-          type:
-          - string
-          - "null"
+          type: string
         updatedOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         userId:
           type:
@@ -7112,16 +7205,12 @@ components:
       type: object
       properties:
         agentConfigIds:
-          type:
-          - array
-          - "null"
+          type: array
           items:
             type: string
             format: uuid
         modifiedSince:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         namespaceExternalId:
           type:
@@ -7144,6 +7233,25 @@ components:
         withRemoved:
           type: boolean
           default: false
+    SideQuestionRequest:
+      type: object
+      properties:
+        question:
+          type: string
+          description: "The question, asked about the conversation of the case. Not\
+            \ blank, at most 4000 characters."
+          maxLength: 4000
+          minLength: 1
+      required:
+      - question
+    SideQuestionResponse:
+      type: object
+      properties:
+        answer:
+          type: string
+          description: "The answer, in Markdown. It is not saved anywhere."
+      required:
+      - answer
     Skill:
       type: object
       properties:
@@ -7151,21 +7259,15 @@ components:
           type: string
           minLength: 1
         createdBy:
-          type:
-          - string
-          - "null"
+          type: string
         createdOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         description:
           type: string
           minLength: 1
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         name:
           type: string
@@ -7176,28 +7278,20 @@ components:
           - "null"
           format: uuid
         readOnly:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: "True when this skill is backed by a filesystem SKILL.md file\
             \ and therefore cannot be modified or deleted through the API. Always\
             \ present in responses, ignored on write. Reflects the storage origin,\
             \ NOT the caller's permissions: a false value does not by itself mean\
             \ the caller may write."
         resources:
-          type:
-          - object
-          - "null"
+          type: object
           additionalProperties:
             type: string
         updatedBy:
-          type:
-          - string
-          - "null"
+          type: string
         updatedOn:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
       required:
       - body
@@ -7243,9 +7337,7 @@ components:
             type: string
             format: uuid
           errorType:
-            type:
-            - string
-            - "null"
+            type: string
           outcome:
             type: string
             enum:
@@ -7357,15 +7449,11 @@ components:
           type: string
           format: uuid
         payload:
-          type:
-          - string
-          - "null"
+          type: string
         toolName:
           type: string
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
       required:
       - namespaceId
@@ -7374,22 +7462,16 @@ components:
       type: object
       properties:
         errorMessage:
-          type:
-          - string
-          - "null"
+          type: string
         errorType:
-          type:
-          - string
-          - "null"
+          type: string
         metadata:
           type: object
           additionalProperties: {}
         output:
           type: string
         structuredOutput:
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
+          $ref: "#/components/schemas/JsonNode"
         success:
           type: boolean
         toolName:
@@ -7405,13 +7487,9 @@ components:
       - type: object
         properties:
           args:
-            type:
-            - string
-            - "null"
+            type: string
           enrichmentPhases:
-            type:
-            - array
-            - "null"
+            type: array
             items:
               $ref: "#/components/schemas/EnrichmentPhaseTrace"
           toolName:
@@ -7433,9 +7511,7 @@ components:
       - type: object
         properties:
           durationMs:
-            type:
-            - integer
-            - "null"
+            type: integer
             format: int64
           images:
             type: array
@@ -7443,12 +7519,11 @@ components:
               $ref: "#/components/schemas/Image"
           output:
             oneOf:
+            - $ref: "#/components/schemas/Audio"
             - $ref: "#/components/schemas/Image"
             - $ref: "#/components/schemas/Text"
           structuredOutput:
-            oneOf:
-            - $ref: "#/components/schemas/JsonNode"
-            - type: "null"
+            $ref: "#/components/schemas/JsonNode"
           success:
             type: boolean
           toolMetadata:
@@ -7563,9 +7638,7 @@ components:
         enabled:
           type: boolean
         runCostThreshold:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
           description: "Platform default of the run cost threshold, in the platform\
             \ currency unit (agentos.limits.run-cost-threshold). Inherited by a namespace\
@@ -7576,16 +7649,12 @@ components:
       type: object
       properties:
         agentConfigId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         agentName:
           type: string
         apiModelName:
-          type:
-          - string
-          - "null"
+          type: string
         cacheReadTokens:
           type: integer
           format: int64
@@ -7618,9 +7687,7 @@ components:
           type: integer
           format: int64
         providerName:
-          type:
-          - string
-          - "null"
+          type: string
         source:
           type: string
         timestamp:
@@ -7630,9 +7697,7 @@ components:
           type: integer
           format: int64
         userId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
       required:
       - agentName
@@ -7652,38 +7717,29 @@ components:
       type: object
       properties:
         bio:
-          type:
-          - string
-          - "null"
+          type: string
         email:
-          type:
-          - string
-          - "null"
-          format: email
+          type: string
         externalId:
-          type:
-          - string
-          - "null"
+          type: string
         firstname:
-          type:
-          - string
-          - "null"
+          type: string
         id:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
         isAdmin:
           type: boolean
         lastname:
-          type:
-          - string
-          - "null"
+          type: string
         preferredLanguage:
-          type:
-          - string
-          - "null"
+          type: string
           pattern: "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$"
+        promptCacheTtl:
+          description: "Prompt cache choice; EXTENDED only changes Claude models via\
+            \ Requesty. On update, null keeps the stored value."
+          oneOf:
+          - $ref: "#/components/schemas/PromptCacheTtl"
+          - type: "null"
       required:
       - isAdmin
     UserGroupCreateRequest:
@@ -7730,20 +7786,14 @@ components:
       type: object
       properties:
         email:
-          type:
-          - string
-          - "null"
+          type: string
         externalId:
           type: string
           description: Identity-provider key used to add or remove this member
         firstname:
-          type:
-          - string
-          - "null"
+          type: string
         lastname:
-          type:
-          - string
-          - "null"
+          type: string
         role:
           type: string
           description: The user's relation to the group
@@ -7846,9 +7896,7 @@ components:
       type: object
       properties:
         role:
-          type:
-          - string
-          - "null"
+          type: string
           description: Target role for this user on the entity. Null means revoke
             all relations.
           enum:
@@ -7861,6 +7909,23 @@ components:
           description: Internal user id.
       required:
       - userId
+    VoiceMessageCapabilityResponse:
+      type: object
+      properties:
+        available:
+          type: boolean
+      required:
+      - available
+    VoiceMessageResponse:
+      type: object
+      properties:
+        path:
+          type: string
+        transcript:
+          type: string
+      required:
+      - path
+      - transcript
     WarnEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"

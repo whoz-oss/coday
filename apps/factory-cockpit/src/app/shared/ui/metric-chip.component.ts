@@ -20,9 +20,9 @@ import { MatTooltipModule } from '@angular/material/tooltip'
       gap: 7px;
       height: 30px;
       padding: 0 11px;
-      border-radius: 8px;
-      border: 1px solid var(--sf-outline);
-      background: var(--sf-surface);
+      border-radius: var(--radius-md, 0);
+      border: 1px solid var(--color-divider);
+      background: var(--color-bg);
       font-family: var(--sf-mono);
       font-size: 13px;
       font-weight: 600;
@@ -39,12 +39,13 @@ import { MatTooltipModule } from '@angular/material/tooltip'
 export class MetricChipComponent {
   readonly icon = input.required<string>()
   readonly label = input('')
-  /** Number of sub-costs with an unknown price; > 0 marks the value as uncertain. */
-  readonly unknownCostCount = input(0)
+  /** Null means analytics could not determine cost completeness. */
+  readonly unknownCostCount = input<number | null | undefined>(undefined)
 
   protected readonly tooltip = computed(() => {
     const base = this.label()
     const unknown = this.unknownCostCount()
+    if (unknown == null) return `${base} · analytics availability unknown`
     return unknown > 0 ? `${base} · ${unknown} round(s) with unknown cost (floor value)` : base
   })
 }

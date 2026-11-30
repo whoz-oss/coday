@@ -1,5 +1,7 @@
 package io.whozoss.factory.workflow.domain
 
+import java.time.Instant
+
 /**
  * Domain + persistence models of the workflow aggregate (A6).
  *
@@ -35,6 +37,8 @@ object WorkflowStatuses {
     const val COMPLETED = "completed"
     const val FAILED = "failed"
     const val CANCELLED = "cancelled"
+    /** Inactive, never executed; not a successful capability result. */
+    const val SKIPPED = "skipped"
 
     /**
      * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
@@ -44,20 +48,32 @@ object WorkflowStatuses {
      */
     const val NEEDS_RESEARCH = "needs_research"
 
+    /**
+     * The step waits for an external condition (for example the CI checks of a pull request)
+     * and is re-polled by Factory through a delayed outbox continuation. Non-terminal: never
+     * sealed, never counted as a failure, and it does not hold a worker slot while it waits.
+     */
+    const val WAITING_EXTERNAL = "waiting_external"
+
     val ALL: Set<String> =
-        setOf(PENDING, READY, RUNNING, WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH)
+        setOf(
+            PENDING, READY, RUNNING, WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH, SKIPPED,
+            WAITING_EXTERNAL,
+        )
 
     /** Node `WORKFLOW_TRANSITIONS` state machine. */
     val TRANSITIONS: Map<String, Set<String>> = mapOf(
         PENDING to setOf(READY),
         READY to setOf(RUNNING, BLOCKED, FAILED, CANCELLED),
-        RUNNING to setOf(WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH),
+        RUNNING to setOf(WAITING_HUMAN, BLOCKED, COMPLETED, FAILED, CANCELLED, NEEDS_RESEARCH, WAITING_EXTERNAL),
         WAITING_HUMAN to setOf(RUNNING, BLOCKED, FAILED, CANCELLED),
+        WAITING_EXTERNAL to setOf(RUNNING, FAILED, CANCELLED),
         BLOCKED to setOf(READY, RUNNING, FAILED, CANCELLED),
         NEEDS_RESEARCH to setOf(READY, RUNNING, FAILED, CANCELLED),
         COMPLETED to emptySet(),
         FAILED to emptySet(),
         CANCELLED to emptySet(),
+        SKIPPED to emptySet(),
     )
 
     /**
@@ -68,6 +84,10 @@ object WorkflowStatuses {
      * with `WORKFLOW_SEALED`); resuming or re-running the requirement happens
      * via a NEW workflow linked to the sealed predecessor (see
      * `linkedWorkflowRelations` in `WorkflowInstance.kt`).
+     *
+     * One governed exception exists: a human-triggered retry of a FAILED agent step may reopen a run whose
+     * status is `failed` (never `completed` or `cancelled`). It is a dedicated command (fenced on the instance
+     * revision, idempotent, audited), not a transition: [TRANSITIONS] of `failed` stays empty.
      */
     val TERMINAL: Set<String> = setOf(COMPLETED, FAILED, CANCELLED)
 
@@ -95,7 +115,33 @@ data class WorkflowStepDefinition(
     val name: String,
     val responsibility: WorkflowStepResponsibility,
     val dependsOn: List<String>,
+    val contract: WorkflowStepContract? = null,
+    val decision: WorkflowDecision? = null,
+    /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
+    val join: String? = null,
+    val outcomeTransitions: OutcomeTransitions? = null,
 )
+
+/** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
+data class WorkflowStepContract(
+    val entry: List<String>,
+    val mission: String,
+    val exit: List<String>,
+) {
+    fun toJson(): Map<String, Any?> = linkedMapOf("entry" to entry, "mission" to mission, "exit" to exit)
+
+    companion object {
+        /** Reads already validated definitions/projections; absence denotes legacy behavior. */
+        fun fromJson(step: Map<*, *>): WorkflowStepContract? {
+            val mission = step["mission"] as? String ?: return null
+            return WorkflowStepContract(
+                (step["entry"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                mission,
+                (step["exit"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+            )
+        }
+    }
+}
 
 /** The resolved identity of a workflow definition used to hash a start command. */
 data class WorkflowDefinitionInput(
@@ -176,6 +222,9 @@ data class WorkflowStartCommand(
      * resolution logic belongs to Lot E and is intentionally absent.
      */
     val expectedAmendmentSeq: Long? = null,
+    /** Explicit registry selection. Both fields are required together; never resolve latest. */
+    val definitionVersion: String? = null,
+    val definitionHash: String? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */
@@ -261,7 +310,7 @@ data class WorkflowProjectionRecord(
      * Null when the projection was loaded via a path that does not propagate it
      * (e.g. older code paths before this field was added to the domain).
      */
-    val createdAt: java.time.Instant? = null,
+    val createdAt: Instant? = null,
 )
 
 /** A validated `POST /transitions` / `POST /code-transitions` request. */

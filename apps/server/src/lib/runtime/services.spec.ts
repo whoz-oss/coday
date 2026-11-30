@@ -10,9 +10,9 @@ const secrets: RuntimeSecrets = {
 }
 const base = { configDir: '/c', version: '1.0.0', baseEnv: { PATH: '/bin' } as NodeJS.ProcessEnv }
 const agentos = (over = {}) =>
-  buildAgentosSpec({ ...base, profile: 'laptop', port: 3001, boltPort: 3002, expressPort: 3000, ...over })
+  buildAgentosSpec({ ...base, profile: 'unmanaged', port: 3001, boltPort: 3002, expressPort: 3000, ...over })
 
-describe('buildAgentosSpec (laptop profile)', () => {
+describe('buildAgentosSpec (unmanaged profile)', () => {
   const spec = agentos({ identityEmail: 'me@acme.com', secrets })
 
   it('binds to loopback and runs in auth mode with the typed email as bootstrap admin', () => {
@@ -54,6 +54,27 @@ describe('buildAgentosSpec (laptop profile)', () => {
   })
 })
 
+describe('buildAgentosSpec (FACTORY_URL)', () => {
+  it('tells AgentOS where the managed Factory is, on loopback', () => {
+    expect(agentos({ factoryPort: 3003 }).env['FACTORY_URL']).toBe('http://127.0.0.1:3003')
+    expect(agentos({ factoryPort: 3003, profile: 'managed' }).env['FACTORY_URL']).toBe('http://127.0.0.1:3003')
+  })
+
+  it('keeps an explicit FACTORY_URL', () => {
+    const spec = agentos({ factoryPort: 3003, baseEnv: { FACTORY_URL: 'https://factory.acme.com' } })
+    expect(spec.env['FACTORY_URL']).toBe('https://factory.acme.com')
+  })
+
+  it('sets nothing when the managed Factory is disabled', () => {
+    const spec = agentos({ factoryPort: 3003, baseEnv: { CODAY_NO_FACTORY: '1' } })
+    expect(spec.env['FACTORY_URL']).toBeUndefined()
+  })
+
+  it('sets nothing without a Factory port', () => {
+    expect(agentos().env['FACTORY_URL']).toBeUndefined()
+  })
+})
+
 describe('buildAgentosSpec (managed profile)', () => {
   it('keeps the pre-wizard behaviour: no loopback flag, no auth mode, no forced encryption', () => {
     const spec = agentos({ profile: 'managed' })
@@ -65,11 +86,11 @@ describe('buildAgentosSpec (managed profile)', () => {
 })
 
 describe('buildFactorySpec', () => {
-  const factory = (profile: 'laptop' | 'managed') =>
+  const factory = (profile: 'unmanaged' | 'managed') =>
     buildFactorySpec({ ...base, profile, port: 3003, agentosUrl: 'http://127.0.0.1:3001', secrets })
 
   it('uses FACTORY_SECURITY_MODE (not AGENTOS_SECURITY_MODE), loopback bind and its own secrets', () => {
-    const spec = factory('laptop')
+    const spec = factory('unmanaged')
     expect(spec.env['FACTORY_SECURITY_MODE']).toBe('auth')
     expect(spec.env['AGENTOS_SECURITY_MODE']).toBeUndefined()
     expect(spec.env['FACTORY_BIND_HOST']).toBe('127.0.0.1')

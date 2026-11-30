@@ -11,8 +11,9 @@ import java.util.UUID
 
 /**
  * Unit tests for the wiring of [CasePluginConfiguration]: it holds no business logic, so what is checked here is
- * that the plugin it produces reads cases through [CaseToolService] and starts them through [CaseStarterService].
- * The guards of the read side (existence, namespace, Case READ) are in [CaseToolServiceUnitSpec].
+ * that the plugin it produces reads cases through [CaseToolService], starts them through [CaseStarterService] and
+ * shares them through [CaseSharingService]. The guards of the read side (existence, namespace, Case READ) are in
+ * [CaseToolServiceUnitSpec].
  */
 class CasePluginConfigurationUnitSpec :
     StringSpec({
@@ -23,11 +24,14 @@ class CasePluginConfigurationUnitSpec :
         fun context(user: UUID?) =
             ToolContext(namespaceId = namespaceId, userId = user, userExternalId = null, caseEvents = emptyList())
 
+        fun configuration(caseToolService: CaseToolService) =
+            CasePluginConfiguration(caseToolService, mockk<CaseStarterService>(), mockk<CaseSharingService>())
+
         "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
             every { caseToolService.findCaseEvents(caseId, namespaceId, userId) } returns emptyList<CaseEvent>()
-            val plugin = CasePluginConfiguration(caseToolService, mockk<CaseStarterService>()).caseToolPlugin() as CaseToolPlugin
+            val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
 
@@ -41,7 +45,7 @@ class CasePluginConfigurationUnitSpec :
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
             every { caseToolService.findCaseEvents(any(), any(), any()) } returns null
-            val plugin = CasePluginConfiguration(caseToolService, mockk<CaseStarterService>()).caseToolPlugin() as CaseToolPlugin
+            val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
 
@@ -55,7 +59,7 @@ class CasePluginConfigurationUnitSpec :
             val caseId = UUID.randomUUID()
             val caseToolService = mockk<CaseToolService>()
             every { caseToolService.findCaseEvents(caseId, namespaceId, null) } returns null
-            val plugin = CasePluginConfiguration(caseToolService, mockk<CaseStarterService>()).caseToolPlugin() as CaseToolPlugin
+            val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
             val ctx = context(null)
             val readCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ReadCaseTool>().single()
 
@@ -64,12 +68,38 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseToolService.findCaseEvents(caseId, namespaceId, null) }
         }
 
-        "the plugin it produces is the CASE integration, with its three tools" {
-            val caseToolService = mockk<CaseToolService>()
-            val plugin = CasePluginConfiguration(caseToolService, mockk<CaseStarterService>()).caseToolPlugin()
+        "ShareCase shares through the CaseSharingService of the configuration" {
+            val caseId = UUID.randomUUID()
+            val caseSharingService = mockk<CaseSharingService>()
+            every { caseSharingService.share(any()) } returns emptyList()
+            val plugin =
+                CasePluginConfiguration(mockk<CaseToolService>(), mockk<CaseStarterService>(), caseSharingService)
+                    .caseToolPlugin() as CaseToolPlugin
+            val ctx = context(userId)
+            val shareCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ShareCaseTool>().single()
+
+            val result =
+                shareCase.execute(
+                    ShareCaseTool.Input(caseId = caseId.toString(), members = listOf(ShareCaseTool.Member(externalId = "a@b.c"))),
+                    ctx,
+                )
+
+            result.success shouldBe true
+            verify(exactly = 1) { caseSharingService.share(match { it.caseId == caseId && it.callerUserId == userId }) }
+        }
+
+        "the plugin it produces is the CASE integration, with its six tools" {
+            val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
             plugin.provideTools(config = null, context = context(userId)).map { it.name } shouldBe
-                listOf("ReadCase", "FreeCaseStarter", "FreeCaseStarterForUser")
+                listOf(
+                    "ReadCase",
+                    "FreeCaseStarter",
+                    "FreeCaseStarterForUser",
+                    "ShareCase",
+                    "ClearContext",
+                    "CompactContext",
+                )
         }
     })

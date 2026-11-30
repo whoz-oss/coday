@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt.service
 
+import io.whozoss.factory.adapter.agentos.AgentOsAdapterProperties
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.CaseEventView
@@ -23,6 +24,16 @@ import io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import java.util.UUID
+import java.nio.file.Path
+import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.capability.CapabilityExecutionService
+import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.workflow.service.SessionRunSubmissionService
+import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
+import io.whozoss.factory.agentattempt.persistence.DurableAgentAttemptNode
+import org.springframework.context.annotation.Lazy
+import org.springframework.scheduling.annotation.Scheduled
 import mu.KotlinLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
@@ -73,13 +84,21 @@ class BridgeRecoveryWorker(
     private val evidenceRepository: WorkflowEvidenceRepository? = null,
     private val sseHub: WorkflowSseHub? = null,
     private val resultService: AgentStepResultService? = null,
-    private val observationTimeoutMs: Long = DEFAULT_OBSERVATION_TIMEOUT_MS,
+    private val observationTimeoutMs: Long? = null,
     private val leaseTtlMs: Long = DEFAULT_LEASE_TTL_MS,
     private val workflowRepository: WorkflowRepository? = null,
     private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
     private val workspaceIdentityValidator: AgentOsWorkspaceIdentityValidator? = null,
     private val worktreeOccupancyService: WorktreeExecutionOccupancyService? = null,
+    @param:Lazy
+    private val capabilityExecutionService: CapabilityExecutionService? = null,
+    private val sessionRunSubmissionService: SessionRunSubmissionService? = null,
+    private val agentOsProxyClient: AgentOsProxyClient? = null,
+    private val adapterProperties: AgentOsAdapterProperties = AgentOsAdapterProperties(),
 ) {
+
+    private val effectiveObservationTimeoutMs: Long
+        get() = observationTimeoutMs ?: adapterProperties.observationTimeoutMs
 
     private val logger = KotlinLogging.logger {}
     private var terminalReleaseCursor: String? = null
@@ -93,7 +112,7 @@ class BridgeRecoveryWorker(
             .onFailure { logger.warn(it) { "Bridge startup recovery failed" } }
     }
 
-    @org.springframework.scheduling.annotation.Scheduled(
+    @Scheduled(
         fixedDelayString = "\${factory.recovery.terminal-release-sweep-interval-ms:60000}",
         initialDelayString = "\${factory.recovery.terminal-release-sweep-initial-delay-ms:60000}",
     )
@@ -135,10 +154,14 @@ class BridgeRecoveryWorker(
         return report
     }
 
-    /** Completes the post-commit release crash window without re-dispatching terminal attempts. */
+    /**
+     * Completes the post-commit release crash window without re-dispatching terminal attempts, and releases the
+     * occupancy of a user-stopped attempt as soon as AgentOS proves its case `KILLED` (a Stop whose kill was not
+     * proven at the time keeps the worktree occupied until then).
+     */
     private fun releaseAcceptedTerminalOccupancies(limit: Int) = synchronized(terminalReleaseLock) {
         val service = worktreeOccupancyService ?: return@synchronized
-        val results = resultService ?: return@synchronized
+        val results = resultService
         var remaining = limit
         var cursor = terminalReleaseCursor
         var scanned = 0
@@ -154,15 +177,17 @@ class BridgeRecoveryWorker(
             if (page.isEmpty()) break
             for (candidate in page) {
                 val attempt = candidate.attempt
-                cursor = io.whozoss.factory.agentattempt.persistence.DurableAgentAttemptNode.compositeId(
+                cursor = DurableAgentAttemptNode.compositeId(
                     candidate.scope.organizationId, candidate.scope.workstreamId,
                     attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId,
                 )
                 terminalReleaseCursor = cursor
                 scanned++
-                runCatching {
-                    results.acceptedResult(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
-                }.getOrNull() ?: continue
+                val releasable = runCatching {
+                    (results?.acceptedResult(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId) != null) ||
+                        userStopKillProven(candidate)
+                }.getOrDefault(false)
+                if (!releasable) continue
                 val identity = attempt.occupancyResourceIdentity ?: continue
                 val kind = attempt.occupancyOwnerKind ?: continue
                 val owner = attempt.occupancyOwnerId ?: continue
@@ -185,6 +210,21 @@ class BridgeRecoveryWorker(
         }
     }
 
+    /**
+     * True when the attempt was stopped by a user and AgentOS now reports its case `KILLED`, read as the run owner
+     * persisted on the workflow instance. Without a persisted owner nothing can be asked on anyone's behalf, so the
+     * occupancy stays retained.
+     */
+    private fun userStopKillProven(candidate: ScopedDurableAgentAttempt): Boolean {
+        val attempt = candidate.attempt
+        if (attempt.status != AgentAttemptStatus.INTERRUPTED || attempt.failureCode != CapabilityExecutionService.USER_CANCELLED) {
+            return false
+        }
+        val instance = workflowRepository?.findInstance(candidate.scope, attempt.namespaceId, attempt.workflowId) ?: return false
+        val owner = resolveExternalUserId(candidate.scope, instance, attempt.environmentRef) ?: return false
+        return adapter.caseStatus(attempt.caseId, owner) == BridgeCancellationService.CASE_KILLED
+    }
+
     private fun recoverAttempt(candidate: ScopedDurableAgentAttempt): Outcome {
         val attempt = candidate.attempt
         // Guard: caseIds created by legacy versions of the service (e.g. Node.js)
@@ -199,7 +239,7 @@ class BridgeRecoveryWorker(
             }
             return Outcome.SKIPPED
         }
-        val snapshot = runCatching { adapter.reconcileResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId)) }.getOrNull() ?: return Outcome.SKIPPED
+        val snapshot = runCatching { adapter.reconcileResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope)) }.getOrNull() ?: return Outcome.SKIPPED
         // A durable business result remains authoritative even if runtime reconciliation
         // reports failure or a stale human wait instead of an indeterminate observation.
         val authoritative = resolveAuthoritativeObservation(candidate, snapshot)
@@ -222,7 +262,7 @@ class BridgeRecoveryWorker(
     }
 
     /** Claim a fresh, lease-fenced owner token, or null when a live lease wins. */
-    private fun claimFresh(attempt: DurableAgentAttempt, scope: io.whozoss.factory.persistence.TenantScope): String? {
+    private fun claimFresh(attempt: DurableAgentAttempt, scope: TenantScope): String? {
         val ownerToken = "recovery:${UUID.randomUUID()}"
         return try {
             attempts.claim(
@@ -245,7 +285,7 @@ class BridgeRecoveryWorker(
         val attempt = candidate.attempt
         val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
         val target = when (verdict) {
-            is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict)) AgentAttemptStatus.INDETERMINATE else AgentAttemptStatus.SUCCEEDED
+            is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict) || inProgress(verdict)) AgentAttemptStatus.INDETERMINATE else AgentAttemptStatus.SUCCEEDED
             is AgentOsExecutionVerdict.Interrupted -> AgentAttemptStatus.INTERRUPTED
             else -> AgentAttemptStatus.FAILED
         }
@@ -254,6 +294,11 @@ class BridgeRecoveryWorker(
         if (target == AgentAttemptStatus.SUCCEEDED) {
             attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.STARTING)
             attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING)
+        }
+        if (capabilityExecutionService?.finalizeRecoveredAttempt(candidate.scope, attempt, owner, observation) == true) {
+            enqueueContinuationBestEffort(candidate)
+            releaseOccupancyIfResultAccepted(candidate)
+            return Outcome.FINALIZED
         }
         val evidenceId = persistEvidence(candidate, verdict, observation.runtimeProof)
         attempts.finalize(
@@ -267,6 +312,7 @@ class BridgeRecoveryWorker(
             failureCode = failureCodeFor(verdict),
             resultEvidenceId = evidenceId,
         )
+        enqueueContinuationBestEffort(candidate)
         releaseOccupancyIfResultAccepted(candidate)
         return Outcome.FINALIZED
     }
@@ -282,7 +328,7 @@ class BridgeRecoveryWorker(
                 logger.warn(error) { waitingDiagnostic(attempt, questionId, "CASE_HISTORY_UNAVAILABLE") }
                 return Outcome.SKIPPED
             }
-        val question = questionId?.let { id ->
+        val question = questionId.let { id ->
             events.lastOrNull { it.type == CaseEventView.QUESTION_EVENT && it.eventId == id }
         }
         val answer = question?.let { persistedQuestion ->
@@ -320,7 +366,7 @@ class BridgeRecoveryWorker(
     }
 
     private fun refreshCapabilityAfterHumanWait(
-        scope: io.whozoss.factory.persistence.TenantScope,
+        scope: TenantScope,
         attempt: DurableAgentAttempt,
         questionId: String,
     ) {
@@ -366,7 +412,7 @@ class BridgeRecoveryWorker(
         attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.STARTING)
         attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING)
         val observation = runCatching {
-            adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId), observationTimeoutMs)
+            adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope), effectiveObservationTimeoutMs)
         }.getOrElse {
             AgentOsObservationResult(
                 AgentOsExecutionVerdict.Indeterminate(
@@ -382,7 +428,6 @@ class BridgeRecoveryWorker(
     private fun redrive(candidate: ScopedDurableAgentAttempt): Outcome {
         val attempt = candidate.attempt
         val brief = attempt.brief ?: return Outcome.SKIPPED
-        val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
         // The binding carries the full trusted identity of the attempt —
         // including the Lot B case-family parent — so a re-driven turn lands in
         // the exact same case family it was originally dispatched into.
@@ -392,6 +437,16 @@ class BridgeRecoveryWorker(
             // Recovery cannot prove that an unknown workflow is autonomous; never create or redrive.
             return Outcome.SKIPPED
         }
+        val externalUserId = resolveExternalUserId(candidate.scope, instance, attempt.environmentRef)
+        val parentRun = (instance.instance["runId"] as? String)
+            ?: ((instance.instance["relations"] as? Map<*, *>)?.get("runId") as? String)
+        val adopted = workEnvironmentRepository?.findLatestByWorkflowId(candidate.scope, instance.workflowId)?.envType ==
+            io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService.ENV_TYPE
+        if ((!parentRun.isNullOrBlank() || adopted) && externalUserId.isNullOrBlank()) {
+            logger.warn { "Recovery refused before claim: authenticated workspace actor missing for ${attempt.attemptId}" }
+            return Outcome.SKIPPED
+        }
+        val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
         acquireRecoveryOccupancy(candidate)
         val boundAttempt = attempts.find(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
             ?: error("Recovery attempt disappeared after occupancy binding")
@@ -404,6 +459,8 @@ class BridgeRecoveryWorker(
             agentName = attempt.agentName,
             environmentRef = attempt.environmentRef,
             environmentRevision = attempt.expectedEnvironmentRevision,
+            externalUserId = externalUserId,
+            scope = candidate.scope,
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,
@@ -424,7 +481,7 @@ class BridgeRecoveryWorker(
         }
         attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING)
         val observation = runCatching {
-            adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId), observationTimeoutMs)
+            adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope), effectiveObservationTimeoutMs)
         }.getOrElse {
             AgentOsObservationResult(
                 AgentOsExecutionVerdict.Indeterminate(
@@ -444,8 +501,9 @@ class BridgeRecoveryWorker(
         val instance = workflowRepository?.findInstance(candidate.scope, attempt.namespaceId, attempt.workflowId) ?: return
         val parentRun = (instance.instance["runId"] as? String)
             ?: ((instance.instance["relations"] as? Map<*, *>)?.get("runId") as? String)
-            ?: return
-        if (parentRun.isBlank()) return
+        val standalone = workEnvironmentRepository?.findLatestByWorkflowId(candidate.scope, instance.workflowId)?.envType ==
+            io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService.ENV_TYPE
+        if (parentRun.isNullOrBlank() && !standalone) return
         val service = worktreeOccupancyService
             ?: error("Worktree execution occupancy service is required for parent Run recovery")
         val environment = attempt.environmentRef
@@ -472,17 +530,23 @@ class BridgeRecoveryWorker(
             )
             else -> {
                 val target = when (verdict) {
-                    is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict)) AgentAttemptStatus.INDETERMINATE else AgentAttemptStatus.SUCCEEDED
+                    is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict) || inProgress(verdict)) AgentAttemptStatus.INDETERMINATE else AgentAttemptStatus.SUCCEEDED
                     is AgentOsExecutionVerdict.Interrupted -> AgentAttemptStatus.INTERRUPTED
                     is AgentOsExecutionVerdict.Failed -> AgentAttemptStatus.FAILED
                     is AgentOsExecutionVerdict.Indeterminate -> AgentAttemptStatus.INDETERMINATE
                     is AgentOsExecutionVerdict.WaitingHuman -> error("handled above")
+                }
+                if (capabilityExecutionService?.finalizeRecoveredAttempt(candidate.scope, attempt, owner, observation) == true) {
+                    enqueueContinuationBestEffort(candidate)
+                    releaseOccupancyIfResultAccepted(candidate)
+                    return
                 }
                 val evidenceId = persistEvidence(candidate, verdict, observation.runtimeProof)
                 attempts.finalize(
                     candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner,
                     target, failureCode = failureCodeFor(verdict), resultEvidenceId = evidenceId,
                 )
+                enqueueContinuationBestEffort(candidate)
                 releaseOccupancyIfResultAccepted(candidate)
             }
         }
@@ -494,8 +558,8 @@ class BridgeRecoveryWorker(
         val attempt = candidate.attempt
         val (outcome, facts) = when (verdict) {
             is AgentOsExecutionVerdict.Succeeded ->
-                (if (needsResearch(verdict)) "needs_research" else "pass") to mapOf(
-                    "status" to if (needsResearch(verdict)) "NEEDS_RESEARCH" else "PASS",
+                (if (needsResearch(verdict)) "needs_research" else if (inProgress(verdict)) "in_progress" else "pass") to mapOf(
+                    "status" to if (needsResearch(verdict)) "NEEDS_RESEARCH" else if (inProgress(verdict)) "IN_PROGRESS" else "PASS",
                     "outputs" to verdict.outputs, "evidence" to verdict.evidence,
                 )
             is AgentOsExecutionVerdict.Interrupted ->
@@ -531,6 +595,8 @@ class BridgeRecoveryWorker(
 
     private fun needsResearch(verdict: AgentOsExecutionVerdict.Succeeded) = verdict.evidence["status"] == "NEEDS_RESEARCH"
 
+    private fun inProgress(verdict: AgentOsExecutionVerdict.Succeeded) = verdict.evidence["status"] == "IN_PROGRESS"
+
     private fun resolveAuthoritativeObservation(
         candidate: ScopedDurableAgentAttempt,
         raw: AgentOsObservationResult,
@@ -541,22 +607,44 @@ class BridgeRecoveryWorker(
         ) ?: return raw
         val evidence = mapOf("resultId" to accepted.resultId, "source" to "factory-step-result")
         val verdict = when (accepted.status) {
-            io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.FAIL -> AgentOsExecutionVerdict.Failed(
+            AgentStepResultStatus.FAIL -> AgentOsExecutionVerdict.Failed(
                 code = "FACTORY_STEP_RESULT_FAILED", message = accepted.summary, evidence = evidence,
             )
-            io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.PASS,
-            io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.NEEDS_RESEARCH,
+            AgentStepResultStatus.PASS,
+            AgentStepResultStatus.NEEDS_RESEARCH,
+            AgentStepResultStatus.IN_PROGRESS,
             -> AgentOsExecutionVerdict.Succeeded(
                 outputs = mapOf(
                     "summary" to accepted.summary, "claims" to accepted.claims,
                     "findings" to accepted.findings, "artifacts" to accepted.artifacts,
-                ),
-                evidence = evidence + if (accepted.status == io.whozoss.factory.agentattempt.domain.AgentStepResultStatus.NEEDS_RESEARCH) {
-                    mapOf("status" to "NEEDS_RESEARCH")
-                } else emptyMap(),
+                ).let { outputs -> accepted.selectedRoutes?.let { outputs + ("selectedRoutes" to it) } ?: outputs }
+                    .let { outputs -> accepted.retryAfterSeconds?.let { outputs + ("retryAfterSeconds" to it) } ?: outputs },
+                evidence = evidence + when (accepted.status) {
+                    AgentStepResultStatus.NEEDS_RESEARCH -> mapOf("status" to "NEEDS_RESEARCH")
+                    AgentStepResultStatus.IN_PROGRESS -> mapOf("status" to "IN_PROGRESS")
+                    else -> emptyMap()
+                },
             )
         }
         return AgentOsObservationResult(verdict, raw.runtimeProof)
+    }
+
+    /** Continuation is post-commit and must never prevent durable attempt finalization. */
+    private fun enqueueContinuationBestEffort(candidate: ScopedDurableAgentAttempt) {
+        val submitter = sessionRunSubmissionService ?: return
+        val attempt = candidate.attempt
+        runCatching {
+            val instance = workflowRepository?.findInstance(candidate.scope, attempt.namespaceId, attempt.workflowId)
+            val actor = resolveExternalUserId(candidate.scope, instance, attempt.environmentRef)
+            val root = agentOsProxyClient?.let { client ->
+                runCatching { client.resolveRepoRoot(attempt.namespaceId, actor) }.getOrNull()
+            }?.takeIf { it.isNotBlank() } ?: Path.of(".").toAbsolutePath().normalize().toString()
+            submitter.submit(candidate.scope, attempt.namespaceId, attempt.workflowId, root, "attempt-recovered:${attempt.attemptId}", null)
+        }.onFailure { error ->
+            logger.warn(error) {
+                "Best-effort continuation enqueue after recovery of attempt '${attempt.attemptId}' failed; leaving to normal outbox/resume path"
+            }
+        }
     }
 
     private fun releaseOccupancyIfResultAccepted(candidate: ScopedDurableAgentAttempt) {
@@ -576,11 +664,23 @@ class BridgeRecoveryWorker(
     }
 
     private fun failureCodeFor(verdict: AgentOsExecutionVerdict): String? = when (verdict) {
-        is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict)) "AGENT_NEEDS_RESEARCH" else null
+        is AgentOsExecutionVerdict.Succeeded -> if (needsResearch(verdict)) "AGENT_NEEDS_RESEARCH" else if (inProgress(verdict)) "AGENT_IN_PROGRESS" else null
         is AgentOsExecutionVerdict.WaitingHuman -> null
         is AgentOsExecutionVerdict.Failed -> verdict.code
         is AgentOsExecutionVerdict.Interrupted -> "AGENT_INTERRUPTED"
         is AgentOsExecutionVerdict.Indeterminate -> "AGENT_INDETERMINATE"
+    }
+
+    private fun resolveExternalUserId(
+        scope: TenantScope,
+        instance: WorkflowInstanceRecord?,
+        environmentRef: String?,
+    ): String? {
+        if (instance != null) {
+            val controllerRequest = instance.instance["controllerRequest"] as? Map<*, *>
+            (controllerRequest?.get("actorId") as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
     }
 
     companion object {
@@ -591,7 +691,7 @@ class BridgeRecoveryWorker(
         )
 
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
-        const val DEFAULT_OBSERVATION_TIMEOUT_MS = 600_000L
+        const val DEFAULT_OBSERVATION_TIMEOUT_MS = AgentOsAdapterProperties.DEFAULT_OBSERVATION_TIMEOUT_MS
         const val DEFAULT_LEASE_TTL_MS = 3_600_000L
         private const val AGENTOS_RUNTIME_ID = "agentos-primary"
         private const val TERMINAL_RELEASE_SCAN_PAGE = 256

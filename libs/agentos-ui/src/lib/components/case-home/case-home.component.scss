@@ -1,5 +1,32 @@
 @use '../../../../../design-system/src/styles' as ds;
 
+:host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+// Wrapper of the right-side file drawer's panel — fills the sidenav height
+.case-home__drawer-side {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+// Main content slot of the drawer: gives the page the height it had without the drawer
+.case-home__host {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
 .case-home {
   display: flex;
   flex-direction: column;
@@ -7,7 +34,7 @@
   height: auto;
   overflow-y: auto;
   align-items: center;
-  justify-content: center;
+  // Auto margins center short content without making the top of tall content unreachable.
   // Anchor for the drag & drop overlay.
   position: relative;
 
@@ -17,6 +44,7 @@
     gap: 24px;
     padding: 0 24px;
     flex: none;
+    margin-block: auto;
     max-width: 720px;
     width: 100%;
   }
@@ -110,7 +138,11 @@
     line-height: 1.55;
     outline: none;
     box-sizing: border-box;
-    overflow-y: hidden;
+    // Reserve room for the headline and actions where possible; extra content can scroll the page.
+    max-height: min(65vh, max(6.5rem, calc(100vh - 11.25rem)));
+    overflow-y: auto;
+    // iOS Safari zooms the page when a field under 16px takes the focus.
+    @include ds.touch-input-font-size;
 
     &::placeholder {
       color: var(--color-neutral-500);
@@ -155,6 +187,22 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+
+    // Many controls: wrap rather than overflow on top of the textarea.
+    @media (max-width: 600px) {
+      flex-wrap: wrap;
+      flex: 1 1 0;
+      min-width: 0;
+      gap: 0.5rem;
+    }
+  }
+
+  // Mic + send, kept together on the right of the footer
+  &__footer-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: none;
   }
 
   &__attachments {
@@ -190,11 +238,21 @@
     input {
       accent-color: var(--color-accent);
     }
-  }
 
-  &__hint {
-    font-size: 12px;
-    color: var(--color-neutral-500);
+    // Short label on mobile: the title carries the full sentence.
+    &-long {
+      @media (max-width: 600px) {
+        display: none;
+      }
+    }
+
+    &-short {
+      display: none;
+
+      @media (max-width: 600px) {
+        display: inline;
+      }
+    }
   }
 
   &__spacer {

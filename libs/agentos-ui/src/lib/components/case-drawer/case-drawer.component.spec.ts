@@ -7,6 +7,7 @@ const adminNode = (overrides: Partial<CaseTreeItem> = {}): CaseTreeItem => ({
   id: 'x',
   name: 'x',
   favorite: false,
+  canStar: true,
   canDelete: true,
   canRename: true,
   canCreateSubCase: true,
@@ -91,7 +92,14 @@ describe('CaseDrawerComponent', () => {
     const emitted: Array<{ id: string; starred: boolean }> = []
     component.starToggled.subscribe((e) => emitted.push(e))
 
-    component['onStarToggled']({ id: 'case-9', name: 'case-9', favorite: false, canDelete: false, canRename: false })
+    component['onStarToggled']({
+      id: 'case-9',
+      name: 'case-9',
+      favorite: false,
+      canStar: true,
+      canDelete: false,
+      canRename: false,
+    })
 
     expect(emitted).toEqual([{ id: 'case-9', starred: true }])
   })
@@ -101,14 +109,21 @@ describe('CaseDrawerComponent', () => {
     const emitted: Array<{ id: string; starred: boolean }> = []
     component.starToggled.subscribe((e) => emitted.push(e))
 
-    component['onStarToggled']({ id: 'case-9', name: 'case-9', favorite: true, canDelete: false, canRename: false })
+    component['onStarToggled']({
+      id: 'case-9',
+      name: 'case-9',
+      favorite: true,
+      canStar: true,
+      canDelete: false,
+      canRename: false,
+    })
 
     expect(emitted).toEqual([{ id: 'case-9', starred: false }])
   })
 
   it('does not mutate the node on toggle (optimism lives in CaseStateService)', () => {
     const component = makeComponent()
-    const item = { id: 'case-9', name: 'case-9', favorite: false, canDelete: false, canRename: false }
+    const item = { id: 'case-9', name: 'case-9', favorite: false, canStar: true, canDelete: false, canRename: false }
 
     component['onStarToggled'](item)
 
@@ -246,6 +261,65 @@ describe('CaseDrawerComponent', () => {
     expect(deletes).toEqual(['case-1'])
   })
 
+  describe('cases without a direct relation (namespace admin, All cases)', () => {
+    // No role: the caller reaches the case through namespace-ADMIN transitivity only.
+    const NO_ROLE = { id: 'n', namespaceId: 'ns', title: 'Not mine', favorite: false } as unknown as Case
+    const MEMBER = { id: 'm', namespaceId: 'ns', title: 'Member', favorite: false, role: CaseRoleEnum.MEMBER } as Case
+    const ADMIN = { id: 'a', namespaceId: 'ns', title: 'Admin', favorite: false, role: CaseRoleEnum.ADMIN } as Case
+
+    it('can star only a case the caller has a direct relation on', () => {
+      const component = makeComponent([NO_ROLE, MEMBER, ADMIN])
+
+      const byId = (id: string) => component['rootItems']().find((i) => i.id === id)!
+      expect(byId('n').canStar).toBe(false)
+      expect(byId('m').canStar).toBe(true)
+      expect(byId('a').canStar).toBe(true)
+    })
+
+    it('hides the star action of a case with no role, keeps it for the others', () => {
+      const ref = makeComponentRef([NO_ROLE, MEMBER])
+      render(ref)
+
+      const rows = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row'))
+      const rowOf = (name: string) => rows.find((row) => row.textContent?.includes(name))!
+      expect(rowOf('Not mine').querySelector('[title="Add to favorites"]')).toBeNull()
+      expect(rowOf('Member').querySelector('[title="Add to favorites"]')).not.toBeNull()
+    })
+
+    it('offers no rename, delete, stop or sub-case on a case with no role', () => {
+      const ref = makeComponentRef([NO_ROLE])
+      render(ref)
+
+      const root = host(ref)
+      expect(root.querySelector('[title="Rename case"]')).toBeNull()
+      expect(root.querySelector('[title="Delete case"]')).toBeNull()
+      expect(root.querySelector('[title^="Stop case"]')).toBeNull()
+      expect(root.querySelector('[title="Create sub-case"]')).toBeNull()
+    })
+
+    it('still lets the caller open such a case', () => {
+      const ref = makeComponentRef([NO_ROLE])
+      const selected: string[] = []
+      ref.instance.caseSelected.subscribe((id) => selected.push(id))
+      render(ref)
+
+      host(ref).querySelector<HTMLButtonElement>('.case-tree-node__select')!.click()
+
+      expect(selected).toEqual(['n'])
+    })
+
+    it('does not emit a star for such a case through the menu action', () => {
+      const component = makeComponent()
+      const stars: Array<{ id: string; starred: boolean }> = []
+      component.starToggled.subscribe((e) => stars.push(e))
+
+      component['onMenuAction'](adminNode({ canStar: false }), 'star')
+
+      expect(stars).toEqual([])
+      expect(component['menuItemsFor'](adminNode({ canStar: false })).map((i) => i.key)).toEqual(['delete'])
+    })
+  })
+
   it('lets the user collapse an auto-expanded ancestor of the active case', () => {
     // Parent P with child C; C is the active case, so P is auto-expanded as an ancestor.
     const cases = [
@@ -262,6 +336,73 @@ describe('CaseDrawerComponent', () => {
 
     component['toggleExpand'](new Event('click'), 'p')
     expect(component['isExpanded']('p')).toBe(true)
+  })
+
+  describe('case summary', () => {
+    const CASES = [
+      {
+        id: 'a',
+        namespaceId: 'ns',
+        title: 'Billing',
+        summary: 'Migration of the invoicing service to Kotlin.',
+      } as Case,
+      { id: 'b', namespaceId: 'ns', title: 'Holidays', summary: '  ' } as Case,
+      { id: 'c', namespaceId: 'ns', title: 'Plain' } as Case,
+    ]
+
+    it('carries the summary onto the tree nodes, blank summaries becoming undefined', () => {
+      const component = makeComponent(CASES)
+
+      const byId = (id: string) => component['rootItems']().find((i) => i.id === id)!
+      expect(byId('a').summary).toBe('Migration of the invoicing service to Kotlin.')
+      expect(byId('b').summary).toBeUndefined()
+      expect(byId('c').summary).toBeUndefined()
+    })
+
+    it('matches a search on the summary, case-insensitively, as well as on the title and id', () => {
+      const ref = makeComponentRef(CASES)
+
+      ref.setInput('filterQuery', 'INVOICING')
+      expect(ref.instance['flatFilteredItems']().map((i) => i.id)).toEqual(['a'])
+
+      ref.setInput('filterQuery', 'holi')
+      expect(ref.instance['flatFilteredItems']().map((i) => i.id)).toEqual(['b'])
+
+      ref.setInput('filterQuery', 'c')
+      expect(ref.instance['flatFilteredItems']().map((i) => i.id)).toContain('c')
+    })
+
+    it('matches the summary of a sub-case at any depth', () => {
+      const ref = makeComponentRef([
+        { id: 'p', namespaceId: 'ns', title: 'Parent' } as Case,
+        { id: 'k', namespaceId: 'ns', title: 'Child', parentCaseId: 'p', summary: 'Rollback of the deploy' } as Case,
+      ])
+
+      ref.setInput('filterQuery', 'rollback')
+
+      expect(ref.instance['flatFilteredItems']().map((i) => i.id)).toEqual(['k'])
+    })
+
+    it('shows the summary as the row tooltip, and only a row that has one', () => {
+      const ref = makeComponentRef(CASES)
+
+      const rows = host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row')
+      const titles = Array.from(rows).map((row) => row.getAttribute('title'))
+
+      expect(titles.filter((t) => t !== null)).toEqual(['Migration of the invoicing service to Kotlin.'])
+    })
+
+    it('shows the summary under the title in search results only', () => {
+      const ref = makeComponentRef(CASES)
+      render(ref)
+      expect(host(ref).querySelector('.case-tree-node__summary')).toBeNull()
+
+      ref.setInput('filterQuery', 'invoicing')
+      render(ref)
+
+      const summary = host(ref).querySelector('.case-tree-node__summary')
+      expect(summary?.textContent).toContain('Migration of the invoicing service')
+    })
   })
 
   describe('inline rename', () => {

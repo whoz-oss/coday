@@ -1,19 +1,35 @@
-@if (attachments().length > 0 || limitError()) {
+@if (references().length > 0 || attachments().length > 0 || limitError()) {
   <div class="composer-attachments">
-    @if (attachments().length > 0) {
+    @if (references().length > 0 || attachments().length > 0) {
       <div class="composer-attachments__chips">
+        @for (reference of references(); track reference.scope + ':' + reference.path) {
+          <agentos-file-chip
+            [name]="referenceName(reference)"
+            [path]="reference.path"
+            [scope]="reference.scope"
+            [removable]="true"
+            [disabled]="disabled()"
+            [openable]="referencesOpenable()"
+            (opened)="referenceOpened.emit(reference)"
+            (removed)="referenceRemoved.emit(reference)"
+          />
+        }
         @for (attachment of attachments(); track attachment.id) {
           <div
             class="composer-attachments__chip"
             [class.composer-attachments__chip--error]="attachment.status === 'error'"
             [class.composer-attachments__chip--uploaded]="attachment.status === 'uploaded'"
           >
-            <span
-              class="composer-attachments__icon material-icons"
-              [class.composer-attachments__icon--spinning]="attachment.status === 'uploading'"
-              aria-hidden="true"
-              >{{ chipIcon(attachment) }}</span
-            >
+            @if (thumbnail(attachment); as thumbnailUrl) {
+              <img class="composer-attachments__thumbnail" [src]="thumbnailUrl" alt="" aria-hidden="true" />
+            } @else {
+              <span
+                class="composer-attachments__icon material-icons"
+                [class.composer-attachments__icon--spinning]="attachment.status === 'uploading'"
+                aria-hidden="true"
+                >{{ chipIcon(attachment) }}</span
+              >
+            }
             <span class="composer-attachments__name" [title]="attachment.file.name">{{
               middleTruncate(attachment.file.name)
             }}</span>

@@ -1,167 +1,233 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
+import { FormsModule } from '@angular/forms'
 import { MatButtonModule } from '@angular/material/button'
-import { MatDialog } from '@angular/material/dialog'
 import { MatIconModule } from '@angular/material/icon'
-import { MatTableModule } from '@angular/material/table'
-import { Observable, map } from 'rxjs'
-import { FactoryApiError, WorkflowDefinition } from '../../core/factory-api.service'
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { FactoryApiError, FactoryGitHubSettings } from '../../core/factory-api.service'
+import { GitHubTokenStateService } from '../../core/github-token-state.service'
+import { RunConcurrencyStateService } from '../../core/run-concurrency-state.service'
 import { ShellState } from '../../core/shell-state'
-import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
-import { StatusChipComponent } from '../../shared/ui/status-chip.component'
-import { ConfirmDialogComponent, ConfirmDialogData } from './confirm-dialog.component'
 
-/** Machine code rendered when the server refuses an admin command. */
-export const FORBIDDEN_ADMIN_REQUIRED = 'FORBIDDEN_ADMIN_REQUIRED'
+/** Where the active GitHub token comes from, as shown to the administrator. */
+const SOURCE_LABELS: Record<FactoryGitHubSettings['source'], string> = {
+  admin: 'Admin token',
+  environment: 'Environment',
+  'gh-cli': 'gh CLI',
+  none: 'None',
+}
 
-/** Structured error descriptor used to render an admin failure. */
-export interface AdminErrorDescriptor {
-  forbidden: boolean
-  message: string
+/** Pill of the connection status: label, icon and tone (a CSS modifier). */
+const STATUS_PILLS: Record<FactoryGitHubSettings['status'], { label: string; icon: string }> = {
+  connected: { label: 'Connected', icon: 'check_circle' },
+  invalid: { label: 'Invalid token', icon: 'error' },
+  unreachable: { label: 'GitHub unreachable', icon: 'warning' },
+  unconfigured: { label: 'Not connected', icon: 'link_off' },
 }
 
 /**
- * Normalize an error into an escapable descriptor. The server is authoritative:
- * a `403` or a `FORBIDDEN_ADMIN_REQUIRED` code is always rendered verbatim
- * (never swallowed, never masked).
- */
-export function describeAdminError(error: FactoryApiError): AdminErrorDescriptor {
-  const forbidden = error?.status === 403 || error?.code === FORBIDDEN_ADMIN_REQUIRED
-  const serverMessage = typeof error?.message === 'string' && error.message.trim() ? error.message.trim() : null
-  if (forbidden) {
-    const detail = serverMessage ?? 'admin rights required'
-    return { forbidden: true, message: `Access denied: ${detail} (${FORBIDDEN_ADMIN_REQUIRED})` }
-  }
-  return { forbidden: false, message: serverMessage ?? 'Admin command failed (network or server error).' }
-}
-
-/**
- * Administration page for workflow definitions.
+ * Factory administration: the maximum number of workflow runs executed in parallel, and the GitHub token the
+ * deterministic PR checks step uses.
  *
- * Server authorization is authoritative: any `403` / `FORBIDDEN_ADMIN_REQUIRED`
- * response disables every admin control and renders the server message verbatim.
+ * The run limit is global to the Factory instance and applies at the next drain tick, with no restart. Extra runs wait
+ * in the queue; 1 restores serialized execution. The GitHub token is verified against GitHub when saved; a rejected
+ * token is not stored. The token itself is never shown back, only a masked hint.
  */
 @Component({
   selector: 'sf-admin-page',
-  imports: [MatButtonModule, MatIconModule, MatTableModule, StatusChipComponent],
+  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
   templateUrl: './admin-page.component.html',
   styleUrl: './admin-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: [WorkflowDefinitionsStateService],
+  providers: [RunConcurrencyStateService, GitHubTokenStateService],
 })
 export class AdminPageComponent {
-  private readonly state = inject(WorkflowDefinitionsStateService)
-  private readonly dialog = inject(MatDialog)
-  private readonly destroyRef = inject(DestroyRef)
+  private readonly state = inject(RunConcurrencyStateService)
+  private readonly githubState = inject(GitHubTokenStateService)
 
-  /** True once the server has refused an admin command (403). */
-  protected readonly adminDisabled = signal(false)
-  protected readonly forbiddenError = signal<string | null>(null)
+  protected readonly settings = this.state.settings
+  protected readonly loading = this.state.loading
+  protected readonly saving = this.state.saving
 
-  // -- Workflow definitions --------------------------------------------------
-  protected readonly definitions = this.state.definitions
-  protected readonly definitionsLoading = this.state.loading
-  protected readonly uploading = this.state.uploading
-  protected readonly selectedFile = signal<File | null>(null)
-  protected readonly definitionsError = signal<string | null>(null)
-  protected readonly deletingKey = this.state.deletingKey
-  protected readonly definitionColumns = ['workflowType', 'version', 'definitionHash', 'actions']
+  /** What the user typed; `undefined` while untouched, `null` when the field is empty or not numeric. */
+  private readonly edited = signal<number | null | undefined>(undefined)
+
+  /** The value shown in the input: the user's edit, otherwise the server value. */
+  protected readonly draft = computed(() => {
+    const edited = this.edited()
+    return edited !== undefined ? edited : (this.settings()?.maxParallelRuns ?? null)
+  })
+
+  protected readonly savedMessage = signal<string | null>(null)
+  protected readonly saveError = signal<string | null>(null)
+
+  protected readonly loadError = computed(() =>
+    this.state.error() && !this.settings()
+      ? this.state.error()?.message?.trim() || 'Unable to load the run concurrency setting.'
+      : null
+  )
+
+  /** Inline validation message of the edited value, or null when there is nothing to reject. */
+  protected readonly validation = computed(() => {
+    const current = this.settings()
+    if (!current || this.edited() === undefined) return null
+    const value = this.draft()
+    if (value === null || !Number.isInteger(value)) return 'Enter a whole number.'
+    if (value < current.min || value > current.max) return `Enter a value between ${current.min} and ${current.max}.`
+    return null
+  })
+
+  protected readonly canSave = computed(() => {
+    const current = this.settings()
+    const value = this.draft()
+    return !!current && !this.validation() && value !== null && value !== current.maxParallelRuns && !this.saving()
+  })
 
   constructor() {
-    inject(ShellState).crumbs.set([{ label: 'Workflow definitions' }])
-    effect(() => {
-      const error = this.state.error()
-      if (error) this.applyError(error, (message) => this.definitionsError.set(message))
-    })
-    this.loadDefinitions()
+    inject(ShellState).crumbs.set([{ label: 'Admin' }])
+    this.load()
+    this.githubState.load()
   }
 
-  /** Fetch the registered workflow definitions. */
-  protected loadDefinitions(): void {
-    if (this.adminDisabled()) return
+  // ───────────── GitHub token ─────────────
+
+  protected readonly github = this.githubState.settings
+  protected readonly githubLoading = this.githubState.loading
+  protected readonly githubBusy = this.githubState.saving
+
+  /** What the administrator typed; never sent anywhere but the save call, and cleared once it is stored. */
+  protected readonly tokenInput = signal('')
+  protected readonly tokenVisible = signal(false)
+
+  /** Result of the last save / remove / test: a banner under the form. */
+  protected readonly githubFeedback = signal<{ tone: 'success' | 'error' | 'warn'; text: string } | null>(null)
+
+  protected readonly githubLoadError = computed(() =>
+    this.githubState.error() && !this.github()
+      ? this.githubState.error()?.message?.trim() || 'Unable to load the GitHub connection status.'
+      : null
+  )
+
+  protected readonly githubPill = computed(() => STATUS_PILLS[this.github()?.status ?? 'unconfigured'])
+  protected readonly githubSourceLabel = computed(() => SOURCE_LABELS[this.github()?.source ?? 'none'])
+  protected readonly canSaveToken = computed(() => this.tokenInput().trim().length > 0 && !this.githubBusy())
+
+  protected onTokenChange(value: string): void {
+    this.githubFeedback.set(null)
+    this.tokenInput.set(value ?? '')
+  }
+
+  protected toggleTokenVisibility(): void {
+    this.tokenVisible.update((visible) => !visible)
+  }
+
+  /** Verifies the token live and stores it unless GitHub rejects it. */
+  protected saveToken(): void {
+    if (!this.canSaveToken()) return
+    this.githubFeedback.set(null)
+    this.githubState.save(this.tokenInput().trim()).subscribe({
+      next: (result) => {
+        if (result.status === 'invalid') {
+          // Not stored: keep what was typed so it can be corrected.
+          this.githubFeedback.set({
+            tone: 'error',
+            text: 'GitHub rejected this token — check its permissions and try again.',
+          })
+          return
+        }
+        this.tokenInput.set('')
+        this.tokenVisible.set(false)
+        this.githubFeedback.set(
+          result.status === 'connected'
+            ? {
+                tone: 'success',
+                text: `Connected to GitHub${result.login ? ` as @${result.login}` : ''} — deterministic PR checks are ready.`,
+              }
+            : {
+                tone: 'warn',
+                text: 'Token saved, but GitHub could not be reached to verify it. Test the connection again later.',
+              }
+        )
+      },
+      error: (error: FactoryApiError) => {
+        const message = error.message?.trim() || 'Unable to save the token.'
+        this.githubFeedback.set({ tone: 'error', text: `${message} (${error.code})` })
+      },
+    })
+  }
+
+  /** Removes the token set from this page; an environment or `gh` token, if any, takes over. */
+  protected removeToken(): void {
+    if (this.githubBusy()) return
+    this.githubFeedback.set(null)
+    this.githubState.clear().subscribe({
+      next: (result) =>
+        this.githubFeedback.set({
+          tone: 'success',
+          text:
+            result.source === 'none'
+              ? 'Admin token removed. No GitHub token is configured.'
+              : `Admin token removed. Falling back to the ${this.sourceLabel(result.source).toLowerCase()} token.`,
+        }),
+      error: (error: FactoryApiError) => {
+        const message = error.message?.trim() || 'Unable to remove the token.'
+        this.githubFeedback.set({ tone: 'error', text: `${message} (${error.code})` })
+      },
+    })
+  }
+
+  /** Re-tests the active token against GitHub now. */
+  protected testConnection(): void {
+    if (this.githubBusy()) return
+    this.githubFeedback.set(null)
+    this.githubState.test().subscribe({
+      error: (error: FactoryApiError) => {
+        const message = error.message?.trim() || 'Unable to test the connection.'
+        this.githubFeedback.set({ tone: 'error', text: `${message} (${error.code})` })
+      },
+    })
+  }
+
+  protected loadGitHub(): void {
+    this.githubFeedback.set(null)
+    this.githubState.load()
+  }
+
+  protected sourceLabel(source: FactoryGitHubSettings['source']): string {
+    return SOURCE_LABELS[source]
+  }
+
+  protected load(): void {
+    this.edited.set(undefined)
+    this.savedMessage.set(null)
+    this.saveError.set(null)
     this.state.load()
   }
 
-  protected onFileSelected(event: Event): void {
-    const input = event.target as HTMLInputElement
-    this.selectedFile.set(input.files?.[0] ?? null)
+  protected onValueChange(value: number | string | null): void {
+    this.savedMessage.set(null)
+    this.saveError.set(null)
+    this.edited.set(value === null || value === '' ? null : Number(value))
   }
 
-  /** Upload the selected definition file then refresh the registry. */
-  protected uploadDefinition(): void {
-    if (this.adminDisabled() || this.uploading()) return
-    const file = this.selectedFile()
-    if (!file) {
-      this.definitionsError.set('Please select a JSON definition file.')
-      return
-    }
-    this.definitionsError.set(null)
-    this.state
-      .upload(file)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          this.selectedFile.set(null)
-          this.loadDefinitions()
-        },
-        error: (error: FactoryApiError) => {
-          this.applyError(error, (message) => this.definitionsError.set(message))
-        },
-      })
-  }
-
-  /** Delete a workflow definition after an explicit confirmation. */
-  protected deleteDefinition(definition: WorkflowDefinition): void {
-    if (this.adminDisabled() || this.deletingKey()) return
-    const workflowType = String(definition.workflowType ?? '').trim()
-    const version = String(definition.version ?? '').trim()
-    if (!workflowType || !version) return
-    this.confirm({
-      title: 'Delete definition',
-      message: 'This will permanently delete the workflow definition. Already running executions are not affected.',
-      detail: `${workflowType}@${version}`,
-      confirmLabel: 'Delete',
-      destructive: true,
+  protected save(): void {
+    const value = this.draft()
+    if (!this.canSave() || value === null) return
+    this.savedMessage.set(null)
+    this.saveError.set(null)
+    this.state.save(value).subscribe({
+      next: () => {
+        this.edited.set(undefined)
+        this.savedMessage.set(`Saved: up to ${this.settings()?.maxParallelRuns ?? value} workflow runs in parallel.`)
+      },
+      error: (error: FactoryApiError) => {
+        const message = error.message?.trim() || 'Unable to save the setting.'
+        this.saveError.set(`${message} (${error.code})`)
+      },
     })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((approved) => {
-        if (!approved) return
-        this.definitionsError.set(null)
-        this.state
-          .delete(workflowType, version)
-          .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: () => this.loadDefinitions(),
-            error: (error: FactoryApiError) => {
-              this.applyError(error, (message) => this.definitionsError.set(message))
-            },
-          })
-      })
   }
 
-  protected definitionKey(definition: WorkflowDefinition): string {
-    return `${definition.workflowType ?? ''}@${definition.version ?? ''}`
-  }
-
-  private confirm(data: ConfirmDialogData): Observable<boolean> {
-    return this.dialog
-      .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, { data, width: '440px' })
-      .afterClosed()
-      .pipe(map((confirmed) => confirmed === true))
-  }
-
-  /**
-   * Route an error to the right surface: 403 / FORBIDDEN_ADMIN_REQUIRED locks
-   * the whole page and shows the verbatim server message; other failures stay
-   * in their section banner.
-   */
-  private applyError(error: FactoryApiError, setSectionError: (message: string) => void): void {
-    const described = describeAdminError(error)
-    if (described.forbidden) {
-      this.adminDisabled.set(true)
-      this.forbiddenError.set(described.message)
-    } else {
-      setSectionError(described.message)
-    }
+  protected formatUpdatedAt(value: string): string {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
   }
 }

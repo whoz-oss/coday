@@ -43,7 +43,22 @@ paths:
                   properties:
                     status:
                       type: string
-                      enum: [PASS, FAIL, NEEDS_RESEARCH]
+                      enum: [PASS, FAIL, NEEDS_RESEARCH, IN_PROGRESS]
+                      description: >-
+                        IN_PROGRESS is non-terminal: submit it only when this step's instructions ask you to wait for an
+                        external condition that is still pending. Factory calls you again later. It is never a failure.
+                    retryAfterSeconds:
+                      type: integer
+                      minimum: 30
+                      maximum: 300
+                      description: Optional delay before Factory polls again. Only allowed with IN_PROGRESS.
+                    selectedRoutes:
+                      type: array
+                      minItems: 1
+                      maxItems: 16
+                      uniqueItems: true
+                      description: Required only for PASS of a decision step; omit on ordinary steps, FAIL and NEEDS_RESEARCH. Named routes from the definition, not target IDs. single requires exactly one; multiple allows one or more. Unknown, missing, duplicate and out-of-mode choices are rejected. Activation occurs only after configured validators succeed.
+                      items: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
                     summary:
                       type: string
                       minLength: 1
@@ -65,8 +80,8 @@ paths:
                             changeType: { type: string, enum: [feature, bugfix] }
                             ticket:
                               type: string
-                              pattern: '^(#[1-9][0-9]*|[A-Z][A-Z0-9]{1,15}-[1-9][0-9]*)$'
-                              description: GitHub issue shorthand such as #123 or Jira-style key such as ABC-123.
+                              pattern: '^((#|[A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9._-]{1,48}#)?[1-9][0-9]{0,11}|[A-Z][A-Z0-9]{1,15}-[1-9][0-9]{0,11})$'
+                              description: GitHub issue reference such as #123, 123, owner/repo#123, or Jira-style key such as ABC-123.
                             title: { type: string, minLength: 1, maxLength: 200 }
                             baseBranch: { type: string, minLength: 1, maxLength: 255 }
                     artifacts:

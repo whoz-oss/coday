@@ -22,6 +22,13 @@ class CaseEventNodeMapperMessageSpec :
         val userActor = Actor(id = "user-1", displayName = "Alice", role = ActorRole.USER)
         val agentActor = Actor(id = "agent-1", displayName = "Coday", role = ActorRole.AGENT)
 
+        "passive message turn marker survives storage and soft delete" {
+            val original = MessageEvent(namespaceId = UUID.randomUUID(), caseId = UUID.randomUUID(),
+                actor = userActor, content = listOf(MessageContent.Text("Discussion")), startsAgentTurn = false)
+            val roundTripped = nodeMapper.toDomain(nodeMapper.withRemoved(nodeMapper.fromDomain(original), true)) as MessageEvent
+            roundTripped.startsAgentTurn shouldBe false
+        }
+
         "MessageEvent with Text content and USER actor survives the round-trip" {
             val original =
                 MessageEvent(
@@ -116,6 +123,25 @@ class CaseEventNodeMapperMessageSpec :
             val roundTripped = nodeMapper.toDomain(node) as MessageEvent
 
             roundTripped.sessionContext shouldBe sessionCtx
+        }
+
+        "MessageEvent rerunOf survives the round-trip and a soft delete, and is null by default" {
+            val target = UUID.randomUUID()
+            val original =
+                MessageEvent(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = userActor,
+                    content = listOf(MessageContent.Text("edited")),
+                    rerunOf = target,
+                )
+
+            val node = nodeMapper.fromDomain(original)
+
+            (nodeMapper.toDomain(node) as MessageEvent).rerunOf shouldBe target
+            (nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as MessageEvent).rerunOf shouldBe target
+            (nodeMapper.toDomain(nodeMapper.fromDomain(original.copy(rerunOf = null))) as MessageEvent).rerunOf shouldBe null
         }
 
         "MessageEvent with null sessionContext survives the round-trip" {

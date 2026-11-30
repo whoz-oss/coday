@@ -28,7 +28,16 @@ object GitRepositoryIntegration {
     /** Remote branch fetched when freezing the base of each new case worktree. */
     const val PARAM_MAIN_BRANCH: String = "mainBranch"
 
-    /** UUID of the namespace-shared AuthSetting holding the service account secret. */
+    /**
+     * Name of the AuthSetting holding the service account secret, resolved like an integration's
+     * `authSettingName` (user on this namespace > namespace > user > platform).
+     */
+    const val PARAM_SERVICE_AUTH_SETTING_NAME: String = "serviceAuthSettingName"
+
+    /**
+     * Legacy: UUID of a namespace-shared AuthSetting. Read until the association is saved again by
+     * name ([PARAM_SERVICE_AUTH_SETTING_NAME]).
+     */
     const val PARAM_SERVICE_AUTH_SETTING_ID: String = "serviceAuthSettingId"
 
     /** Whether a new root case gets its own detached worktree. Off unless explicitly enabled. */

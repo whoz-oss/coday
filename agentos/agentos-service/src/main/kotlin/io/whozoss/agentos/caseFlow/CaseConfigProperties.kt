@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import io.whozoss.agentos.sdk.api.namespace.AdminCaseListing
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 /**
@@ -10,13 +11,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * Override with environment variables (Spring Boot relaxed binding):
  * - AGENTOS_CASE_IDLE_EVICTION_GRACE_MS
  * - AGENTOS_CASE_SSE_HEARTBEAT_INTERVAL_MS
+ * - AGENTOS_CASE_GLOBAL_EVENTS_POLL_INTERVAL_MS
+ * - AGENTOS_CASE_SUMMARY_ENABLED
+ * - AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT
  *
  * Example (application.yml):
  * ```yaml
  * agentos:
  *   case:
- *     idle-eviction-grace-ms: 300000   # 5 min (default)
- *     sse-heartbeat-interval-ms: 30000 # 30 s (default)
+ *     idle-eviction-grace-ms: 300000        # 5 min (default)
+ *     sse-heartbeat-interval-ms: 30000      # 30 s (default)
+ *     global-events-poll-interval-ms: 5000  # 5 s (default)
+ *     summary-enabled: true            # case summaries feeding the case search (default)
+ *     admin-case-listing-default: OWN       # OWN, SWITCH or ALL (default OWN)
  * ```
  */
 @ConfigurationProperties(prefix = "agentos.case")
@@ -47,4 +54,38 @@ data class CaseConfigProperties(
      * Defaults to 30 s (30 000 ms).
      */
     val sseHeartbeatIntervalMs: Long = 30_000L,
+
+    /**
+     * Interval between re-scans of the active-case set for the global "my events" SSE
+     * stream (`GET /api/cases/events/mine`).
+     *
+     * There is no push-based case-created/case-removed event to react to, so the global
+     * stream polls [CaseService.getAllActiveCases] intersected with
+     * [CaseService.findConcerningUser] on this cadence to start/stop per-case collectors.
+     *
+     * Defaults to 5 s (5 000 ms).
+     */
+    val globalEventsPollIntervalMs: Long = 5_000L,
+
+    /**
+     * Whether a short summary is generated and kept up to date for each top-level case (it feeds the
+     * case search). Each refresh is one small utility LLM call on the namespace default model, see
+     * [CaseSummaryService]. Set to false to switch the feature off; existing summaries are kept.
+     *
+     * Defaults to true.
+     */
+    val summaryEnabled: Boolean = true,
+
+    /**
+     * Platform default of the namespace setting [io.whozoss.agentos.namespace.Namespace.adminCaseListing]:
+     * which cases the administrators of a namespace see in their case list. [AdminCaseListing.OWN] their own,
+     * [AdminCaseListing.SWITCH] their own with a switch to all, [AdminCaseListing.ALL] all.
+     * A namespace that sets the option itself keeps its own value; `null` there inherits this one.
+     *
+     * It only drives the list the UI shows. It does not change who may read which case, nor the behaviour of
+     * `GET /api/cases/by-parentId/{parentId}`, whose namespace-ADMIN listing is always unfiltered.
+     *
+     * Defaults to [AdminCaseListing.OWN].
+     */
+    val adminCaseListingDefault: AdminCaseListing = AdminCaseListing.OWN,
 )

@@ -77,6 +77,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       useDefaultDelegationTimeout: () => void
       defaultDelegationTimeoutSeconds: () => number | null
       nameControl: { setValue: (v: string) => void }
+      enabledControl: { setValue: (v: boolean) => void; value: boolean }
       modelNameControl: { setValue: (v: string | null) => void; invalid: boolean; hasError: (e: string) => boolean }
       builtInRows: () => Array<{
         type: string
@@ -196,7 +197,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   describe('model name', () => {
     it('is required: a new agent without one is not submitted', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue(null)
 
       internals().submit()
@@ -207,7 +208,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it.each(['', '   '])('refuses %j as a model name, since the server refuses it too', (value) => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue(value)
 
       internals().submit()
@@ -218,7 +219,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('is sent trimmed on create', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue('  SMALL  ')
 
       internals().submit()
@@ -282,7 +283,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
       it('writes the chosen alias, not its label', () => {
         fixture.detectChanges()
-        internals().nameControl.setValue('My Agent')
+        internals().nameControl.setValue('MyAgent')
         const select = modelSelect()!
         const option = Array.from(select.options).find((o) => o.textContent?.includes('BIG (gpt-4o)'))!
         select.value = option.value
@@ -323,6 +324,71 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       const root = fixture.nativeElement as HTMLElement
       expect(root.querySelector('select#agent-config-model-name')).toBeNull()
       expect(root.querySelector('input#agent-config-model-name')).not.toBeNull()
+    })
+  })
+
+  describe('name', () => {
+    const nameControl = () =>
+      (
+        component as unknown as {
+          nameControl: { setValue: (v: string) => void; invalid: boolean; hasError: (e: string) => boolean }
+        }
+      ).nameControl
+
+    it('refuses a name that is not CamelCase on create: not submitted', () => {
+      component.ngOnInit()
+      nameControl().setValue('My Agent')
+
+      internals().submit()
+
+      expect(nameControl().hasError('camelCaseName')).toBe(true)
+      expect(controller.createAgentConfig).not.toHaveBeenCalled()
+    })
+
+    it('creates the agent once the name is CamelCase', () => {
+      component.ngOnInit()
+      nameControl().setValue('MyAgent')
+
+      internals().submit()
+
+      expect(controller.createAgentConfig.mock.calls[0][0].name).toBe('MyAgent')
+    })
+
+    it('keeps a stored legacy name editable, and writes it back unchanged', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'agent' })))
+      component.ngOnInit()
+
+      expect(nameControl().invalid).toBe(false)
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].name).toBe('agent')
+    })
+
+    it('refuses renaming a legacy agent to another name that is not CamelCase', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'agent' })))
+      component.ngOnInit()
+      nameControl().setValue('agent2')
+
+      internals().submit()
+
+      expect(nameControl().hasError('camelCaseName')).toBe(true)
+      expect(controller.updateAgentConfig).not.toHaveBeenCalled()
+    })
+
+    it('shows the rule as a hint and the error once the field is dirty', () => {
+      fixture.detectChanges()
+      const root = fixture.nativeElement as HTMLElement
+      expect(root.textContent).toContain('CamelCase: starts with an uppercase letter')
+      expect(root.textContent).not.toContain('The name must be CamelCase')
+
+      const input = root.querySelector<HTMLInputElement>('input#agent-config-name')!
+      input.value = 'My Agent'
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+
+      expect(root.textContent).toContain('The name must be CamelCase')
     })
   })
 
@@ -394,7 +460,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   describe('submit payload', () => {
     it('adds an enabled built-in to the integrations map of the create payload', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .builtInRows()
         .find((r) => r.type === CASE)!
@@ -412,7 +478,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     it('writes an empty array for a built-in the user explicitly disabled', () => {
       // The opt-out has to be persisted, otherwise a platform default of on would grant it back.
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .builtInRows()
         .find((r) => r.type === CASE)!
@@ -430,7 +496,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
         of([{ ...builtInTypes[0], enabledByDefault: true }, builtInTypes[1]])
       )
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
 
       internals().submit()
 
@@ -638,7 +704,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       skillState.listEffective.mockReturnValue(of([skill('deploy'), skill('migrate')]))
 
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .skillRows()
         .find((r) => r.name === 'migrate')!
@@ -1001,7 +1067,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.listByParentAgentConfig.mockReturnValue(of(named('Reviewer', 'BugFixer')))
 
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .subAgentRows()
         .find((r) => r.name === 'BugFixer')!
@@ -1080,7 +1146,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       )
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe(
@@ -1093,7 +1159,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 400 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toContain('gave no reason')
@@ -1105,7 +1171,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 0 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe('The server could not be reached. The agent was not saved.')
@@ -1115,7 +1181,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 502 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe('The server failed to save the agent (HTTP 502). Nothing was changed.')
@@ -1125,7 +1191,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValueOnce(throwError(() => ({ error: { message: 'nope' } })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
       expect(internals().submitError()).toBe('nope')
 
@@ -1195,6 +1261,187 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       expect(restriction?.textContent).toContain('readFile, ls')
     })
   })
+  describe('instructions', () => {
+    const LIMIT = 20_000
+    type InstructionsControl = {
+      setValue: (v: string | null) => void
+      value: string | null
+      invalid: boolean
+      hasError: (e: string) => boolean
+    }
+    const instructionsControl = () =>
+      (component as unknown as { instructionsControl: InstructionsControl }).instructionsControl
+    const root = () => fixture.nativeElement as HTMLElement
+    const textarea = () => root().querySelector<HTMLTextAreaElement>('textarea#agent-config-instructions')!
+    const saveButton = () => root().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const fullscreenToggle = () =>
+      Array.from(root().querySelectorAll<HTMLButtonElement>('.agent-config-instructions button')).find((b) =>
+        /full screen/i.test(b.textContent ?? '')
+      )!
+    const wrapper = () => root().querySelector('.agent-config-instructions')!
+
+    it('submits instructions of exactly 20,000 characters', () => {
+      component.ngOnInit()
+      internals().nameControl.setValue('MyAgent')
+      instructionsControl().setValue('a'.repeat(LIMIT))
+
+      internals().submit()
+
+      expect(instructionsControl().invalid).toBe(false)
+      expect(controller.createAgentConfig).toHaveBeenCalledTimes(1)
+      expect(controller.createAgentConfig.mock.calls[0][0].instructions).toHaveLength(LIMIT)
+    })
+
+    it('refuses 20,001 characters: not submitted, Save disabled, error shown', () => {
+      fixture.detectChanges()
+      internals().nameControl.setValue('MyAgent')
+      instructionsControl().setValue('a'.repeat(LIMIT))
+      fixture.detectChanges()
+      expect(saveButton().disabled).toBe(false)
+      expect(root().querySelector('#agent-config-instructions-error')).toBeNull()
+
+      instructionsControl().setValue('a'.repeat(LIMIT + 1))
+      fixture.detectChanges()
+      internals().submit()
+
+      expect(instructionsControl().hasError('maxlength')).toBe(true)
+      expect(controller.createAgentConfig).not.toHaveBeenCalled()
+      expect(saveButton().disabled).toBe(true)
+      expect(root().querySelector('#agent-config-instructions-error')?.textContent).toContain(
+        'Instructions must not exceed 20,000 characters (currently 20,001)'
+      )
+      expect(textarea().getAttribute('aria-invalid')).toBe('true')
+    })
+
+    it('does not set a native maxlength, which would cut a paste silently', () => {
+      fixture.detectChanges()
+      expect(textarea().hasAttribute('maxlength')).toBe(false)
+    })
+
+    it('blocks the update of a stored over-limit agent until its instructions are shortened', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ instructions: 'a'.repeat(LIMIT + 1) })))
+      fixture.detectChanges()
+
+      expect(root().querySelector('#agent-config-instructions-error')).not.toBeNull()
+      internals().submit()
+      expect(controller.updateAgentConfig).not.toHaveBeenCalled()
+
+      instructionsControl().setValue('a'.repeat(LIMIT))
+      internals().submit()
+      expect(controller.updateAgentConfig).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows a counter against the limit', () => {
+      const counter = () => root().querySelector('#agent-config-instructions-hint')?.textContent
+      fixture.detectChanges()
+      expect(counter()).toContain('0 / 20,000 characters')
+
+      instructionsControl().setValue('hello')
+      fixture.detectChanges()
+
+      expect(counter()).toContain('5 / 20,000 characters')
+    })
+
+    it('renders a taller textarea than the former 6 rows', () => {
+      fixture.detectChanges()
+      expect(textarea().getAttribute('rows')).toBe('20')
+    })
+
+    describe('full screen', () => {
+      it('toggles a layout class on the same textarea, keeping its value', () => {
+        fixture.detectChanges()
+        instructionsControl().setValue('keep me')
+        fixture.detectChanges()
+        const before = textarea()
+        expect(wrapper().classList).not.toContain('agent-config-instructions--fullscreen')
+
+        fullscreenToggle().click()
+        fixture.detectChanges()
+
+        expect(wrapper().classList).toContain('agent-config-instructions--fullscreen')
+        expect(textarea()).toBe(before)
+        expect(textarea().value).toBe('keep me')
+        expect(fullscreenToggle().getAttribute('aria-pressed')).toBe('true')
+        expect(fullscreenToggle().textContent).toContain('Exit full screen')
+
+        fullscreenToggle().click()
+        fixture.detectChanges()
+
+        expect(wrapper().classList).not.toContain('agent-config-instructions--fullscreen')
+        expect(textarea()).toBe(before)
+        expect(textarea().value).toBe('keep me')
+      })
+
+      it('closes on Escape from the textarea', () => {
+        fixture.detectChanges()
+        fullscreenToggle().click()
+        fixture.detectChanges()
+        expect(wrapper().classList).toContain('agent-config-instructions--fullscreen')
+
+        textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        fixture.detectChanges()
+
+        expect(wrapper().classList).not.toContain('agent-config-instructions--fullscreen')
+      })
+
+      it('ignores Escape while not in full screen', () => {
+        fixture.detectChanges()
+
+        textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        fixture.detectChanges()
+
+        expect(wrapper().classList).not.toContain('agent-config-instructions--fullscreen')
+      })
+
+      it('never submits the form', () => {
+        fixture.detectChanges()
+        internals().nameControl.setValue('MyAgent')
+
+        fullscreenToggle().click()
+        fixture.detectChanges()
+        fullscreenToggle().click()
+        fixture.detectChanges()
+
+        expect(controller.createAgentConfig).not.toHaveBeenCalled()
+        expect(controller.updateAgentConfig).not.toHaveBeenCalled()
+      })
+    })
+  })
+
+  describe('enabled', () => {
+    it('is ticked when the create form opens, and a new agent is sent enabled', () => {
+      component.ngOnInit()
+      internals().nameControl.setValue('NewAgent')
+
+      expect(internals().enabledControl.value).toBe(true)
+      internals().submit()
+
+      expect(controller.createAgentConfig.mock.calls[0][0].enabled).toBe(true)
+    })
+
+    it('lets the user create a disabled agent by unticking it', () => {
+      component.ngOnInit()
+      internals().nameControl.setValue('NewAgent')
+      internals().enabledControl.setValue(false)
+
+      internals().submit()
+
+      expect(controller.createAgentConfig.mock.calls[0][0].enabled).toBe(false)
+    })
+
+    it('keeps a stored disabled agent disabled in edit mode', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ enabled: false })))
+
+      component.ngOnInit()
+      expect(internals().enabledControl.value).toBe(false)
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].enabled).toBe(false)
+    })
+  })
+
   describe('execution mode', () => {
     const modeControl = () =>
       (component as unknown as { executionModeControl: { value: string; setValue: (v: string) => void } })
@@ -1202,7 +1449,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('defaults a new agent to SIMPLE and sends it explicitly', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
 
       internals().submit()
 
@@ -1212,7 +1459,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('sends the selected mode', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
       modeControl().setValue('ADVANCED')
 
       internals().submit()
@@ -1253,7 +1500,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   it('keeps a new agent inheriting the actual server default', () => {
     component.ngOnInit()
     expect(internals().defaultDelegationTimeoutSeconds()).toBe(1800)
-    internals().nameControl.setValue('new-agent')
+    internals().nameControl.setValue('NewAgent')
     internals().submit()
     expect(controller.createAgentConfig.mock.calls[0][0].delegationTimeoutSeconds).toBeNull()
   })
@@ -1263,7 +1510,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ delegationTimeoutSeconds: 3600 })))
     component.ngOnInit()
     expect(internals().delegationTimeoutControl.value).toBe(3600)
-    internals().nameControl.setValue('renamed')
+    internals().nameControl.setValue('Renamed')
     internals().submit()
     expect(controller.updateAgentConfig.mock.calls[0][1].delegationTimeoutSeconds).toBe(3600)
   })
@@ -1279,7 +1526,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
   it.each([0, -1, 1.5, 2147483648])('rejects invalid timeout %s', (value) => {
     component.ngOnInit()
-    internals().nameControl.setValue('agent')
+    internals().nameControl.setValue('Agent')
     internals().delegationTimeoutControl.setValue(value)
     internals().submit()
     expect(internals().delegationTimeoutControl.invalid).toBe(true)
@@ -1290,7 +1537,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     defaultsController.getAgentConfigDefaults.mockReturnValue(throwError(() => new Error('unavailable')))
     component.ngOnInit()
     expect(internals().defaultDelegationTimeoutSeconds()).toBeNull()
-    internals().nameControl.setValue('agent')
+    internals().nameControl.setValue('Agent')
     internals().delegationTimeoutControl.setValue(1200)
     internals().submit()
     expect(controller.createAgentConfig.mock.calls[0][0].delegationTimeoutSeconds).toBe(1200)

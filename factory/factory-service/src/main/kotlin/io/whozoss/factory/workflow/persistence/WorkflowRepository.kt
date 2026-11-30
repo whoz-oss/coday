@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow.persistence
 
+import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.HumanInteractionEventRecord
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
@@ -17,6 +18,9 @@ sealed interface ProjectionPublishResult {
     data class Idempotent(val record: WorkflowProjectionRecord) : ProjectionPublishResult
     data class Conflict(val code: String) : ProjectionPublishResult
 }
+
+/** A step state together with the tenant scope that owns it. */
+data class ScopedStepState(val scope: TenantScope, val state: WorkflowStepStateRecord)
 
 /** Outcome of an evidence append; an identical replay is a no-op. */
 sealed interface EvidenceAppendResult {
@@ -37,19 +41,22 @@ sealed interface EvidenceAppendResult {
 interface WorkflowRepository {
 
     // ----- definitions ----------------------------------------------------
-    fun findDefinition(scope: io.whozoss.factory.persistence.OrganizationScope, workflowType: String, version: String): WorkflowDefinitionRecord?
-    fun listDefinitions(scope: io.whozoss.factory.persistence.OrganizationScope): List<WorkflowDefinitionRecord>
-    fun saveDefinition(scope: io.whozoss.factory.persistence.OrganizationScope, record: WorkflowDefinitionRecord)
-    fun deleteDefinition(scope: io.whozoss.factory.persistence.OrganizationScope, workflowType: String, version: String): Boolean
+    fun findDefinition(scope: OrganizationScope, workflowType: String, version: String): WorkflowDefinitionRecord?
+    fun listDefinitions(scope: OrganizationScope): List<WorkflowDefinitionRecord>
+    fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord)
+    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
 
     fun findDefinition(scope: TenantScope, workflowType: String, version: String): WorkflowDefinitionRecord? =
-        findDefinition(io.whozoss.factory.persistence.OrganizationScope(scope.organizationId), workflowType, version)
+        findDefinition(OrganizationScope(scope.organizationId), workflowType, version)
     fun listDefinitions(scope: TenantScope): List<WorkflowDefinitionRecord> =
-        listDefinitions(io.whozoss.factory.persistence.OrganizationScope(scope.organizationId))
+        listDefinitions(OrganizationScope(scope.organizationId))
     fun saveDefinition(scope: TenantScope, record: WorkflowDefinitionRecord) =
-        saveDefinition(io.whozoss.factory.persistence.OrganizationScope(scope.organizationId), record)
+        saveDefinition(OrganizationScope(scope.organizationId), record)
     fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        deleteDefinition(io.whozoss.factory.persistence.OrganizationScope(scope.organizationId), workflowType, version)
+        deleteDefinition(OrganizationScope(scope.organizationId), workflowType, version)
+
+    /** Acquire all catalog pins in deterministic order before materializing any fragment in the same transaction. */
+    fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) = Unit
 
     // ----- governed instances --------------------------------------------
     fun findInstance(scope: TenantScope, namespaceId: String, workflowId: String): WorkflowInstanceRecord?
@@ -119,6 +126,12 @@ interface WorkflowRepository {
     // ----- per-step DAG state ---------------------------------------------
     /** All step states of an instance, in insertion order. */
     fun findStepStates(scope: TenantScope, namespaceId: String, workflowId: String): List<WorkflowStepStateRecord>
+
+    /**
+     * Step states currently in [status], across every tenant, oldest update first and bounded by [limit].
+     * Read-only: used by the safety-net sweeper of the steps parked in `waiting_external`.
+     */
+    fun findStepStatesByStatus(status: String, limit: Int = 200): List<ScopedStepState> = emptyList()
 
     /** Insert or update a step state; on conflict the revision is incremented. */
     fun upsertStepState(scope: TenantScope, record: WorkflowStepStateRecord): WorkflowStepStateRecord

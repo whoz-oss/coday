@@ -178,15 +178,17 @@ export class SseService extends BaseService {
 
   /**
    * Stream case events via SSE
-   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. includePreviousEvents defaults to true.
+   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. includePreviousEvents defaults to true. collaborative&#x3D;true keeps inactive cases subscribed without running an agent.
    * @param caseId
    * @param includePreviousEvents
+   * @param collaborative
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public streamEventsCaseEventSse(
     caseId: string,
     includePreviousEvents?: boolean,
+    collaborative?: boolean,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
@@ -194,6 +196,7 @@ export class SseService extends BaseService {
   public streamEventsCaseEventSse(
     caseId: string,
     includePreviousEvents?: boolean,
+    collaborative?: boolean,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
@@ -201,6 +204,7 @@ export class SseService extends BaseService {
   public streamEventsCaseEventSse(
     caseId: string,
     includePreviousEvents?: boolean,
+    collaborative?: boolean,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
@@ -208,6 +212,7 @@ export class SseService extends BaseService {
   public streamEventsCaseEventSse(
     caseId: string,
     includePreviousEvents?: boolean,
+    collaborative?: boolean,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
@@ -222,6 +227,7 @@ export class SseService extends BaseService {
       <any>includePreviousEvents,
       'includePreviousEvents'
     )
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>collaborative, 'collaborative')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -251,6 +257,68 @@ export class SseService extends BaseService {
     return this.httpClient.request<any>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
       params: localVarQueryParameters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * Stream notifiable events across all of my active cases via SSE
+   * Server-Sent Events stream fanning in PendingConfirmationEvent, ConfirmationResolvedEvent, QuestionEvent, AnswerEvent, AgentFinishedEvent and ErrorEvent across every case the current user is directly related to and that is currently active. It also carries a \&#39;namespace-case-list-updated\&#39; event, payload \&#39;{\&quot;namespaceId\&quot;:\&quot;...\&quot;}\&#39;, for every namespace the user can read: reload GET /api/cases/by-parentId/{namespaceId}/mine when it arrives, instead of opening a stream per namespace. Use the browser EventSource API to consume this endpoint, not a regular HTTP client.
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public streamMyEventsGlobalCaseEventSse(
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any>
+  public streamMyEventsGlobalCaseEventSse(
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<any>>
+  public streamMyEventsGlobalCaseEventSse(
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<any>>
+  public streamMyEventsGlobalCaseEventSse(
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'text/event-stream'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['text/event-stream'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/events/mine`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<any>('get', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,
