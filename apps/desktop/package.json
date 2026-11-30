@@ -50,12 +50,22 @@
       ]
     },
     "npmRebuild": false,
+    "nsis": {
+      "artifactName": "Coday-Setup-${version}.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Coday"
+    },
     "productName": "Coday",
     "win": {
-      "icon": "assets/icon.jpg",
+      "icon": "assets/icon.png",
       "target": [
-        "nsis",
-        "portable"
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        }
       ]
     }
   }
