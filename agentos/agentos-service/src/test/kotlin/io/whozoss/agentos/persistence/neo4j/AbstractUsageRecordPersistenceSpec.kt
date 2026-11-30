@@ -61,6 +61,9 @@ abstract class AbstractUsageRecordPersistenceSpec : StringSpec() {
         cost: Double? = 0.25,
         userId: UUID? = null,
         timestamp: Instant = Instant.now(),
+        inputCost: Double? = null,
+        outputCost: Double? = null,
+        cacheCost: Double? = null,
     ) = UsageRecord(
         metadata = EntityMetadata(),
         namespaceId = namespaceId,
@@ -76,6 +79,9 @@ abstract class AbstractUsageRecordPersistenceSpec : StringSpec() {
         cacheWriteTokens = 0L,
         totalTokens = totalTokens,
         cost = cost,
+        inputCost = inputCost,
+        outputCost = outputCost,
+        cacheCost = cacheCost,
         timestamp = timestamp,
     )
 
@@ -315,6 +321,43 @@ abstract class AbstractUsageRecordPersistenceSpec : StringSpec() {
             val result = repo.sumCostByCaseTreeSince(root.id, since)
             result!!.cost shouldBe (0.25 plusOrMinus 1e-9)
             result.unknownCostCount shouldBe 1L
+        }
+
+        "sumCostByCaseTreeSince sums the cost split over root and child, records without a split count as 0" {
+            val ns = namespaceRepo.save(namespace())
+            val root = caseRepo.save(case(ns.id))
+            val child = caseRepo.save(case(ns.id).copy(parentCaseId = root.id))
+            caseRepo.linkParentToChild(root.id, child.id)
+            val since = Instant.parse("2025-01-01T10:00:00Z")
+            repo.save(record(root.id, ns.id, cost = 0.5, inputCost = 0.25, outputCost = 0.125, cacheCost = 0.125, timestamp = since))
+            repo.save(record(child.id, ns.id, cost = 0.25, inputCost = 0.125, outputCost = 0.0625, cacheCost = 0.0625, timestamp = since))
+            // Written before the split existed: its cost counts, its split is not attributed.
+            repo.save(record(child.id, ns.id, cost = 1.0, timestamp = since))
+
+            val result = repo.sumCostByCaseTreeSince(root.id, since)
+            result shouldNotBe null
+            result!!.cost shouldBe (1.75 plusOrMinus 1e-9)
+            result.inputCost shouldBe (0.375 plusOrMinus 1e-9)
+            result.outputCost shouldBe (0.1875 plusOrMinus 1e-9)
+            result.cacheCost shouldBe (0.1875 plusOrMinus 1e-9)
+        }
+
+        "a saved record keeps its cost split, null when it has none" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val split = repo.save(record(case.id, ns.id, cost = 0.5, inputCost = 0.25, outputCost = 0.125, cacheCost = 0.125))
+            val plain = repo.save(record(case.id, ns.id, cost = 0.5))
+
+            repo.findById(split.id)!!.let {
+                it.inputCost shouldBe 0.25
+                it.outputCost shouldBe 0.125
+                it.cacheCost shouldBe 0.125
+            }
+            repo.findById(plain.id)!!.let {
+                it.inputCost shouldBe null
+                it.outputCost shouldBe null
+                it.cacheCost shouldBe null
+            }
         }
 
         "sumCostByCaseTreeSince does not include records from unrelated cases" {

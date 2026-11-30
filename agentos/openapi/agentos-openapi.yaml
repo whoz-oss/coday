@@ -5883,6 +5883,22 @@ components:
           format: double
       required:
       - expectedThreshold
+    CostBreakdownDto:
+      type: object
+      properties:
+        cache:
+          type: number
+          format: double
+        input:
+          type: number
+          format: double
+        output:
+          type: number
+          format: double
+      required:
+      - cache
+      - input
+      - output
     CumulativeUsageDto:
       type: object
       properties:
@@ -7379,6 +7395,8 @@ components:
         cost:
           type: number
           format: double
+        costBreakdown:
+          $ref: "#/components/schemas/CostBreakdownDto"
         liveTokens:
           type: integer
           format: int64
@@ -7401,6 +7419,7 @@ components:
       - active
       - caseId
       - cost
+      - costBreakdown
       - liveTokens
       - paused
       - pausedCases

@@ -86,6 +86,7 @@ model/config-secret-input-dto.ts
 model/configuration-entry.ts
 model/confirmation-resolved-event.ts
 model/continue-cost-request.ts
+model/cost-breakdown-dto.ts
 model/cumulative-usage-dto.ts
 model/enrichment-phase-trace.ts
 model/entity-metadata.ts

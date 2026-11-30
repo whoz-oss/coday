@@ -32,6 +32,9 @@ class UsageAggregateUnitSpec : StringSpec({
         cost: Double? = 0.25,
         userId: UUID? = null,
         timestamp: Instant = Instant.now(),
+        inputCost: Double? = null,
+        outputCost: Double? = null,
+        cacheCost: Double? = null,
     ) = UsageRecord(
         metadata = EntityMetadata(),
         namespaceId = nsId,
@@ -45,6 +48,9 @@ class UsageAggregateUnitSpec : StringSpec({
         inputTokens = totalTokens / 2,
         outputTokens = totalTokens / 2,
         cost = cost,
+        inputCost = inputCost,
+        outputCost = outputCost,
+        cacheCost = cacheCost,
         timestamp = timestamp,
     )
 
@@ -337,5 +343,43 @@ class UsageAggregateUnitSpec : StringSpec({
         repo.save(record(unrelatedId, totalTokens = 999L, cost = 9.99, timestamp = since))
 
         repo.sumCostByCaseTreeSince(rootId, since) shouldBe UsageCostAggregate(0.25, 0L)
+    }
+
+    "sumCostByCaseTreeSince sums the cost split over root and child, records without a split count as 0" {
+        val repo = InMemoryUsageRecordRepository()
+        val rootId = UUID.randomUUID()
+        val childId = UUID.randomUUID()
+        repo.linkParentToChild(rootId, childId)
+        val since = Instant.parse("2025-01-01T10:00:00Z")
+        repo.save(record(rootId, cost = 0.5, inputCost = 0.25, outputCost = 0.125, cacheCost = 0.125, timestamp = since))
+        repo.save(record(childId, cost = 0.25, inputCost = 0.125, outputCost = 0.0625, cacheCost = 0.0625, timestamp = since))
+        // Written before the split existed: its cost counts, its split is not attributed.
+        repo.save(record(childId, cost = 1.0, timestamp = since))
+
+        repo.sumCostByCaseTreeSince(rootId, since) shouldBe
+            UsageCostAggregate(
+                cost = 1.75,
+                unknownCostCount = 0L,
+                inputCost = 0.375,
+                outputCost = 0.1875,
+                cacheCost = 0.1875,
+            )
+    }
+
+    "UsageRecord.fromLlmUsage stores the cost split, and nothing without one" {
+        val llm = io.whozoss.agentos.sdk.usage.LlmUsage(totalTokens = 10, estimatedCostUsd = 0.5)
+        val withSplit =
+            UsageRecord.fromLlmUsage(
+                llm, nsId, UUID.randomUUID(), "agent", UsageOutcome.COMPLETED,
+                costSplit = io.whozoss.agentos.chat.CostSplit(0.25, 0.125, 0.125),
+            )
+        withSplit.inputCost shouldBe 0.25
+        withSplit.outputCost shouldBe 0.125
+        withSplit.cacheCost shouldBe 0.125
+
+        val withoutSplit = UsageRecord.fromLlmUsage(llm, nsId, UUID.randomUUID(), "agent", UsageOutcome.COMPLETED)
+        withoutSplit.inputCost shouldBe null
+        withoutSplit.outputCost shouldBe null
+        withoutSplit.cacheCost shouldBe null
     }
 })

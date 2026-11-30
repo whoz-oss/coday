@@ -153,6 +153,30 @@ class UsageAccumulatorUnitSpec :
             acc.lastContextWindow shouldBe null
         }
 
+        "cost split only sums the given splits of priced calls" {
+            val acc = UsageAccumulator()
+            acc.record(LlmUsage(inputTokens = 100, totalTokens = 100, estimatedCostUsd = 1.0), split = CostSplit(0.5, 0.25, 0.125))
+            // Priced without split: its cost is known but never attributed.
+            acc.record(LlmUsage(inputTokens = 100, totalTokens = 100, estimatedCostUsd = 2.0))
+            // Unpriced: nothing to attribute.
+            acc.record(LlmUsage(inputTokens = 50, totalTokens = 50, estimatedCostUsd = null))
+            acc.record(LlmUsage(inputTokens = 10, totalTokens = 10, estimatedCostUsd = 0.5), split = CostSplit(0.25, 0.125, 0.0625))
+
+            // Binary-exact values keep the double sums exact.
+            acc.pricedCostSplit() shouldBe CostSplit(0.75, 0.375, 0.1875)
+            acc.snapshot().costSplit shouldBe acc.pricedCostSplit()
+            acc.snapshot().knownCost shouldBe 3.5
+        }
+
+        "cost split is zero on a fresh accumulator and without any split" {
+            val acc = UsageAccumulator()
+            acc.pricedCostSplit() shouldBe CostSplit.ZERO
+
+            acc.record(LlmUsage(inputTokens = 10, totalTokens = 10, estimatedCostUsd = 0.5))
+
+            acc.snapshot().costSplit shouldBe CostSplit.ZERO
+        }
+
         "concurrent records produce the correct sum (CAS thread-safety)" {
             val acc = UsageAccumulator()
             val threads = 100

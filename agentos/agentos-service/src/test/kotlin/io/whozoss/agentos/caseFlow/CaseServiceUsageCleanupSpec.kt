@@ -14,6 +14,7 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseEventServiceImpl
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.Namespace
@@ -24,6 +25,7 @@ import io.whozoss.agentos.prompt.PromptService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
+import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
 import io.whozoss.agentos.sdk.api.usageRecord.RunCostDto
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
@@ -64,6 +66,32 @@ class CaseServiceUsageCleanupSpec : StringSpec({
         }
     }
 
+    "a priced run persists its cost split with the record, an unattributed one persists none" {
+        val split = CostSplit(0.01, 0.005, 0.005)
+        val attributed = UsageCleanupFixture(failRunningEvent = false, split = split)
+        val plain = UsageCleanupFixture(failRunningEvent = false)
+        try {
+            attributed.run()
+            plain.run()
+
+            attributed.records.findAll().single().let {
+                it.inputCost shouldBe split.input
+                it.outputCost shouldBe split.output
+                it.cacheCost shouldBe split.cache
+            }
+            plain.records.findAll().single().let {
+                it.cost shouldBe plain.usage.estimatedCostUsd
+                it.inputCost shouldBe null
+                it.outputCost shouldBe null
+                it.cacheCost shouldBe null
+            }
+            attributed.costs.state(attributed.case.id).costBreakdown shouldBe CostBreakdownDto(0.01, 0.005, 0.005)
+        } finally {
+            attributed.service.shutdown()
+            plain.service.shutdown()
+        }
+    }
+
     "a successful agent run persists its usage and releases the registered cost session" {
         val fixture = UsageCleanupFixture(failRunningEvent = false)
         try {
@@ -91,6 +119,7 @@ class CaseServiceUsageCleanupSpec : StringSpec({
 /** Real case/runtime/cost/usage services, with the event storage fault injected at the service boundary. */
 private class UsageCleanupFixture(
     failRunningEvent: Boolean,
+    private val split: CostSplit? = null,
 ) {
     private val namespaceId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
@@ -134,7 +163,7 @@ private class UsageCleanupFixture(
                 override fun run(events: List<CaseEvent>, shouldContinue: () -> Boolean): Flow<CaseEvent> {
                     agentRuns.incrementAndGet()
                     return flow {
-                        context.usageAccumulator.shouldNotBeNull().record(usage)
+                        context.usageAccumulator.shouldNotBeNull().record(usage, split = split)
                         emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = context.caseId.shouldNotBeNull(), agentId = id, agentName = name))
                     }
                 }

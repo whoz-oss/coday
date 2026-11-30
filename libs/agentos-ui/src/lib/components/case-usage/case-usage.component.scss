@@ -1,18 +1,27 @@
 :host {
   display: block;
+  position: relative;
   flex: 0 0 auto;
+  // The category colours, defined once: the segments and the swatches of the legend read the same.
+  --usage-input: var(--color-accent, #5980a6);
+  --usage-output: var(--color-accent-800, #2c455d);
+  --usage-cache: var(--color-neutral-500, #98989b);
+  --usage-other: var(--color-divider, rgba(136, 136, 136, 0.33));
 }
+
 .usage {
   border-bottom: 1px solid var(--color-border, #8885);
   font-size: 0.85rem;
 }
-summary {
-  cursor: pointer;
-  padding: 0.55rem 1rem;
+
+// Compact and left-aligned: one line at desktop width, wrapping between metrics on a narrow one.
+.usage__strip {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-start;
   align-items: center;
-  gap: 0.4rem 0.9rem;
+  gap: 0.2rem 0.5rem;
+  padding: 0.3rem 0.75rem;
 }
 
 /* The panel's own label, in the micro-label register the rest of the readout uses. */
@@ -27,35 +36,36 @@ summary {
 .usage__title--paused {
   color: var(--status-pending-text, #b06f1e);
 }
-.usage__body {
-  padding: 0 1rem 0.8rem;
+.usage--paused {
+  border-left: 3px solid #c68a24;
 }
-/* Four figures side by side, each unbreakable, so a narrow panel wraps between them, never inside
-   one. Rules rather than middots as separators: the same readout language as the chat strip. */
-.usage__figures {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 0;
-  margin: 0;
-}
-.usage__figure {
-  display: flex;
+
+// One metric: a button without chrome, label over a value on the same baseline.
+.usage__metric {
+  display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
-  padding: 0 0.7rem;
-  border-right: 1px solid var(--color-divider);
-  white-space: nowrap;
-}
-.usage__figure:first-child {
-  padding-left: 0;
-}
-.usage__figure:last-child {
-  border-right: 0;
-  padding-right: 0;
-}
-.usage__figure-label {
   margin: 0;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm, 0);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &--open {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+.usage__metric-label {
   font-family: var(--font-heading);
   font-size: 0.5625rem;
   font-weight: 700;
@@ -64,8 +74,8 @@ summary {
   line-height: 1;
   color: var(--color-text-tertiary);
 }
-.usage__figure-value {
-  margin: 0;
+.usage__metric-value,
+.usage__metric-threshold {
   font-family: var(--font-heading);
   font-size: 0.8rem;
   font-weight: 500;
@@ -73,41 +83,209 @@ summary {
   line-height: 1.2;
   color: var(--color-text-secondary, inherit);
 }
-/* The run cost is the figure the threshold acts on, so it is the one that carries weight. */
-.usage__figure-value--strong {
+// The run cost is the figure the threshold acts on, so it is the one that carries weight.
+.usage__metric-value--strong {
   color: var(--color-text);
   font-weight: 600;
 }
-p {
-  margin: 0.45rem 0;
+
+// Bars: a track, a fill, a tint when the limit is near and when it is reached.
+.usage__mini-bar,
+.usage__bar {
+  display: block;
+  overflow: hidden;
+  background: var(--color-divider);
+  border-radius: var(--radius-pill, 0);
 }
-/* The context gauge: a ring that fills clockwise from 12 o'clock, tinted as the window runs out. */
-.usage__gauge {
+.usage__mini-bar {
   align-self: center;
-  flex: 0 0 auto;
-  transform: rotate(-90deg);
+  width: 3rem;
+  height: 0.25rem;
 }
-.usage__gauge-track,
-.usage__gauge-fill {
-  fill: none;
-  stroke-width: 2.5;
+.usage__bar {
+  flex: 1 1 auto;
+  min-width: 4rem;
+  height: 0.375rem;
+
+  &--tall {
+    width: 100%;
+    height: 0.625rem;
+  }
 }
-.usage__gauge-track {
-  stroke: var(--color-divider);
+.usage__bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-text-secondary);
+  transition: width 0.3s;
 }
-.usage__gauge-fill {
-  stroke: var(--color-text-secondary);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.3s;
+.usage__bar--warning .usage__bar-fill,
+.usage__mini-bar.usage__bar--warning .usage__bar-fill {
+  background: var(--color-warning);
 }
-.usage__gauge--warning .usage__gauge-fill {
-  stroke: var(--color-warning);
+.usage__bar--critical .usage__bar-fill,
+.usage__mini-bar.usage__bar--critical .usage__bar-fill {
+  background: var(--color-error);
 }
-.usage__gauge--critical .usage__gauge-fill {
-  stroke: var(--color-error);
+
+// The popover: right under the strip, over the messages.
+.usage__popover {
+  position: absolute;
+  top: 100%;
+  left: 0.75rem;
+  z-index: 40;
+  box-sizing: border-box;
+  width: min(26rem, calc(100% - 1.5rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 0.85rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  box-shadow: var(--shadow-lg);
 }
-/* Only the settings-failure retry is a button here: the cost decision lives in the composer. */
-button {
+.usage__popover-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.usage__popover-title {
+  font-family: var(--font-heading);
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+.usage__popover-value {
+  font-family: var(--font-heading);
+  font-size: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+.usage__popover-percent {
+  margin-left: auto;
+  font-family: var(--font-heading);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.usage__progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+}
+.usage__progress-text {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+// The stacked bar: one coloured segment per category, wide enough ones carry their label and value.
+.usage__stack {
+  display: flex;
+  height: 2rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-divider);
+}
+.usage__segment {
+  display: flex;
+  flex-basis: 0;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0.375rem;
+  padding: 0 0.4rem;
+  overflow: hidden;
+  font-size: 0.6875rem;
+  line-height: 1.15;
+  white-space: nowrap;
+  // White on the dark categories; the text colour on the pale ones, below.
+  color: var(--color-text-inverse, #fff);
+
+  &--input {
+    background: var(--usage-input);
+  }
+  &--output {
+    background: var(--usage-output);
+  }
+  &--cache {
+    background: var(--usage-cache);
+    color: var(--color-text);
+  }
+  &--other {
+    background: var(--usage-other);
+    color: var(--color-text);
+  }
+}
+.usage__segment-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+.usage__segment-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+// The legend names every category, also the ones too thin to carry their own label.
+.usage__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+}
+.usage__swatch {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: var(--radius-sm, 0);
+
+  &--input {
+    background: var(--usage-input);
+  }
+  &--output {
+    background: var(--usage-output);
+  }
+  &--cache {
+    background: var(--usage-cache);
+  }
+  &--other {
+    background: var(--usage-other);
+  }
+}
+.usage__legend-label {
+  color: var(--color-text-secondary);
+}
+.usage__legend-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.usage__empty,
+.usage__note,
+.usage__warning {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary, inherit);
+}
+.usage__warning {
+  padding: 0 1rem;
+}
+
+// Only the settings-failure retry is a button outside the strip: the cost decision lives in the composer.
+p + button {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -117,10 +295,17 @@ button {
   margin: 0.3rem 0.5rem 0 0;
   cursor: pointer;
 }
-.usage--paused {
-  border-left: 3px solid #c68a24;
+
+@media (max-width: 600px) {
+  .usage__popover {
+    left: 0.5rem;
+    right: 0.5rem;
+    width: auto;
+  }
 }
-.usage__warning {
-  color: var(--color-text-secondary, inherit);
-  padding: 0 1rem;
+
+@media (prefers-reduced-motion: reduce) {
+  .usage__bar-fill {
+    transition: none;
+  }
 }

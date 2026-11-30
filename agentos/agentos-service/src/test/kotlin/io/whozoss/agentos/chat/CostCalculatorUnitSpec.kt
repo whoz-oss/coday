@@ -429,6 +429,86 @@ class CostCalculatorUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // Cost split (input / output / cache)
+        // -------------------------------------------------------------------------
+
+        "split: Anthropic parts add up to the estimate" {
+            val native = anthropicNative(inputTokens = 800, cacheReadInputTokens = 200, cacheCreationInputTokens = 100)
+            val response = makeChatResponse(promptTokens = 800, completionTokens = 150, nativeUsage = native)
+            val model = modelWithPricing(inputRate = 3.0, outputRate = 15.0, cacheReadRate = 0.3, cacheWriteRate = 3.75)
+            val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
+
+            val split = CostCalculator.split(usage, model.pricing).shouldNotBeNull()
+
+            split.input shouldBe (800 * 3.0 / 1_000_000.0 plusOrMinus 1e-12)
+            split.output shouldBe (150 * 15.0 / 1_000_000.0 plusOrMinus 1e-12)
+            split.cache shouldBe ((200 * 0.3 + 100 * 3.75) / 1_000_000.0 plusOrMinus 1e-12)
+            split.total shouldBe (usage.estimatedCostUsd.shouldNotBeNull() plusOrMinus 1e-10)
+        }
+
+        "split: OpenAI cached tokens go to the cache part and the total equals the estimate" {
+            val native = openAiNative(promptTokens = 1000, completionTokens = 200, cachedTokens = 300)
+            val response = makeChatResponse(promptTokens = 1000, completionTokens = 200, nativeUsage = native)
+            val model = modelWithPricing(inputRate = 2.5, outputRate = 10.0, cacheReadRate = 1.25)
+            val usage = CostCalculator.extract(response, AiApiType.OpenAI, model)
+
+            val split = CostCalculator.split(usage, model.pricing).shouldNotBeNull()
+
+            split.input shouldBe (700 * 2.5 / 1_000_000.0 plusOrMinus 1e-12)
+            split.output shouldBe (200 * 10.0 / 1_000_000.0 plusOrMinus 1e-12)
+            split.cache shouldBe (300 * 1.25 / 1_000_000.0 plusOrMinus 1e-12)
+            split.total shouldBe (usage.estimatedCostUsd.shouldNotBeNull() plusOrMinus 1e-10)
+        }
+
+        "split: a missing rate counts as zero, like the estimate" {
+            val native = anthropicNative(inputTokens = 500, cacheReadInputTokens = 100)
+            val response = makeChatResponse(promptTokens = 500, completionTokens = 100, nativeUsage = native)
+            val model = modelWithPricing(inputRate = 3.0)
+            val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
+
+            val split = CostCalculator.split(usage, model.pricing).shouldNotBeNull()
+
+            split.output shouldBe 0.0
+            split.cache shouldBe 0.0
+            split.total shouldBe (usage.estimatedCostUsd.shouldNotBeNull() plusOrMinus 1e-10)
+        }
+
+        "split: null without pricing" {
+            val usage = LlmUsage(inputTokens = 100, outputTokens = 10, totalTokens = 110, estimatedCostUsd = 0.5)
+
+            CostCalculator.split(usage, null).shouldBeNull()
+            CostCalculator.split(usage, ModelPricing()).shouldBeNull()
+        }
+
+        "split: null when the native counts are unreadable (Gemini, Ollama)" {
+            val response = makeChatResponse(promptTokens = 500, completionTokens = 200, nativeUsage = null)
+            val model = modelWithPricing(inputRate = 0.075, outputRate = 0.30)
+
+            listOf(AiApiType.Gemini, AiApiType.Ollama).forEach { type ->
+                val usage = CostCalculator.extract(response, type, model)
+                CostCalculator.split(usage, model.pricing).shouldBeNull()
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // LlmUsage.plus accumulation
+        // -------------------------------------------------------------------------
+
+        "CostSplit.scaledTo keeps the proportions and adds up to the target" {
+            val scaled = CostSplit(1.0, 2.0, 1.0).scaledTo(8.0).shouldNotBeNull()
+
+            scaled.input shouldBe (2.0 plusOrMinus 1e-12)
+            scaled.output shouldBe (4.0 plusOrMinus 1e-12)
+            scaled.cache shouldBe (2.0 plusOrMinus 1e-12)
+            scaled.total shouldBe (8.0 plusOrMinus 1e-12)
+        }
+
+        "CostSplit.scaledTo is null without a target or without anything to scale" {
+            CostSplit(1.0, 1.0, 0.0).scaledTo(null).shouldBeNull()
+            CostSplit.ZERO.scaledTo(3.0).shouldBeNull()
+        }
+
+        // -------------------------------------------------------------------------
         // LlmUsage.plus accumulation
         // -------------------------------------------------------------------------
 

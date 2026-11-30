@@ -37,8 +37,15 @@ data class UsageAggregateByKey(
     val aggregate: UsageAggregate,
 )
 
-/** Cost lower bound and the amount of usage whose cost is still unknown. */
+/**
+ * Cost lower bound and the amount of usage whose cost is still unknown.
+ * [inputCost], [outputCost] and [cacheCost] are the part of [cost] attributed per category (records without a split
+ * count as 0), so their sum is less than or equal to [cost].
+ */
 data class UsageCostAggregate(
     val cost: Double,
     val unknownCostCount: Long,
+    val inputCost: Double = 0.0,
+    val outputCost: Double = 0.0,
+    val cacheCost: Double = 0.0,
 )

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.usage
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.usage.LlmUsage
@@ -20,6 +21,11 @@ import java.util.UUID
  * ## Single implicit currency
  * All costs in AgentOS are expressed in a single implicit currency unit. There is no
  * `currency` field to group by in aggregations.
+ *
+ * ## Cost split
+ * [inputCost], [outputCost] and [cacheCost] attribute part of [cost] to a token category. `null` means "not
+ * attributed" (records written before the split existed, unpriced records, cost reported by the provider for a
+ * model without pricing). Their sum is less than or equal to [cost]; the remainder is never moved into a category.
  *
  * ## Denormalised provider and model names
  * [providerName] and [apiModelName] are stored as plain strings rather than foreign keys.
@@ -52,6 +58,12 @@ data class UsageRecord(
     val totalTokens: Long = 0L,
     /** `null` = cost unknown (pricing not configured), not zero. See class KDoc. */
     val cost: Double? = null,
+    /** Part of [cost] attributed to input tokens; `null` = not attributed. */
+    val inputCost: Double? = null,
+    /** Part of [cost] attributed to output tokens; `null` = not attributed. */
+    val outputCost: Double? = null,
+    /** Part of [cost] attributed to cache read and write tokens; `null` = not attributed. */
+    val cacheCost: Double? = null,
     val timestamp: Instant = Instant.now(),
 ) : Entity {
     companion object {
@@ -72,6 +84,7 @@ data class UsageRecord(
             agentConfigId: UUID? = null,
             providerName: String? = null,
             apiModelName: String? = null,
+            costSplit: CostSplit? = null,
         ): UsageRecord =
             UsageRecord(
                 namespaceId = namespaceId,
@@ -89,6 +102,9 @@ data class UsageRecord(
                 cacheWriteTokens = llmUsage.cacheWriteTokens,
                 totalTokens = llmUsage.totalTokens,
                 cost = llmUsage.estimatedCostUsd,
+                inputCost = costSplit?.input,
+                outputCost = costSplit?.output,
+                cacheCost = costSplit?.cache,
             )
     }
 }

@@ -12,6 +12,7 @@ import io.whozoss.agentos.caseEvent.CaseMentionService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseEvent.lastUserIdOrNull
 import io.whozoss.agentos.caseFlow.CaseServiceImpl.Companion.MAX_DELEGATION_DEPTH
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
@@ -1080,6 +1081,11 @@ class CaseServiceImpl(
                                     agentConfigId = agent.id,
                                     providerName = agent.llmProvider,
                                     apiModelName = agent.llmModel,
+                                    // Only the priced group carries a cost to attribute; no split recorded = not attributed.
+                                    costSplit =
+                                        usageAccumulator
+                                            .pricedCostSplit()
+                                            .takeIf { group.estimatedCostUsd != null && it != CostSplit.ZERO },
                                 ),
                             )
                         }

@@ -22,6 +22,7 @@ const state = (caseId = 'case-a', canContinue = true): RunCostDto => ({
   paused: true,
   active: true,
   liveTokens: 150,
+  costBreakdown: { input: 0, output: 0, cache: 0 },
   pausedCases: [{ caseId, cost: 12, threshold: 10, ancestor: false, canContinue }],
 })
 const parentPause = (canContinue = true): RunCostDto => ({
