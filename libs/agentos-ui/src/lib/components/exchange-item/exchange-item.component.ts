@@ -40,6 +40,8 @@ export class ExchangeItemComponent {
   readonly scope = input.required<ExchangeScope>()
   readonly active = input<boolean>(false)
   readonly canWrite = input<boolean>(false)
+  /** Offers the rename button (with `canWrite`). Only the rows of the folder being browsed can be renamed. */
+  readonly canRename = input<boolean>(false)
   /** Offers a checkbox to pick the row (never on a missing, i.e. deleted, row). */
   readonly selectable = input<boolean>(false)
   readonly selected = input<boolean>(false)
@@ -48,6 +50,7 @@ export class ExchangeItemComponent {
   readonly viewRequested = output<void>()
   readonly downloadRequested = output<void>()
   readonly deleteRequested = output<void>()
+  readonly renameRequested = output<void>()
   readonly diffRequested = output<void>()
   protected readonly gitLabels = GIT_FILE_LABELS
 

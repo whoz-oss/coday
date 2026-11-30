@@ -133,13 +133,28 @@ export class ExchangeShellComponent {
   private handledOpenSeq: number | null = null
   // ── Delete confirmation ─────────────────────────────────────────────────────
   protected readonly pendingDelete = signal<ExchangeFileRef | null>(null)
-  protected readonly confirmOpen = computed(() => this.pendingDelete() !== null)
+  /** A folder to delete once the user confirmed, with what it holds (counted by the server). */
+  protected readonly pendingFolderDelete = signal<{ ref: ExchangeFileRef; items: number } | null>(null)
+  protected readonly confirmOpen = computed(() => this.pendingDelete() !== null || this.pendingFolderDelete() !== null)
+  protected readonly confirmTitle = computed(() => (this.pendingFolderDelete() ? 'Delete folder' : 'Delete file'))
   protected readonly deleteMessage = computed(() => {
+    const folder = this.pendingFolderDelete()
+    if (folder) {
+      const name = folder.ref.path.split('/').pop() ?? folder.ref.path
+      if (folder.items === 0) return `Delete empty folder "${name}"?`
+      const count = folder.items === 1 ? '1 item' : `${folder.items} items`
+      return `Delete folder "${name}" and the ${count} it contains? This action cannot be undone.`
+    }
     const ref = this.pendingDelete()
     if (!ref) return ''
     const filename = ref.path.split('/').pop() ?? ref.path
     return `Delete "${filename}"? This action cannot be undone.`
   })
+
+  /** The server's reason for the last refused create / rename, shown in the open name form of the drawer. */
+  protected readonly nameFormError = signal<string | null>(null)
+  /** Bumped when a create / rename went through, so the form closes. */
+  protected readonly nameFormClosedSeq = signal(0)
 
   /** The case currently initialised, so an unrelated query-param change does not re-init. */
   private activeCaseId: string | null = null
@@ -197,6 +212,9 @@ export class ExchangeShellComponent {
     effect(() => {
       const ref = this.selectedFile()
       if (ref && this.scopeForbidden(ref.scope)) this.clearSelection()
+      // A confirmation about a scope that became forbidden must not delete anything.
+      const folder = this.pendingFolderDelete()
+      if (folder && this.scopeForbidden(folder.ref.scope)) untracked(() => this.pendingFolderDelete.set(null))
     })
     // A file the chat asks to show. Read once per request: the selection it leads to must not re-run this effect.
     effect(() => {
@@ -269,6 +287,7 @@ export class ExchangeShellComponent {
               this.state.denyManifestAccess(scope)
               if (untracked(this.selectedFile)?.scope === scope) this.clearSelection()
               if (untracked(this.pendingDelete)?.scope === scope) this.pendingDelete.set(null)
+              if (untracked(this.pendingFolderDelete)?.ref.scope === scope) this.pendingFolderDelete.set(null)
             }
           },
           complete: () => {
@@ -453,11 +472,14 @@ export class ExchangeShellComponent {
   protected async onUpload(payload: { scope: ExchangeScope; files: File[] }): Promise<void> {
     if (this.scopeForbidden(payload.scope)) return
     this.actionError.set(null)
+    // The folder is read once: a batch goes where the user was when choosing the files, even if they browse on
+    // while it uploads.
+    const directory = this.state.currentDirectory(payload.scope)
     // Upload every selected file even if one fails, then report all failures together — a leading
     // failure (e.g. a duplicate) must not silently skip the rest of the batch.
     const failures: { name: string; error: string }[] = []
     for (const file of payload.files) {
-      const result = await this.state.uploadFile(payload.scope, file)
+      const result = await this.state.uploadFile(payload.scope, file, directory)
       if (!result.success) failures.push({ name: file.name, error: result.error ?? 'Upload failed' })
     }
     if (failures.length === 1) {
@@ -496,6 +518,18 @@ export class ExchangeShellComponent {
   }
 
   protected async onConfirmDelete(): Promise<void> {
+    const folder = this.pendingFolderDelete()
+    if (folder) {
+      this.pendingFolderDelete.set(null)
+      if (this.scopeForbidden(folder.ref.scope)) return
+      const result = await this.state.deleteFolder(folder.ref.scope, folder.ref.path)
+      if (result.success) {
+        if (this.isSelectedWithin(folder.ref)) this.clearSelection()
+      } else {
+        this.actionError.set(result.error ?? 'Delete failed')
+      }
+      return
+    }
     const ref = this.pendingDelete()
     this.pendingDelete.set(null)
     if (ref && !this.scopeForbidden(ref.scope)) {
@@ -511,6 +545,55 @@ export class ExchangeShellComponent {
 
   protected onCancelDelete(): void {
     this.pendingDelete.set(null)
+    this.pendingFolderDelete.set(null)
+  }
+
+  // ── File manager: new folder, rename, delete a folder ──────────────────────────────────────────
+  protected async onFolderCreate(event: { scope: ExchangeScope; name: string }): Promise<void> {
+    if (this.scopeForbidden(event.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.createFolder(event.scope, event.name)
+    if (result.success) this.nameFormClosedSeq.update((n) => n + 1)
+    else this.nameFormError.set(result.error ?? 'The folder could not be created.')
+  }
+
+  protected async onRename(event: { ref: ExchangeFileRef; newName: string }): Promise<void> {
+    const { ref, newName } = event
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.rename(ref.scope, ref.path, newName)
+    if (!result.success) {
+      this.nameFormError.set(result.error ?? 'The item could not be renamed.')
+      return
+    }
+    this.nameFormClosedSeq.update((n) => n + 1)
+    // The file shown in the viewer, or one inside the renamed folder, has a new path: the viewer closes.
+    if (this.isSelectedWithin(ref)) this.clearSelection()
+  }
+
+  /** Count what the folder holds, then ask the user to confirm: the dialog says how many items will go. */
+  protected async onFolderDeleteRequest(ref: ExchangeFileRef): Promise<void> {
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    const summary = await this.state.folderSummary(ref.scope, ref.path)
+    if (!summary.success) {
+      this.actionError.set(summary.error ?? 'The folder could not be inspected.')
+      return
+    }
+    if (this.scopeForbidden(ref.scope)) return
+    this.pendingFolderDelete.set({ ref, items: (summary.files ?? 0) + (summary.directories ?? 0) })
+  }
+
+  /** Whether the open file is [ref] itself or lies under it (when [ref] is a folder). */
+  private isSelectedWithin(ref: ExchangeFileRef): boolean {
+    const current = this.selectedFile()
+    return (
+      current !== null &&
+      current.scope === ref.scope &&
+      (current.path === ref.path || current.path.startsWith(`${ref.path}/`))
+    )
   }
 
   // ── Misc ──────────────────────────────────────────────────────────────────────
@@ -581,6 +664,8 @@ export class ExchangeShellComponent {
     this.clearSelection()
     // A confirmation opened in the previous context would otherwise delete the same path in the new one.
     this.pendingDelete.set(null)
+    this.pendingFolderDelete.set(null)
+    this.nameFormError.set(null)
     this.actionError.set(null)
   }
 

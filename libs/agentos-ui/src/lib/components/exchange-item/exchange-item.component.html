@@ -61,6 +61,15 @@
       [title]="'Download ' + row().filename"
       (action)="downloadRequested.emit()"
     />
+    @if (canWrite() && canRename() && !row().missing) {
+      <ds-icon-button
+        icon="drive_file_rename_outline"
+        variant="default"
+        [title]="'Rename ' + row().filename"
+        [inputTrack]="'ExchangeItem-rename_' + scope() + ':' + row().path"
+        (action)="renameRequested.emit()"
+      />
+    }
     @if (canWrite()) {
       <ds-icon-button
         icon="delete"

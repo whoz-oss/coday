@@ -57,6 +57,8 @@ class ExchangeStorageService(
         // Cap manifest traversal depth (matches the file-plugin's SearchFilesTool) so a deeply
         // nested exchange tree can't turn a manifest request into an unbounded walk.
         private const val MANIFEST_MAX_DEPTH = 20
+
+        private const val DELETE_PROTECTED_MESSAGE = "Folder contains protected entries and cannot be deleted"
     }
 
     private val mountRoot: Path = Path.of(config.mountRoot)
@@ -371,6 +373,262 @@ class ExchangeStorageService(
         val resolved = resolveWithin(root, relativePath)
         Files.delete(resolved)
     }
+
+    /**
+     * Create a new file named [filename] in the existing folder [directory] under [root]; a blank
+     * [directory] means the scope root, which is created when it does not exist yet (as [writeNew] does).
+     *
+     * Create-only like [writeNew]. Unlike [writeNew], the folder is never created on the way: uploading
+     * "into the folder I am looking at" must not resurrect a folder that was removed meanwhile.
+     *
+     * @throws InvalidExchangePathException if [filename] is not a plain, non-reserved name, or [directory] escapes
+     *   the scope or reaches a reserved entry.
+     * @throws NoSuchFileException if [directory] does not exist.
+     * @throws NotDirectoryException if [directory] is not a directory (a link is not followed).
+     * @throws FileExistsException if the target already exists.
+     */
+    fun writeNewIn(
+        root: Path,
+        directory: String,
+        filename: String,
+        bytes: ByteArray,
+        scope: ExchangeScope,
+    ): ExchangeFileEntry {
+        requireSafeName(filename)
+        val normalizedDirectory = directory.trim().trim('/')
+        if (normalizedDirectory.isEmpty()) return writeNew(root, filename, bytes, scope)
+
+        Files.createDirectories(root)
+        val resolvedDirectory = resolveWithin(root, normalizedDirectory)
+        if (!Files.exists(resolvedDirectory, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(normalizedDirectory)
+        if (!Files.isDirectory(resolvedDirectory, LinkOption.NOFOLLOW_LINKS)) throw NotDirectoryException(normalizedDirectory)
+        return writeNew(root, "$normalizedDirectory/$filename", bytes, scope)
+    }
+
+    /**
+     * Create the folder [relativePath] under [root]. Its parent must already exist: no folder is created
+     * on the way, so a typo in the path cannot scatter folders.
+     *
+     * @throws InvalidExchangePathException if the last segment is not a plain, non-reserved name, or the path
+     *   escapes the scope or reaches a reserved entry.
+     * @throws NoSuchFileException if the parent folder does not exist.
+     * @throws FileAlreadyExistsException if something already has this name.
+     */
+    fun createDirectory(
+        root: Path,
+        relativePath: String,
+    ): ExchangeDirectoryEntry {
+        requireSafeName(relativePath.trimEnd('/').substringAfterLast('/'))
+        Files.createDirectories(root)
+        val resolved = resolveWithin(root, relativePath)
+        Files.createDirectory(resolved)
+        return directoryEntryOf(root.toRealPath(), resolved)
+    }
+
+    /**
+     * Move or rename [from] to [to], both under [root]. Create-only: an existing destination is never replaced.
+     *
+     * The destination's parent must exist, and no folder is created on the way. A folder is refused, before
+     * anything is changed, when it holds a reserved entry at any depth or any symbolic link (this service cannot
+     * reuse the file tools' link projection, so a link is refused rather than relocated: fail-closed).
+     *
+     * @throws InvalidExchangePathException if a path escapes the scope or reaches a reserved entry, the source
+     *   is the scope root or a link, the destination is the source or inside it, or the folder holds protected
+     *   entries or links.
+     * @throws NoSuchFileException if the source or the destination's parent does not exist.
+     * @throws NotDirectoryException if the destination's parent is not a directory.
+     * @throws FileExistsException if the destination already exists (a case-only rename of the same entry is not a conflict).
+     */
+    fun move(
+        root: Path,
+        from: String,
+        to: String,
+    ): ExchangeDirectoryEntry {
+        // The raw last segment: a trailing ".." would be folded away by the resolution below.
+        requireSafeName(to.trimEnd('/').substringAfterLast('/'))
+        val source = resolveWithin(root, from)
+        val target = resolveWithin(root, to)
+        val canonicalRoot = root.toRealPath()
+        if (source == canonicalRoot || target == canonicalRoot) {
+            throw InvalidExchangePathException("Invalid path: the scope root cannot be moved")
+        }
+        if (source == target) throw InvalidExchangePathException("Invalid path: the destination is the source")
+
+        if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(from)
+        if (Files.isSymbolicLink(source)) throw InvalidExchangePathException("Invalid path: a symbolic link cannot be moved")
+
+        val targetName = target.fileName.toString()
+        requireSafeName(targetName)
+        val targetParent = target.parent ?: throw InvalidExchangePathException("Invalid path: no destination folder")
+        if (!Files.exists(targetParent)) throw NoSuchFileException(to)
+        if (!Files.isDirectory(targetParent)) throw NotDirectoryException(to)
+
+        if (Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
+            if (targetParent.toRealPath().resolve(targetName).startsWith(source.toRealPath())) {
+                throw InvalidExchangePathException("Invalid path: Cannot move a folder inside itself")
+            }
+            inspectTree(source, refuseLinks = true, protectedMessage = "Folder contains protected entries and cannot be moved")
+        }
+
+        // The same entry under a name that differs by case only (a case-insensitive filesystem) is a rename, not a
+        // collision. That one needs rename(2) itself: a plain move would see "the same file" and do nothing.
+        val caseOnlyRename =
+            source.parent == targetParent &&
+                source.fileName.toString().equals(targetName, ignoreCase = true) &&
+                runCatching { Files.isSameFile(source, target) }.getOrDefault(false)
+        if (!caseOnlyRename && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw FileExistsException("An item with this name already exists: $to")
+        }
+
+        try {
+            // Never REPLACE_EXISTING. ATOMIC_MOVE is reserved for the case-only rename because rename(2) silently
+            // replaces a file that appeared meanwhile, whereas the plain move refuses to.
+            when {
+                caseOnlyRename -> Files.move(source, target, StandardCopyOption.ATOMIC_MOVE)
+                else -> Files.move(source, target)
+            }
+        } catch (e: FileAlreadyExistsException) {
+            logger.warn(e) { "Move target '$to' appeared meanwhile" }
+            throw FileExistsException("An item with this name already exists: $to")
+        }
+        return directoryEntryOf(canonicalRoot, target)
+    }
+
+    /**
+     * Count what the folder [relativePath] holds, at any depth, without changing anything.
+     *
+     * @throws InvalidExchangePathException if the path is the scope root, escapes it, or the folder holds
+     *   reserved entries (it could not be deleted, so there is nothing to confirm).
+     * @throws NoSuchFileException if it does not exist.
+     * @throws NotDirectoryException if it is not a directory (a link is not followed).
+     */
+    fun folderSummary(
+        root: Path,
+        relativePath: String,
+    ): ExchangeFolderSummary {
+        val directory = resolveFolderTarget(root, relativePath)
+        val (files, directories) = inspectTree(directory, refuseLinks = false, protectedMessage = DELETE_PROTECTED_MESSAGE)
+        return ExchangeFolderSummary(path = relativePath.trim('/'), files = files, directories = directories)
+    }
+
+    /**
+     * Delete the folder [relativePath] and everything under it.
+     *
+     * The whole tree is inspected first and nothing is removed when it holds a reserved entry, so a refusal never
+     * leaves a half-deleted folder. Links are deleted as links, never followed.
+     *
+     * @return the number of items removed, the folder itself excluded.
+     * @throws InvalidExchangePathException see [folderSummary].
+     * @throws NoSuchFileException if it does not exist.
+     * @throws NotDirectoryException if it is not a directory.
+     */
+    fun deleteDirectory(
+        root: Path,
+        relativePath: String,
+    ): Int {
+        val directory = resolveFolderTarget(root, relativePath)
+        val (files, directories) = inspectTree(directory, refuseLinks = false, protectedMessage = DELETE_PROTECTED_MESSAGE)
+        Files.walkFileTree(
+            directory,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(
+                    file: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    // A concurrent delete already did the job.
+                    runCatching { Files.delete(file) }.onFailure { if (it !is NoSuchFileException) throw it }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(
+                    dir: Path,
+                    exc: IOException?,
+                ): FileVisitResult {
+                    if (exc != null) throw exc
+                    runCatching { Files.delete(dir) }.onFailure { if (it !is NoSuchFileException) throw it }
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+        return files + directories
+    }
+
+    /** The existing folder [relativePath], never the scope root and never a link. */
+    private fun resolveFolderTarget(
+        root: Path,
+        relativePath: String,
+    ): Path {
+        val resolved = resolveWithin(root, relativePath)
+        if (resolved == root.toRealPath()) throw InvalidExchangePathException("Invalid path: the scope root cannot be targeted")
+        if (!Files.exists(resolved, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(relativePath)
+        if (!Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) throw NotDirectoryException(relativePath)
+        return resolved
+    }
+
+    /**
+     * Walk [start] without following links and return its number of files (links count as files) and of
+     * sub-folders, [start] excluded.
+     *
+     * Throws [InvalidExchangePathException] with [protectedMessage] on the first reserved entry, at any depth,
+     * and when [refuseLinks] on the first symbolic link. A failure to read an entry propagates as an
+     * [IOException]: a tree that cannot be inspected completely is not touched.
+     */
+    private fun inspectTree(
+        start: Path,
+        refuseLinks: Boolean,
+        protectedMessage: String,
+    ): Pair<Int, Int> {
+        var files = 0
+        var directories = 0
+        Files.walkFileTree(
+            start,
+            emptySet(),
+            Int.MAX_VALUE,
+            object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(
+                    dir: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    if (reservedEntries.reserves(dir.fileName?.toString())) throw InvalidExchangePathException(protectedMessage)
+                    if (dir != start) directories++
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(
+                    file: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    if (reservedEntries.reserves(file.fileName?.toString())) throw InvalidExchangePathException(protectedMessage)
+                    if (refuseLinks && attrs.isSymbolicLink) {
+                        throw InvalidExchangePathException("Folder contains symbolic links and cannot be moved")
+                    }
+                    files++
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+        return files to directories
+    }
+
+    /**
+     * Refuse a name that is not one plain path segment: empty, `.`, `..`, holding a separator or a NUL, too
+     * long, or reserved. The message does not echo the name.
+     */
+    private fun requireSafeName(name: String) {
+        val unsafe =
+            name.isBlank() ||
+                name == "." ||
+                name == ".." ||
+                name.any { it == '/' || it == '\\' || it == '\u0000' } ||
+                name.length > MAX_SEGMENT_LENGTH ||
+                reservedEntries.reserves(name)
+        if (unsafe) throw InvalidExchangePathException("Invalid name: it must be a single, non-reserved name")
+    }
+
+    private fun directoryEntryOf(
+        canonicalRoot: Path,
+        path: Path,
+    ): ExchangeDirectoryEntry = toDirectoryEntry(canonicalRoot, path) ?: throw IOException("Entry is not available")
 
     /**
      * Read [resolved] fully into memory but never allocate more than the configured read cap: reads

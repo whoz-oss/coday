@@ -422,6 +422,181 @@ describe('ExchangeDrawerComponent referenced files', () => {
   })
 })
 
+describe('ExchangeDrawerComponent file manager', () => {
+  const CASE = ExchangeFileEntryScopeEnum.CASE
+  const NS = ExchangeFileEntryScopeEnum.NAMESPACE
+  const folder = (path: string) => ({ path, name: path.split('/').pop() as string, directory: true })
+  const file = (path: string) => ({ path, name: path.split('/').pop() as string, directory: false, size: 1 })
+
+  function setup(write = true) {
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
+    const fixture = TestBed.createComponent(ExchangeDrawerComponent)
+    fixture.componentRef.setInput('caseStatus', 'ready')
+    fixture.componentRef.setInput('caseSectionVisible', true)
+    fixture.componentRef.setInput('canWriteCase', write)
+    fixture.componentRef.setInput('caseFolders', [folder('docs')])
+    fixture.componentRef.setInput('caseFiles', [file('notes.md')])
+    fixture.componentRef.setInput('namespaceStatus', 'ready')
+    fixture.componentRef.setInput('namespaceSectionVisible', true)
+    fixture.componentRef.setInput('canWriteNamespace', write)
+    fixture.componentRef.setInput('namespaceFolders', [folder('shared')])
+    fixture.componentRef.setInput('namespaceFiles', [file('readme.md')])
+    const created = jest.fn()
+    const renamed = jest.fn()
+    const folderDeleted = jest.fn()
+    fixture.componentInstance.folderCreateRequested.subscribe(created)
+    fixture.componentInstance.renameRequested.subscribe(renamed)
+    fixture.componentInstance.folderDeleteRequested.subscribe(folderDeleted)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const click = (selector: string) => {
+      el.querySelector<HTMLButtonElement>(selector)!.click()
+      fixture.detectChanges()
+    }
+    const nameInput = () => el.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
+    const type = (value: string) => {
+      const input = nameInput()!
+      input.value = value
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+    const press = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      nameInput()!.dispatchEvent(event)
+      fixture.detectChanges()
+      return event
+    }
+    return { fixture, el, created, renamed, folderDeleted, click, nameInput, type, press }
+  }
+
+  describe.each([
+    ['case', CASE, 'docs', 'notes.md'],
+    ['namespace', NS, 'shared', 'readme.md'],
+  ] as const)('%s section', (label, scope, folderName, fileName) => {
+    const section = `[data-track="ExchangeDrawer-${label}Section"]`
+    // `title` is an input of ds-icon-button, not a DOM attribute: the buttons are found by their icon.
+    const rename = 'ds-icon-button[icon="drive_file_rename_outline"] button'
+    const folderRename = `.exchange-drawer__folder-row ${rename}`
+    const folderDelete = '.exchange-drawer__folder-row ds-icon-button[icon="delete"] button'
+    const fileRename = `agentos-exchange-file-list ${rename}`
+
+    it('shows New folder and the folder rename and delete buttons to a writer only', () => {
+      const writer = setup(true)
+      expect(writer.el.querySelector(`${section} ds-icon-button[title="New folder"]`)).not.toBeNull()
+      expect(writer.el.querySelector(`${section} ${folderRename}`)).not.toBeNull()
+      expect(writer.el.querySelector(`${section} ${folderDelete}`)).not.toBeNull()
+
+      const reader = setup(false)
+      expect(reader.el.querySelector(`${section} ds-icon-button[title="New folder"]`)).toBeNull()
+      expect(reader.el.querySelector(`${section} ${folderRename}`)).toBeNull()
+      expect(reader.el.querySelector(`${section} ${folderDelete}`)).toBeNull()
+      expect(reader.el.querySelector(`${section} ${fileRename}`)).toBeNull()
+    })
+
+    it('creates a folder: validates locally, then emits the trimmed name for the scope', () => {
+      const { el, created, click, nameInput, type, press } = setup()
+      click(`${section} ds-icon-button[title="New folder"] button`)
+      expect(nameInput()?.getAttribute('aria-label')).toBe('New folder name')
+
+      type('a/b')
+      press('Enter')
+      expect(created).not.toHaveBeenCalled()
+      expect(el.querySelector('.exchange-drawer__name-error')?.textContent).toContain('cannot contain')
+
+      type('  drafts  ')
+      press('Enter')
+      expect(created).toHaveBeenCalledWith({ scope, name: 'drafts' })
+    })
+
+    it('renames a folder: the form starts with the current name, and an unchanged name emits nothing', () => {
+      const { renamed, click, nameInput, press } = setup()
+      click(`${section} ${folderRename}`)
+      expect(nameInput()?.value).toBe(folderName)
+      press('Enter')
+      expect(renamed).not.toHaveBeenCalled()
+      expect(nameInput()).toBeNull()
+    })
+
+    it('renames a folder and a file with the scope-qualified ref', () => {
+      const { fixture, renamed, click, type, press } = setup()
+      click(`${section} ${folderRename}`)
+      type('renamed')
+      press('Enter')
+      expect(renamed).toHaveBeenLastCalledWith({ ref: { scope, path: folderName }, newName: 'renamed' })
+      fixture.componentRef.setInput('nameFormClosedSeq', 1)
+      fixture.detectChanges()
+
+      click(`${section} ${fileRename}`)
+      type('other.md')
+      press('Enter')
+      expect(renamed).toHaveBeenLastCalledWith({ ref: { scope, path: fileName }, newName: 'other.md' })
+    })
+
+    it('asks to delete a folder without deleting it itself', () => {
+      const { folderDeleted, click } = setup()
+      click(`${section} ${folderDelete}`)
+      expect(folderDeleted).toHaveBeenCalledWith({ scope, path: folderName })
+    })
+  })
+
+  it('cancels on Escape without letting the key reach the panel, and with the Cancel button', () => {
+    const { fixture, click, nameInput, press } = setup()
+    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    const escape = press('Escape')
+    expect(escape.defaultPrevented).toBe(true)
+    expect(nameInput()).toBeNull()
+
+    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    click('[data-track="ExchangeDrawer-nameCancel"]')
+    expect(nameInput()).toBeNull()
+    fixture.destroy()
+  })
+
+  it('submits with the Save button', () => {
+    const { created, click, type } = setup()
+    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    type('reports')
+    click('[data-track="ExchangeDrawer-nameSave"]')
+    expect(created).toHaveBeenCalledWith({ scope: CASE, name: 'reports' })
+  })
+
+  it('shows the server error for the name that was sent, not for the next one, and closes when told', () => {
+    const { fixture, el, click, type, press, nameInput } = setup()
+    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    type('docs')
+    press('Enter')
+    fixture.componentRef.setInput('nameFormError', 'An item with this name already exists.')
+    fixture.detectChanges()
+    expect(el.querySelector('.exchange-drawer__name-error')?.textContent).toContain('already exists')
+    expect(nameInput()?.getAttribute('aria-invalid')).toBe('true')
+
+    type('docs2')
+    expect(el.querySelector('.exchange-drawer__name-error')).toBeNull()
+
+    fixture.componentRef.setInput('nameFormClosedSeq', 1)
+    fixture.detectChanges()
+    expect(nameInput()).toBeNull()
+  })
+
+  it('closes the form when its scope becomes read-only', () => {
+    const { fixture, click, nameInput } = setup()
+    click('[data-track="ExchangeDrawer-caseSection"] ds-icon-button[title="New folder"] button')
+    expect(nameInput()).not.toBeNull()
+    fixture.componentRef.setInput('canWriteCase', false)
+    fixture.detectChanges()
+    expect(nameInput()).toBeNull()
+  })
+
+  it('hints at creating a folder in an empty, writable section', () => {
+    const { fixture, el } = setup()
+    fixture.componentRef.setInput('caseFolders', [])
+    fixture.componentRef.setInput('caseFiles', [])
+    fixture.detectChanges()
+    expect(el.textContent).toContain('Upload a file or create a folder.')
+  })
+})
+
 describe('ExchangeDrawerComponent sort control', () => {
   const CASE = ExchangeFileEntryScopeEnum.CASE
   const NS = ExchangeFileEntryScopeEnum.NAMESPACE

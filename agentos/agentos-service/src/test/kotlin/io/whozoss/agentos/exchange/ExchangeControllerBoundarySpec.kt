@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import org.springframework.security.access.AccessDeniedException
+import org.springframework.mock.web.MockMultipartFile
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -89,5 +90,49 @@ class ExchangeControllerBoundarySpec : StringSpec({
         shouldThrow<ConflictException> { f.controller.deleteCaseFile(f.case.id, "report.txt") }
 
         verify(exactly = 0) { f.storage.delete(any(), any()) }
+    }
+
+    "folder creation, move and deletion use the resolver's directory" {
+        val f = Fixture()
+
+        f.controller.createCaseFolder(f.case.id, ExchangeFolderCreateRequest("docs"))
+        f.controller.moveCaseFile(f.case.id, ExchangeMoveRequest("a.md", "b.md"))
+        f.controller.deleteCaseFolder(f.case.id, "docs")
+
+        verify { f.storage.createDirectory(f.root.path, "docs") }
+        verify { f.storage.move(f.root.path, "a.md", "b.md") }
+        verify { f.storage.deleteDirectory(f.root.path, "docs") }
+    }
+
+    "folder creation, move and deletion on a directory owned by another case need the owner's WRITE" {
+        val f = Fixture()
+        val ownerId = UUID.randomUUID()
+        f.root = f.root.copy(ownerCaseId = ownerId)
+        every { f.permissions.hasPermission(f.user.id.toString(), EntityType.CASE, ownerId.toString(), any()) } returns false
+
+        shouldThrow<AccessDeniedException> { f.controller.createCaseFolder(f.case.id, ExchangeFolderCreateRequest("docs")) }
+        shouldThrow<AccessDeniedException> { f.controller.moveCaseFile(f.case.id, ExchangeMoveRequest("a.md", "b.md")) }
+        shouldThrow<AccessDeniedException> { f.controller.deleteCaseFolder(f.case.id, "docs") }
+        shouldThrow<AccessDeniedException> {
+            f.controller.uploadCaseFile(f.case.id, MockMultipartFile("file", "a.txt", "text/plain", "x".toByteArray()), "docs")
+        }
+
+        verify(exactly = 0) { f.storage.createDirectory(any(), any()) }
+        verify(exactly = 0) { f.storage.move(any(), any(), any()) }
+        verify(exactly = 0) { f.storage.deleteDirectory(any(), any()) }
+        verify(exactly = 0) { f.storage.writeNewIn(any(), any(), any(), any(), any()) }
+    }
+
+    "an environment that becomes unavailable refuses the folder writes" {
+        val f = Fixture()
+        f.onMutation = { f.root = f.root.copy(unavailableReason = "Environment is being removed") }
+
+        shouldThrow<ConflictException> { f.controller.createCaseFolder(f.case.id, ExchangeFolderCreateRequest("docs")) }
+        shouldThrow<ConflictException> { f.controller.moveCaseFile(f.case.id, ExchangeMoveRequest("a.md", "b.md")) }
+        shouldThrow<ConflictException> { f.controller.deleteCaseFolder(f.case.id, "docs") }
+
+        verify(exactly = 0) { f.storage.createDirectory(any(), any()) }
+        verify(exactly = 0) { f.storage.move(any(), any(), any()) }
+        verify(exactly = 0) { f.storage.deleteDirectory(any(), any()) }
     }
 })

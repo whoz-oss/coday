@@ -1374,6 +1374,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
       requestBody:
         content:
           multipart/form-data:
@@ -1538,6 +1545,103 @@ paths:
                 $ref: "#/components/schemas/ExchangeManifest"
           description: OK
       summary: List case exchange files
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/files/move:
+    post:
+      operationId: moveCaseFileExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/folders:
+    delete:
+      operationId: deleteCaseFolderExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - exchange-controller
+    post:
+      operationId: createCaseFolderExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/folders/summary:
+    get:
+      operationId: getCaseFolderSummaryExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
       tags:
       - exchange-controller
   /api/cases/{caseId}/interrupt:
@@ -2857,6 +2961,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
       requestBody:
         content:
           multipart/form-data:
@@ -3021,6 +3132,103 @@ paths:
                 $ref: "#/components/schemas/ExchangeManifest"
           description: OK
       summary: List namespace exchange files
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/files/move:
+    post:
+      operationId: moveNamespaceFileExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/folders:
+    delete:
+      operationId: deleteNamespaceFolderExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - exchange-controller
+    post:
+      operationId: createNamespaceFolderExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/folders/summary:
+    get:
+      operationId: getNamespaceFolderSummaryExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
       tags:
       - exchange-controller
   /api/namespaces/{namespaceId}/git:
@@ -5977,6 +6185,30 @@ components:
       required:
       - content
       - path
+    ExchangeFolderCreateRequest:
+      type: object
+      properties:
+        path:
+          type: string
+      required:
+      - path
+    ExchangeFolderSummary:
+      type: object
+      description: "The number of files and sub-folders held by a folder, at any depth.\
+        \ The folder itself is not counted."
+      properties:
+        directories:
+          type: integer
+          format: int32
+        files:
+          type: integer
+          format: int32
+        path:
+          type: string
+      required:
+      - directories
+      - files
+      - path
     ExchangeGitChanges:
       type: object
       properties:
@@ -6016,6 +6248,16 @@ components:
       required:
       - capability
       - files
+    ExchangeMoveRequest:
+      type: object
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+      required:
+      - from
+      - to
     Feedback:
       type: object
       properties:

@@ -257,6 +257,61 @@
   }
 }
 
+// A folder row holds the button that opens it and, for a writer, its rename and delete buttons.
+.exchange-drawer__folder-row {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+
+  .exchange-drawer__folder {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+}
+
+.exchange-drawer__folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+}
+
+// Inline form that names a new folder or renames an item.
+.exchange-drawer__name-form {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-bottom: 0.375rem;
+}
+
+.exchange-drawer__name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  border-radius: var(--radius-md, 0);
+  background: var(--color-bg, #f2f2f3);
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-text, #1d1d1f);
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--color-primary, #007aff);
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--color-error, #ff3b30);
+  }
+}
+
+.exchange-drawer__name-error {
+  margin: 0 0 0.375rem;
+  font-size: 0.75rem;
+  color: var(--color-error, #ff3b30);
+}
+
 // Filter pinned above the listing so the field stays reachable.
 .exchange-drawer__filter {
   position: sticky;
