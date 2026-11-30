@@ -1,19 +1,14 @@
 import { FormControl } from '@angular/forms'
-import {
-  camelCaseNameValidator,
-  isCamelCaseName,
-  isScreamingCaseName,
-  screamingCaseNameValidator,
-} from './naming.validators'
+import { agentNameValidator, isScreamingCaseName, screamingCaseNameValidator } from './naming.validators'
 
 describe('naming validators', () => {
-  describe('isCamelCaseName', () => {
-    it.each(['Archay', 'PM', 'SupportAgent2'])('accepts %s', (name) => {
-      expect(isCamelCaseName(name)).toBe(true)
+  describe('agentNameValidator', () => {
+    it.each(['My_Agent-01', 'my-agent', 'GITHUB', 'a'])('accepts %s', (name) => {
+      expect(agentNameValidator()(new FormControl(name))).toBeNull()
     })
 
-    it.each(['archay', 'Support agent', 'new-agent', 'My_Agent', '2Agent', 'Ägent'])('refuses %s', (name) => {
-      expect(isCamelCaseName(name)).toBe(false)
+    it.each(['my agent', 'agent!', 'agént', 'agent.x', 'agent/x'])('refuses %s', (name) => {
+      expect(agentNameValidator()(new FormControl(name))).toEqual({ agentName: true })
     })
   })
 
@@ -28,7 +23,7 @@ describe('naming validators', () => {
   })
 
   describe.each([
-    ['camelCaseNameValidator', camelCaseNameValidator, 'camelCaseName', 'MyAgent', 'my agent'],
+    ['agentNameValidator', agentNameValidator, 'agentName', 'My_Agent-01', 'my agent'],
     ['screamingCaseNameValidator', screamingCaseNameValidator, 'screamingCaseName', 'MY_NAME', 'my name'],
   ])('%s', (_label, factory, errorKey, valid, invalid) => {
     it('returns null for a valid value, with surrounding spaces trimmed', () => {
