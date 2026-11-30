@@ -100,10 +100,10 @@ class WorkflowRealCostMetricsTest {
     }
 
     @Test
-    fun `a code-only workflow whose attempt case is absent reports zero usage without an AgentOS call`() {
-        // No durable attempt and no controller case: nothing to aggregate, so the true usage is zero.
+    fun `a code-only workflow whose only attempt has a blank case reports zero usage without an AgentOS call`() {
+        // A durable attempt exists but carries no case id: no usage case is resolvable, so the true usage is zero.
         prepare(null, emptyMap())
-        every { attempts.findByWorkflow(scope, "ns", "wf") } returns emptyList()
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns listOf(DurableAgentAttempt("one", "", "ns", "wf", "step", 1, "Dev"))
         val cost = service.metrics(scope, "ns", "wf", "self", "reader")["realCost"] as Map<*, *>
         assertThat(cost["cost"]).isEqualTo(0.0)
         assertThat(cost["totalTokens"]).isEqualTo(0L)

@@ -917,6 +917,8 @@ describe('FactoryStore', () => {
     http
       .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
       .flush({ data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 400 } } })
+    // refreshActiveUsage also targets wf-2 (running, enriched): answer it as unavailable so no request stays open.
+    http.expectOne((r) => r.url.endsWith('/wf-2/metrics')).flush({ data: { workflowId: 'wf-2' } })
 
     expect(store.costs()).toMatchObject({
       workflowsUsd: 2.5,
