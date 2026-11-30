@@ -46,6 +46,7 @@ describe('Exchange file list selection', () => {
 
 describe('Exchange file list rename', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
+  afterEach(() => TestBed.resetTestingModule())
 
   function setup(canWrite: boolean) {
     const fixture = TestBed.createComponent(ExchangeFileListComponent)
@@ -55,9 +56,10 @@ describe('Exchange file list rename', () => {
     const renamed = jest.fn()
     fixture.componentInstance.renameRequested.subscribe(renamed)
     fixture.detectChanges()
-    const button = fixture.nativeElement.querySelector(
-      'ds-icon-button[icon="drive_file_rename_outline"] button'
-    ) as HTMLButtonElement | null
+    // The actions sit in the row's menu: open it, then look for the item in the overlay.
+    fixture.nativeElement.querySelector('[data-track="ExchangeItem-menu_NAMESPACE:docs/a.md"]').click()
+    fixture.detectChanges()
+    const button = document.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-rename_NAMESPACE:docs/a.md"]')
     return { button, renamed }
   }
 
@@ -116,7 +118,7 @@ describe('Exchange file Git indicators', () => {
     fixture.nativeElement.querySelector('.exchange-item__main').click()
     expect(diff).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'repo/gone.ts' })
     expect(preview).not.toHaveBeenCalled()
-    expect(fixture.nativeElement.querySelector('.exchange-item__actions--hidden')).not.toBeNull()
+    expect(fixture.nativeElement.querySelector('.exchange-item__actions')).toBeNull()
     expect(fixture.nativeElement.querySelector('.exchange-item--missing')).not.toBeNull()
   })
 })

@@ -438,7 +438,7 @@ describe('ExchangeShellComponent filters', () => {
       expect(section.textContent).not.toContain('old.txt')
       expect(section.querySelector('agentos-exchange-file-list')).toBeNull()
       expect(section.querySelector('ds-icon-button[icon="upload_file"]')).toBeNull()
-      expect(section.querySelector('ds-icon-button[icon="download"]')).toBeNull()
+      expect(section.querySelector('[data-track$="Menu"]')).toBeNull()
       browse.mockReturnValue(
         of({
           ...listing,
@@ -1165,10 +1165,16 @@ describe('ExchangeShellComponent filters', () => {
     expect(el.querySelector<HTMLInputElement>('input[aria-label="Filter case files by name or path"]')?.value).toBe(
       'report'
     )
-    el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon=download] button')!.click()
+    const chooseItem = (action: string) => {
+      el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_CASE:deep/report.md"]')!.click()
+      fixture.detectChanges()
+      document.querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-${action}_CASE:deep/report.md"]`)!.click()
+      fixture.detectChanges()
+    }
+    chooseItem('download')
     tick()
     expect(download).toHaveBeenCalledWith(CASE, 'deep/report.md')
-    el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon=delete] button')!.click()
+    chooseItem('delete')
     fixture.detectChanges()
     expect(el.querySelector('[role=dialog]')?.textContent).toContain('report.md')
     el.querySelector<HTMLButtonElement>('.ds-confirm-dialog__button--confirm')!.click()
@@ -1838,9 +1844,19 @@ describe('ExchangeShellComponent file manager', () => {
       const { fixture } = setup('READ')
       const el = fixture.nativeElement as HTMLElement
       expect(el.querySelector('ds-icon-button[title="New folder"]')).toBeNull()
-      expect(el.querySelector('ds-icon-button[icon="drive_file_rename_outline"]')).toBeNull()
-      expect(el.querySelector('ds-icon-button[icon="delete"]')).toBeNull()
+      expect(el.querySelector('[data-track^="ExchangeDrawer-folderMenu_"]')).toBeNull()
       expect(el.querySelector('ds-icon-button[icon="upload_file"]')).toBeNull()
+      // The row menu of a reader holds no rename, move or delete.
+      el.querySelector<HTMLButtonElement>('[data-track^="ExchangeItem-menu_"]')!.click()
+      fixture.detectChanges()
+      expect(document.querySelector('[data-track^="ExchangeItem-copyPath_"]')).not.toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-rename_"]')).toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-move_"]')).toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-delete_"]')).toBeNull()
+      // And the section menu has no "Create folder".
+      el.querySelector<HTMLButtonElement>('[data-track="ExchangeDrawer-caseMenu"]')!.click()
+      fixture.detectChanges()
+      expect(document.querySelector('[data-track="ExchangeDrawer-caseNewFolder"]')).toBeNull()
     })
   })
 })

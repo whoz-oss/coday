@@ -3,6 +3,125 @@ import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { COPY_FEEDBACK_MS } from '../../services/clipboard.utils'
 import { ExchangeFileRow, ExchangeItemComponent } from './exchange-item.component'
 
+describe('ExchangeItemComponent actions menu', () => {
+  const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
+  let writeText: jest.Mock
+
+  beforeEach(() => {
+    writeText = jest.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
+  })
+  afterEach(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    // Destroys the overlay container, so the menu panels do not leak between tests.
+    TestBed.resetTestingModule()
+  })
+
+  function setup(
+    inputs: { canWrite?: boolean; canRename?: boolean; movable?: boolean; missing?: boolean; path?: string } = {}
+  ) {
+    const fixture = TestBed.createComponent(ExchangeItemComponent)
+    fixture.componentRef.setInput('row', {
+      ...row,
+      path: inputs.path ?? row.path,
+      missing: inputs.missing,
+    })
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
+    fixture.componentRef.setInput('canRename', inputs.canRename ?? false)
+    fixture.componentRef.setInput('movable', inputs.movable ?? false)
+    const emitted = {
+      view: jest.fn(),
+      download: jest.fn(),
+      rename: jest.fn(),
+      move: jest.fn(),
+      delete: jest.fn(),
+    }
+    fixture.componentInstance.viewRequested.subscribe(emitted.view)
+    fixture.componentInstance.downloadRequested.subscribe(emitted.download)
+    fixture.componentInstance.renameRequested.subscribe(emitted.rename)
+    fixture.componentInstance.moveRequested.subscribe(emitted.move)
+    fixture.componentInstance.deleteRequested.subscribe(emitted.delete)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const trigger = () => el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_CASE:docs/guide.md"]')
+    const open = () => {
+      trigger()!.click()
+      fixture.detectChanges()
+    }
+    const items = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-panel [role="menuitem"] > span')).map((s) =>
+        s.textContent!.trim()
+      )
+    const item = (action: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-${action}_CASE:docs/guide.md"]`)
+    return { fixture, el, trigger, open, items, item, emitted }
+  }
+
+  it('names the trigger after the file', () => {
+    const { trigger } = setup()
+    expect(trigger()?.getAttribute('aria-label')).toBe('Actions for guide.md')
+  })
+
+  it('offers copy and download to a reader, and nothing else', () => {
+    const { open, items } = setup({ canWrite: false, canRename: true, movable: true })
+    open()
+    expect(items()).toEqual(['Copy relative path', 'Download'])
+  })
+
+  it('lists the actions of a writer in order, with Delete last', () => {
+    const { open, items } = setup({ canWrite: true, canRename: true, movable: true })
+    open()
+    expect(items()).toEqual(['Copy relative path', 'Download', 'Rename', 'Move to folder…', 'Delete'])
+  })
+
+  it('hides Rename when the row cannot be renamed, and Move when it is not movable', () => {
+    const { open, items } = setup({ canWrite: true, canRename: false, movable: false })
+    open()
+    expect(items()).toEqual(['Copy relative path', 'Download', 'Delete'])
+  })
+
+  it('renders no menu for a missing (deleted) row', () => {
+    const { el, trigger } = setup({ canWrite: true, canRename: true, movable: true, missing: true })
+    expect(trigger()).toBeNull()
+    expect(el.querySelector('.exchange-item__actions')).toBeNull()
+  })
+
+  it.each([
+    ['download', 'download'],
+    ['rename', 'rename'],
+    ['move', 'move'],
+    ['delete', 'delete'],
+  ] as const)('emits %sRequested for its item without previewing the file', (action, output) => {
+    const { open, item, emitted } = setup({ canWrite: true, canRename: true, movable: true })
+    open()
+    item(action)!.click()
+    expect(emitted[output]).toHaveBeenCalledTimes(1)
+    expect(emitted.view).not.toHaveBeenCalled()
+  })
+
+  it('opening the menu does not preview the file', () => {
+    const { open, emitted } = setup()
+    open()
+    expect(emitted.view).not.toHaveBeenCalled()
+  })
+
+  it('marks Delete as dangerous', () => {
+    const { open, item } = setup({ canWrite: true })
+    open()
+    expect(item('delete')?.getAttribute('data-variant')).toBe('danger')
+  })
+
+  it('has stable tracks on every item', () => {
+    const { open, item } = setup({ canWrite: true, canRename: true, movable: true })
+    open()
+    for (const action of ['copyPath', 'download', 'rename', 'move', 'delete']) {
+      expect(item(action)).not.toBeNull()
+    }
+  })
+})
+
 describe('ExchangeItemComponent copy relative path', () => {
   const row: ExchangeFileRow = { path: 'docs/api/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
   let writeText: jest.Mock
@@ -12,111 +131,63 @@ describe('ExchangeItemComponent copy relative path', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
   })
-  afterEach(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }))
+  afterEach(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    TestBed.resetTestingModule()
+  })
 
-  function setup(override: Partial<ExchangeFileRow> = {}) {
+  function setup() {
     const fixture = TestBed.createComponent(ExchangeItemComponent)
-    fixture.componentRef.setInput('row', { ...row, ...override })
+    fixture.componentRef.setInput('row', row)
     fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.NAMESPACE)
     fixture.detectChanges()
     const el = fixture.nativeElement as HTMLElement
-    const buttons = () => Array.from(el.querySelectorAll<HTMLButtonElement>('.exchange-item__actions button'))
-    return { fixture, el, buttons }
+    const copy = () => {
+      el.querySelector<HTMLButtonElement>('[data-track^="ExchangeItem-menu_"]')!.click()
+      fixture.detectChanges()
+      document.querySelector<HTMLButtonElement>('[data-track^="ExchangeItem-copyPath_"]')!.click()
+    }
+    const visible = () => el.querySelector('.exchange-item__copy-feedback')?.textContent?.trim() ?? null
+    const live = () => el.querySelector('[aria-live="polite"]')!.textContent?.trim()
+    return { fixture, el, copy, visible, live }
   }
 
-  it('offers a copy action titled "Copy relative path" before download', () => {
-    const { buttons } = setup()
-    const [copy, download] = buttons()
-    expect(copy?.title).toBe('Copy relative path')
-    expect(copy?.textContent).toContain('content_copy')
-    expect(download?.title).toBe('Download guide.md')
-  })
-
-  it('copies the row path, then shows "Copied" feedback and an aria-live message for ~1.5 s', fakeAsync(() => {
-    const { fixture, el, buttons } = setup()
-    buttons()[0]!.click()
+  it('copies the row path, then shows "Path copied" visibly and in the live region for ~1.5 s', fakeAsync(() => {
+    const { fixture, copy, visible, live } = setup()
+    copy()
     tick(0)
     fixture.detectChanges()
     expect(writeText).toHaveBeenCalledWith('docs/api/guide.md')
-    expect(buttons()[0]!.title).toBe('Copied')
-    expect(buttons()[0]!.textContent).toContain('check')
-    const live = el.querySelector('[aria-live="polite"]')!
-    expect(live.textContent?.trim()).toBe('Path copied')
+    expect(visible()).toBe('Path copied')
+    expect(live()).toBe('Path copied')
 
     tick(COPY_FEEDBACK_MS)
     fixture.detectChanges()
-    expect(buttons()[0]!.title).toBe('Copy relative path')
-    expect(buttons()[0]!.textContent).toContain('content_copy')
-    expect(live.textContent?.trim()).toBe('')
+    expect(visible()).toBeNull()
+    expect(live()).toBe('')
   }))
 
   it('shows "Copy failed" when the clipboard cannot be written', fakeAsync(() => {
     writeText.mockRejectedValue(new Error('denied'))
-    const { fixture, el, buttons } = setup()
-    buttons()[0]!.click()
+    // The legacy fallback is not available either.
+    document.execCommand = jest.fn().mockReturnValue(false)
+    const { fixture, copy, visible, live } = setup()
+    copy()
     tick(0)
     fixture.detectChanges()
-    expect(buttons()[0]!.title).toBe('Copy failed')
-    expect(el.querySelector('[aria-live="polite"]')?.textContent?.trim()).toBe('')
+    expect(visible()).toBe('Copy failed')
+    expect(live()).toBe('Copy failed')
     tick(COPY_FEEDBACK_MS)
   }))
 
-  it('does not render the action for a missing (deleted) row', () => {
-    const { el } = setup({ missing: true })
-    expect(el.querySelector('.exchange-item__actions--hidden')).not.toBeNull()
-  })
-
   it('exposes the full file name as a tooltip on the row, as the visible name can be truncated', () => {
-    const { el } = setup({ filename: 'quarterly-report-final-version-2026-03-v12.xlsx' })
-    expect(el.querySelector<HTMLButtonElement>('.exchange-item__main')?.title).toBe(
+    const fixture = TestBed.createComponent(ExchangeItemComponent)
+    fixture.componentRef.setInput('row', { ...row, filename: 'quarterly-report-final-version-2026-03-v12.xlsx' })
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.NAMESPACE)
+    fixture.detectChanges()
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.exchange-item__main')?.title).toBe(
       'quarterly-report-final-version-2026-03-v12.xlsx'
     )
-  })
-
-  it('copying does not preview the file', () => {
-    const { fixture, buttons } = setup()
-    const view = jest.fn()
-    fixture.componentInstance.viewRequested.subscribe(view)
-    buttons()[0]!.click()
-    expect(view).not.toHaveBeenCalled()
-  })
-})
-
-describe('ExchangeItemComponent rename', () => {
-  const row: ExchangeFileRow = { path: 'docs/guide.md', filename: 'guide.md', meta: '', icon: 'description' }
-
-  function setup(inputs: { canWrite?: boolean; canRename?: boolean; missing?: boolean }) {
-    TestBed.resetTestingModule()
-    TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
-    const fixture = TestBed.createComponent(ExchangeItemComponent)
-    fixture.componentRef.setInput('row', { ...row, missing: inputs.missing })
-    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
-    fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
-    fixture.componentRef.setInput('canRename', inputs.canRename ?? false)
-    const renamed = jest.fn()
-    const viewed = jest.fn()
-    fixture.componentInstance.renameRequested.subscribe(renamed)
-    fixture.componentInstance.viewRequested.subscribe(viewed)
-    fixture.detectChanges()
-    const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-      'ds-icon-button[icon="drive_file_rename_outline"] button'
-    )
-    return { button, renamed, viewed }
-  }
-
-  it('offers rename only with write permission and a row that can be renamed', () => {
-    expect(setup({ canWrite: true, canRename: true }).button).not.toBeNull()
-    expect(setup({ canWrite: false, canRename: true }).button).toBeNull()
-    expect(setup({ canWrite: true, canRename: false }).button).toBeNull()
-    expect(setup({ canWrite: true, canRename: true, missing: true }).button).toBeNull()
-  })
-
-  it('names the file in the title and emits renameRequested without previewing it', () => {
-    const { button, renamed, viewed } = setup({ canWrite: true, canRename: true })
-    expect(button?.title).toBe('Rename guide.md')
-    button!.click()
-    expect(renamed).toHaveBeenCalledTimes(1)
-    expect(viewed).not.toHaveBeenCalled()
   })
 })
 
@@ -131,18 +202,9 @@ describe('ExchangeItemComponent move', () => {
     fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
     fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
     fixture.componentRef.setInput('movable', inputs.movable ?? false)
-    const moved = jest.fn()
-    const viewed = jest.fn()
-    fixture.componentInstance.moveRequested.subscribe(moved)
-    fixture.componentInstance.viewRequested.subscribe(viewed)
     fixture.detectChanges()
     const el = fixture.nativeElement as HTMLElement
-    return {
-      row: el.querySelector<HTMLElement>('.exchange-item')!,
-      button: el.querySelector<HTMLButtonElement>('ds-icon-button[icon="drive_file_move"] button'),
-      moved,
-      viewed,
-    }
+    return { row: el.querySelector<HTMLElement>('.exchange-item')! }
   }
 
   it('is draggable only with write permission, when movable, and not when deleted', () => {
@@ -150,21 +212,6 @@ describe('ExchangeItemComponent move', () => {
     expect(setup({ canWrite: false, movable: true }).row.hasAttribute('draggable')).toBe(false)
     expect(setup({ canWrite: true, movable: false }).row.hasAttribute('draggable')).toBe(false)
     expect(setup({ canWrite: true, movable: true, missing: true }).row.hasAttribute('draggable')).toBe(false)
-  })
-
-  it('offers "Move to…" under the same conditions', () => {
-    expect(setup({ canWrite: true, movable: true }).button).not.toBeNull()
-    expect(setup({ canWrite: false, movable: true }).button).toBeNull()
-    expect(setup({ canWrite: true, movable: false }).button).toBeNull()
-    expect(setup({ canWrite: true, movable: true, missing: true }).button).toBeNull()
-  })
-
-  it('names the file in the title and emits moveRequested without previewing it', () => {
-    const { button, moved, viewed } = setup({ canWrite: true, movable: true })
-    expect(button?.title).toBe('Move guide.md to…')
-    button!.click()
-    expect(moved).toHaveBeenCalledTimes(1)
-    expect(viewed).not.toHaveBeenCalled()
   })
 })
 
