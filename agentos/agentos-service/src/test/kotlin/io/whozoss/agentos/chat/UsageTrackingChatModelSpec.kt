@@ -3,6 +3,7 @@ package io.whozoss.agentos.chat
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeSameInstanceAs
@@ -113,6 +114,60 @@ class UsageTrackingChatModelSpec :
             UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
             accumulator.lastContextTokens shouldBe 15L
             accumulator.lastContextWindow shouldBe null
+        }
+
+        "the cost split of a priced call adds up to the estimate" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
+            // 10 input tokens and 5 output tokens at 1 per token.
+            accumulator.pricedCostSplit() shouldBe CostSplit(10.0, 5.0, 0.0)
+            accumulator.snapshot().knownCost shouldBe 15.0
+        }
+
+        "with a provider-reported cost the split keeps the estimate's proportions and adds up to the provider cost" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                reported.report(30.0)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model, providerCost = reported).call(Prompt("Hello"))
+            accumulator.snapshot().knownCost shouldBe 30.0
+            val split = accumulator.pricedCostSplit()
+            split.input shouldBe (20.0 plusOrMinus 1e-9)
+            split.output shouldBe (10.0 plusOrMinus 1e-9)
+            split.cache shouldBe 0.0
+            split.total shouldBe (30.0 plusOrMinus 1e-9)
+        }
+
+        "a provider-reported cost without pricing is a known cost with no attribution" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                reported.report(7.0)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model.copy(pricing = null), providerCost = reported)
+                .call(Prompt("Hello"))
+            accumulator.snapshot().knownCost shouldBe 7.0
+            accumulator.snapshot().unknownCalls shouldBe 0L
+            accumulator.pricedCostSplit() shouldBe CostSplit.ZERO
+        }
+
+        "the cost split of a streamed call is recorded with the last usage" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.stream(any<Prompt>()) } returns Flux.just(response(), response(withUsage = false))
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+            accumulator.pricedCostSplit() shouldBe CostSplit(10.0, 5.0, 0.0)
         }
 
         "tool rounds each account native usage and wait before executing the tool" {

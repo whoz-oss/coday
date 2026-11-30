@@ -115,7 +115,7 @@ class UsageTrackingChatModel(
         awaitPermission()
         providerCost?.clear()
         return delegate.call(prompt).also {
-            accumulator.record(withProviderCost(CostCalculator.extract(it, apiType, model)), model.contextWindow)
+            record(CostCalculator.extract(it, apiType, model))
         }
     }
 
@@ -216,7 +216,17 @@ class UsageTrackingChatModel(
     }
 
     private fun recordLast(lastUsage: AtomicReference<LlmUsage?>) {
-        lastUsage.getAndSet(null)?.let { accumulator.record(withProviderCost(it), model.contextWindow) }
+        lastUsage.getAndSet(null)?.let { record(it) }
+    }
+
+    /**
+     * Records one request. The cost split follows the estimate's proportions and is scaled to the final cost, so it
+     * adds up to the provider's figure when that replaces the estimate. Without an estimate it stays unattributed.
+     */
+    private fun record(estimated: LlmUsage) {
+        val final = withProviderCost(estimated)
+        val split = CostCalculator.split(estimated, model.pricing)?.scaledTo(final.estimatedCostUsd)
+        accumulator.record(final, model.contextWindow, split)
     }
 
     /** The provider's own figure is authoritative; the estimate remains the fallback. */

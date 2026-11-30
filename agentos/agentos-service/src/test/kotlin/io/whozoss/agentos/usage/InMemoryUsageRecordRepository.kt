@@ -106,6 +106,9 @@ class InMemoryUsageRecordRepository : UsageRecordRepository {
         return UsageCostAggregate(
             cost = records.mapNotNull { it.cost }.sum(),
             unknownCostCount = records.count { it.cost == null }.toLong(),
+            inputCost = records.sumOf { it.inputCost ?: 0.0 },
+            outputCost = records.sumOf { it.outputCost ?: 0.0 },
+            cacheCost = records.sumOf { it.cacheCost ?: 0.0 },
         )
     }
 

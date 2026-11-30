@@ -38,6 +38,7 @@ const notPaused = (): RunCostDto => ({
   paused: false,
   active: true,
   liveTokens: 0,
+  costBreakdown: { input: 0, output: 0, cache: 0 },
   pausedCases: [],
 })
 

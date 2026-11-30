@@ -48,6 +48,26 @@ object CostCalculator : KLogging() {
         )
     }
 
+    /**
+     * Input / output / cache parts of the estimate of [usage]. Null when the cost was not estimable or the model
+     * has no pricing. By construction `split.total` equals `usage.estimatedCostUsd` when it comes from [extract].
+     */
+    fun split(
+        usage: LlmUsage,
+        pricing: ModelPricing?,
+    ): CostSplit? =
+        when {
+            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> null
+            else ->
+                CostSplit(
+                    input = usage.inputTokens * (pricing.inputMTokens ?: 0.0) / 1_000_000.0,
+                    output = usage.outputTokens * (pricing.outputMTokens ?: 0.0) / 1_000_000.0,
+                    cache =
+                        (usage.cacheReadTokens * (pricing.cacheRead ?: 0.0) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)) /
+                            1_000_000.0,
+                )
+        }
+
     private fun nativeInput(
         native: Any?,
         apiType: AiApiType,

@@ -23,6 +23,7 @@ const state = (caseId = 'case-a', canContinue = true): RunCostDto => ({
   paused: true,
   active: true,
   liveTokens: 150,
+  costBreakdown: { input: 6, output: 4, cache: 1 },
   pausedCases: [{ caseId, cost: 12, threshold: 10, ancestor: false, canContinue }],
 })
 const parentPause = (canContinue = true): RunCostDto => ({
@@ -30,6 +31,7 @@ const parentPause = (canContinue = true): RunCostDto => ({
   runCostThreshold: 100,
   pausedCases: [{ caseId: 'parent-case', cost: 12, threshold: 10, ancestor: true, canContinue }],
 })
+const ZERO_SPLIT = { input: 0, output: 0, cache: 0 }
 const totals = {
   recordCount: 1,
   inputTokens: 100,
@@ -155,16 +157,16 @@ describe('CaseUsageComponent', () => {
     fixture.destroy()
   }))
 
-  it('is a readout when the run is paused: the title and figures, no decision, not forced open', fakeAsync(() => {
+  it('is a readout when the run is paused: the title and figures, no decision, nothing forced open', fakeAsync(() => {
     const fixture = render()
     const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ')
 
     expect(text).toContain('Paused · cost threshold reached')
-    expect(text).toContain('12.00')
+    expect(text).toContain('$12.00')
     expect(fixture.nativeElement.querySelector('.usage--paused')).not.toBeNull()
-    expect(fixture.nativeElement.querySelector('details').open).toBe(false)
-    // The decision is asked in the composer (cost pause card), nowhere else.
-    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    expect(popover(fixture)).toBeNull()
+    // The decision is asked in the composer (cost pause card): the strip only has its metric buttons.
+    expect(buttons(fixture).every((button) => button.classList.contains('usage__metric'))).toBe(true)
     expect(text).not.toContain('double threshold')
     expect(text).not.toContain('Stop')
     expect(costs.continueCostRunRunCost).not.toHaveBeenCalled()
@@ -175,45 +177,44 @@ describe('CaseUsageComponent', () => {
   it('never shows an unknown amount as a complete estimate', fakeAsync(() => {
     costs.getRunCost.mockReturnValue(of({ ...state(), unknownCostCount: 1 }))
     const fixture = render()
-    // A partial total is marked as a lower bound by the sign, not by a prose prefix.
+    // A partial total is marked as a lower bound by the sign, and the popover says why in one line.
     expect(fixture.nativeElement.textContent).toContain('\u2265')
-    expect(fixture.nativeElement.textContent).toContain('lower bound')
+    open(fixture, 'cost')
+    expect(popover(fixture)?.textContent).toContain('this cost is a lower bound')
     fixture.destroy()
   }))
 
   it('reports no amount at all when nothing in the run was priced', fakeAsync(() => {
     // A namespace whose models carry no pricing produces this on every run: the sum of known
     // costs is 0 and the count of unknowns is not. "At least 0.00" read as a free run.
-    costs.getRunCost.mockReturnValue(of({ ...state(), cost: 0, unknownCostCount: 2 }))
+    costs.getRunCost.mockReturnValue(of({ ...state(), cost: 0, unknownCostCount: 2, costBreakdown: ZERO_SPLIT }))
     const fixture = render()
-    const text = fixture.nativeElement.textContent as string
-    expect(text).toContain('\u2014')
-    expect(text).not.toContain('0.00 this run')
-    expect(text).toContain('lower bound')
+    expect(metric(fixture, 'cost').textContent).toContain('\u2014')
+    expect(metric(fixture, 'cost').querySelector('.usage__metric-value--strong')?.textContent).not.toContain('0.00')
+    open(fixture, 'cost')
+    expect(popover(fixture)?.textContent).toContain('No priced usage yet')
+    expect(popover(fixture)?.textContent).toContain('this cost is a lower bound')
+    expect(popover(fixture)?.querySelector('.usage__segment')).toBeNull()
     fixture.destroy()
   }))
 
-  it('puts the conversation cost and token total in the summary', fakeAsync(() => {
-    const fixture = render()
-    // The two figures the panel is opened for must be readable without opening it, each under the
-    // word that says what it is.
-    const summary = fixture.nativeElement.querySelector('summary')
-    const labels = Array.from(summary.querySelectorAll('.usage__figure-label')).map((el) =>
+  /** The strip, a metric at a time: Cost, Tokens and, when the context is known, Context. */
+  const buttons = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[]
+  const metric = (fixture: ComponentFixture<CaseUsageComponent>, key: 'cost' | 'tokens' | 'context') =>
+    fixture.nativeElement.querySelector(`button[data-track="CaseUsage-${key}"]`) as HTMLButtonElement
+  const popover = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    fixture.nativeElement.querySelector('#usage-popover') as HTMLElement | null
+  const labelsOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    Array.from(fixture.nativeElement.querySelectorAll('.usage__metric-label')).map((el) =>
       (el as HTMLElement).textContent?.trim()
     )
-    expect(labels).toEqual(['this run', 'threshold', 'conversation', 'tokens'])
-    expect(summary.textContent).toContain('150')
-    // `summary` takes phrasing content: a definition list there is non-conforming.
-    expect(summary.querySelector('dl')).toBeNull()
-    fixture.destroy()
-  }))
+  const segmentsOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
+    Array.from(popover(fixture)?.querySelectorAll('.usage__segment') ?? []) as HTMLElement[]
 
-  /** The value of the summary figure carrying [label], so an assertion names what it reads. */
-  function figure(fixture: ComponentFixture<CaseUsageComponent>, label: string): string | undefined {
-    const pair = Array.from(fixture.nativeElement.querySelectorAll('.usage__figure')).find(
-      (row) => (row as HTMLElement).querySelector('.usage__figure-label')?.textContent?.trim() === label
-    )
-    return (pair as HTMLElement | undefined)?.querySelector('.usage__figure-value')?.textContent?.trim()
+  function open(fixture: ComponentFixture<CaseUsageComponent>, key: 'cost' | 'tokens' | 'context') {
+    metric(fixture, key).click()
+    fixture.detectChanges()
   }
 
   /** The strip with the context input the chat would derive from the events, set before the first render. */
@@ -227,70 +228,218 @@ describe('CaseUsageComponent', () => {
     return fixture
   }
 
-  const gaugeOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
-    fixture.nativeElement.querySelector('summary svg') as SVGElement | null
-  const labelsOf = (fixture: ComponentFixture<CaseUsageComponent>) =>
-    Array.from(fixture.nativeElement.querySelectorAll('summary .usage__figure-label')).map((el) =>
-      (el as HTMLElement).textContent?.trim()
-    )
-
-  it('shows a context gauge with the used and window tokens, as a meter of the percent', fakeAsync(() => {
+  it('shows Cost, Tokens and Context as separate metrics, with no details element', fakeAsync(() => {
     const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
 
-    expect(labelsOf(fixture)).toEqual(['this run', 'threshold', 'conversation', 'tokens', 'context'])
-    expect(figure(fixture, 'context')?.replace(/\s+/g, ' ')).toBe('42k / 200k')
-    const gauge = gaugeOf(fixture)!
-    expect(gauge.getAttribute('role')).toBe('meter')
-    expect(gauge.getAttribute('aria-valuemin')).toBe('0')
-    expect(gauge.getAttribute('aria-valuemax')).toBe('100')
-    expect(gauge.getAttribute('aria-valuenow')).toBe('21')
-    expect(gauge.getAttribute('aria-label')).toBe('Context used: 42,000 of 200,000 tokens (21%)')
-    expect(gauge.classList.contains('usage__gauge--warning')).toBe(false)
-    expect(gauge.classList.contains('usage__gauge--critical')).toBe(false)
+    expect(buttons(fixture).map((button) => button.getAttribute('data-track'))).toEqual([
+      'CaseUsage-cost',
+      'CaseUsage-tokens',
+      'CaseUsage-context',
+    ])
+    expect(labelsOf(fixture)).toEqual(['Cost', 'Tokens', 'Context'])
+    expect(fixture.nativeElement.querySelector('details, summary')).toBeNull()
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+    expect(metric(fixture, 'context').textContent?.replace(/\s+/g, ' ')).toContain('42k / 200k')
+    expect(popover(fixture)).toBeNull()
     fixture.destroy()
   }))
 
-  it('fills the ring by the ratio', fakeAsync(() => {
-    const fixture = renderWithContext({ usedTokens: 100_000, windowTokens: 200_000, ratio: 0.5 })
-    const fill = fixture.nativeElement.querySelector('.usage__gauge-fill') as SVGElement
-    const circumference = Number(fill.getAttribute('stroke-dasharray'))
-
-    expect(circumference).toBeCloseTo(2 * Math.PI * 7)
-    expect(Number(fill.getAttribute('stroke-dashoffset'))).toBeCloseTo(circumference / 2)
-    fixture.destroy()
-  }))
-
-  it('turns to a warning from 70% of the window', fakeAsync(() => {
-    const fixture = renderWithContext({ usedTokens: 150_000, windowTokens: 200_000, ratio: 0.75 })
-
-    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--warning')).toBe(true)
-    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--critical')).toBe(false)
-    fixture.destroy()
-  }))
-
-  it('turns critical from 90% of the window', fakeAsync(() => {
-    const fixture = renderWithContext({ usedTokens: 190_000, windowTokens: 200_000, ratio: 0.95 })
-
-    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--critical')).toBe(true)
-    expect(gaugeOf(fixture)!.classList.contains('usage__gauge--warning')).toBe(false)
-    fixture.destroy()
-  }))
-
-  it('draws no gauge, and no empty context figure, when the context is unknown', fakeAsync(() => {
+  it('leaves Context out while the context is unknown', fakeAsync(() => {
     const fixture = renderWithContext(null)
 
-    expect(labelsOf(fixture)).toEqual(['this run', 'threshold', 'conversation', 'tokens'])
-    expect(gaugeOf(fixture)).toBeNull()
-    expect(fixture.nativeElement.textContent).not.toContain('0%')
+    expect(labelsOf(fixture)).toEqual(['Cost', 'Tokens'])
+    expect(metric(fixture, 'context')).toBeNull()
     fixture.destroy()
   }))
 
-  it('shows the context gauge of a paused run too, still a readout without a decision', fakeAsync(() => {
+  it('leaves Tokens out until the conversation total is loaded', fakeAsync(() => {
+    const fixture = render()
+    runCostState().total.set(null)
+    fixture.detectChanges()
+
+    expect(labelsOf(fixture)).toEqual(['Cost'])
+    fixture.destroy()
+  }))
+
+  it('shows the run cost against its threshold, in USD, on a meter that is critical past the limit', fakeAsync(() => {
+    const fixture = render()
+    const cost = metric(fixture, 'cost')
+    const meter = cost.querySelector('[role="meter"]') as HTMLElement
+
+    expect(cost.textContent?.replace(/\s+/g, ' ')).toContain('$12.00 / $10.00')
+    expect(meter.getAttribute('aria-valuenow')).toBe('100')
+    expect(meter.getAttribute('aria-label')).toBe('Cost $12.00 of $10.00 threshold (100%)')
+    expect(meter.classList.contains('usage__bar--critical')).toBe(true)
+    fixture.destroy()
+  }))
+
+  it('warns from 70% of the threshold, and stays quiet under it', fakeAsync(() => {
+    costs.getRunCost.mockReturnValue(of({ ...state(), cost: 8, paused: false, pausedCases: [] }))
+    const warning = render()
+    const meter = () => metric(warning, 'cost').querySelector('[role="meter"]') as HTMLElement
+    expect(meter().getAttribute('aria-valuenow')).toBe('80')
+    expect(meter().classList.contains('usage__bar--warning')).toBe(true)
+    warning.destroy()
+  }))
+
+  it('shows neither a meter nor a threshold when the run has none', fakeAsync(() => {
+    costs.getRunCost.mockReturnValue(of({ ...state(), runCostThreshold: undefined, paused: false, pausedCases: [] }))
+    const fixture = render()
+    const cost = metric(fixture, 'cost')
+
+    expect(cost.textContent).toContain('$12.00')
+    expect(cost.textContent).not.toContain('/')
+    expect(cost.querySelector('[role="meter"]')).toBeNull()
+    open(fixture, 'cost')
+    expect(popover(fixture)?.querySelector('.usage__progress')).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('opens the cost breakdown directly, as stacked Input, Output, Cache and Other, with no switch inside', fakeAsync(() => {
+    // 12 of cost, 11 attributed: the last dollar has no category.
+    const fixture = render()
+    open(fixture, 'cost')
+
+    expect(metric(fixture, 'cost').getAttribute('aria-expanded')).toBe('true')
+    expect(metric(fixture, 'cost').getAttribute('aria-controls')).toBe('usage-popover')
+    expect(popover(fixture)?.getAttribute('role')).toBe('dialog')
+    expect(popover(fixture)?.getAttribute('aria-label')).toBe('Cost breakdown')
+    expect(segmentsOf(fixture).map((segment) => segment.className.match(/usage__segment--(\w+)/)?.[1])).toEqual([
+      'input',
+      'output',
+      'cache',
+      'other',
+    ])
+    const text = popover(fixture)?.textContent?.replace(/\s+/g, ' ') ?? ''
+    expect(text).toContain('Input $6.00')
+    expect(text).toContain('Output $4.00')
+    expect(text).toContain('Cache $1.00')
+    expect(text).toContain('Other $1.00')
+    expect(text).toContain('100% of $10.00')
+    // No tab, no switcher: the metric that was clicked is the visualisation.
+    expect(popover(fixture)?.querySelector('button, [role="tab"], [role="tablist"]')).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('has no Other segment when the breakdown adds up to the cost', fakeAsync(() => {
+    costs.getRunCost.mockReturnValue(of({ ...state(), costBreakdown: { input: 6, output: 5, cache: 1 } }))
+    const fixture = render()
+    open(fixture, 'cost')
+
+    expect(popover(fixture)?.querySelector('.usage__segment--other')).toBeNull()
+    expect(popover(fixture)?.textContent).not.toContain('Other')
+    fixture.destroy()
+  }))
+
+  it('opens the token breakdown on a click on Tokens, in place of the cost one', fakeAsync(() => {
+    const fixture = render()
+    open(fixture, 'cost')
+    open(fixture, 'tokens')
+
+    expect(popover(fixture)?.getAttribute('aria-label')).toBe('Token breakdown')
+    expect(metric(fixture, 'cost').getAttribute('aria-expanded')).toBe('false')
+    expect(metric(fixture, 'tokens').getAttribute('aria-expanded')).toBe('true')
+    // totals: 100 input, 50 output, nothing from the cache.
+    expect(segmentsOf(fixture).map((segment) => segment.className.match(/usage__segment--(\w+)/)?.[1])).toEqual([
+      'input',
+      'output',
+    ])
+    const text = popover(fixture)?.textContent?.replace(/\s+/g, ' ') ?? ''
+    expect(text).toContain('Input 100')
+    expect(text).toContain('Output 50')
+    fixture.destroy()
+  }))
+
+  it('adds the tokens read from and written to the cache into Cache', fakeAsync(() => {
+    usage.aggregateByCaseTreeUsageRecord.mockReturnValue(
+      of({ ...totals, cacheReadTokens: 300, cacheWriteTokens: 200, totalTokens: 650 })
+    )
+    const fixture = render()
+    open(fixture, 'tokens')
+
+    expect(popover(fixture)?.textContent?.replace(/\s+/g, ' ')).toContain('Cache 500')
+    fixture.destroy()
+  }))
+
+  it('closes on a second click on the same metric, on Escape and on a click outside', fakeAsync(() => {
+    const fixture = render()
+
+    open(fixture, 'tokens')
+    expect(popover(fixture)).not.toBeNull()
+    open(fixture, 'tokens')
+    expect(popover(fixture)).toBeNull()
+    expect(metric(fixture, 'tokens').getAttribute('aria-expanded')).toBe('false')
+
+    open(fixture, 'cost')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    fixture.detectChanges()
+    expect(popover(fixture)).toBeNull()
+
+    open(fixture, 'cost')
+    document.body.click()
+    fixture.detectChanges()
+    expect(popover(fixture)).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('stays open on a click inside the popover', fakeAsync(() => {
+    const fixture = render()
+    open(fixture, 'cost')
+
+    popover(fixture)!.click()
+    fixture.detectChanges()
+    expect(popover(fixture)).not.toBeNull()
+    fixture.destroy()
+  }))
+
+  it('shows the context on a single bar, with no segment, tinted as the window runs out', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+    open(fixture, 'context')
+
+    expect(popover(fixture)?.getAttribute('aria-label')).toBe('Context usage')
+    expect(segmentsOf(fixture)).toEqual([])
+    const bars = popover(fixture)!.querySelectorAll('[role="meter"]')
+    expect(bars.length).toBe(1)
+    const bar = bars[0] as HTMLElement
+    expect(bar.getAttribute('aria-valuenow')).toBe('21')
+    expect(bar.getAttribute('aria-label')).toBe('Context used: 42,000 of 200,000 tokens (21%)')
+    expect(bar.classList.contains('usage__bar--warning')).toBe(false)
+    expect(bar.classList.contains('usage__bar--critical')).toBe(false)
+    expect(popover(fixture)?.textContent?.replace(/\s+/g, ' ')).toContain('42k / 200k')
+    fixture.destroy()
+  }))
+
+  it('turns the context bar to a warning from 70% of the window and critical from 90%', fakeAsync(() => {
+    const warning = renderWithContext({ usedTokens: 150_000, windowTokens: 200_000, ratio: 0.75 })
+    open(warning, 'context')
+    const bar = () => popover(warning)!.querySelector('[role="meter"]') as HTMLElement
+    expect(bar().classList.contains('usage__bar--warning')).toBe(true)
+    expect(bar().classList.contains('usage__bar--critical')).toBe(false)
+    warning.componentRef.setInput('context', { usedTokens: 190_000, windowTokens: 200_000, ratio: 0.95 })
+    warning.detectChanges()
+    expect(bar().classList.contains('usage__bar--critical')).toBe(true)
+    expect(bar().classList.contains('usage__bar--warning')).toBe(false)
+    warning.destroy()
+  }))
+
+  it('closes the context popover when the context becomes unknown', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+    open(fixture, 'context')
+    expect(popover(fixture)).not.toBeNull()
+
+    fixture.componentRef.setInput('context', null)
+    fixture.detectChanges()
+    expect(popover(fixture)).toBeNull()
+    expect(metric(fixture, 'context')).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('shows the context metric of a paused run too, still a readout without a decision', fakeAsync(() => {
     const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
 
     expect(fixture.nativeElement.textContent).toContain('Paused · cost threshold reached')
-    expect(gaugeOf(fixture)).not.toBeNull()
-    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    expect(metric(fixture, 'context')).not.toBeNull()
+    expect(buttons(fixture).every((button) => button.classList.contains('usage__metric'))).toBe(true)
     fixture.destroy()
   }))
 
@@ -300,9 +449,9 @@ describe('CaseUsageComponent', () => {
     const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ')
 
     expect(text).toContain('Paused · cost threshold reached')
-    expect(fixture.nativeElement.querySelector('details').open).toBe(false)
-    expect(figure(fixture, 'threshold')).toBe('100.00')
-    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    expect(popover(fixture)).toBeNull()
+    expect(metric(fixture, 'cost').textContent?.replace(/\s+/g, ' ')).toContain('/ $100.00')
+    expect(buttons(fixture).every((button) => button.classList.contains('usage__metric'))).toBe(true)
     fixture.destroy()
   }))
 
@@ -313,10 +462,10 @@ describe('CaseUsageComponent', () => {
     const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ')
 
     expect(text).toContain('Paused · cost threshold reached')
-    expect(fixture.nativeElement.querySelector('details').open).toBe(false)
+    expect(popover(fixture)).toBeNull()
     expect(text).not.toContain('parent-case')
     expect(text).not.toContain('double threshold')
-    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    expect(buttons(fixture).every((button) => button.classList.contains('usage__metric'))).toBe(true)
     fixture.destroy()
   }))
 
@@ -383,7 +532,7 @@ describe('CaseUsageComponent', () => {
 
     expect(runCostState().paused()).toBe(true)
     expect(fixture.nativeElement.textContent).toContain('Paused · cost threshold reached')
-    expect(fixture.nativeElement.querySelector('details').open).toBe(false)
+    expect(popover(fixture)).toBeNull()
     expect(usage.aggregateByCaseTreeUsageRecord).toHaveBeenCalledTimes(aggregateCalls)
     fixture.destroy()
   }))
@@ -424,8 +573,8 @@ describe('CaseUsageComponent', () => {
     rebind(fixture, 'case-a', false)
     tick(0)
     fixture.detectChanges()
-    expect(fixture.nativeElement.textContent).toContain('20.00 recorded')
-    expect(fixture.nativeElement.querySelector('button')).toBeNull()
+    expect(fixture.nativeElement.textContent).toContain('$20.00')
+    expect(buttons(fixture).every((button) => button.classList.contains('usage__metric'))).toBe(true)
     const calls = costs.getRunCost.mock.calls.length
     tick(10000)
     expect(costs.getRunCost).toHaveBeenCalledTimes(calls)
