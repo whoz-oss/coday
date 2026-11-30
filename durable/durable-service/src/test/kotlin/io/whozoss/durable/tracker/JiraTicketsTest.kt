@@ -106,27 +106,4 @@ class JiraTicketsTest {
         assertEquals("no Jira project configured on the watch", noProject.error)
     }
 
-    @Test
-    fun `in mcp mode the tickets are searched and created with the Atlassian tools, and the cloud id is required`() {
-        val mcp = DurableProperties(jira = DurableProperties.Jira(mode = "mcp", cloudId = "acme.atlassian.net"))
-        val created = mapper.readTree("""{"key":"BUG-9","id":"1"}""")
-        val answers = mutableListOf(ok("""{"issues":[]}"""), AppToolResult(true, "created", created))
-        val tools = FakeAppTools { _, _ -> answers.removeAt(0) }
-
-        val outcome = JiraTickets(mcp, McpJiraApi(mcp.jira, tools)).ensureTicket(watch, incident)
-
-        assertEquals("BUG-9", outcome.key)
-        val (_, searchTool, search) = tools.calls[0]
-        assertEquals("ATLASSIAN__searchJiraIssuesUsingJql", searchTool)
-        assertEquals("acme.atlassian.net", search["cloudId"])
-        val (_, createTool, payload) = tools.calls[1]
-        assertEquals("ATLASSIAN__createJiraIssue", createTool)
-        assertEquals("BUG", payload["projectKey"])
-        assertEquals("Bug", payload["issueType"])
-        assertEquals(listOf("coday-durable", "durable-0123456789abcdef-1"), payload["labels"])
-
-        val noCloud = DurableProperties(jira = DurableProperties.Jira(mode = "mcp"))
-        val outcomeWithoutCloud = JiraTickets(noCloud, McpJiraApi(noCloud.jira, FakeAppTools())).ensureTicket(watch, incident)
-        assertTrue("DURABLE_JIRA_CLOUD_ID is not set" in outcomeWithoutCloud.error!!)
-    }
 }

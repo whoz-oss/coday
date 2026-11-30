@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeCall
@@ -14,6 +15,7 @@ import io.whozoss.durable.domain.ReadinessVerdict
 import io.whozoss.durable.pipeline.Candidate
 import io.whozoss.durable.store.JudgeLedger
 import mu.KLogging
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -46,7 +48,18 @@ class JevJudge(
     private val clock: Clock,
     clientOverride: JevClient? = null,
     appTools: AppTools? = null,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : Judge {
+    @Autowired
+    constructor(
+        properties: DurableProperties,
+        mapper: ObjectMapper,
+        ledger: JudgeLedger,
+        clock: Clock,
+        appTools: AppTools,
+        settings: DurableSettingsService,
+    ) : this(properties, mapper, ledger, clock, null, appTools, settings)
+
     private val props = properties.judge
     private val callsBySweep = ConcurrentHashMap<String, AtomicInteger>()
     private val criticalityCommand = JevCommand.load(mapper, "criticality")
@@ -55,18 +68,23 @@ class JevJudge(
     private val readinessCommand = JevCommand.load(mapper, "readiness")
 
     private val client: JevClient by lazy {
-        clientOverride ?: JevClient(props.baseUrl.trim(), props.apiKey, mapper, Duration.ofSeconds(props.timeoutSeconds))
+        clientOverride ?: JevClient("", "", mapper, Duration.ofSeconds(props.timeoutSeconds))
     }
 
     /** The AgentOS route; null when the direct route is used or when there is no way to call AgentOS. */
-    private val agentOsClient: AgentOsJevClient? =
-        if (clientOverride == null && props.useAgentOs && appTools != null) {
-            AgentOsJevClient(appTools, mapper, props.integration, props.operation.trim())
-        } else {
-            null
-        }
+    private val override = clientOverride
+    private val appTools = if (clientOverride == null) appTools else null
 
-    override val enabled: Boolean get() = if (agentOsClient != null) props.model.isNotBlank() else props.configured
+    /** Constructed per call so integration, operation and model edits take effect immediately. */
+    private fun agentOsClient(): AgentOsJevClient? = this.appTools?.let {
+        AgentOsJevClient(it, mapper, settings.current().judgeIntegration, settings.current().judgeOperation)
+    }
+
+    override val enabled: Boolean get() = when {
+        override != null -> props.model.isNotBlank()
+        agentOsClient() != null -> settings.current().judgeModel.isNotBlank()
+        else -> props.configured
+    }
 
     override fun criticality(group: Candidate, scope: JudgeScope): Judged<Double?> {
         val state = mapper.createObjectNode().set<JsonNode>("group", groupState(group))
@@ -183,19 +201,21 @@ class JevJudge(
     ): JevResult? {
         if (!enabled) return null
         // Through AgentOS the call runs for the watch owner in the watch namespace: without them there is nobody to call as.
-        if (agentOsClient != null && scope.namespaceId.isNullOrBlank()) {
+        if (agentOsClient() != null && scope.namespaceId.isNullOrBlank()) {
             logger.info { "[Jev] ${command.name}: no namespace in the scope, jev goes through AgentOS: rules only" }
             return null
         }
         val budget = scope.sweepId?.let { callsBySweep.computeIfAbsent(it) { AtomicInteger() } }
-        if (budget != null && budget.incrementAndGet() > props.maxCallsPerSweep) {
-            logger.info { "[Jev] call budget of ${props.maxCallsPerSweep} reached for sweep ${scope.sweepId}: rules only" }
+        val maxCalls = if (override == null) settings.current().judgeMaxCallsPerSweep else props.maxCallsPerSweep
+        if (budget != null && budget.incrementAndGet() > maxCalls) {
+            logger.info { "[Jev] call budget of $maxCalls reached for sweep ${scope.sweepId}: rules only" }
             return null
         }
         val callId = UUID.randomUUID().toString()
         return try {
-            val result = agentOsClient?.ask(scope.namespaceId.orEmpty(), scope.owner, props.model, state, questions)
-                ?: client.ask(props.model, state, questions)
+            val model = if (override == null) settings.current().judgeModel else props.model
+            val result = agentOsClient()?.ask(scope.namespaceId.orEmpty(), scope.owner, model, state, questions)
+                ?: client.ask(model, state, questions)
             ledger.record(
                 JudgeCall(
                     id = callId, sweepId = scope.sweepId, incidentFingerprint = fingerprint,
@@ -211,7 +231,7 @@ class JevJudge(
             ledger.record(
                 JudgeCall(
                     id = callId, sweepId = scope.sweepId, incidentFingerprint = fingerprint,
-                    command = command.name, version = command.version, model = props.model,
+                    command = command.name, version = command.version, model = if (override == null) settings.current().judgeModel else props.model,
                     tokensIn = 0, tokensOut = 0, usd = 0.0, ok = false, answer = null,
                     error = e.message?.take(300), at = clock.instant(),
                 ),

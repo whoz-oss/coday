@@ -2,6 +2,7 @@ package io.whozoss.durable.github
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.EvidenceSample
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.SourceKind
@@ -43,8 +44,10 @@ class GithubIssuesAdapter(
     properties: DurableProperties,
     private val github: GithubClient,
     private val incidents: IncidentRepository,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : SourceAdapter {
     private val props = properties.github
+    private fun hosts() = settings.current().githubWebHosts.split(',', ';').map { it.trim().lowercase().removePrefix("www.") }.filter { it.isNotEmpty() }.toSet().ifEmpty { props.hosts }
 
     override val kind = SourceKind.GITHUB_ISSUES
     override val label = "GitHub issues"
@@ -60,7 +63,7 @@ class GithubIssuesAdapter(
     override fun recognizes(input: String): Boolean {
         val text = input.trim()
         if (text.isEmpty()) return false
-        return when (val parsed = GithubUrls.parse(text, props.hosts)) {
+        return when (val parsed = GithubUrls.parse(text, hosts())) {
             null -> !GithubUrls.isActionsText(text) && GithubUrls.REPO_QUALIFIER.containsMatchIn(text) && ISSUE_TEXT.containsMatchIn(text)
             is GithubAddress.Actions, is GithubAddress.ForeignHost -> false
             // Every other page of a GitHub host is claimed too, so that inspect can say WHY it is not a list of issues.
@@ -73,7 +76,7 @@ class GithubIssuesAdapter(
         require(input.isNotEmpty()) { "Paste a GitHub issues address or a GitHub search" }
         val query: String
         var link: String? = null
-        when (val parsed = GithubUrls.parse(input, props.hosts)) {
+        when (val parsed = GithubUrls.parse(input, hosts())) {
             null -> {
                 require(!GithubUrls.isActionsText(input)) {
                     "This is a GitHub Actions query: watch it with the kind GITHUB_ACTIONS (https://github.com/<owner>/<repo>/actions)"
@@ -317,7 +320,7 @@ class GithubIssuesAdapter(
     private fun instant(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
     private fun foreignHost(host: String) =
-        "The host $host is not a GitHub address of this installation (allowed: ${props.hosts.sorted().joinToString()}): coday-durable only reads " +
+        "The host $host is not a GitHub address of this installation (allowed: ${hosts().sorted().joinToString()}): coday-durable only reads " +
             "GitHub through the AgentOS GITHUB_API integration and never fetches another host. A GitHub Enterprise Server host is added with " +
             "DURABLE_GITHUB_WEB_HOSTS."
 

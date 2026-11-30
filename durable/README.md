@@ -42,6 +42,17 @@ cd durable
 Dedicated Neo4j, like Factory: embedded by default (`~/.coday/durable/data/database`), or a
 standalone server with `DURABLE_PERSISTENCE_MODE=neo4j` + `DURABLE_NEO4J_URI/USERNAME/PASSWORD`.
 
+### Runtime integration configuration
+
+Operators configure AgentOS integration names, Jira site/type/limits, Datadog link site, GitHub hosts,
+Slack tool, JEV model/operation, Factory integrations, scheduling, supervision and diagnosis quotas through
+`GET` / `PUT /api/durable/admin/settings` (the Admin page). The saved settings take effect on the next call or
+sweep; no integration credential is held by durable and no restart is needed. The only bootstrap environment
+values normally needed locally are `AGENTOS_URL`, `FACTORY_URL`, and `DURABLE_LOCAL_STEERING`.
+
+The table below is legacy/bootstrap reference. Do not configure integration secrets, Jira MCP mode/cloud IDs,
+or direct Slack/JEV/Datadog credentials in durable environment variables.
+
 | Variable | Purpose |
 |---|---|
 | `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog REST API (dashboards read + logs read); without the keys Datadog goes through AgentOS |

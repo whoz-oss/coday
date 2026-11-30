@@ -1,11 +1,17 @@
 package io.whozoss.durable.store
 
+import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
 import java.time.Instant
+
+interface SettingsRepository {
+    fun load(): DurableSettings?
+    fun save(settings: DurableSettings): DurableSettings
+}
 
 interface WatchRepository {
     fun save(watch: Watch): Watch

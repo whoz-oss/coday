@@ -3,8 +3,8 @@ package io.whozoss.durable.tracker
 import io.whozoss.durable.agentos.AppToolResult
 
 /**
- * What the pipeline needs from Jira, whatever carries it: the Jira Cloud REST API v3 exposed by an AgentOS `HTTP_API`
- * integration ([RestJiraApi], default), or the Atlassian MCP server ([McpJiraApi]); `durable.jira.mode` picks one.
+ * What the pipeline needs from Jira: the Jira Cloud REST API v3 exposed by an AgentOS `HTTP_API`
+ * integration ([RestJiraApi]).
  *
  * Every call runs for [owner] (the watch owner: his connection / credential in AgentOS) in [namespaceId], and never
  * throws for a Jira or AgentOS refusal: it answers [JiraResult.Failure] with AgentOS's error type and message.

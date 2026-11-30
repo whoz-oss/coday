@@ -1,5 +1,6 @@
 package io.whozoss.durable.support
 
+import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
@@ -10,7 +11,14 @@ import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.JudgeLedger
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
+import io.whozoss.durable.store.SettingsRepository
 import java.time.Instant
+
+class InMemorySettingsRepository : SettingsRepository {
+    var settings: DurableSettings? = null
+    override fun load(): DurableSettings? = settings
+    override fun save(settings: DurableSettings): DurableSettings = settings.also { this.settings = it }
+}
 
 class InMemoryWatchRepository : WatchRepository {
     val items = linkedMapOf<String, Watch>()

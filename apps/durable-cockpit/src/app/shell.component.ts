@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, inject, signal } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
 import { ThemePickerComponent } from '@whoz-oss/design-system'
 import { DurableApiService } from './core/durable-api.service'
@@ -25,20 +26,26 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
       <nav class="links" aria-label="coday-durable navigation">
         <a routerLink="/watches" routerLinkActive="active" ariaCurrentWhenActive="page">Watches</a>
         <a routerLink="/connections" routerLinkActive="active" ariaCurrentWhenActive="page">Connections</a>
+        <a routerLink="/admin" routerLinkActive="active" ariaCurrentWhenActive="page">Admin</a>
       </nav>
       <div class="right">
         @if (manifest(); as m) {
-          <div class="config">
+          <a
+            class="config"
+            routerLink="/admin"
+            title="Open the Admin settings"
+            aria-label="Configuration status: open the Admin settings"
+          >
             @for (item of configItems(m); track item.label) {
               <span [class]="status(item.ok ? 'ok' : 'warn')" [title]="item.ok ? 'Configured' : 'Not configured'">
                 {{ item.label }}
               </span>
             }
-          </div>
+          </a>
         } @else if (down()) {
-          <div class="config">
+          <a class="config" routerLink="/admin" title="Open the Admin settings">
             <span [class]="status('bad')">Service unreachable</span>
-          </div>
+          </a>
         }
         <button
           class="btn btn-secondary btn-sm agent-toggle"
@@ -129,6 +136,7 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
+      text-decoration: none;
     }
     .page {
       width: min(1180px, 100%);
@@ -186,15 +194,28 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
 })
 export class ShellComponent implements OnDestroy {
   private readonly api = inject(DurableApiService)
+  private readonly destroyRef = inject(DestroyRef)
   protected readonly drawer = inject(SupervisorDrawerService)
   protected readonly manifest = signal<ModuleManifest | null>(null)
   protected readonly down = signal(false)
   protected readonly status = statusClass
 
   constructor() {
-    this.api.module().subscribe({ next: (m) => this.manifest.set(m), error: () => this.down.set(true) })
+    this.loadManifest()
+    // The pills tell what the service is configured with: saving the Admin settings can change it.
+    this.api.settingsSaved$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadManifest())
     // The badge of open questions lives in the topbar, drawer open or not.
     this.drawer.start()
+  }
+
+  private loadManifest(): void {
+    this.api.module().subscribe({
+      next: (m) => {
+        this.manifest.set(m)
+        this.down.set(false)
+      },
+      error: () => this.down.set(true),
+    })
   }
 
   ngOnDestroy(): void {

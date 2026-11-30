@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.durable.agentos.AppConnections
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import mu.KLogging
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -19,14 +20,11 @@ class DatadogClientConfiguration {
         tools: AppTools,
         connections: AppConnections,
         mapper: ObjectMapper,
-    ): DatadogClient =
-        if (properties.datadog.useApi) {
-            logger.info { "[Durable] Datadog through the REST API (${properties.datadog.baseUrl})" }
-            HttpDatadogClient(properties, mapper)
-        } else {
-            logger.info { "[Durable] Datadog through AgentOS, integration ${properties.datadog.integration}" }
-            McpDatadogClient(properties, tools, connections, mapper)
-        }
+        settings: DurableSettingsService,
+    ): DatadogClient {
+        logger.info { "[Durable] Datadog through AgentOS; the integration is selected at runtime from Durable settings" }
+        return McpDatadogClient(properties, tools, connections, mapper, settings)
+    }
 
     companion object : KLogging()
 }

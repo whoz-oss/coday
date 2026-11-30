@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router'
+import { AdminComponent } from './features/admin/admin.component'
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'watches' },
@@ -26,6 +27,11 @@ export const routes: Routes = [
     path: 'connections',
     loadComponent: () => import('./features/connections/connections.component').then((m) => m.ConnectionsComponent),
     title: 'Connections · coday-durable',
+  },
+  {
+    path: 'admin',
+    component: AdminComponent,
+    title: 'Admin · coday-durable',
   },
   {
     path: 'incidents/:id',

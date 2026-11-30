@@ -1,6 +1,7 @@
 package io.whozoss.durable.tracker
 
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.pipeline.EvidenceBrief
@@ -40,8 +41,8 @@ interface TicketTracker {
 class JiraTickets(
     properties: DurableProperties,
     private val api: JiraApi,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : TicketTracker {
-    private val jira = properties.jira
     private val transitions = JiraTransitions(api)
 
     override fun transition(watch: Watch, incident: WorkItem, target: String): TransitionOutcome =
@@ -74,7 +75,7 @@ class JiraTickets(
 
         return when (
             val created = api.create(
-                watch.namespaceId, watch.owner, project, jira.issueType,
+                watch.namespaceId, watch.owner, project, settings.current().jiraIssueType,
                 EvidenceBrief.title(incident), EvidenceBrief.body(incident, watch), listOf(LABEL, label),
             )
         ) {

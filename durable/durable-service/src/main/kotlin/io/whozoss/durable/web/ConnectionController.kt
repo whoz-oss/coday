@@ -1,13 +1,14 @@
 package io.whozoss.durable.web
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.durable.agentos.AgentOsAgentOption
 import io.whozoss.durable.agentos.AgentOsDirectory
 import io.whozoss.durable.agentos.AgentOsNamespaceOption
 import io.whozoss.durable.agentos.AppConnections
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
-import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.factory.FactoryScopes
 import io.whozoss.durable.factory.FactoryWorkflowOption
 import io.whozoss.durable.factory.FactoryWorkflows
@@ -29,7 +30,11 @@ data class ConnectionsView(
     val jiraIntegration: String,
     /** The read-only GitHub integration the GitHub sources read through (issues, Actions runs). */
     val githubIntegration: String,
-    /** AgentOS's view: one entry per integration coday-durable is granted (status, canAuthorize…). */
+    val slackIntegration: String,
+    val judgeIntegration: String,
+    val factoryIntegration: String,
+    val factoryAuthoringIntegration: String,
+    /** AgentOS's view, filtered to the integrations coday-durable is configured to use in Admin. */
     val connections: JsonNode,
 )
 
@@ -78,20 +83,43 @@ class FactoryDirectoryController(private val factory: FactoryWorkflows, private 
 @RestController
 @RequestMapping("/api/durable/connections")
 class ConnectionController(
-    private val properties: DurableProperties,
+    private val settings: DurableSettingsService,
     private val connections: AppConnections,
     private val tools: AppTools,
+    private val mapper: ObjectMapper = ObjectMapper(),
 ) {
     @GetMapping
-    fun list(@RequestParam namespaceId: String, http: HttpServletRequest): ConnectionsView =
+    fun list(@RequestParam namespaceId: String, http: HttpServletRequest): ConnectionsView = settings.current().let { configured ->
+        val active = setOf(
+            configured.jiraIntegration,
+            configured.datadogIntegration,
+            configured.githubIntegration,
+            configured.slackIntegration,
+            configured.judgeIntegration,
+            configured.factoryIntegration,
+            configured.factoryAuthoringIntegration,
+        ).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val raw = connections.list(namespaceId, http.callerIdentity())
+        val filtered = if (raw.isArray) {
+            mapper.createArrayNode().apply {
+                raw.filter { it.path("integration").asText() in active }.forEach { add(it) }
+            }
+        } else {
+            raw
+        }
         ConnectionsView(
             namespaceId = namespaceId,
-            datadogMode = if (properties.datadog.useApi) "api" else "agentos",
-            datadogIntegration = properties.datadog.integration,
-            jiraIntegration = properties.jira.integrationName,
-            githubIntegration = properties.github.integrationName,
-            connections = connections.list(namespaceId, http.callerIdentity()),
+            datadogMode = "agentos",
+            datadogIntegration = configured.datadogIntegration,
+            jiraIntegration = configured.jiraIntegration,
+            githubIntegration = configured.githubIntegration,
+            slackIntegration = configured.slackIntegration,
+            judgeIntegration = configured.judgeIntegration,
+            factoryIntegration = configured.factoryIntegration,
+            factoryAuthoringIntegration = configured.factoryAuthoringIntegration,
+            connections = filtered,
         )
+    }
 
     @PostMapping("/{integration}/authorize")
     fun authorize(@PathVariable integration: String, @RequestBody input: AuthorizeInput, http: HttpServletRequest): JsonNode =

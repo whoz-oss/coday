@@ -407,35 +407,15 @@ agentos:
       - name: coday-durable
         # Override with env var: AGENTOS_APP_CODAY_DURABLE_KEY
         key: ${AGENTOS_APP_CODAY_DURABLE_KEY:}
-        # Integration names as configured in the namespace: AGENTOS_APP_CODAY_DURABLE_JIRA_REST (JIRA, the Jira Cloud REST v3
-        # HTTP_API integration, `durable.jira.mode: rest`, all its tools), AGENTOS_APP_CODAY_DURABLE_JIRA (ATLASSIAN, the
-        # Atlassian MCP server, `durable.jira.mode: mcp`) and AGENTOS_APP_CODAY_DURABLE_DATADOG (DATADOG, the official
-        # Datadog MCP server; its URL needs ?toolsets=core,dashboards for get_datadog_dashboard).
+        # Integration names as configured in the namespace: ATLASSIAN_JIRA (Jira Cloud REST v3 HTTP_API),
+        # DATADOG (official Datadog MCP server; its URL needs ?toolsets=core,dashboards for get_datadog_dashboard),
+        # GITHUB (GitHub integration), FACTORY_WORKSTREAM / FACTORY_AUTHORING, SLACK and JEV.
         tools:
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA_REST:JIRA}__*
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__createJiraIssue
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__searchJiraIssuesUsingJql
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__getAccessibleAtlassianResources
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__transitionJiraIssue
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__getJiraIssue
-          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN}__addOrEditJiraIssueComment
+          - ${AGENTOS_APP_CODAY_DURABLE_JIRA:ATLASSIAN_JIRA}__*
           - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__search_datadog_logs
           - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__get_datadog_dashboard
           - ${AGENTOS_APP_CODAY_DURABLE_DATADOG:DATADOG}__search_datadog_dashboards
-        # GitHub (AGENTOS_APP_CODAY_DURABLE_GITHUB, GITHUB_API: the read-only HTTP_API integration of agentos-config/integrations/GITHUB_API.yaml,
-        # credential = the Auth Setting GITHUB_TOKEN of the watch owner): only the seven reads the issue / Actions watches use. No write exists
-        # in that integration, and none is granted here.
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__searchIssues
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__getIssue
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listIssueComments
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listWorkflowRuns
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listWorkflowRunsForWorkflow
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__getWorkflowRun
-          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB_API}__listWorkflowRunJobs
-        # Factory (AGENTOS_APP_CODAY_DURABLE_FACTORY, FACTORY_WORKSTREAM: start_workflow and get_workflow of the sweeps) and its registry of definitions
-        # (AGENTOS_APP_CODAY_DURABLE_FACTORY_AUTHORING, FACTORY_AUTHORING: only list_definitions, to pin `type@version` or disambiguate a 409), Slack
-        # (AGENTOS_APP_CODAY_DURABLE_SLACK, SLACK: chat.postMessage, see agentos-config/integrations/SLACK.yaml) and the jev judge
-        # (AGENTOS_APP_CODAY_DURABLE_JEV, JEV: see agentos-config/integrations/JEV.yaml). Each call runs as the owner of the watch.
+          - ${AGENTOS_APP_CODAY_DURABLE_GITHUB:GITHUB}__*
           - ${AGENTOS_APP_CODAY_DURABLE_FACTORY:FACTORY_WORKSTREAM}__*
           - ${AGENTOS_APP_CODAY_DURABLE_FACTORY_AUTHORING:FACTORY_AUTHORING}__list_definitions
           - ${AGENTOS_APP_CODAY_DURABLE_SLACK:SLACK}__*

@@ -1,6 +1,8 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
+import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.EvidenceSample
 import io.whozoss.durable.domain.IncidentCategory
@@ -38,9 +40,12 @@ class RunSequencingTest {
         actions = WatchActions(mode = WatchMode.FIX),
     ).also { watches.save(it) }
 
-    private fun service(agent: String = "Supervisor") = RunSequencingService(
-        DurableProperties(supervisor = DurableProperties.Supervisor(agent = agent)), watches, incidents, sweeps, agentOs, clock,
-    )
+    private fun service(agent: String = "Supervisor"): RunSequencingService {
+        val properties = DurableProperties(supervisor = DurableProperties.Supervisor(agent = agent))
+        val settings = DurableSettingsService(properties)
+        if (agent.isBlank()) settings.update(DurableSettings(supervisorAgent = "", defaultArchitectAgent = ""))
+        return RunSequencingService(properties, watches, incidents, sweeps, agentOs, clock, settings = settings)
+    }
 
     private fun item(
         key: String,

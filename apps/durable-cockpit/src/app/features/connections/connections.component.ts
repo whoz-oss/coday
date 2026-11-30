@@ -13,7 +13,7 @@ import { Connection, ConnectionsView, NamespaceOption, ToolDescription, ToolResu
 import { NamespaceStore } from '../../core/namespace'
 import { statusClass } from '../../shared/pills'
 
-/** How long the page keeps checking for a connection after the popup opened (AgentOS waits 2 min by default). */
+// Refresh watcher
 const WAIT_MS = 150_000
 const CHECK_EVERY_MS = 2_000
 
@@ -30,7 +30,7 @@ const CHECK_EVERY_MS = 2_000
     <ds-section-header
       class="section"
       title="Connections"
-      description="Datadog, Jira and GitHub are reached through AgentOS with your own connections: connect once, every sweep and ticket reuses it."
+      description="Datadog, Jira, GitHub, Slack and the judge are reached through AgentOS with your own connections: connect once, every sweep and ticket reuses it. Integration names are set on the Admin page."
     />
 
     <section class="card stack ns">
@@ -75,12 +75,6 @@ const CHECK_EVERY_MS = 2_000
     }
 
     @if (view(); as v) {
-      @if (v.datadogMode === 'api') {
-        <div class="note">
-          Datadog is read with coday-durable's own API keys (DURABLE_DATADOG_API_KEY / APP_KEY): the Datadog connection
-          below is not used. Unset the keys or set DURABLE_DATADOG_MODE=agentos to use it.
-        </div>
-      }
       @if (v.githubIntegration; as github) {
         <div class="note" role="note">
           GitHub (<span class="mono">{{ github }}</span
@@ -391,6 +385,12 @@ export class ConnectionsComponent {
     if (c.integration === v.jiraIntegration) return 'Jira — tickets (source and incident tickets)'
     if (v.githubIntegration && c.integration === v.githubIntegration)
       return 'GitHub — issues and Actions runs (read-only)'
+    if (v.slackIntegration && c.integration === v.slackIntegration) return 'Slack — channel notifications'
+    if (v.judgeIntegration && c.integration === v.judgeIntegration)
+      return 'Judge (jev) — log & ticket readiness via Requesty / System One'
+    if (v.factoryIntegration && c.integration === v.factoryIntegration) return 'Factory — workflow runs & execution'
+    if (v.factoryAuthoringIntegration && c.integration === v.factoryAuthoringIntegration)
+      return 'Factory — workflow definitions registry'
     return c.integration
   }
 

@@ -43,50 +43,36 @@ durable:
     embedded-bolt-host: ${DURABLE_EMBEDDED_BOLT_HOST:localhost}
     embedded-bolt-port: ${DURABLE_EMBEDDED_BOLT_PORT:0}
   datadog:
-    site: ${DURABLE_DATADOG_SITE:datadoghq.com}
-    api-url: ${DURABLE_DATADOG_API_URL:}
-    api-key: ${DURABLE_DATADOG_API_KEY:}
-    app-key: ${DURABLE_DATADOG_APP_KEY:}
-    # auto (default): REST API when both keys are set, else AgentOS (Datadog MCP integration, connected
-    # from the cockpit's Connections). api | agentos force one.
-    mode: ${DURABLE_DATADOG_MODE:auto}
-    # Datadog MCP integration name in the AgentOS namespace (= AGENTOS_APP_CODAY_DURABLE_DATADOG there).
-    integration: ${DURABLE_DATADOG_INTEGRATION:DATADOG}
+    # Runtime integration and link site are configured on the Durable Admin page.
+    site: datadoghq.eu
+    integration: DATADOG
   judge:
-    # jev (default): full endpoint, https://api.typesafe.ai/v1/systemone or
-    #   https://router.requesty.ai/v1/chat/completions with model typesafe/jev-1.14.0.
-    # openai: any OpenAI-compatible base URL including /v1 (e.g. https://router.requesty.ai/v1).
-    provider: ${DURABLE_JUDGE_PROVIDER:jev}
-    base-url: ${DURABLE_JUDGE_BASE_URL:}
-    api-key: ${DURABLE_JUDGE_API_KEY:}
-    model: ${DURABLE_JUDGE_MODEL:}
+    # JEV is invoked through its AgentOS HTTP_API integration; its runtime mapping is set in Admin.
+    model: typesafe/jev-1.14.0
     input-usd-per-million: ${DURABLE_JUDGE_INPUT_USD_PER_MILLION:0}
     output-usd-per-million: ${DURABLE_JUDGE_OUTPUT_USD_PER_MILLION:0}
-    max-calls-per-sweep: ${DURABLE_JUDGE_MAX_CALLS_PER_SWEEP:60}
-    # auto (default): direct when base-url and api-key are set, else the AgentOS JEV integration (app tool calls). api | agentos force one.
-    mode: ${DURABLE_JUDGE_MODE:auto}
-    integration: ${DURABLE_JUDGE_INTEGRATION:JEV}
-    operation: ${DURABLE_JUDGE_OPERATION:ask}
+    max-calls-per-sweep: 60
+    mode: agentos
+    integration: JEV
+    operation: askChat
   slack:
-    bot-token: ${DURABLE_SLACK_BOT_TOKEN:}
-    # auto (default): direct when bot-token is set, else the AgentOS SLACK integration (app tool calls). api | agentos force one.
-    mode: ${DURABLE_SLACK_MODE:auto}
-    integration: ${DURABLE_SLACK_INTEGRATION:SLACK}
-    tool: ${DURABLE_SLACK_TOOL:postMessage}
+    # Runtime AgentOS integration and tool are configured on the Durable Admin page.
+    integration: SLACK
+    tool: postMessage
   agentos:
     url: ${AGENTOS_URL:http://localhost:8124}
-    agent-config-id: ${DURABLE_AGENTOS_AGENT_CONFIG_ID:}
+    # scheduler AgentConfig is runtime-editable in Admin; blank triggers safe Durablay auto-discovery.
+    agent-config-id: ""
     bearer-token: ${DURABLE_AGENTOS_BEARER_TOKEN:}
     # coday-durable's key in AgentOS agentos.apps.registrations (AGENTOS_APP_CODAY_DURABLE_KEY there).
     app-key: ${DURABLE_AGENTOS_APP_KEY:}
   factory:
     url: ${FACTORY_URL:http://localhost:8141}
     bearer-token: ${DURABLE_FACTORY_BEARER_TOKEN:}
-    # auto (default): start_workflow, get_workflow and list_definitions go through the AgentOS FACTORY_WORKSTREAM / FACTORY_AUTHORING
-    # integrations as the watch owner, falling back to url when the integration is not installed. api | agentos force one.
-    mode: ${DURABLE_FACTORY_MODE:auto}
-    integration: ${DURABLE_FACTORY_INTEGRATION:FACTORY_WORKSTREAM}
-    authoring-integration: ${DURABLE_FACTORY_AUTHORING_INTEGRATION:FACTORY_AUTHORING}
+    # AgentOS integration names are runtime-editable in Admin; Factory URL remains the read-only execution-watch endpoint.
+    mode: auto
+    integration: FACTORY_WORKSTREAM
+    authoring-integration: FACTORY_AUTHORING
     # Factory executions watches (kind FACTORY_RUNS): bounds of one sweep, see README "Factory executions watches".
     max-runs: ${DURABLE_FACTORY_MAX_RUNS:100}
     max-runs-read: ${DURABLE_FACTORY_MAX_RUNS_READ:500}
@@ -104,46 +90,37 @@ durable:
     agent-credentials: ${DURABLE_AGENT_CREDENTIALS:}
     # Namespaces each owner's agent may name: `<owner>=<ns>,<ns>;<owner>=<ns>`. Blank = no owner may use any namespace.
     agent-namespaces: ${DURABLE_AGENT_NAMESPACES:}
-    agent-workflow-types: ${DURABLE_AGENT_WORKFLOW_TYPES:bug-fix,accessibility-ticket}
+    agent-workflow-types: bug-fix,accessibility-ticket
     # EXPLICIT LOCAL DEV ONLY (default false): steering routes without any bearer token, loopback callers only, owner fixed below.
     # Refused at startup unless the service listens on loopback (DURABLE_BIND_HOST) and DURABLE_AGENT_CREDENTIALS is blank.
     local-steering-enabled: ${DURABLE_LOCAL_STEERING:false}
     # Owner of the watches created in that mode. Blank = the OS user running the service.
     local-owner: ${DURABLE_LOCAL_OWNER:}
   jira:
-    # rest (default): the Jira Cloud REST API v3 through an AgentOS HTTP_API integration named JIRA (tools JIRA__<operationId>,
-    # see durable/agentos-config/integrations/JIRA.yaml). mcp: the Atlassian MCP server through the ATLASSIAN integration.
-    mode: ${DURABLE_JIRA_MODE:rest}
-    # Integration name in AgentOS (= AGENTOS_APP_CODAY_DURABLE_JIRA_REST there for rest, AGENTOS_APP_CODAY_DURABLE_JIRA for mcp).
-    # Blank: JIRA in rest mode, ATLASSIAN in mcp mode.
-    integration: ${DURABLE_JIRA_INTEGRATION:}
-    # Public site of the tickets, for their browse link (e.g. https://acme.atlassian.net). Blank: the site of the pasted URL.
-    site-url: ${DURABLE_JIRA_SITE_URL:}
-    # mcp mode only (required there): Atlassian cloud id or site host.
-    cloud-id: ${DURABLE_JIRA_CLOUD_ID:}
-    issue-type: ${DURABLE_JIRA_ISSUE_TYPE:Bug}
+    # Jira is always AgentOS HTTP_API; the runtime integration name is set in Admin.
+    integration: ATLASSIAN_JIRA
+    # Runtime integration/site/type/max are configured on the Durable Admin page.
+    site-url: ""
+    issue-type: Bug
     # Blank: no tool reads a Jira dashboard, paste the URL of one of its filters or a JQL.
     dashboard-tool: ${DURABLE_JIRA_DASHBOARD_TOOL:}
-    max-results: ${DURABLE_JIRA_MAX_RESULTS:50}
+    max-results: 50
   github:
-    # GitHub issues / Actions runs through an AgentOS HTTP_API integration named GITHUB_API (tools GITHUB_API__<operationId>, read-only,
-    # see durable/agentos-config/integrations/GITHUB_API.yaml). The token is AgentOS' GITHUB_TOKEN Auth Setting, never held here.
-    # Integration name in AgentOS (= AGENTOS_APP_CODAY_DURABLE_GITHUB there). Blank: GITHUB_API.
-    integration: ${DURABLE_GITHUB_INTEGRATION:}
-    # Web hosts of pasted addresses (parsed, never fetched), comma separated; add a GitHub Enterprise Server host.
-    web-hosts: ${DURABLE_GITHUB_WEB_HOSTS:github.com}
+    # GitHub issues / Actions runs through an AgentOS integration (default GITHUB; runtime name is editable on the Admin page).
+    integration: GITHUB
+    # Runtime integration and hosts are configured on the Durable Admin page.
+    web-hosts: github.com
     max-issues: ${DURABLE_GITHUB_MAX_ISSUES:30}
     max-issue-details: ${DURABLE_GITHUB_MAX_ISSUE_DETAILS:25}
     max-runs: ${DURABLE_GITHUB_MAX_RUNS:50}
     max-job-lookups: ${DURABLE_GITHUB_MAX_JOB_LOOKUPS:5}
     max-follow-ups: ${DURABLE_GITHUB_MAX_FOLLOW_UPS:20}
   diagnosis:
-    # Architect analysis of a failed Factory execution, only for a watch whose actions.failureAnalysis.response is DIAGNOSE or DIAGNOSE_AND_TICKET.
-    # Agent used when the watch names none (blank = the watch must name one).
-    default-architect-agent: ${DURABLE_DIAGNOSIS_ARCHITECT_AGENT:}
-    max-starts-per-sweep: ${DURABLE_DIAGNOSIS_MAX_STARTS_PER_SWEEP:2}
-    max-in-flight: ${DURABLE_DIAGNOSIS_MAX_IN_FLIGHT:3}
-    max-per-day: ${DURABLE_DIAGNOSIS_MAX_PER_DAY:20}
+    # Runtime default architect and three primary diagnosis quotas are configured on the Admin page.
+    default-architect-agent: Architect
+    max-starts-per-sweep: 2
+    max-in-flight: 3
+    max-per-day: 20
     analysis-timeout-minutes: ${DURABLE_DIAGNOSIS_TIMEOUT_MINUTES:30}
     max-start-attempts: ${DURABLE_DIAGNOSIS_MAX_START_ATTEMPTS:3}
     max-ticket-attempts: ${DURABLE_DIAGNOSIS_MAX_TICKET_ATTEMPTS:3}
@@ -153,9 +130,9 @@ durable:
     max-evidence-workflows: ${DURABLE_DIAGNOSIS_MAX_EVIDENCE_WORKFLOWS:3}
   supervisor:
     # Agent the cockpit's Agent drawer talks to (blank = the architect agent above, else auto-resolved in the supervisor namespace).
-    agent: ${DURABLE_SUPERVISOR_AGENT:}
+    agent: Supervisor
     # Dedicated AgentOS namespace for the supervisor Case (blank = the watch's namespace).
-    namespace-id: ${DURABLE_SUPERVISOR_NAMESPACE:bada6188-a179-4bd1-8d74-7c53f7981c0c}
+    namespace-id: ""
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}

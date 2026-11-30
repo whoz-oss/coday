@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.Watch
 import mu.KLogging
 import org.springframework.http.MediaType
@@ -75,6 +76,7 @@ class AgentOsClient(
     properties: DurableProperties,
     private val mapper: ObjectMapper,
     private val clock: Clock,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : AgentOsScheduler, AgentOsDirectory {
     private val props = properties.agentos
 
@@ -172,10 +174,11 @@ class AgentOsClient(
         path(field).takeIf { it.isTextual }?.asText()?.takeIf { it.isNotBlank() }
 
     override fun upsert(watch: Watch, enabled: Boolean): String {
-        val agentConfigId = watch.agentConfigId?.takeIf { it.isNotBlank() } ?: props.agentConfigId
-        require(agentConfigId.isNotBlank()) {
-            "No coday-durable agent configured: set DURABLE_AGENTOS_AGENT_CONFIG_ID or the watch's agentConfigId"
-        }
+        val configured = settings.current()
+        val agentConfigId = watch.agentConfigId?.takeIf { it.isNotBlank() }
+            ?: configured.schedulerAgentConfigId.takeIf { it.isNotBlank() }
+            ?: discoverDurablay(watch, configured.supervisorNamespaceId)
+            ?: error("No scheduler agent is configured. Set schedulerAgentConfigId on the Durable Admin page, or deploy one unique enabled Durablay agent.")
         val body = scheduledPrompt(watch, agentConfigId, enabled)
         // The AgentOS user id, asked at most once per upsert (and only when needed).
         val userId = lazy { me(watch) }
@@ -183,6 +186,12 @@ class AgentOsClient(
         val existing = watch.scheduledPromptId ?: findExisting(watch, userId)
         val saved = if (existing == null) create(watch, body, userId) else update(watch, existing, body)
         return saved?.path("id")?.asText()?.takeIf { it.isNotBlank() } ?: error("AgentOS returned no ScheduledPrompt id")
+    }
+
+    private fun discoverDurablay(watch: Watch, supervisorNamespaceId: String): String? {
+        val namespaces = listOf(watch.namespaceId, supervisorNamespaceId).filter { it.isNotBlank() }.distinct()
+        val candidates = namespaces.flatMap { agents(it, watch.owner) }.filter { it.name.equals("Durablay", ignoreCase = true) }
+        return candidates.singleOrNull()?.id
     }
 
     private fun create(watch: Watch, body: ObjectNode, userId: Lazy<String>): JsonNode? {

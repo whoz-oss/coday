@@ -2,6 +2,7 @@ package io.whozoss.durable.github
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.EvidenceSample
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.SourceKind
@@ -43,8 +44,10 @@ class GithubActionsAdapter(
     properties: DurableProperties,
     private val github: GithubClient,
     private val incidents: IncidentRepository,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : SourceAdapter {
     private val props = properties.github
+    private fun hosts() = settings.current().githubWebHosts.split(',', ';').map { it.trim().lowercase().removePrefix("www.") }.filter { it.isNotEmpty() }.toSet().ifEmpty { props.hosts }
 
     override val kind = SourceKind.GITHUB_ACTIONS
     override val label = "GitHub Actions runs"
@@ -67,7 +70,7 @@ class GithubActionsAdapter(
     override fun recognizes(input: String): Boolean {
         val text = input.trim()
         if (text.isEmpty()) return false
-        return when (val parsed = GithubUrls.parse(text, props.hosts)) {
+        return when (val parsed = GithubUrls.parse(text, hosts())) {
             null -> GithubUrls.isActionsText(text)
             is GithubAddress.Actions -> true
             else -> false
@@ -77,7 +80,7 @@ class GithubActionsAdapter(
     override fun inspect(namespaceId: String, owner: String?, url: String): InspectResult {
         val input = url.trim()
         require(input.isNotEmpty()) { "Paste a GitHub Actions address (https://github.com/<owner>/<repo>/actions)" }
-        val parsed = GithubUrls.parse(input, props.hosts)
+        val parsed = GithubUrls.parse(input, hosts())
         val ignored = mutableListOf<String>()
         val filter = when (parsed) {
             null -> fromText(input, ignored)
@@ -88,7 +91,7 @@ class GithubActionsAdapter(
             )
             is GithubAddress.Unsupported -> throw IllegalArgumentException("Unsupported GitHub address: ${parsed.reason}")
             is GithubAddress.ForeignHost -> throw IllegalArgumentException(
-                "The host ${parsed.host} is not a GitHub address of this installation (allowed: ${props.hosts.sorted().joinToString()}): " +
+                "The host ${parsed.host} is not a GitHub address of this installation (allowed: ${hosts().sorted().joinToString()}): " +
                     "coday-durable only reads GitHub through the AgentOS GITHUB_API integration and never fetches another host.",
             )
         }

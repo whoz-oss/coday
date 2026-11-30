@@ -475,7 +475,60 @@ export interface ConnectionsView {
   jiraIntegration: string
   /** Absent on a service that predates the GitHub sources. */
   githubIntegration?: string
+  /** Absent on a service that predates the Admin settings. */
+  slackIntegration?: string
+  judgeIntegration?: string
+  factoryIntegration?: string
+  factoryAuthoringIntegration?: string
   connections: Connection[]
+}
+
+export type JudgeOperation = 'askChat' | 'ask'
+
+/**
+ * The runtime configuration of durable-service (GET / PUT /api/durable/admin/settings). It only NAMES the AgentOS integrations and
+ * sets the quotas: every credential stays in the AgentOS Auth Settings.
+ */
+export interface DurableSettings {
+  schedulerAgentConfigId: string
+  supervisorNamespaceId: string
+  supervisorAgent: string
+  defaultArchitectAgent: string
+  jiraIntegration: string
+  jiraSiteUrl: string
+  jiraIssueType: string
+  jiraMaxResults: number
+  datadogIntegration: string
+  datadogDefaultSite: string
+  githubIntegration: string
+  githubWebHosts: string
+  slackIntegration: string
+  slackTool: string
+  judgeIntegration: string
+  judgeOperation: JudgeOperation
+  judgeModel: string
+  judgeMaxCallsPerSweep: number
+  factoryIntegration: string
+  factoryAuthoringIntegration: string
+  agentWorkflowTypes: string
+  diagnosisMaxStartsPerSweep: number
+  diagnosisMaxInFlight: number
+  diagnosisMaxPerDay: number
+  updatedAt?: string | null
+}
+
+/** What the service was started with: read-only in the cockpit. */
+export interface AdminEnvironmentView {
+  agentOsUrl: string
+  factoryUrl: string
+  localSteeringEnabled: boolean
+  localOwner?: string | null
+  persistenceMode: string
+}
+
+export interface AdminSettingsView {
+  settings: DurableSettings
+  environment: AdminEnvironmentView
 }
 
 export interface AuthorizationStart {

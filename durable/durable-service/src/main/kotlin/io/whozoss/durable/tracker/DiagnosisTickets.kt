@@ -1,6 +1,7 @@
 package io.whozoss.durable.tracker
 
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.Watch
 import org.springframework.stereotype.Component
 
@@ -38,8 +39,11 @@ interface DiagnosisTickets {
 
 /** Through [JiraApi]: AgentOS app tool calls, as the watch owner, with the owner's Jira credential. No Jira token is held here. */
 @Component
-class JiraDiagnosisTickets(properties: DurableProperties, private val api: JiraApi) : DiagnosisTickets {
-    private val jira = properties.jira
+class JiraDiagnosisTickets(
+    properties: DurableProperties,
+    private val api: JiraApi,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
+) : DiagnosisTickets {
 
     override fun find(watch: Watch, project: String, label: String): TicketLookup {
         val result = try {
@@ -63,7 +67,7 @@ class JiraDiagnosisTickets(properties: DurableProperties, private val api: JiraA
 
     override fun create(watch: Watch, project: String, summary: String, body: String, labels: List<String>): TicketCreation {
         val result = try {
-            api.create(watch.namespaceId, watch.owner, project, jira.issueType, summary, body, labels)
+            api.create(watch.namespaceId, watch.owner, project, settings.current().jiraIssueType, summary, body, labels)
         } catch (e: Exception) {
             return TicketCreation.Unknown("Jira: ${e.message}")
         }

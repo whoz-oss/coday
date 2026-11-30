@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
  */
 class RestJiraApiTest {
     private val mapper = jacksonObjectMapper()
-    private val properties = DurableProperties()
+    private val properties = DurableProperties(jira = DurableProperties.Jira(integration = "JIRA"))
 
     private fun api(tools: FakeAppTools) = RestJiraApi(properties.jira, tools)
 
@@ -83,6 +83,34 @@ class RestJiraApiTest {
     }
 
     @Test
+    fun `search falls back to POST body when searchIssues requires a body, and remembers the variant`() {
+        val tools = FakeAppTools { _, payload ->
+            if ("body" !in payload) AppToolResult(false, "'body' is required for this operation", errorType = "INVALID_INPUT", errorMessage = "'body' is required for this operation")
+            else AppToolResult(true, "{\"issues\":[],\"isLast\":true}")
+        }
+        val client = api(tools)
+
+        client.search("ns", null, "project = CS", 10).ok()
+        client.search("ns", null, "project = CS", 10).ok()
+
+        assertEquals(3, tools.calls.size, "second search uses the remembered POST_BODY variant directly")
+        assertEquals(mapOf("jql" to "project = CS", "fields" to JiraFields.LIST, "maxResults" to 10), tools.calls.last().third["body"])
+    }
+
+    @Test
+    fun `search falls back to the official v3 operation with list fields when compact operation is unavailable`() {
+        val tools = FakeAppTools { _, tool ->
+            if (tool.endsWith("__searchIssues")) AppToolResult(false, "not installed", errorType = "TOOL_NOT_AVAILABLE")
+            else AppToolResult(true, "{\"issues\":[],\"isLast\":true}")
+        }
+
+        api(tools).search("ns", null, "project = CS", 10).ok()
+
+        assertEquals(listOf("JIRA__searchIssues", "JIRA__searchAndReconsileIssuesUsingJql"), tools.calls.map { it.second })
+        assertEquals(JiraFields.LIST, tools.calls.last().third["fields"])
+    }
+
+    @Test
     fun `the last page is complete, an empty one too, the page size is bounded`() {
         val last = answering("""{"issues":[{"id":"1","key":"CS-1","fields":{"summary":"a"}}],"isLast":true}""")
         val page = api(last).search("ns", null, "x", 500).ok()
@@ -117,7 +145,27 @@ class RestJiraApiTest {
     }
 
     @Test
-    fun `an answer cut by maxResponseChars is refused, not guessed`() {
+    fun `an answer cut by maxResponseChars automatically steps down page size and paginates via nextPageToken`() {
+        val cut = searchAnswer.take(120) + "... [truncated: showing 120 of 5400 chars; narrow with keepPaths or paginate]"
+        val page1 = """{"issues":[{"id":"1","key":"CS-1","fields":{"summary":"First"}}],"nextPageToken":"tok-2","isLast":false}"""
+        val page2 = """{"issues":[{"id":"2","key":"CS-2","fields":{"summary":"Second"}}],"isLast":true}"""
+        val tools = FakeAppTools { _, payload ->
+            val max = payload["maxResults"] as? Int ?: 50
+            val token = payload["nextPageToken"] as? String
+            when {
+                max > 5 -> AppToolResult(true, cut)
+                token == null -> AppToolResult(true, page1)
+                else -> AppToolResult(true, page2)
+            }
+        }
+
+        val parsed = api(tools).search("ns", null, "x", 10).ok()
+        assertEquals(listOf("CS-1", "CS-2"), parsed.issues.map { it.key })
+        assertTrue(parsed.recognised)
+    }
+
+    @Test
+    fun `an answer still cut at minimal page size even in slim mode is refused, not guessed`() {
         val cut = searchAnswer.take(120) + "... [truncated: showing 120 of 5400 chars; narrow with keepPaths or paginate]"
 
         val failure = api(answering(cut)).search("ns", null, "x", 50).failure()

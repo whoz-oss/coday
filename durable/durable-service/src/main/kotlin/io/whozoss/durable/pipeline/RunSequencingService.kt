@@ -5,6 +5,7 @@ import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.agentos.AgentOsDirectory
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.PhaseStatus
 import io.whozoss.durable.domain.ActionKind
@@ -119,11 +120,10 @@ class RunSequencingService(
     private val clock: Clock,
     private val directory: AgentOsDirectory? = null,
     private val scheduler: AgentOsScheduler? = null,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) {
-    private val configuredAgent: String? =
-        properties.supervisor.agent.trim().ifEmpty { properties.diagnosis.defaultArchitectAgent.trim() }.ifEmpty { null }
-    private val configuredNamespaceId: String? =
-        properties.supervisor.namespaceId.trim().ifEmpty { null }
+    private fun configuredAgent(): String? = settings.current().supervisorAgent.trim().ifEmpty { settings.current().defaultArchitectAgent.trim() }.ifEmpty { null }
+    private fun configuredNamespaceId(): String? = settings.current().supervisorNamespaceId.trim().ifEmpty { null }
 
     private val lock = Any()
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
@@ -437,7 +437,7 @@ class RunSequencingService(
         val resolved = resolveTarget(watch, callerOwner)
         if (resolved == null) {
             append(logKey, "user", text)
-            val reply = if (configuredAgent == null) {
+            val reply = if (configuredAgent() == null) {
                 "No supervisor agent is configured (DURABLE_SUPERVISOR_AGENT). I understand `run ABC-2 after ABC-1` and `unblock ABC-2`."
             } else {
                 "Select a watch to talk to the supervisor agent. I understand `run ABC-2 after ABC-1` and `unblock ABC-2` everywhere."
@@ -496,6 +496,8 @@ class RunSequencingService(
         val fallbackWatch = watch
             ?: watches.findAll().firstOrNull { it.actions.mode == WatchMode.FIX }
             ?: watches.findAll().firstOrNull()
+        val configuredNamespaceId = configuredNamespaceId()
+        val configuredAgent = configuredAgent()
         val ns = configuredNamespaceId ?: fallbackWatch?.namespaceId ?: return null
         val owner = callerOwner ?: watch?.owner ?: fallbackWatch?.owner
         val listed = directory?.agents(ns, owner).orEmpty()
@@ -725,7 +727,7 @@ class RunSequencingService(
         val isBusy = synchronized(lock) { caseBusy[key] == true }
         return SupervisorFeedView(
             caseId = resolved?.caseId,
-            agentName = resolved?.agent ?: configuredAgent,
+            agentName = resolved?.agent ?: configuredAgent(),
             modelName = resolved?.modelName ?: selectedModelOverride ?: "BIGGEST",
             availableModels = resolved?.availableModels ?: listOf("BIGGEST", "BIG", "SMALL"),
             busy = isBusy,

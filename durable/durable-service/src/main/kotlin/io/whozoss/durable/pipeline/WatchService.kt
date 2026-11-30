@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import com.fasterxml.jackson.annotation.JsonAlias
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.datadog.DashboardInspection
 import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.datadog.DatadogLogsAdapter
@@ -59,8 +60,8 @@ class WatchService(
     private val scheduler: AgentOsScheduler,
     private val clock: Clock,
     properties: DurableProperties = DurableProperties(),
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) {
-    private val defaultArchitect = properties.diagnosis.defaultArchitectAgent.trim()
     private fun inspectResult(kind: SourceKind?, url: String, namespaceId: String, owner: String?): InspectResult =
         adapters.resolve(kind, url).inspect(namespaceId, owner, url)
 
@@ -333,7 +334,7 @@ class WatchService(
      */
     fun failureAnalysisMissing(kind: SourceKind?, failureAnalysis: FailureAnalysis): String? {
         if (kind != SourceKind.FACTORY_RUNS || failureAnalysis.response == FailureResponse.ALERT_ONLY) return null
-        if (failureAnalysis.architectAgent.isNullOrBlank() && defaultArchitect.isEmpty()) {
+        if (failureAnalysis.architectAgent.isNullOrBlank() && settings.current().defaultArchitectAgent.isBlank()) {
             return "The failure analysis needs an architect agent: set actions.failureAnalysis.architectAgent, or DURABLE_DIAGNOSIS_ARCHITECT_AGENT on the service."
         }
         if (failureAnalysis.response == FailureResponse.DIAGNOSE_AND_TICKET && failureAnalysis.jiraProjectKey.isNullOrBlank()) {

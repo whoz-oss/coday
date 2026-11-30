@@ -2,6 +2,7 @@ package io.whozoss.durable.web
 
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.datadog.DashboardInspection
 import io.whozoss.durable.datadog.DatadogAccess
 import io.whozoss.durable.domain.IncidentCategory
@@ -47,9 +48,9 @@ import java.time.ZoneOffset
  */
 @RestController
 @RequestMapping("/api/durable/module")
-class ModuleController(private val properties: DurableProperties) {
+class ModuleController(private val properties: DurableProperties, private val settings: DurableSettingsService) {
     @GetMapping
-    fun manifest(): Map<String, Any?> = mapOf(
+    fun manifest(): Map<String, Any?> = settings.current().let { configured -> mapOf(
         "id" to "coday-durable",
         "name" to "coday-durable",
         "version" to (javaClass.`package`.implementationVersion ?: "dev"),
@@ -57,11 +58,11 @@ class ModuleController(private val properties: DurableProperties) {
         "cockpitPath" to "/durable/",
         "agentApi" to ApiTokenFilter.OPENAPI_PATH,
         "configured" to mapOf(
-            "datadog" to (properties.datadog.configured || !properties.datadog.useApi),
-            "datadogMode" to (if (properties.datadog.useApi) "api" else "agentos"),
-            "judge" to properties.judge.configured,
-            "slack" to properties.slack.configured,
-            "agentConfig" to properties.agentos.agentConfigId.isNotBlank(),
+            "datadog" to true,
+            "datadogMode" to "agentos",
+            "judge" to (configured.judgeIntegration.isNotBlank() && configured.judgeModel.isNotBlank()),
+            "slack" to configured.slackIntegration.isNotBlank(),
+            "agentConfig" to configured.schedulerAgentConfigId.isNotBlank(),
         ),
         "dependencies" to mapOf(
             "agentos" to mapOf(
@@ -70,7 +71,7 @@ class ModuleController(private val properties: DurableProperties) {
             ),
             "factory" to mapOf("url" to properties.factory.url, "optional" to true),
         ),
-    )
+    ) }
 }
 
 /** [namespaceId]: whose Datadog connection to read it with, when Datadog goes through AgentOS. */

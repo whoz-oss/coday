@@ -43,6 +43,7 @@ data class DurableProperties(
         val site: String = "datadoghq.com",
         /** API base URL override (proxy, tests); blank = `https://api.<site>`. */
         val apiUrl: String = "",
+        /** Kept only for source compatibility; durable always routes Datadog through AgentOS. */
         val apiKey: String = "",
         val appKey: String = "",
         val timeoutSeconds: Long = 30,
@@ -59,29 +60,22 @@ data class DurableProperties(
         /** Max events asked per MCP log search call. */
         val mcpPageSize: Int = 200,
     ) {
-        val configured: Boolean get() = apiKey.isNotBlank() && appKey.isNotBlank()
-
-        val useApi: Boolean
-            get() = when (mode.lowercase()) {
-                "api" -> true
-                "agentos" -> false
-                else -> configured
-            }
-
+        val configured: Boolean get() = false
+        val useApi: Boolean get() = false
         val baseUrl: String get() = apiUrl.trimEnd('/').ifBlank { "https://api.$site" }
     }
 
     /** The judge: jev (default) or any OpenAI-compatible chat model. */
     data class Judge(
-        /** `jev` (TypeSafe System One, pi-durable's judge) or `openai` (generic chat completions). */
         val provider: String = "jev",
+        val baseUrl: String = "",
+        val apiKey: String = "",
+        /** `jev` (TypeSafe System One, pi-durable's judge) or `openai` (generic chat completions). */
         /**
          * jev: the full endpoint URL, `https://api.typesafe.ai/v1/systemone` or a gateway's
          * `.../chat/completions` (Requesty). openai: the base URL including `/v1`.
          */
-        val baseUrl: String = "",
-        val apiKey: String = "",
-        val model: String = "",
+        val model: String = "typesafe/jev-1.14.0",
         val timeoutSeconds: Long = 30,
         /** USD per million input / output tokens, to price every call in the ledger. */
         val inputUsdPerMillion: Double = 0.0,
@@ -97,7 +91,7 @@ data class DurableProperties(
         /** AgentOS integration name for the `agentos` route; its tools are `<integration>__ask` (System One) and `<integration>__askChat`. */
         val integration: String = "JEV",
         /** `ask` (POST /v1/systemone) or `askChat` (POST /v1/chat/completions, a gateway such as Requesty). */
-        val operation: String = "ask",
+        val operation: String = "askChat",
     ) {
         val configured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
 
@@ -111,9 +105,10 @@ data class DurableProperties(
     }
 
     data class Slack(
-        /** Bot token (`xoxb-…`) with chat:write, for the direct route. Blank: Slack goes through AgentOS (see [mode]). */
+        /** Kept only for source compatibility; durable always routes Slack through AgentOS. */
         val botToken: String = "",
         val apiUrl: String = "https://slack.com/api",
+        /** Bot token (`xoxb-…`) with chat:write, for the direct route. Blank: Slack goes through AgentOS (see [mode]). */
         /**
          * `auto` (default): coday-durable's own bot token when [botToken] is set, else the AgentOS `SLACK` integration (app tool calls, the
          * token is the `SLACK_BOT_TOKEN` Auth Setting). `api` / `agentos` force one.
@@ -124,15 +119,9 @@ data class DurableProperties(
         /** Operation of that integration that posts a message (`chat.postMessage`). */
         val tool: String = "postMessage",
     ) {
-        val configured: Boolean get() = botToken.isNotBlank()
-
-        /** True when messages go to Slack directly with [botToken], false when they go through the AgentOS integration. */
-        val useApi: Boolean
-            get() = when (mode.trim().lowercase()) {
-                "api" -> true
-                "agentos" -> false
-                else -> configured
-            }
+        val configured: Boolean get() = false
+        /** Durable always reaches Slack through AgentOS. */
+        val useApi: Boolean get() = false
     }
 
     data class AgentOs(
@@ -268,14 +257,10 @@ data class DurableProperties(
      * `addOrEditJiraIssueComment`, `createJiraIssue`; table in the KDoc of `McpJiraApi`).
      */
     data class Jira(
-        /** `rest` (default) or `mcp`. */
-        val mode: String = "rest",
         /** AgentOS integration name; blank = `JIRA` (rest) or `ATLASSIAN` (mcp). Tool names are `<integration>__<operation>`. */
         val integration: String = "",
         /** Public site of the tickets (`https://acme.atlassian.net`), for their `browse` link; blank = the site of the pasted URL. */
         val siteUrl: String = "",
-        /** mcp mode only: Atlassian cloud id or site host (e.g. `acme.atlassian.net`) passed to the Atlassian MCP tools. */
-        val cloudId: String = "",
         val issueType: String = "Bug",
         /**
          * Tool reading a Jira dashboard's gadgets / filters (payload `{cloudId, dashboardId}`). Blank (default):
@@ -285,10 +270,8 @@ data class DurableProperties(
         /** Max tickets read per source and sweep. */
         val maxResults: Int = 50,
     ) {
-        val mcp: Boolean get() = mode.trim().equals("mcp", ignoreCase = true)
-
         /** The Jira integration's name in AgentOS, as its tools are prefixed. */
-        val integrationName: String get() = integration.trim().ifBlank { if (mcp) "ATLASSIAN" else "JIRA" }
+        val integrationName: String get() = integration.trim().ifBlank { "ATLASSIAN_JIRA" }
     }
 
     /**
@@ -319,7 +302,7 @@ data class DurableProperties(
         /** Runs seen in progress by an earlier sweep that are read again by id per source and sweep. */
         val maxFollowUps: Int = 20,
     ) {
-        val integrationName: String get() = integration.trim().ifBlank { "GITHUB_API" }
+        val integrationName: String get() = integration.trim().ifBlank { "GITHUB" }
 
         val hosts: Set<String>
             get() = webHosts.split(',', ';').map { it.trim().lowercase().removePrefix("www.") }.filter { it.isNotEmpty() }

@@ -1,6 +1,9 @@
 package io.whozoss.durable.datadog
 
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
+import org.springframework.web.util.UriUtils
+import java.nio.charset.StandardCharsets
 import io.whozoss.durable.domain.EvidenceSample
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Watch
@@ -24,6 +27,7 @@ import java.time.Instant
 class DatadogLogsAdapter(
     private val datadog: DatadogClient,
     properties: DurableProperties,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : SourceAdapter {
     private val sweepProps = properties.sweep
 
@@ -46,7 +50,9 @@ class DatadogLogsAdapter(
         val link = inspection.url?.let { if (it.startsWith("http")) it else null } ?: datadog.dashboardUrl(id)
         return InspectResult(
             origin = WatchOrigin(kind, inspection.dashboardId, inspection.title, link),
-            sources = inspection.sources,
+            sources = inspection.sources.map { source ->
+                siteOf(url).takeIf { it.isNotBlank() }?.let { site -> source.copy(config = source.config + ("site" to site)) } ?: source
+            },
             ignored = inspection.ignoredWidgets,
         )
     }
@@ -92,12 +98,12 @@ class DatadogLogsAdapter(
         return GatherPage(groups.values.toList(), page.truncated, until.toString(), windowFrom = from)
     }
 
-    override fun link(source: WatchSource, candidate: Candidate): String =
-        datadog.logExplorerUrl(
-            candidate.sourceQuery ?: source.query,
-            candidate.firstSeen.minusSeconds(60),
-            candidate.lastSeen.plusSeconds(60),
-        )
+    override fun link(source: WatchSource, candidate: Candidate): String {
+        val site = (source.config["site"] as? String)?.takeIf { it.isNotBlank() } ?: settings.current().datadogDefaultSite
+        val host = if (site == "datadoghq.com" || site == "datadoghq.eu") "app.$site" else site
+        val query = UriUtils.encodeQueryParam(candidate.sourceQuery ?: source.query, StandardCharsets.UTF_8)
+        return "https://$host/logs?query=$query&from_ts=${candidate.firstSeen.minusSeconds(60).toEpochMilli()}&to_ts=${candidate.lastSeen.plusSeconds(60).toEpochMilli()}&live=false"
+    }
 
     private fun withStatusFilter(query: String, statuses: List<String>): String =
         if (statuses.isEmpty()) query else "($query) status:(${statuses.joinToString(" OR ")})"
@@ -110,6 +116,11 @@ class DatadogLogsAdapter(
         private val DATADOG_HOSTS = listOf("datadoghq", "ddog-gov")
 
         /** A dashboard id (`abc-def-ghi`) or any Datadog dashboard URL → the id. */
+        fun siteOf(input: String): String {
+            val host = URL_HOST.find(input.trim())?.groupValues?.get(1)?.substringBefore(':')?.lowercase()
+            return host?.removePrefix("app.")?.takeIf { DATADOG_HOSTS.any { marker -> marker in it } } ?: ""
+        }
+
         fun dashboardId(input: String): String {
             val trimmed = input.trim()
             if (DASHBOARD_ID.matches(trimmed)) return trimmed

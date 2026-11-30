@@ -6,7 +6,11 @@
       <script value="server" />
     </scripts>
     <node-interpreter value="project" />
-    <envs />
+    <envs>
+      <env name="AGENTOS_URL" value="http://localhost:8124" />
+      <env name="FACTORY_URL" value="http://localhost:8141" />
+      <env name="DURABLE_URL" value="http://localhost:8142" />
+    </envs>
     <method v="2" />
   </configuration>
 </component>

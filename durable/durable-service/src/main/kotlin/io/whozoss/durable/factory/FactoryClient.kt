@@ -5,6 +5,7 @@ import io.whozoss.durable.agentos.AppToolAnswers
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.Cursors
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -82,7 +83,11 @@ interface FactoryWorkflows {
  * never falls back. The read-only surveillance of Factory executions ([FactorySupervision]) is not part of that and always uses the configured URL.
  */
 @Component
-class FactoryClient(properties: DurableProperties, private val appTools: AppTools? = null) : FactoryWorkflows, FactorySupervision {
+class FactoryClient(
+    properties: DurableProperties,
+    private val appTools: AppTools? = null,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
+) : FactoryWorkflows, FactorySupervision {
     private val props = properties.factory
     private val mode = props.mode.trim().lowercase()
 
@@ -103,7 +108,7 @@ class FactoryClient(properties: DurableProperties, private val appTools: AppTool
     override fun get(namespaceId: String, workflowId: String, owner: String?): WorkflowState {
         if (viaAgentOs) {
             val result = appTools!!.call(
-                namespaceId, owner, "${props.integration}__get_workflow",
+                namespaceId, owner, "${settings.current().factoryIntegration}__get_workflow",
                 mapOf("namespaceId" to namespaceId, "workflowId" to workflowId),
             )
             if (result.success) {
@@ -259,7 +264,7 @@ class FactoryClient(properties: DurableProperties, private val appTools: AppTool
     /** The registry for a start: through AgentOS as [owner] in [namespaceId] when possible (`list_definitions`), else the direct route. */
     fun definitions(namespaceId: String, owner: String?): List<FactoryWorkflowOption> {
         if (viaAgentOs && namespaceId.isNotBlank()) {
-            val result = appTools!!.call(namespaceId, owner, "${props.authoringIntegration}__list_definitions", emptyMap())
+            val result = appTools!!.call(namespaceId, owner, "${settings.current().factoryAuthoringIntegration}__list_definitions", emptyMap())
             if (result.success) {
                 AppToolAnswers.tree(result)?.let { return optionsOf(it) }
                 logger.warn { "[Factory] list_definitions through AgentOS: unreadable answer (cut by maxResponseChars?)" }
@@ -354,7 +359,7 @@ class FactoryClient(properties: DurableProperties, private val appTools: AppTool
     /** `start_workflow` through AgentOS: the answer's tree, or null when AgentOS did not run it and the direct route takes over (`auto`). */
     private fun postViaAgentOs(namespaceId: String, owner: String?, idempotencyKey: String, body: Map<String, Any>): JsonNode? {
         val result = appTools!!.call(
-            namespaceId, owner, "${props.integration}__start_workflow",
+            namespaceId, owner, "${settings.current().factoryIntegration}__start_workflow",
             mapOf("namespaceId" to namespaceId, "Idempotency-Key" to idempotencyKey, "body" to body),
         )
         if (!result.success) {

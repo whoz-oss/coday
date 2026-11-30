@@ -109,7 +109,7 @@ class JiraAdapterTest {
     @Test
     fun `a dashboard URL is read through the configured tool, its filters become sources`() {
         val withTool = DurableProperties(
-            jira = DurableProperties.Jira(cloudId = "acme.atlassian.net", dashboardTool = "ATLASSIAN__getJiraDashboard"),
+            jira = DurableProperties.Jira(dashboardTool = "JIRA__getJiraDashboard"),
         )
         val tools = FakeAppTools { _, _ ->
             AppToolResult(true, """{"gadgets":[{"title":"Customer bugs","filterId":"10042"},{"title":"Unassigned","jql":"assignee is EMPTY"}]}""")
@@ -121,8 +121,8 @@ class JiraAdapterTest {
         assertEquals("Customer bugs", result.sources.first().title)
         val (owner, tool, payload) = tools.calls.single()
         assertEquals("csm@example.com", owner)
-        assertEquals("ATLASSIAN__getJiraDashboard", tool)
-        assertEquals(mapOf("cloudId" to "acme.atlassian.net", "dashboardId" to "10100"), payload)
+        assertEquals("JIRA__getJiraDashboard", tool)
+        assertEquals(mapOf("dashboardId" to "10100"), payload)
 
         val empty = FakeAppTools { _, _ -> AppToolResult(true, """{"gadgets":[]}""") }
         assertFailsWith<IllegalArgumentException> {
@@ -240,8 +240,5 @@ class JiraAdapterTest {
         assertNull(adapter(none).link(source(), candidate))
         assertNull(adapter(none).link(pasted, Candidate("f", "s", count = 1, firstSeen = now, lastSeen = now)))
 
-        // mcp mode: a cloud id that is a host still gives a link.
-        val mcp = DurableProperties(jira = DurableProperties.Jira(mode = "mcp", cloudId = "mcp.atlassian.net"))
-        assertEquals("https://mcp.atlassian.net/browse/CS-12", adapter(mcp).link(source(), candidate))
     }
 }

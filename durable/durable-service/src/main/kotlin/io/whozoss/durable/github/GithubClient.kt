@@ -7,6 +7,7 @@ import io.whozoss.durable.agentos.AgentOsAppTools
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import org.springframework.stereotype.Component
 
 /**
@@ -35,8 +36,12 @@ class GithubApiException(val errorType: String?, message: String, val notFound: 
  * read strictly: a list operation must carry its array, else [UNREADABLE].
  */
 @Component
-class GithubClient(properties: DurableProperties, private val tools: AppTools) {
-    private val integration = properties.github.integrationName
+class GithubClient(
+    private val properties: DurableProperties,
+    private val tools: AppTools,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
+) {
+    private fun integration() = settings.current().githubIntegration.ifBlank { properties.github.integrationName }
     private val mapper = ObjectMapper()
     private val yaml = YAMLMapper()
 
@@ -116,7 +121,7 @@ class GithubClient(properties: DurableProperties, private val tools: AppTools) {
     }
 
     private fun call(namespaceId: String, user: String?, operationId: String, action: String, payload: Map<String, Any?>): JsonNode {
-        val result = tools.call(namespaceId, user, "${integration}__$operationId", payload)
+        val result = tools.call(namespaceId, user, "${integration()}__$operationId", payload)
         if (!result.success) {
             val detail = detailOf(result)
             throw GithubApiException(result.errorType, describe(action, result.errorType, detail), notFound = NOT_FOUND.containsMatchIn(detail))
@@ -126,7 +131,7 @@ class GithubClient(properties: DurableProperties, private val tools: AppTools) {
         if (TRUNCATION_MARKER in text) {
             throw GithubApiException(
                 TRUNCATED,
-                "GitHub: the answer to $action was cut by AgentOS: raise maxResponseChars of $operationId in the $integration integration " +
+                "GitHub: the answer to $action was cut by AgentOS: raise maxResponseChars of $operationId in the ${integration()} integration " +
                     "(agentos-config/integrations/GITHUB_API.yaml) or lower durable.github.max-issues / max-runs",
             )
         }
@@ -159,7 +164,7 @@ class GithubClient(properties: DurableProperties, private val tools: AppTools) {
     private fun describe(action: String, type: String?, detail: String): String {
         val hint = when {
             type == "TOOL_NOT_AVAILABLE" ->
-                "the integration $integration is not installed in this namespace, or the coday-durable app is not granted its tools " +
+                "the integration ${integration()} is not installed in this namespace, or the coday-durable app is not granted its tools " +
                     "(agentos.apps.registrations)"
             type == "AUTHORIZATION_REQUIRED" || type == "AUTH_MISSING" || type == "UNAUTHORIZED" ->
                 "the GITHUB_TOKEN Auth Setting is missing or refused for the watch owner: it must be a GitHub token allowed to read this repository"

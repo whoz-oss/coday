@@ -3,6 +3,7 @@ package io.whozoss.durable.jira
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.EvidenceSample
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Watch
@@ -40,6 +41,7 @@ class JiraAdapter(
     private val api: JiraApi,
     /** Only for the dashboard tool (`durable.jira.dashboard-tool`, blank by default), whatever the Jira mode. */
     private val tools: AppTools,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : SourceAdapter {
     private val jira = properties.jira
     private val json = JiraJson()
@@ -122,7 +124,7 @@ class JiraAdapter(
         }
         val result = tools.call(
             namespaceId, owner, jira.dashboardTool,
-            mapOf("cloudId" to jira.cloudId.ifBlank { host }, "dashboardId" to id),
+            mapOf("dashboardId" to id),
         )
         require(result.success) {
             "Reading the Jira dashboard $id failed${result.errorType?.let { " ($it)" } ?: ""}: ${result.errorMessage?.take(300) ?: "no detail"}"
@@ -139,7 +141,7 @@ class JiraAdapter(
     }
 
     override fun gather(watch: Watch, source: WatchSource, until: Instant): GatherPage {
-        val limit = jira.maxResults.coerceIn(1, MAX_RESULTS)
+        val limit = settings.current().jiraMaxResults.coerceIn(1, MAX_RESULTS)
         val parsed = when (val result = api.search(watch.namespaceId, watch.owner, effectiveJql(source), limit)) {
             is JiraResult.Ok -> result.value
             is JiraResult.Failure -> throw IllegalStateException(result.describe("search"))
@@ -156,13 +158,12 @@ class JiraAdapter(
     }
 
     /**
-     * The public site of the tickets: `durable.jira.site-url`, else the site of the pasted URL, else the cloud id when
-     * it is a host (mcp mode).
+     * The public site of the tickets: `durable.jira.site-url`, else the site of the pasted URL.
      */
     private fun siteBase(source: WatchSource): String? {
-        jira.siteUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { return if (HTTP_URL.containsMatchIn(it)) it else "https://$it" }
-        val host = listOfNotNull(source.config["site"] as? String, jira.cloudId)
-            .firstOrNull { it.contains('.') && it.none(Char::isWhitespace) } ?: return null
+        settings.current().jiraSiteUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { return if (HTTP_URL.containsMatchIn(it)) it else "https://$it" }
+        val host = (source.config["site"] as? String)
+            ?.takeIf { it.contains('.') && it.none(Char::isWhitespace) } ?: return null
         return "https://$host"
     }
 

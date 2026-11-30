@@ -2,9 +2,11 @@
   <configuration default="false" name="web" type="CompoundRunConfigurationType">
     <toRun name="client" type="js.build_tools.npm" />
     <toRun name="factory-cockpit" type="js.build_tools.npm" />
+    <toRun name="durable-cockpit" type="js.build_tools.npm" />
     <toRun name="server" type="js.build_tools.npm" />
     <toRun name="AgentOSApplication" type="SpringBootApplicationConfigurationType" />
     <toRun name="FactoryServiceApplication" type="SpringBootApplicationConfigurationType" />
+    <toRun name="DurableServiceApplication" type="SpringBootApplicationConfigurationType" />
     <method v="2" />
   </configuration>
 </component>

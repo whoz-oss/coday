@@ -3,6 +3,9 @@ package io.whozoss.durable.notify
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
+import io.whozoss.durable.domain.DurableSettings
+import io.whozoss.durable.support.InMemorySettingsRepository
 import io.whozoss.durable.support.FakeAppTools
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,6 +36,19 @@ class SlackNotifierTest {
         assertEquals("#alerts", body["channel"])
         assertEquals("1 critical incident", body["text"])
         assertEquals(false, body["unfurl_links"])
+    }
+
+    @Test
+    fun `settings changed at runtime select the next AgentOS Slack tool`() {
+        val repository = InMemorySettingsRepository()
+        val settings = DurableSettingsService(DurableProperties(), repository)
+        val tools = FakeAppTools { _, _ -> AppToolResult(true, "{\"ok\":true}") }
+        val notifier = SlackNotifier(DurableProperties(), mapper, tools, settings)
+
+        settings.update(DurableSettings(slackIntegration = "TEAM_SLACK", slackTool = "send"))
+        assertTrue(notifier.send("#alerts", "hi", "ns-1", "alice"))
+
+        assertEquals("TEAM_SLACK__send", tools.calls.single().second)
     }
 
     @Test

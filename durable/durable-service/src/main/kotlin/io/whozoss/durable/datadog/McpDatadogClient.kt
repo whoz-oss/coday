@@ -6,6 +6,7 @@ import io.whozoss.durable.agentos.AppConnections
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import org.yaml.snakeyaml.Yaml
 import java.time.Instant
 import java.time.LocalDateTime
@@ -30,15 +31,14 @@ class McpDatadogClient(
     private val tools: AppTools,
     private val connections: AppConnections,
     private val mapper: ObjectMapper,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) : DatadogClient {
     private val props = properties.datadog
-    private val links = HttpDatadogClient(properties, mapper)
-
     /** Input schema `properties` per namespace and tool, read once from AgentOS. */
     private val schemas = ConcurrentHashMap<String, JsonNode>()
 
-    private val dashboardTool get() = "${props.integration}__${props.dashboardTool}"
-    private val logsTool get() = "${props.integration}__${props.logsTool}"
+    private val dashboardTool get() = "${settings.current().datadogIntegration}__${props.dashboardTool}"
+    private val logsTool get() = "${settings.current().datadogIntegration}__${props.logsTool}"
 
     override fun getDashboard(dashboardId: String, access: DatadogAccess): JsonNode {
         val params = schemaProperties(access, dashboardTool)
@@ -74,9 +74,16 @@ class McpDatadogClient(
         )
     }
 
-    override fun logExplorerUrl(query: String, from: Instant, to: Instant): String = links.logExplorerUrl(query, from, to)
+    override fun logExplorerUrl(query: String, from: Instant, to: Instant): String =
+        datadogUrl("/logs?query=$query&from_ts=${from.toEpochMilli()}&to_ts=${to.toEpochMilli()}&live=false")
 
-    override fun dashboardUrl(dashboardId: String): String = links.dashboardUrl(dashboardId)
+    override fun dashboardUrl(dashboardId: String): String = datadogUrl("/dashboard/$dashboardId")
+
+    private fun datadogUrl(path: String): String {
+        val site = settings.current().datadogDefaultSite
+        val host = if (site == "datadoghq.com" || site == "datadoghq.eu") "app.$site" else site
+        return "https://$host$path"
+    }
 
     private fun call(access: DatadogAccess, tool: String, payload: Map<String, Any?>): AppToolResult {
         require(access.namespaceId.isNotBlank()) { "A namespace is needed to read Datadog through AgentOS" }
@@ -90,7 +97,7 @@ class McpDatadogClient(
 
     private fun schemaProperties(access: DatadogAccess, tool: String): JsonNode =
         schemas.getOrPut("${access.namespaceId}|$tool") {
-            val listed = runCatching { connections.tools(access.namespaceId, access.owner, props.integration) }.getOrNull()
+            val listed = runCatching { connections.tools(access.namespaceId, access.owner, settings.current().datadogIntegration) }.getOrNull()
             val schema = listed?.firstOrNull { it.path("name").asText() == tool }?.path("inputSchema")?.asText()
             val properties = schema?.let { runCatching { mapper.readTree(it).path("properties") }.getOrNull() }
             // Not cached when unknown (e.g. not connected yet): the next call asks again.

@@ -3,6 +3,7 @@ package io.whozoss.durable.pipeline
 import io.whozoss.durable.agentos.AgentOsCaseException
 import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.FailureResponse
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
@@ -74,16 +75,17 @@ class DiagnosisBudget(starts: Int, inFlight: Int, today: Int) {
  */
 @Service
 class FailureDiagnosisService(
-    properties: DurableProperties,
+    private val properties: DurableProperties,
     private val cases: AgentOsCases,
     private val evidence: FailureEvidenceCollector,
     private val tickets: DiagnosisTickets,
     private val notifier: Notifier,
     private val incidents: IncidentRepository,
     private val clock: Clock,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) {
-    private val cfg = properties.diagnosis
-    private val siteUrl = properties.jira.siteUrl
+    private val cfg get() = properties.diagnosis
+    private val runtime get() = settings.current()
 
     /** What this watch may still start now, from what is persisted. */
     fun budget(watch: Watch): DiagnosisBudget {
@@ -92,9 +94,9 @@ class FailureDiagnosisService(
         val inFlight = states.count { it.phase == DiagnosisPhase.STARTING || it.phase == DiagnosisPhase.ANALYSING }
         val today = states.count { s -> instantOf(s.startedAt)?.let { it >= startOfDay } == true }
         return DiagnosisBudget(
-            starts = cfg.maxStartsPerSweep.coerceAtLeast(0),
-            inFlight = (cfg.maxInFlight - inFlight).coerceAtLeast(0),
-            today = (cfg.maxPerDay - today).coerceAtLeast(0),
+            starts = runtime.diagnosisMaxStartsPerSweep,
+            inFlight = (runtime.diagnosisMaxInFlight - inFlight).coerceAtLeast(0),
+            today = (runtime.diagnosisMaxPerDay - today).coerceAtLeast(0),
         )
     }
 
@@ -432,7 +434,7 @@ class FailureDiagnosisService(
     private fun summary(run: Run): DiagnosisStep {
         val st = run.st
         val ticketUrl = st.ticketKey?.let { key ->
-            siteUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { base -> (if (base.startsWith("http", ignoreCase = true)) base else "https://$base") + "/browse/$key" }
+            runtime.jiraSiteUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { base -> (if (base.startsWith("http", ignoreCase = true)) base else "https://$base") + "/browse/$key" }
         }
         val sent = notifier.send(run.watch.actions.slackChannel, SlackMessages.failureAnalysis(run.watch, run.item, st, ticketUrl), run.watch.namespaceId, run.watch.owner)
         // Not accepted: nothing is lost, the state stays and the next sweep sends it again (no new analysis, no new ticket).
@@ -454,7 +456,7 @@ class FailureDiagnosisService(
     // ---------------------------------------------------------------------------------------
 
     private fun agentOf(watch: Watch): String? =
-        watch.actions.failureAnalysis.architectAgent?.trim()?.takeIf { it.isNotEmpty() } ?: cfg.defaultArchitectAgent.trim().takeIf { it.isNotEmpty() }
+        watch.actions.failureAnalysis.architectAgent?.trim()?.takeIf { it.isNotEmpty() } ?: runtime.defaultArchitectAgent.trim().takeIf { it.isNotEmpty() }
 
     private fun instantOf(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
 

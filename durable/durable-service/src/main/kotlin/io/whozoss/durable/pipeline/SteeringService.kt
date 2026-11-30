@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.durable.agentos.AgentOsDirectory
 import io.whozoss.durable.agentos.NamespaceAccess
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.config.LocalSteering
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FactoryScope
@@ -292,9 +293,9 @@ class SteeringService(
     private val factory: FactoryWorkflows? = null,
     /** Sequencing service so the steering agent can sequence or release items directly via `sequence_item`. */
     private val sequencing: RunSequencingService? = null,
+    private val settings: DurableSettingsService = DurableSettingsService(properties),
 ) {
-    private val allowedWorkflowTypes: Set<String> =
-        properties.security.agentWorkflowTypes.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    private fun allowedWorkflowTypes(): Set<String> = settings.current().agentWorkflowTypes.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     // ---------------------------------------------------------------------------------------
     // inspect_source
@@ -535,7 +536,7 @@ class SteeringService(
     /** Configured (`type` or `type@version`), else registered in Factory (only asked when the configured list does not already allow it). */
     private fun workflowTypeAllowed(workflowType: String): Boolean {
         val type = workflowType.substringBefore('@')
-        if (workflowType in allowedWorkflowTypes || type in allowedWorkflowTypes) return true
+        if (workflowType in allowedWorkflowTypes() || type in allowedWorkflowTypes()) return true
         val version = workflowType.substringAfter('@', "").takeIf { it.isNotEmpty() }
         return factory?.definitions().orEmpty().any { it.workflowType == type && (version == null || it.version == version) }
     }
@@ -597,7 +598,7 @@ class SteeringService(
         val defaults = WatchActions()
         val workflowType = request.workflowType?.trim()?.takeIf { it.isNotEmpty() } ?: defaults.workflowType
         require(workflowTypeAllowed(workflowType)) {
-            "workflowType '$workflowType' is not allowed for agents: one of ${allowedWorkflowTypes.sorted().joinToString()} or a workflow registered in Factory"
+            "workflowType '$workflowType' is not allowed for agents: one of ${allowedWorkflowTypes().sorted().joinToString()} or a workflow registered in Factory"
         }
         val perSweep = request.maxWorkflowsPerSweep ?: defaults.maxWorkflowsPerSweep
         val perDay = request.maxWorkflowsPerDay ?: defaults.maxWorkflowsPerDay
@@ -683,7 +684,7 @@ class SteeringService(
     private fun missingOf(watch: Watch): List<MissingConfig> = buildList {
         val analysis = watch.actions.failureAnalysis
         if (watch.sources.firstOrNull()?.kind == SourceKind.FACTORY_RUNS && analysis.response != FailureResponse.ALERT_ONLY) {
-            if (analysis.architectAgent.isNullOrBlank() && properties.diagnosis.defaultArchitectAgent.isBlank()) {
+            if (analysis.architectAgent.isNullOrBlank() && settings.current().defaultArchitectAgent.isBlank()) {
                 add(MissingConfig("architectAgent", "the failure analysis is done by an architect agent: name a read-only one deployed to you in the namespace"))
             }
             if (analysis.response == FailureResponse.DIAGNOSE_AND_TICKET && analysis.jiraProjectKey.isNullOrBlank()) {
@@ -733,12 +734,12 @@ class SteeringService(
                     add("A failed execution only gets the plain Slack alert (no analysis, no Jira write): failureResponse is ALERT_ONLY.")
                 FailureResponse.DIAGNOSE ->
                     add(
-                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: properties.diagnosis.defaultArchitectAgent}' (an AgentOS case, not a Factory run, " +
-                            "bounded: ${properties.diagnosis.maxStartsPerSweep} per sweep, ${properties.diagnosis.maxPerDay} per day) and Slack gets its summary. No Jira write. Human waits keep the plain alert.",
+                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: settings.current().defaultArchitectAgent}' (an AgentOS case, not a Factory run, " +
+                            "bounded: ${settings.current().diagnosisMaxStartsPerSweep} per sweep, ${settings.current().diagnosisMaxPerDay} per day) and Slack gets its summary. No Jira write. Human waits keep the plain alert.",
                     )
                 FailureResponse.DIAGNOSE_AND_TICKET ->
                     add(
-                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: properties.diagnosis.defaultArchitectAgent}' (an AgentOS case, not a Factory run), " +
+                        "A FAILED execution is analysed by the architect agent '${analysis.architectAgent ?: settings.current().defaultArchitectAgent}' (an AgentOS case, not a Factory run), " +
                             "and a Jira ticket is created in ${analysis.jiraProjectKey ?: "?"} ONLY when the diagnosis is a technical issue backed by cited evidence, once per failure, as you; " +
                             "Slack then gets the summary and the ticket. Human waits keep the plain alert. Nothing is retried or repaired in Factory.",
                     )
@@ -750,9 +751,9 @@ class SteeringService(
                     (if (watch.actions.mode == WatchMode.FIX) " (a Factory workflow is started for each ready one)." else " (this watch only reports on Slack)."),
             )
         }
-        if (!properties.slack.configured) add("No Slack bot token on the service: durable's messages are only logged.")
-        if (properties.agentos.agentConfigId.isBlank()) {
-            add("No scheduler agent configured on the service (DURABLE_AGENTOS_AGENT_CONFIG_ID): the watch can be created but not started.")
+        if (settings.current().slackIntegration.isBlank()) add("No Slack AgentOS integration is configured: durable's messages are only logged.")
+        if (settings.current().schedulerAgentConfigId.isBlank()) {
+            add("No scheduler agent configured: configure schedulerAgentConfigId on the Durable Admin page, or deploy one unique Durablay agent for discovery.")
         }
         if (watch.rules.baselineEnabled.not()) {
             add("baseline is off: the tickets or incidents already in the source will be treated, bounded by the caps.")

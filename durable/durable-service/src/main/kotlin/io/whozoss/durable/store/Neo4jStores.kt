@@ -2,6 +2,7 @@ package io.whozoss.durable.store
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
@@ -23,6 +24,22 @@ import java.time.Instant
  * The document keeps nested value lists (sources, phases, samples, verdicts) without one node per
  * value; the edges carry the relations worth traversing.
  */
+
+@Repository
+class Neo4jSettingsRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : SettingsRepository {
+    override fun load(): DurableSettings? =
+        client.query("MATCH (s:DurableSettings {id: 'global'}) RETURN s.doc AS doc")
+            .fetchAs(String::class.java).one().map { mapper.readValue<DurableSettings>(it) }.orElse(null)
+
+    override fun save(settings: DurableSettings): DurableSettings {
+        client.query("MERGE (s:DurableSettings {id: 'global'}) SET s.doc = ${'$'}doc")
+            .bind(mapper.writeValueAsString(settings)).to("doc").run()
+        return settings
+    }
+}
 
 @Repository
 class Neo4jWatchRepository(

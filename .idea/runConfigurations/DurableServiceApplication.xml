@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="DurableServiceApplication" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot" nameIsGenerated="true">
+    <envs>
+      <env name="DURABLE_LOCAL_STEERING" value="true" />
+    </envs>
+    <module name="whoz-oss.durable.durable-service.main" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="io.whozoss.durable.DurableServiceApplication" />
+    <option name="WORKING_DIRECTORY" value="file://$PROJECT_DIR$/durable" />
+    <method v="2"><option name="Make" enabled="true" /></method>
+  </configuration>
+</component>

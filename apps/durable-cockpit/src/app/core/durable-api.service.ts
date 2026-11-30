@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
-import { Observable, catchError, map, of, tap, throwError } from 'rxjs'
+import { Observable, Subject, catchError, map, of, tap, throwError } from 'rxjs'
 import {
   FALLBACK_SOURCE_KINDS,
   detectKind,
@@ -9,6 +9,7 @@ import {
   normalizeSourceKinds,
 } from './inspect'
 import {
+  AdminSettingsView,
   AgentOption,
   AuthorizationStart,
   CategoryBreakdown,
@@ -16,6 +17,7 @@ import {
   DashboardInspection,
   FactoryWorkstreamOption,
   DetectResult,
+  DurableSettings,
   Incident,
   IncidentCategory,
   IncidentStatus,
@@ -58,6 +60,10 @@ export class DurableApiService {
 
   /** Whether POST /inspect exists: unknown until tried once, then remembered for the page. */
   private genericInspect: boolean | null = null
+
+  private readonly settingsSavedSubject = new Subject<void>()
+  /** Emits each time the Admin settings were saved: what the topbar shows of the configuration (GET /module) is then stale. */
+  readonly settingsSaved$ = this.settingsSavedSubject.asObservable()
 
   module(): Observable<ModuleManifest> {
     return this.http.get<ModuleManifest>(`${BASE}/module`)
@@ -131,6 +137,17 @@ export class DurableApiService {
    */
   factoryWorkstreams(): Observable<FactoryWorkstreamOption[]> {
     return this.http.get<FactoryWorkstreamOption[]>(`${BASE}/factory/workstreams`).pipe(catchError(() => of([])))
+  }
+
+  adminSettings(): Observable<AdminSettingsView> {
+    return this.http.get<AdminSettingsView>(`${BASE}/admin/settings`)
+  }
+
+  /** Saves the settings; `settingsSaved$` fires once the service accepted them (a refused one, 400, does not). */
+  updateAdminSettings(settings: DurableSettings): Observable<AdminSettingsView> {
+    return this.http
+      .put<AdminSettingsView>(`${BASE}/admin/settings`, settings)
+      .pipe(tap(() => this.settingsSavedSubject.next()))
   }
 
   connections(namespaceId: string): Observable<ConnectionsView> {
