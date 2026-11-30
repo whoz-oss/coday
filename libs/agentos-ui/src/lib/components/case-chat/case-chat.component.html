@@ -12,7 +12,7 @@
     } @else {
       <agentos-exchange-shell
         [active]="exchangeOpen()"
-        [selectable]="true"
+        [selectable]="!isGuest()"
         [referenced]="referencedFiles()"
         [openRequest]="fileOpenRequest()"
         (referenceToggled)="onReferenceToggled($event)"
@@ -114,8 +114,10 @@
           }
         </div>
 
-        <!-- Share case -->
-        <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        <!-- Share case: a guest cannot share, the case is not theirs to manage -->
+        @if (!isGuest()) {
+          <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        }
 
         <!-- Separator -->
         <span class="case-chat__header-sep"></span>
@@ -131,8 +133,10 @@
             [class.case-chat__header-star--active]="activeCase()?.favorite"
             (action)="starToggled.emit({ id: caseId, starred: !activeCase()?.favorite })"
           />
-          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation -->
-          <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
+          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation. A guest has none. -->
+          @if (!isGuest()) {
+            <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
+          }
         } @else {
           <!-- Confirmation inline -->
           <span class="case-chat__header-confirm">
@@ -351,6 +355,7 @@
                   }
                   @if (
                     item.eventId === continuableStopId() &&
+                    !isGuest() &&
                     !isRunning() &&
                     !composerClosed() &&
                     !attachments.isUploading()
@@ -407,13 +412,13 @@
                           <agentos-config-change-card
                             [caseId]="caseId"
                             [questionId]="item.event.id"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                           />
                         } @else {
                           <agentos-question-panel
                             variant="inline"
                             [questionEvent]="item.event"
-                            [disabled]="isRunning()"
+                            [disabled]="isRunning() || isGuest()"
                             (answered)="onQuestionAnswered(item.event, $event)"
                             (cancelled)="onQuestionCancelled()"
                           />
@@ -612,11 +617,13 @@
             #composerInput
             class="case-chat__input"
             [placeholder]="
-              teamChat()
-                ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
-                : isRunning()
-                  ? 'Agent is working — use /btw to ask a side question'
-                  : 'Reply…'
+              isGuest()
+                ? 'Message the people of this case. As a guest, you cannot address agents.'
+                : teamChat()
+                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
+                  : isRunning()
+                    ? 'Agent is working — use /btw to ask a side question'
+                    : 'Reply…'
             "
             rows="3"
             [value]="inputValue()"
@@ -670,7 +677,7 @@
             />
             <div class="case-chat__actions">
               <!-- Right next to the send button, on its left -->
-              @if (voiceCapability.available()) {
+              @if (voiceCapability.available() && !isGuest()) {
                 <ds-icon-button
                   icon="mic"
                   variant="default"
@@ -680,7 +687,7 @@
                 />
               }
 
-              @if (isRunning()) {
+              @if (isRunning() && !isGuest()) {
                 <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
               }
               @if (!isRunning() || teamChat()) {

@@ -26,12 +26,17 @@
                 [class.case-members__member--self]="member.userId === currentUserId()?.id"
               >
                 <div class="case-members__member-info">
-                  <span class="case-members__member-name">{{ member.label }}</span>
+                  <span class="case-members__member-name">
+                    {{ member.label }}
+                    @if (member.guest) {
+                      <span class="case-members__member-guest" title="Not a member of the namespace">Guest</span>
+                    }
+                  </span>
                   @if (member.email && member.email !== member.label) {
                     <span class="case-members__member-email">{{ member.email }}</span>
                   }
                 </div>
-                @if (member.userId === currentUserId()?.id) {
+                @if (member.userId === currentUserId()?.id || member.guest) {
                   <span class="case-members__member-role-badge">{{ member.role | lowercase }}</span>
                 } @else {
                   <select
@@ -43,6 +48,8 @@
                     <option value="MEMBER">Member</option>
                     <option value="ADMIN">Admin</option>
                   </select>
+                }
+                @if (member.userId !== currentUserId()?.id) {
                   <button
                     class="case-members__member-remove"
                     type="button"
@@ -57,6 +64,12 @@
           </ul>
         }
 
+        @if (hasGuests()) {
+          <p class="case-members__hint">
+            Guests can read this conversation and its case files, including what agents took from the namespace files.
+          </p>
+        }
+
         @if (wouldLockOutAdmins()) {
           <p class="case-members__warning">At least one ADMIN must remain on the case.</p>
         }
@@ -66,6 +79,39 @@
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"
         />
+      </fieldset>
+
+      <fieldset class="case-members__section">
+        <legend class="case-members__label">
+          Invite someone outside the namespace
+          <span class="case-members__label-hint">as a guest</span>
+        </legend>
+        <div class="case-members__guest-form">
+          <input
+            class="ds-control case-members__guest-input"
+            type="email"
+            placeholder="Their email"
+            aria-label="Email of the guest"
+            autocomplete="off"
+            [value]="guestEmail()"
+            (input)="onGuestEmailInput($event)"
+            (keydown.enter)="askGuestConfirmation()"
+          />
+          <button
+            class="case-members__btn case-members__guest-invite"
+            type="button"
+            [disabled]="!canInviteGuest()"
+            (click)="askGuestConfirmation()"
+          >
+            Invite
+          </button>
+        </div>
+        @if (invitedGuest(); as invited) {
+          <p class="case-members__hint" role="status">
+            {{ invited }} was added as a guest. Send them the link to this case:
+            <ds-copy-button [text]="caseLink" title="Copy the link to this case" />
+          </p>
+        }
       </fieldset>
 
       @if (errorMessage()) {
@@ -86,3 +132,13 @@
     </div>
   }
 </div>
+
+<ds-confirm-dialog
+  [open]="confirmingGuest()"
+  title="Share outside the namespace?"
+  [message]="guestWarning()"
+  confirmLabel="Share with guest"
+  cancelLabel="Cancel"
+  (confirmed)="confirmGuest()"
+  (cancelled)="cancelGuest()"
+/>

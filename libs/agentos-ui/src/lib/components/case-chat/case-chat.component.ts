@@ -518,7 +518,19 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   )
   protected readonly sendError = signal('')
   private readonly selectedTeamAgent = signal<string | null>(null)
+
+  /**
+   * Whether the current user is a guest of the case: somebody with no role on its namespace, who can read it and chat
+   * with its people but not address an agent. Until the members are known nobody is taken for a guest.
+   */
+  protected readonly isGuest = computed(() =>
+    this.memberDirectory().some(
+      (member) => member.id.toLowerCase() === this.currentUserId()?.toLowerCase() && member.guest === true
+    )
+  )
+
   protected readonly addressedAgent = computed(() => {
+    if (this.isGuest()) return null
     const name = this.selectedTeamAgent()
     const text = this.inputValue().trimStart()
     return name && (text === `@${name}` || text.startsWith(`@${name} `) || text.startsWith(`@${name}\n`)) ? name : null
@@ -1280,6 +1292,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The mic is usable under the conditions that enable the textarea, and while no recording is under way. */
   protected get canRecord(): boolean {
     return (
+      !this.isGuest() &&
       !this.isRunning() &&
       !this.composerClosed() &&
       !this.attachments.isUploading() &&
@@ -1941,6 +1954,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // composer accepts while the agent runs: it is answered aside, and posts nothing to the case.
     const sideQuestion = parseBtwCommand(content)
     if (sideQuestion !== undefined) {
+      if (this.isGuest()) {
+        // The backend refuses it too (403): a guest cannot make the model of the namespace answer.
+        this.sendError.set('Side questions are not available to guests.')
+        return
+      }
       this.askSideQuestion(sideQuestion)
       return
     }
@@ -2036,7 +2054,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The agent resumes from the history: its tool calls and its summary of the work so far. */
   protected continueAfterLimit(): void {
     // An attachment send in flight is not running yet: posting now would send two messages.
-    if (this.submitting || this.attachments.isUploading() || this.isRunning() || this.composerClosed()) return
+    if (
+      this.isGuest() ||
+      this.submitting ||
+      this.attachments.isUploading() ||
+      this.isRunning() ||
+      this.composerClosed()
+    )
+      return
     void this.postMessage('Continue', true)
   }
 
@@ -2108,7 +2133,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private postMessage(content: string, resumeAgent = false): Promise<boolean> {
     this.sendError.set('')
-    const collaborative = this.teamChat() && !resumeAgent
+    // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
+    const collaborative = (this.teamChat() || this.isGuest()) && !resumeAgent
     const agentName = collaborative ? this.addressedAgent() : null
     const humanOnly = collaborative && !agentName
     if (!humanOnly) {
@@ -2148,6 +2174,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected canEditMessage(message: CaseMessageEvent): boolean {
     return (
+      !this.isGuest() &&
       !this.isRunning() &&
       !this.composerClosed() &&
       this.activeEditId() === null &&
@@ -2272,6 +2299,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected canRewind(): boolean {
     return (
       !this.teamChat() &&
+      !this.isGuest() &&
       this.canAttach() &&
       !this.isRunning() &&
       !this.composerClosed() &&
