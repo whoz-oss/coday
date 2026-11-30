@@ -26,6 +26,9 @@ class WorkflowTicketTest {
         assertThat(WorkflowTicket.displayReference("   ")).isNull()
         assertThat(WorkflowTicket.displayReference("abc_slug")).isNull()
         assertThat(WorkflowTicket.displayReference("0")).isNull()
+        assertThat(WorkflowTicket.displayReference("x_AB-12")).isNull()
+        assertThat(WorkflowTicket.displayReference("a.AB-12")).isNull()
+        assertThat(WorkflowTicket.displayReference("AB-0")).isNull()
         assertThat(WorkflowTicket.displayReference("https://github.com/owner/repo/issues/abc")).isNull()
     }
 

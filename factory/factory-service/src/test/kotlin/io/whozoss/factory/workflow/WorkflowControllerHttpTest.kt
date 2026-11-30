@@ -610,32 +610,37 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `compatibility start accepts omitted title without requiring instructions`() {
+    fun `compatibility start rejects a blank or missing title`() {
         registerWorkstream()
         registerDefinition()
-        val body = mapOf(
-            "workflow" to mapOf("workflowId" to "wf-optional-title", "workflowType" to "wf-http"),
-            "execution" to mapOf("namespaceId" to namespace, "runtimeId" to "agentos-primary", "kind" to "agentos", "agentId" to "runner"),
-        )
-        val response = restTemplate.exchange("/api/factory/workflows/wf-optional-title/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
-        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
-        assertThat((data(response.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+        val execution = mapOf("namespaceId" to namespace, "runtimeId" to "agentos-primary", "kind" to "agentos", "agentId" to "runner")
+        listOf<Map<String, Any?>>(
+            emptyMap(),
+            mapOf("title" to ""),
+            mapOf("title" to "   "),
+        ).forEachIndexed { index, titlePart ->
+            val workflowId = "wf-no-title-$index"
+            val body = mapOf(
+                "workflow" to (mapOf("workflowId" to workflowId, "workflowType" to "wf-http") + titlePart),
+                "execution" to execution,
+                "controllerRequest" to "Implement the engineer request.",
+            )
+            val response = restTemplate.exchange("/api/factory/workflows/$workflowId/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
+            assertInvalidStart(response)
+        }
     }
 
     @Test
-    fun `collection compatibility start accepts ticket without title or instructions`() {
+    fun `compatibility start rejects a blank controller request for the cockpit execution`() {
         registerWorkstream()
         registerDefinition()
         val body = mapOf(
-            "workflow" to mapOf("workflowId" to "wf-ticket-only", "workflowType" to "wf-http", "ticket" to "WZ-42"),
+            "workflow" to mapOf("workflowId" to "wf-blank-request", "workflowType" to "wf-http", "title" to "T"),
             "execution" to mapOf("namespaceId" to namespace, "runtimeId" to "factory-dashboard", "kind" to "agentos", "agentId" to "factory-agent"),
+            "controllerRequest" to "   ",
         )
-        val response = restTemplate.exchange("/api/factory/workflows/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
-        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
-        val instance = data(response.body)["instance"] as Map<*, *>
-        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
-        assertThat(instance["ticket"]).isEqualTo("WZ-42")
-        assertThat(instance["controllerRequest"]).isNull()
+        val response = restTemplate.exchange("/api/factory/workflows/wf-blank-request/start", HttpMethod.POST, HttpEntity(body, headers()), jsonType())
+        assertInvalidStart(response)
     }
 
     @Test
@@ -716,6 +721,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val payload = data(start.body)
         val instance = payload["instance"] as Map<String, Any?>
         assertThat(instance["ticket"]).isEqualTo("JIRA-7")
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(true)
         val relations = payload["relations"] as Map<String, Any?>
         assertThat(relations["ticket"]).isEqualTo("JIRA-7")
     }

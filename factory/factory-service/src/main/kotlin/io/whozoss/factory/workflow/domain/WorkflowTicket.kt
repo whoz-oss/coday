@@ -33,7 +33,7 @@ object WorkflowTicket {
         RegexOption.IGNORE_CASE,
     )
 
-    private val JIRA_KEY_IN_TEXT = Regex("(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,15}-[0-9]{1,12}(?![A-Za-z0-9])")
+    private val JIRA_KEY_IN_TEXT = Regex("(?<![A-Za-z0-9._-])[A-Z][A-Z0-9]{1,15}-[1-9][0-9]{0,11}(?![A-Za-z0-9])")
 
     /**
      * Normalized, display-only reference of a ticket / issue input, used as a case title prefix.
