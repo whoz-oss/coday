@@ -202,7 +202,7 @@ class SkillController(
             "resources. Requires WRITE on the skill, or on the owning namespace for a filesystem-backed skill.",
     )
     @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE') or @skillAuthorizationService.canWrite(authentication.name, #id)")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE') or @skillAuthorizationService.canExport(authentication.name, #id)")
     @HideOnAccessDenied
     fun export(
         @PathVariable id: UUID,
@@ -211,7 +211,8 @@ class SkillController(
             skillService.findById(id)
                 ?: throw ResourceNotFoundException("Skill not found: $id")
         val yaml = yamlExportMapper.writeValueAsString(toExportModel(entity))
-        val filename = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".yaml"
+        val slug = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val filename = (slug.ifEmpty { "skill" }) + ".yaml"
         return ResponseEntity
             .ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"$filename\"")

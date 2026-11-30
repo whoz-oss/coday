@@ -106,6 +106,30 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isNotFound)
         }
 
+        "export falls back to a generic filename when the name has no alphanumeric character" {
+            val created =
+                skillService.create(
+                    Skill(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        namespaceId = namespaceId,
+                        name = "!!! ${UUID.randomUUID()}",
+                        description = "d",
+                        body = "b",
+                    ),
+                )
+
+            mockMvc
+                .perform(get("/api/skills/${created.id}/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isOk)
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"skill.yaml\""))
+        }
+
+        "export of an unknown skill returns 404" {
+            mockMvc
+                .perform(get("/api/skills/${UUID.randomUUID()}/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isNotFound)
+        }
+
         "export re-reads to the exact name, description, body and resources of the skill" {
             val body = "# Deploy\n\nSteps with: colons, \"quotes\" and a trailing newline.\n"
             val resourceContent = "line one\n  indented\n\n# not a heading but a body start\n"
