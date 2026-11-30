@@ -732,3 +732,100 @@ jobs:
           TAG="${{ needs.prepare.outputs.tag }}"
           gh release upload "$TAG" /tmp/desktop-pkg/*.pkg --clobber
           echo "::notice::macOS installer attached to ${TAG}"
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Job 5c: Build the Windows installer (Coday Desktop). Publishes NOTHING.
+  #
+  # Same principles as build-desktop (5a): it only needs the version, runs in parallel with
+  # the JAR builds, and is NOT a dependency of prerelease or publish-npm, so a Windows
+  # failure never blocks or delays the npm packages, the JARs or the macOS installer.
+  #
+  # The version of apps/desktop/package.json is stamped in the WORKING TREE ONLY (rule 2,
+  # never committed): it is what app.getVersion() returns in the packaged app (the app pins
+  # @whoz-oss/coday-web@<version>) and what names the file: Coday-Setup-<version>.exe.
+  #
+  # The installer is NOT code-signed (no Windows certificate in the repository secrets):
+  # CSC_IDENTITY_AUTO_DISCOVERY=false keeps electron-builder from looking for one, and
+  # Windows SmartScreen will warn on first launch.
+  # ─────────────────────────────────────────────────────────────────────────────
+  build-desktop-windows:
+    runs-on: windows-latest
+    needs: prepare
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stamp desktop version in the working tree
+        run: |
+          VERSION="${{ needs.prepare.outputs.version }}"
+          npm pkg set version="${VERSION}" --prefix apps/desktop
+          echo "Stamped apps/desktop/package.json with version ${VERSION}"
+          grep -E '"version"' apps/desktop/package.json
+
+      - name: Build and package Coday Desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm nx run desktop:package-win
+
+      # No `| head` under pipefail (SIGPIPE). electron-builder produces a single Coday-Setup-<version>.exe.
+      - name: Stage the installer
+        run: |
+          EXE_PATH=$(find apps/desktop/release -maxdepth 1 -name 'Coday-Setup-*.exe' -type f)
+          if [ -z "$EXE_PATH" ]; then
+            echo "::error::No Coday-Setup-*.exe found in apps/desktop/release"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/desktop-win"
+          cp "$EXE_PATH" "$RUNNER_TEMP/desktop-win/"
+          ls -l "$RUNNER_TEMP/desktop-win"
+
+      - name: Upload staged installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-win
+          path: ${{ runner.temp }}/desktop-win/
+          retention-days: 1
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Job 5d: Attach the (unsigned) Windows installer to the GitHub prerelease.
+  #
+  # Waits for publish-npm, like attach-desktop (5b): the installer pins
+  # @whoz-oss/coday-web@<version>, so it must not become downloadable before that npm
+  # version exists. It is a separate job from attach-desktop on purpose: a Windows failure
+  # must never prevent the macOS installer from being attached (and vice versa).
+  #
+  # No checkout and no Node here: `gh` only needs GH_REPO and the downloaded file.
+  # ─────────────────────────────────────────────────────────────────────────────
+  attach-desktop-windows:
+    runs-on: ubuntu-latest
+    needs: [prepare, build-desktop-windows, publish-npm]
+    permissions:
+      contents: write
+    steps:
+      - name: Download staged installer
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-win
+          path: /tmp/desktop-win
+
+      - name: Attach installer to the GitHub prerelease
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          gh release upload "$TAG" /tmp/desktop-win/*.exe --clobber
+          echo "::notice::Windows installer attached to ${TAG}"

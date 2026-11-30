@@ -15,7 +15,7 @@ export { setupEnv } from './lib/env-setup'
 
 // Server lifecycle
 export type { ServerConfig } from './lib/server-lifecycle'
-export { startCodayServer, stopCodayServer, isServerResponsive } from './lib/server-lifecycle'
+export { startCodayServer, stopCodayServer, isServerResponsive, buildSpawnSpec } from './lib/server-lifecycle'
 export { resolveCodayWebSpec } from './lib/coday-web-spec'
 export type { LaunchCommand, LaunchCommandInput } from './lib/launch-command'
 export { resolveLaunchCommand } from './lib/launch-command'

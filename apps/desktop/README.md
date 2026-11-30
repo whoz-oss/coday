@@ -29,6 +29,23 @@ ripgrep, uv and tmux. The log of the installation is `/tmp/coday-postinstall.log
 The installer of a workstream build (e.g. `forge`) is attached to the GitHub prerelease `workstream-<slug>-<n>` as
 `Coday-0.0.0-workstream-<slug>.<n>.pkg` (see `docs/WORKSTREAM_WORKFLOW.md`).
 
+### Windows
+
+The Windows installer is `Coday-Setup-<version>.exe` (NSIS, x64, per-user install: no administrator prompt), attached
+to the same GitHub prerelease. It is **not code-signed**: Windows SmartScreen shows a warning on first launch (click
+"More info", then "Run anyway").
+
+Unlike the macOS `.pkg`, it installs no prerequisite. Install them yourself before the first launch:
+
+```powershell
+winget install OpenJS.NodeJS.LTS              # Node.js 22+
+npm i -g pnpm@10                              # pnpm (npx is used as fallback)
+winget install EclipseAdoptium.Temurin.25.JDK # Java 25: the setup wizard waits for it
+```
+
+The app starts the server without a console window and stops the whole process tree (launcher, node server, AgentOS and
+Factory JVMs) on exit with `taskkill /T /F`.
+
 ## Development
 
 ### Prerequisites
@@ -58,7 +75,12 @@ pnpm nx package desktop
 
 # Package for distribution (installers)
 pnpm nx package-dist desktop
+
+# Windows installer (NSIS, x64), from a Windows host
+pnpm nx package-win desktop
 ```
+
+`build-all` uses `scripts/prepare-dist.mjs` (plain Node) instead of `rm`/`mkdir`/`cp`, so it also works on Windows.
 
 ## Architecture
 
@@ -68,7 +90,7 @@ The desktop app consists of:
    - Manages the Electron application lifecycle
    - Locates node and pnpm (or npx) and starts the Coday web server as a child process, in its own process group
    - Creates and manages the browser window
-   - Handles cleanup on application exit (SIGTERM to the whole process group)
+   - Handles cleanup on application exit (SIGTERM to the whole process group; `taskkill /T /F` on Windows)
    - Comprehensive logging to file for troubleshooting
    - Intercepts reload attempts to prevent navigation errors
 
@@ -88,7 +110,7 @@ The desktop app consists of:
 The app uses `electron-builder` for creating distributable packages:
 
 - **macOS**: DMG and ZIP archives
-- **Windows**: NSIS installer and portable executable
+- **Windows**: NSIS installer, x64 only (unsigned)
 - **Linux**: AppImage and Debian package
 
 Configuration is in `package.json` under the `build` key.
