@@ -473,7 +473,9 @@ class ExchangeStorageService(
      * nor cheap to walk on every open. Here the cost is bounded by the size of one directory.
      *
      * [relativePath] is the directory to list; empty (or `/`) means the scope root itself. Entries
-     * are sorted with directories first, then by name, which is what a browser shows.
+     * are sorted with directories first, then by name or, with [ExchangeDirectorySort.MODIFIED], by
+     * last modification time, most recent first (ties by name). The sort is applied before the
+     * pagination, so every page follows the requested order.
      *
      * Symlinks are skipped, matching [listManifest]: attributes are read without following them, so
      * an entry that is neither a regular file nor a directory is dropped rather than followed out
@@ -489,6 +491,7 @@ class ExchangeStorageService(
         relativePath: String,
         page: Int,
         pageSize: Int,
+        sort: ExchangeDirectorySort = ExchangeDirectorySort.NAME,
     ): Pair<List<ExchangeDirectoryEntry>, Int> {
         val normalizedRequest = relativePath.trim().trim('/')
         val directory =
@@ -512,10 +515,21 @@ class ExchangeStorageService(
                 stream.mapNotNull { entry -> toDirectoryEntry(canonicalRoot, entry) }
             }
 
-        val sorted = all.sortedWith(compareByDescending<ExchangeDirectoryEntry> { it.directory }.thenBy { it.name.lowercase() })
+        val sorted = all.sortedWith(comparatorFor(sort))
         val from = (page.coerceAtLeast(0).toLong() * pageSize.coerceAtLeast(1)).coerceAtMost(sorted.size.toLong()).toInt()
         return sorted.drop(from).take(pageSize.coerceAtLeast(1)) to sorted.size
     }
+
+    /** Directories first, then the requested order; the name breaks every tie so the order is stable across pages. */
+    private fun comparatorFor(sort: ExchangeDirectorySort): Comparator<ExchangeDirectoryEntry> =
+        when (sort) {
+            ExchangeDirectorySort.NAME ->
+                compareByDescending<ExchangeDirectoryEntry> { it.directory }.thenBy { it.name.lowercase() }
+            ExchangeDirectorySort.MODIFIED ->
+                compareByDescending<ExchangeDirectoryEntry> { it.directory }
+                    .thenByDescending(nullsFirst()) { it.lastModified }
+                    .thenBy { it.name.lowercase() }
+        }
 
     /**
      * Map one directory child, or null when it must not be listed.

@@ -48,6 +48,7 @@ export class ExchangeControllerService extends BaseService {
    * @param path
    * @param page
    * @param size
+   * @param sort
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
@@ -56,6 +57,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -65,6 +67,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -74,6 +77,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -83,6 +87,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -95,6 +100,7 @@ export class ExchangeControllerService extends BaseService {
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>page, 'page')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>size, 'size')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>sort, 'sort')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -138,6 +144,7 @@ export class ExchangeControllerService extends BaseService {
    * @param path
    * @param page
    * @param size
+   * @param sort
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
@@ -146,6 +153,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -155,6 +163,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -164,6 +173,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -173,6 +183,7 @@ export class ExchangeControllerService extends BaseService {
     path?: string,
     page?: number,
     size?: number,
+    sort?: 'NAME' | 'MODIFIED',
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -185,6 +196,7 @@ export class ExchangeControllerService extends BaseService {
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>page, 'page')
     localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>size, 'size')
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>sort, 'sort')
 
     let localVarHeaders = this.defaultHeaders
 

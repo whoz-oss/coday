@@ -9,6 +9,8 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -116,6 +118,65 @@ class ExchangeDirectoryListingSpec :
 
         "traversal outside the scope is refused" {
             shouldThrow<InvalidExchangePathException> { service.listDirectory(checkout(), "../..", 0, 100) }
+        }
+
+        "sorted by modification time, directories come first then files, most recent first, ties by name" {
+            val root = Files.createTempDirectory("agentos-browse-modified-")
+            val base = Instant.parse("2026-01-01T00:00:00Z")
+
+            fun touch(
+                name: String,
+                minutes: Long,
+                directory: Boolean = false,
+            ) {
+                val path = root.resolve(name)
+                if (directory) path.createDirectories() else path.writeText("x")
+                Files.setLastModifiedTime(path, FileTime.from(base.plusSeconds(minutes * 60)))
+            }
+            touch("old-dir", 1, directory = true)
+            touch("new-dir", 50, directory = true)
+            touch("a-old.txt", 5)
+            touch("z-newest.txt", 30)
+            touch("b-tie.txt", 20)
+            touch("a-tie.txt", 20)
+
+            val (entries, total) = service.listDirectory(root, "", 0, 100, ExchangeDirectorySort.MODIFIED)
+
+            entries.map { it.name } shouldContainExactly
+                listOf("new-dir", "old-dir", "z-newest.txt", "a-tie.txt", "b-tie.txt", "a-old.txt")
+            total shouldBe 6
+        }
+
+        "sorting by modification time happens before pagination" {
+            val root = Files.createTempDirectory("agentos-browse-modified-pages-")
+            val base = Instant.parse("2026-01-01T00:00:00Z")
+            // file-00 is the oldest, file-24 the most recent: the reverse of the alphabetical order.
+            repeat(25) {
+                val file = root.resolve("file-%02d.txt".format(it))
+                file.writeText("x")
+                Files.setLastModifiedTime(file, FileTime.from(base.plusSeconds(it * 60L)))
+            }
+
+            val (firstPage, total) = service.listDirectory(root, "", 0, 10, ExchangeDirectorySort.MODIFIED)
+            val (lastPage, _) = service.listDirectory(root, "", 2, 10, ExchangeDirectorySort.MODIFIED)
+
+            total shouldBe 25
+            firstPage.map { it.name } shouldContainExactly (24 downTo 15).map { "file-%02d.txt".format(it) }
+            lastPage.map { it.name } shouldContainExactly (4 downTo 0).map { "file-%02d.txt".format(it) }
+        }
+
+        "the name order is the default and ignores modification times" {
+            val root = Files.createTempDirectory("agentos-browse-default-")
+            val base = Instant.parse("2026-01-01T00:00:00Z")
+            listOf("a.txt" to 10L, "b.txt" to 1L).forEach { (name, minutes) ->
+                val file = root.resolve(name)
+                file.writeText("x")
+                Files.setLastModifiedTime(file, FileTime.from(base.plusSeconds(minutes * 60)))
+            }
+
+            service.listDirectory(root, "", 0, 100).first.map { it.name } shouldContainExactly listOf("a.txt", "b.txt")
+            service.listDirectory(root, "", 0, 100, ExchangeDirectorySort.NAME).first.map { it.name } shouldContainExactly
+                listOf("a.txt", "b.txt")
         }
 
         "a scope that was never written to is empty rather than an error" {

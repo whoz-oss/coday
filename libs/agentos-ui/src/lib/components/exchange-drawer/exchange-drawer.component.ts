@@ -20,7 +20,7 @@ import { deletedFilesInDirectory, indexGitChanges } from '../../services/exchang
 import { EnvironmentScope, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { ExchangeEnvironmentComponent } from '../exchange-environment/exchange-environment.component'
 import { ExchangeDirectoryEntry, ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
-import { ExchangePathSegment } from '../../services/exchange-state.service'
+import { ExchangePathSegment, ExchangeSortOrder } from '../../services/exchange-state.service'
 import {
   ExchangeFileRef,
   ExchangeSaveStatus,
@@ -89,6 +89,7 @@ export class ExchangeDrawerComponent {
   readonly caseSectionVisible = input<boolean>(false)
   readonly canWriteCase = input<boolean>(false)
   readonly caseUploading = input<boolean>(false)
+  readonly caseSort = input<ExchangeSortOrder>('NAME')
 
   // ── Namespace scope ──────────────────────────────────────────────────────────
   readonly namespaceFiles = input<ExchangeDirectoryEntry[]>([])
@@ -100,6 +101,7 @@ export class ExchangeDrawerComponent {
   readonly namespaceSectionVisible = input<boolean>(false)
   readonly canWriteNamespace = input<boolean>(false)
   readonly namespaceUploading = input<boolean>(false)
+  readonly namespaceSort = input<ExchangeSortOrder>('NAME')
   readonly caseManifest = input<ExchangeFileEntry[] | null>(null)
   readonly namespaceManifest = input<ExchangeFileEntry[] | null>(null)
   readonly caseManifestStatus = input<ExchangeManifestStatus>('idle')
@@ -137,6 +139,8 @@ export class ExchangeDrawerComponent {
   /** A directory was opened, or a breadcrumb level was clicked. Empty path means the scope root. */
   readonly folderOpened = output<{ scope: ExchangeScope; path: string }>()
   readonly loadMoreRequested = output<ExchangeScope>()
+  /** The user switched the order of a section's listing. */
+  readonly sortChanged = output<{ scope: ExchangeScope; sort: ExchangeSortOrder }>()
   readonly uploadRequested = output<{ scope: ExchangeScope; files: File[] }>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
@@ -345,8 +349,12 @@ export class ExchangeDrawerComponent {
       gitStatus: file.status,
       missing: true,
     }))
-    // Keep the server's order unless deleted files have to be placed among the others.
-    return deleted.length ? [...rows, ...deleted].sort((a, b) => a.filename.localeCompare(b.filename)) : rows
+    // By name, the deleted files are placed among the others. By date they have none: the server's order
+    // is kept for the listed files and the deleted ones follow.
+    if (!deleted.length) return rows
+    return this.caseSort() === 'MODIFIED'
+      ? [...rows, ...deleted]
+      : [...rows, ...deleted].sort((a, b) => a.filename.localeCompare(b.filename))
   })
   protected openFileDiff(ref: ExchangeFileRef): void {
     if (ref.scope === this.CASE && ref.path.startsWith('repo/')) {
@@ -356,6 +364,20 @@ export class ExchangeDrawerComponent {
 
   protected onFolderOpen(scope: ExchangeScope, path: string): void {
     this.folderOpened.emit({ scope, path })
+  }
+
+  /** Icon of the sort button: the current order. */
+  protected sortIcon(sort: ExchangeSortOrder): string {
+    return sort === 'MODIFIED' ? 'schedule' : 'sort_by_alpha'
+  }
+
+  /** Accessible name of the sort button: the current order, then the action. */
+  protected sortTitle(sort: ExchangeSortOrder): string {
+    return sort === 'MODIFIED' ? 'Sorted by last modified. Sort by name' : 'Sorted by name. Sort by last modified'
+  }
+
+  protected toggleSort(scope: ExchangeScope, current: ExchangeSortOrder): void {
+    this.sortChanged.emit({ scope, sort: current === 'MODIFIED' ? 'NAME' : 'MODIFIED' })
   }
   protected readonly namespaceRows = computed(() => this.namespaceFiles().map(ExchangeItemComponent.toRow))
   protected readonly referencedCount = computed(() => this.referenced().length)

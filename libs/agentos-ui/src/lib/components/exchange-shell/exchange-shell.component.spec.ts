@@ -87,12 +87,30 @@ describe('ExchangeShellComponent filters', () => {
     const { fixture, state, api } = setup()
     const clear = jest.spyOn(state, 'clear')
     const host = fixture.nativeElement as HTMLElement
-    expect(api.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0)
-    expect(api.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0)
+    expect(api.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0, undefined, 'NAME')
+    expect(api.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0, undefined, 'NAME')
     expect(host.querySelector('[data-track="ExchangeDrawer-caseSection"]')).not.toBeNull()
     expect(host.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
     fixture.destroy()
     expect(clear).toHaveBeenCalledTimes(1)
+  })
+
+  it('relays the sort of the drawer to the state, which reloads the listing in that order', () => {
+    const { fixture, state, api } = setup()
+    api.browseCaseFilesExchange.mockReturnValue(
+      of({ ...listing, totalEntries: 1, entries: [{ path: 'a.txt', name: 'a.txt', directory: false }] })
+    )
+    state.refreshCase()
+    fixture.detectChanges()
+    const setSort = jest.spyOn(state, 'setSort')
+
+    fixture.debugElement
+      .query(By.directive(ExchangeDrawerComponent))
+      .componentInstance.sortChanged.emit({ scope: CASE, sort: 'MODIFIED' })
+
+    expect(setSort).toHaveBeenCalledWith(CASE, 'MODIFIED')
+    expect(api.browseCaseFilesExchange).toHaveBeenLastCalledWith('c-1', '', 0, undefined, 'MODIFIED')
+    fixture.destroy()
   })
 
   it('clears its case state once when leaving the case route', () => {

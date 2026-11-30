@@ -1475,6 +1475,15 @@ paths:
           type: integer
           format: int32
           default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
       responses:
         "200":
           content:
@@ -2930,6 +2939,15 @@ paths:
           type: integer
           format: int32
           default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
       responses:
         "200":
           content:
@@ -5812,8 +5830,8 @@ components:
           - READ_WRITE
         entries:
           type: array
-          description: "Entries in this page: sub-directories first, then files, each\
-            \ alphabetically."
+          description: "Entries in this page: sub-directories first, then files, in\
+            \ the requested order (by name by default)."
           items:
             $ref: "#/components/schemas/ExchangeDirectoryEntry"
         hasMore:
