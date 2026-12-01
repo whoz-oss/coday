@@ -597,10 +597,15 @@
 
       @if (handRaises().length > 0) {
         <!-- The hands the invited agents have up: not a timeline item, a bar above the composer that the room settles by
-             giving the floor or dismissing. A guest sees them, but cannot act. -->
+             giving the floor or dismissing. Clicking the row (or "Give the floor") lets the agent speak on that point. -->
         <section class="case-chat__hands" role="region" aria-label="Raised hands">
           @for (hand of handRaises(); track hand.agentName) {
-            <div class="case-chat__hand">
+            <div
+              class="case-chat__hand"
+              [class.case-chat__hand--interactive]="canManageRoom() && canYieldFloor()"
+              [title]="canManageRoom() ? yieldFloorTitle() : ''"
+              (click)="canManageRoom() && canYieldFloor() && yieldFloor(hand)"
+            >
               <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
               <span class="case-chat__hand-text">
                 <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
@@ -612,7 +617,7 @@
                   class="case-chat__hand-action case-chat__hand-action--primary"
                   [disabled]="!canYieldFloor()"
                   [title]="yieldFloorTitle()"
-                  (click)="yieldFloor(hand)"
+                  (click)="$event.stopPropagation(); yieldFloor(hand)"
                 >
                   Give the floor
                 </button>
@@ -621,7 +626,7 @@
                   class="case-chat__hand-dismiss"
                   title="Dismiss"
                   [attr.aria-label]="'Dismiss the hand of ' + hand.agentName"
-                  (click)="dismissHandRaise(hand)"
+                  (click)="$event.stopPropagation(); dismissHandRaise(hand)"
                 >
                   <span class="material-icons" aria-hidden="true">close</span>
                 </button>

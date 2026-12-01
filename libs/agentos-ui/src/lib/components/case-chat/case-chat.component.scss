@@ -279,6 +279,18 @@
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg));
   font-size: 13px;
   animation: autocomplete-in 0.12s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+
+  &--interactive {
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--color-accent);
+      background: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
+    }
+  }
 }
 
 .case-chat__hand-icon {
