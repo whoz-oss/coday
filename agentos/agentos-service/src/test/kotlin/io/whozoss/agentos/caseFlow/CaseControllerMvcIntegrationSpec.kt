@@ -152,7 +152,7 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             caseService.getById(case.id).status shouldBe io.whozoss.agentos.sdk.caseFlow.CaseStatus.CREATED
         }
 
-        "comments on passages are stored as parts of the message, before its text" {
+        "a message of comments on passages only is stored with them as its parts, without a text part" {
             val ns = namespaceService.create(Namespace(name = "annotations-json"))
             val case = caseService.create(Case(namespaceId = ns.id, title = "Comments"))
             mockMvc.perform(post("/api/cases/${case.id}/messages")

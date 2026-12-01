@@ -12,6 +12,7 @@
       @if (writing()) {
         <agentos-selection-composer
           [agentMentions]="false"
+          [maxLength]="maxCommentLength"
           placeholder="Comment on this passage…"
           label="Comment on the selected passage"
           sendTitle="Add the comment to your next message"
@@ -19,9 +20,6 @@
           (sent)="onCommentSent($event)"
           (closed)="close()"
         />
-        @if (error()) {
-          <p class="message-annotator__notice message-annotator__notice--error" role="alert">{{ error() }}</p>
-        }
       } @else if (tooLong()) {
         <p class="message-annotator__notice">Select a shorter passage to comment on it.</p>
       } @else if (full()) {

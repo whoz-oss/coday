@@ -1575,6 +1575,52 @@ class AgentAdvancedSpec :
             verify(exactly = 1) { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) }
         }
 
+        "a reply made of a comment on a passage only is a reply: analyzeConfirmation runs on it" {
+            val tempDir = Files.createTempDirectory("agentadvanced-comment-").also { it.toFile().deleteOnExit() }
+            val target = tempDir.resolve("old.txt").also { it.writeText("data") }
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            val tool = TestRemoveTool(tempDir)
+            val pending =
+                PendingConfirmationEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "orig-req-comment",
+                    toolName = "FILES__remove",
+                    inputJson = """{"path":"old.txt"}""",
+                )
+            val commentOnly =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("user1", "User One", ActorRole.USER),
+                    content =
+                        listOf(
+                            MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "remove old.txt", comment = "no, keep it"),
+                        ),
+                )
+            val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
+            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.REJECTED
+            val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
+            val agent =
+                AgentAdvanced(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    context = ctx,
+                    intentionGenerator = mockGeneratorReturning(namespaceId, caseId, agentId, "Answer"),
+                    objectMapper = testObjectMapper,
+                    maxIterations = 1,
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+            val events = agent.run(makeInitialEvents(namespaceId, caseId) + pending + commentOnly).toList()
+
+            verify(exactly = 1) { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) }
+            events.filterIsInstance<ConfirmationResolvedEvent>().single().confirmed shouldBe false
+            target.exists() shouldBe true
+        }
+
         "AC3: free-form 'no' emits rejection, falls through to the intention loop, and never retries the destructive tool" {
             val tempDir = Files.createTempDirectory("agentadvanced-ac3-").also { it.toFile().deleteOnExit() }
             val target = tempDir.resolve("old.txt").also { it.writeText("data") }

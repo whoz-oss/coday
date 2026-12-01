@@ -12,7 +12,6 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
-import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.util.UUID
 
 class MessageAnnotationsSpec :
@@ -22,9 +21,9 @@ class MessageAnnotationsSpec :
         val agent = Actor(id = "agent-1", displayName = "Dev", role = ActorRole.AGENT)
         val answer =
             MessageEvent(namespaceId = namespaceId, caseId = caseId, actor = agent, content = listOf(MessageContent.Text("1. a\n2. b")))
-        val otherCaseAnswer = answer.copy(metadata = EntityMetadata(), caseId = UUID.randomUUID())
         val warning = WarnEvent(namespaceId = namespaceId, caseId = caseId, message = "careful")
-        val events: Map<UUID, CaseEvent> = listOf(answer, otherCaseAnswer, warning).associateBy { it.id }
+        /** The effective conversation of the case: the answer, and a warning that is not a message. */
+        val conversation: List<CaseEvent> = listOf(answer, warning)
 
         fun comment(
             eventId: UUID = answer.id,
@@ -32,25 +31,36 @@ class MessageAnnotationsSpec :
             text: String = "why b?",
         ) = MessageContent.Annotation(eventId = eventId, quote = quote, comment = text)
 
+        var reads = 0
+
         fun validate(
             vararg content: MessageContent,
             answerToEventId: UUID? = null,
             rerunOf: UUID? = null,
-        ) = validateAnnotations(caseId, content.toList(), answerToEventId, rerunOf) { events[it] }
-
-        "a message without comments is not checked" {
-            validate(MessageContent.Text("hello"), answerToEventId = UUID.randomUUID())
+        ) = validateAnnotations(content.toList(), answerToEventId, rerunOf) {
+            reads++
+            conversation
         }
 
-        "comments on messages of the case are accepted, with or without text" {
+        beforeTest { reads = 0 }
+
+        "a message without comments is not checked, and the conversation is not read" {
+            validate(MessageContent.Text("hello"), answerToEventId = UUID.randomUUID())
+            reads shouldBe 0
+        }
+
+        "comments on messages of the conversation are accepted, with or without text, the conversation read once" {
             validate(comment(), comment(quote = "1. a"), MessageContent.Text("fix both"))
             validate(comment())
+            reads shouldBe 2
         }
 
-        "a comment on an event that is not a message of this case is refused" {
-            listOf(UUID.randomUUID(), otherCaseAnswer.id, warning.id).forEach { eventId ->
+        "a comment on an event that is not a message of the conversation is refused" {
+            // Unknown id (another case's message, a message taken out by a rewind or cut out by a re-run), or an event
+            // of the conversation that is not a message.
+            listOf(UUID.randomUUID(), warning.id).forEach { eventId ->
                 shouldThrow<BadRequestException> { validate(comment(eventId = eventId)) }.message shouldBe
-                    "Message $eventId is not a message of this case"
+                    "Message $eventId is not part of the conversation of this case"
             }
         }
 

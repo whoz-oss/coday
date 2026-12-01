@@ -12,8 +12,9 @@ internal const val ANNOTATION_HEADER = "[Comment on a passage of an earlier mess
  * Audio and images have no text here (the transcript of a voice message is its text part). Without any annotation
  * this is exactly the text parts joined by [separator], as before annotations existed.
  *
- * This is the single place where annotations are turned into text: the runtimes ([io.whozoss.agentos.agent]
- * `toSpringAiMessage`), the side questions, the summaries and the case transcripts all go through it.
+ * This file is the only place where annotations are turned into text: the runtimes ([io.whozoss.agentos.agent]
+ * `toSpringAiMessage`), the reply to a tool confirmation, the side questions and the case transcripts go through
+ * this function, the case summaries through [summaryText].
  */
 internal fun List<MessageContent>.promptText(separator: String = "\n"): String {
     val text = filterIsInstance<MessageContent.Text>().joinToString(separator) { it.content }
@@ -31,3 +32,27 @@ internal fun MessageContent.Annotation.promptText(): String {
     val quoted = quote.trim().lines().joinToString("\n") { "> $it".trimEnd() }
     return "$ANNOTATION_HEADER\n$quoted\n\n${comment.trim()}"
 }
+
+/** Longest start of a passage that a summary input quotes, in characters. */
+internal const val SUMMARY_QUOTE_CHARS = 200
+
+/**
+ * The text of a message for the input of a case summary: its text parts first, joined by a space as before, then
+ * each comment on a passage on one line, `(comment on "<start of the passage>": <comment>)`.
+ *
+ * The summary cuts each message to a few hundred characters, and a passage repeats an answer the summary reads
+ * anyway: only the start of the passage is kept, after the text, so that a long passage never pushes out what the
+ * user wrote.
+ */
+internal fun List<MessageContent>.summaryText(): String {
+    val text = filterIsInstance<MessageContent.Text>().joinToString(" ") { it.content }
+    val comments =
+        filterIsInstance<MessageContent.Annotation>().joinToString(" ") { annotation ->
+            val passage = annotation.quote.oneLine()
+            val shown = if (passage.length > SUMMARY_QUOTE_CHARS) passage.take(SUMMARY_QUOTE_CHARS - 1) + "…" else passage
+            "(comment on \"$shown\": ${annotation.comment.oneLine()})"
+        }
+    return listOf(text, comments).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+private fun String.oneLine(): String = trim().replace(Regex("\\s+"), " ")

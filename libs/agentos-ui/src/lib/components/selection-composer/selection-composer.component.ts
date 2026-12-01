@@ -59,6 +59,8 @@ export class SelectionComposerComponent {
   readonly label = input('Ask an agent about the selection')
   readonly sendTitle = input('Send to the agent')
   readonly sendIcon = input('send')
+  /** Longest text that can be sent, in characters: a longer one is kept, the send is disabled and the count shown. */
+  readonly maxLength = input<number | null>(null)
 
   readonly sent = output<string>()
   readonly closed = output<void>()
@@ -74,6 +76,11 @@ export class SelectionComposerComponent {
   protected readonly value = signal('')
   /** Whether an instruction is being written: the viewer keeps the composer open on a click elsewhere then. */
   readonly hasText = computed(() => this.value().trim().length > 0)
+  /** Whether the text is longer than [maxLength]. */
+  protected readonly tooLong = computed(() => {
+    const max = this.maxLength()
+    return max !== null && this.value().trim().length > max
+  })
   /** Whether the composer holds the focus. */
   isFocused(): boolean {
     const element = this.textarea()?.nativeElement
@@ -160,7 +167,7 @@ export class SelectionComposerComponent {
 
   protected send(): void {
     const text = this.value().trim()
-    if (!text) return
+    if (!text || this.tooLong()) return
     this.sent.emit(text)
     this.value.set('')
     this.autocomplete.atSuggestions.set([])

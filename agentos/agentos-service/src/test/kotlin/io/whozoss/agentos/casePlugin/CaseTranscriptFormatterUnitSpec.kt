@@ -429,6 +429,23 @@ class CaseTranscriptFormatterUnitSpec : StringSpec({
         result shouldContain "USER: look at this:  [image]"
     }
 
+    "renders a comment on a passage as the agent reads it, before the text" {
+        val events = listOf(
+            MessageEvent(
+                namespaceId = namespaceId,
+                caseId = caseId,
+                timestamp = t0,
+                actor = userActor,
+                content = listOf(
+                    MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "step 2", comment = "too vague"),
+                    MessageContent.Text("fix it"),
+                ),
+            ),
+        )
+        val result = CaseTranscriptFormatter.format(events, includesTechnicalEvents = false)
+        result shouldContain "USER: [Comment on a passage of an earlier message]\n> step 2\n\ntoo vague fix it"
+    }
+
     // -------------------------------------------------------------------------
     // Chronological ordering (formatter preserves input order)
     // -------------------------------------------------------------------------

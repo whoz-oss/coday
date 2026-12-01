@@ -28,24 +28,25 @@ internal fun AddMessageRequest.toMessageContent(): List<MessageContent> {
 }
 
 /**
- * Checks the comments on passages ([MessageContent.Annotation]) that a message posted to the case [caseId] carries
- * in [content], and throws a [BadRequestException] at the first one that is refused:
- * - an answer to a question ([answerToEventId]) or a re-run ([rerunOf]) cannot carry any: an answer is stored as
+ * Checks the comments on passages ([MessageContent.Annotation]) that a message carries in [content], and throws a
+ * [BadRequestException] at the first one that is refused:
+ * - an answer to a question ([answerToEventId]) or a re-run ([rerunOf]) cannot carry new ones: an answer is stored as
  *   its text only, and a re-run keeps the parts of the message it replaces;
  * - at most [MAX_ANNOTATIONS_PER_MESSAGE] of them;
- * - each one is about a message of this case ([findEvent] reads an event by its id, without the removed ones: a
- *   message taken out by a rewind cannot be commented), and has a passage and a comment that are not blank and fit
- *   in [MAX_ANNOTATION_QUOTE_CHARS] / [MAX_ANNOTATION_COMMENT_CHARS].
+ * - each one has a passage and a comment that are not blank and fit in [MAX_ANNOTATION_QUOTE_CHARS] /
+ *   [MAX_ANNOTATION_COMMENT_CHARS];
+ * - each one is about a message that is part of [conversation], the effective conversation of the case, read once
+ *   and only when there are comments: a message of another case, a message taken out by a rewind and one cut out by
+ *   a re-run (still in the log, no longer in the conversation the agent reads) are refused alike.
  *
  * The passage is not looked for in the text of the message: it is the text the user selected in the rendered
  * message, which differs from its markdown source.
  */
 internal fun validateAnnotations(
-    caseId: UUID,
     content: List<MessageContent>,
     answerToEventId: UUID?,
     rerunOf: UUID?,
-    findEvent: (UUID) -> CaseEvent?,
+    conversation: () -> List<CaseEvent>,
 ) {
     val annotations = content.filterIsInstance<MessageContent.Annotation>()
     if (annotations.isEmpty()) return
@@ -64,9 +65,9 @@ internal fun validateAnnotations(
             annotation.comment.length > MAX_ANNOTATION_COMMENT_CHARS ->
                 throw BadRequestException("A comment is at most $MAX_ANNOTATION_COMMENT_CHARS characters long")
         }
-        val event = findEvent(annotation.eventId)
-        if (event !is MessageEvent || event.caseId != caseId) {
-            throw BadRequestException("Message ${annotation.eventId} is not a message of this case")
-        }
+    }
+    val messages = conversation().filterIsInstance<MessageEvent>().mapTo(HashSet()) { it.id }
+    annotations.firstOrNull { it.eventId !in messages }?.let {
+        throw BadRequestException("Message ${it.eventId} is not part of the conversation of this case")
     }
 }

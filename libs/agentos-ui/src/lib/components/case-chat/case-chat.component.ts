@@ -20,6 +20,7 @@ import {
   output,
   signal,
   Signal,
+  untracked,
   viewChild,
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
@@ -834,6 +835,21 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // A reply is kept as the case's draft (#1812): leaving loses nothing, so it is not an unsent draft to ask about (#1788).
     // The reply typed and not sent is the draft of its case, until it is sent.
     effect(() => this.drafts.save(this._activeCaseId(), this.inputValue()))
+    // A re-run cuts what followed the message it replaces out of the conversation: a comment waiting on one of those
+    // answers has nothing left to be about (the server refuses it), so it leaves the composer. A comment on a message
+    // not loaded yet stays: the stream may still be replaying the case.
+    effect(() => {
+      const events = this.events()
+      const conversation = new Set(this.effectiveEvents().map((event) => event.id))
+      untracked(() => {
+        const loaded = new Set(events.map((event) => event.id))
+        const current = this.annotations()
+        const left = current.filter(
+          (annotation) => !loaded.has(annotation.eventId) || conversation.has(annotation.eventId)
+        )
+        if (left.length !== current.length) this.annotations.set(left)
+      })
+    })
     this.autocomplete.init(this.namespaceId)
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
@@ -1894,11 +1910,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private annotationCounter = 0
 
+  private newDraft(annotation: Omit<DraftAnnotation, 'id'>): DraftAnnotation {
+    return { ...annotation, id: `annotation-${this.annotationCounter++}` }
+  }
+
   /** A comment was written on a passage: it waits in the composer, with the others, for the next message. */
   protected onAnnotationAdded(annotation: Omit<DraftAnnotation, 'id'>): void {
     if (this.annotations().length >= MAX_ANNOTATIONS_PER_MESSAGE) return
-    const id = `annotation-${this.annotationCounter++}`
-    this.annotations.update((current) => [...current, { ...annotation, id }])
+    this.annotations.update((current) => [...current, this.newDraft(annotation)])
     queueMicrotask(() => this.composerInput()?.nativeElement.focus({ preventScroll: true }))
   }
 
@@ -2330,9 +2349,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected async rerunMessage(message: CaseMessageEvent, text: string): Promise<void> {
     const { mentions } = splitAttachmentMentions(textOfMessage(message))
-    // A message of files only has nothing to say: it is still a message to run again.
+    // A message of files only has nothing to say: it is still a message to run again. So is a message of comments
+    // only, whose comments the server keeps.
     const content = joinAttachmentMentions(text.trim(), mentions)
-    if (!content || this.isRunning() || this.composerClosed() || this.pendingRerun() !== null) return
+    const hasContent = !!content || annotationsOf(message).length > 0
+    if (!hasContent || this.isRunning() || this.composerClosed() || this.pendingRerun() !== null) return
     const caseIdAtSend = this.caseId
     this.rerunError.set(null)
     this.editingId.set(null)
@@ -2440,6 +2461,26 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (!target || !this.canRewind()) return
     const caseIdAtRewind = this.caseId
     const text = this.extractText(target)
+    // What stays of the conversation: the comments waiting on it are kept, and the ones the rewound message carried
+    // come back in the composer with its text.
+    const conversation = this.conversationEvents()
+    const kept = new Set(
+      conversation
+        .slice(
+          0,
+          Math.max(
+            0,
+            conversation.findIndex((event) => event.id === target.id)
+          )
+        )
+        .map((e) => e.id)
+    )
+    const annotations = [
+      ...this.annotations().filter((annotation) => kept.has(annotation.eventId)),
+      ...annotationsOf(target)
+        .filter((annotation) => kept.has(annotation.eventId))
+        .map(({ eventId, quote, comment }) => this.newDraft({ eventId, quote, comment, from: -1, to: -1 })),
+    ]
     this.rewinding = true
     this.http
       .post(`${this.config.basePath}/api/cases/${caseIdAtRewind}/rewind`, { eventId: target.id })
@@ -2452,6 +2493,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           this.caseState.updateCaseStatus(caseIdAtRewind, 'IDLE')
           this.reinitialise()
           this.inputValue.set(text)
+          this.annotations.set(annotations)
           afterNextRender(() => this.composerInput()?.nativeElement.focus(), { injector: this.injector })
         },
         error: (err) => {

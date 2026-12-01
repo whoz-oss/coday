@@ -508,7 +508,7 @@ class CaseServiceImpl(
         if (rerunOf != null && answerToEventId != null) {
             throw BadRequestException("A message cannot both answer a question and re-run a message")
         }
-        validateAnnotations(caseId, content, answerToEventId, rerunOf, caseEventService::findById)
+        validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
         val explicitAgent = mode == CaseMessageMode.AGENT
         val mentionedName = content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)
         when {
@@ -628,7 +628,10 @@ class CaseServiceImpl(
             } else {
                 content.filterIsInstance<MessageContent.Text>().map { ResolvedCommand(it.content) }
             }
-        val nonTextContent = content.filter { it !is MessageContent.Text }
+        // The comments on passages stay first, as the request posted them; the other parts (audio, images) follow
+        // the text.
+        val annotations = content.filterIsInstance<MessageContent.Annotation>()
+        val otherParts = content.filter { it !is MessageContent.Text && it !is MessageContent.Annotation }
 
         // Cache agentConfigId -> agent name lookups so multiple ResolvedCommands referencing
         // the same agent don't trigger redundant repository calls.
@@ -654,12 +657,12 @@ class CaseServiceImpl(
             }
 
             else -> {
-                // First command goes as the initial user message (with any non-text attachments).
+                // First command goes as the initial user message (with any non-text parts).
                 // Subsequent commands are enqueued: the runtime drains them one-by-one after
                 // each agent turn completes, injecting each as a fresh user message.
                 runtime.addUserMessage(
                     actor,
-                    listOf(MessageContent.Text(resolvedText(resolvedCommands.first()))) + nonTextContent,
+                    annotations + MessageContent.Text(resolvedText(resolvedCommands.first())) + otherParts,
                     answerToEventId,
                     sessionContext,
                     rerunOf,
@@ -680,8 +683,11 @@ class CaseServiceImpl(
 
     /**
      * Validates a re-run of the user message [rerunOf] and returns the content of the new message: the text
-     * [submitted] by the user in place of the text of the replaced message, whose other parts (audio, images)
-     * are kept where they were.
+     * [submitted] by the user in place of the text of the replaced message, whose other parts (audio, images,
+     * comments on passages) are kept where they were.
+     *
+     * The text may be blank only when the replaced message carries comments on passages: they are then what is run
+     * again, and the message has no text part.
      *
      * An answer to a question is an [io.whozoss.agentos.sdk.caseEvent.AnswerEvent], not a message, so it
      * is refused by the same rule as any event that is not a user message.
@@ -698,10 +704,12 @@ class CaseServiceImpl(
         if (target == null || target.actor.role != ActorRole.USER) {
             throw BadRequestException("Message $rerunOf is not a user message of this case")
         }
-        val newText = submitted.filterIsInstance<MessageContent.Text>()
-        if (newText.all { it.content.isBlank() }) {
+        val submittedText = submitted.filterIsInstance<MessageContent.Text>()
+        val blank = submittedText.all { it.content.isBlank() }
+        if (blank && target.content.none { it is MessageContent.Annotation }) {
             throw BadRequestException("The text of a re-run message cannot be empty")
         }
+        val newText = if (blank) emptyList() else submittedText
         // Same author only: the identity of the actor is the user id, for the message as well as for its re-run.
         if (target.actor.id != actor.id) {
             throw AccessDeniedException("Only the author of a message can re-run it")

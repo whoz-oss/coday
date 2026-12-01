@@ -2,7 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
-import io.whozoss.agentos.caseEvent.promptText
+import io.whozoss.agentos.caseEvent.summaryText
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.forUtilityCall
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
@@ -197,7 +197,7 @@ class CaseSummaryService(
                     .mapNotNull { event ->
                         val text =
                             event.content
-                                .promptText(" ")
+                                .summaryText()
                                 .trim()
                                 .take(MAX_MESSAGE_CHARS)
                         if (text.isBlank()) {

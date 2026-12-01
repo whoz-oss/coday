@@ -147,7 +147,8 @@ interface CaseService : EntityService<Case, UUID> {
      * [rerunOf] re-runs a previous user message of the case: [content] takes its place and the conversation
      * restarts from just before it (see [io.whozoss.agentos.sdk.caseEvent.MessageEvent.rerunOf]). The non-text
      * parts of the replaced message are kept, only its text is replaced. Refused when:
-     * - it comes with [answerToEventId] (`BadRequestException`) or the text is blank (`BadRequestException`)
+     * - it comes with [answerToEventId] (`BadRequestException`) or the text is blank while the replaced message
+     *   carries no comments on passages (`BadRequestException`)
      * - the target is not a user message of this case (`BadRequestException`)
      * - a run is in flight, or the target is no longer part of the conversation (`ConflictException`)
      * - [actor] is not the author of the target (`AccessDeniedException`)

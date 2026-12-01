@@ -24,7 +24,8 @@ import java.util.UUID
  *
  * [annotations] are the comments of the user on passages of earlier messages of the case, sent with this
  * message (see [io.whozoss.agentos.sdk.caseEvent.MessageContent.Annotation]). With annotations, [content] may be
- * blank. They cannot come with [answerToEventId] or [rerunOf].
+ * blank. They cannot come with [answerToEventId] or [rerunOf]: a re-run keeps the comments of the message it
+ * replaces, and may then have a blank [content].
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class AddMessageRequest(

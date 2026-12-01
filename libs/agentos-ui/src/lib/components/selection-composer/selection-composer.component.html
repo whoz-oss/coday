@@ -28,8 +28,13 @@
       [icon]="sendIcon()"
       variant="primary"
       [title]="sendTitle()"
-      [disabled]="!value().trim()"
+      [disabled]="!value().trim() || tooLong()"
       (action)="send()"
     />
   </div>
+  @if (tooLong()) {
+    <p class="selection-composer__limit" role="alert">
+      {{ value().trim().length }} / {{ maxLength() }} characters: shorten it to send it.
+    </p>
+  }
 </div>

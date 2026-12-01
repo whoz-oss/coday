@@ -100,6 +100,43 @@ function annotatableMessageOf(node: Node): HTMLElement | null {
   return element?.closest<HTMLElement>(`[${MESSAGE_ID_ATTRIBUTE}][${ANNOTATABLE_ATTRIBUTE}]`) ?? null
 }
 
+/** [range] clipped to [message]: its start and end are moved inside the message when they lie outside it. */
+function clipTo(range: Range, message: HTMLElement): Range {
+  const clipped = range.cloneRange()
+  if (annotatableMessageOf(range.startContainer) !== message) clipped.setStart(message, 0)
+  if (annotatableMessageOf(range.endContainer) !== message) clipped.setEnd(message, message.childNodes.length)
+  return clipped
+}
+
+/**
+ * The passage that the selection [range] of [container] comments: the selection clipped to the one commentable
+ * message whose text it covers. A selection that starts or ends just outside that message is clipped to it, and the
+ * document selection follows, to show what is commented: a triple click on the last paragraph of an answer ends at
+ * the start of the next element. A selection covering the text of no commentable message, or of several, comments
+ * nothing.
+ */
+function passageIn(container: HTMLElement, selection: Selection, range: Range): CommentedPassage | null {
+  const covered = Array.from(
+    container.querySelectorAll<HTMLElement>(`[${MESSAGE_ID_ATTRIBUTE}][${ANNOTATABLE_ATTRIBUTE}]`)
+  ).filter((message) => range.intersectsNode(message) && clipTo(range, message).toString().trim() !== '')
+  if (covered.length !== 1) return null
+  const message = covered[0]!
+  const eventId = message.getAttribute(MESSAGE_ID_ATTRIBUTE)
+  if (!eventId) return null
+  const clipped = clipTo(range, message)
+  if (
+    clipped.compareBoundaryPoints(Range.START_TO_START, range) !== 0 ||
+    clipped.compareBoundaryPoints(Range.END_TO_END, range) !== 0
+  ) {
+    selection.removeAllRanges()
+    selection.addRange(clipped)
+  }
+  const quote = selection.toString().trim()
+  const offsets = rangeTextOffsets(message, clipped)
+  if (!quote || !offsets) return null
+  return { eventId, quote, ...offsets, range: clipped.cloneRange(), element: message }
+}
+
 /**
  * MessageAnnotatorComponent — comments on passages of the messages of the case chat.
  *
@@ -146,10 +183,10 @@ export class MessageAnnotatorComponent {
   /** The button shows first; the comment field once it is pressed. */
   protected readonly writing = signal(false)
   protected readonly popover = signal<PopoverState | null>(null)
-  protected readonly error = signal('')
   protected readonly full = computed(() => this.drafts().length >= MAX_ANNOTATIONS_PER_MESSAGE)
   protected readonly tooLong = computed(() => (this.passage()?.quote.length ?? 0) > MAX_ANNOTATION_QUOTE_CHARS)
   protected readonly maxAnnotations = MAX_ANNOTATIONS_PER_MESSAGE
+  protected readonly maxCommentLength = MAX_ANNOTATION_COMMENT_CHARS
 
   private settleTimer: ReturnType<typeof setTimeout> | null = null
   private revealed: { range: Range; timer: ReturnType<typeof setTimeout> } | null = null
@@ -236,10 +273,6 @@ export class MessageAnnotatorComponent {
   protected onCommentSent(comment: string): void {
     const passage = this.passage()
     if (!passage) return
-    if (comment.length > MAX_ANNOTATION_COMMENT_CHARS) {
-      this.error.set(`A comment is at most ${MAX_ANNOTATION_COMMENT_CHARS} characters long.`)
-      return
-    }
     this.added.emit({ eventId: passage.eventId, quote: passage.quote, comment, from: passage.from, to: passage.to })
     window.getSelection()?.removeAllRanges()
     this.close()
@@ -249,7 +282,6 @@ export class MessageAnnotatorComponent {
     this.passage.set(null)
     this.writing.set(false)
     this.popover.set(null)
-    this.error.set('')
   }
 
   protected onEscape(): void {
@@ -279,21 +311,12 @@ export class MessageAnnotatorComponent {
     const container = this.container()
     const selection = window.getSelection()
     const range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
-    const message = range ? annotatableMessageOf(range.startContainer) : null
-    const quote = selection?.toString().trim() ?? ''
-    if (!container || !range || !message || !quote || !container.contains(message)) {
+    const passage = container && selection && range ? passageIn(container, selection, range) : null
+    if (!passage) {
       this.close()
       return
     }
-    // A selection that runs over several messages comments none of them.
-    const offsets = annotatableMessageOf(range.endContainer) === message ? rangeTextOffsets(message, range) : null
-    const eventId = message.getAttribute(MESSAGE_ID_ATTRIBUTE)
-    if (!offsets || !eventId) {
-      this.close()
-      return
-    }
-    this.error.set('')
-    this.passage.set({ eventId, quote, ...offsets, range: range.cloneRange(), element: message })
+    this.passage.set(passage)
     afterNextRender(() => this.reposition(), { injector: this.injector })
   }
 
