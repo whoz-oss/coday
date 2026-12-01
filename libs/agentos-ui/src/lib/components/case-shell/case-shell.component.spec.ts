@@ -1,6 +1,6 @@
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
-import { ElementRef, signal } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
+import { Component, ElementRef, input, NO_ERRORS_SCHEMA, OnDestroy, output, signal } from '@angular/core'
+import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   AdminCaseListing,
@@ -15,6 +15,27 @@ import { CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { UserStateService } from '../../services/user-state.service'
 import { THEME_PORT } from '../../services/theme.service'
+
+/** Stands in for the chat in the rendered tests: it only counts how many instances the shell built and destroyed. */
+@Component({ selector: 'agentos-case-chat', template: '' })
+class StubCaseChatComponent implements OnDestroy {
+  static constructed = 0
+  static destroyed = 0
+  readonly showToolCallsOverride = input(true)
+  readonly canContinue = input(false)
+  readonly starToggled = output<unknown>()
+  readonly deleteRequested = output<string>()
+  readonly continueRequested = output<string>()
+  readonly updateRequested = output<unknown>()
+
+  constructor() {
+    StubCaseChatComponent.constructed++
+  }
+
+  ngOnDestroy(): void {
+    StubCaseChatComponent.destroyed++
+  }
+}
 
 describe('CaseShellComponent', () => {
   const NS_ID = 'ns-1'
@@ -483,6 +504,101 @@ describe('CaseShellComponent', () => {
       expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
         queryParams: { ns: 'ns-me', case: 'new-1' },
       })
+    })
+  })
+
+  /**
+   * The chat reads its namespace once (autocomplete, /model, # files, members), so a case of another namespace, which
+   * "Continue in…" opens, needs a new chat; a case of the same namespace keeps the instance (#1887).
+   */
+  describe('chat keyed on the namespace', () => {
+    const R = NamespaceListItemRoleEnum
+
+    function render(): {
+      fixture: ComponentFixture<CaseShellComponent>
+      open: (params: Record<string, string>) => void
+    } {
+      StubCaseChatComponent.constructed = 0
+      StubCaseChatComponent.destroyed = 0
+      const params$ = new Subject<Record<string, string>>()
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: CaseWorkspaceService, useValue: { byRoot: signal({}), watchNamespace: () => EMPTY } },
+          { provide: Router, useValue: { navigate: jest.fn(), events: EMPTY } },
+          { provide: ActivatedRoute, useValue: { queryParams: params$.asObservable(), snapshot: { params: {} } } },
+          {
+            provide: CaseStateService,
+            useValue: {
+              cases: signal<Case[]>([]),
+              loadCases: jest.fn(),
+              refreshCases: jest.fn(),
+              listMode: signal<'mine' | 'all'>('mine'),
+              setListMode: jest.fn(),
+            },
+          },
+          {
+            provide: UserStateService,
+            useValue: { currentUser: jest.fn().mockReturnValue(null), loadMe: () => EMPTY, avatarUrl: signal(null) },
+          },
+          {
+            provide: NamespaceControllerService,
+            useValue: {
+              listAllNamespace: () =>
+                of([
+                  { id: 'ns-a', name: 'Alpha', role: R.ADMIN },
+                  { id: 'ns-b', name: 'Bravo', role: R.ADMIN },
+                ]),
+            },
+          },
+          { provide: GlobalStreamService, useValue: { caseListInvalidations$: EMPTY, connected$: EMPTY } },
+          {
+            provide: THEME_PORT,
+            useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
+          },
+        ],
+      })
+      // Every other child of the shell is out of the picture: only the chat is counted.
+      TestBed.overrideComponent(CaseShellComponent, {
+        set: { imports: [StubCaseChatComponent], schemas: [NO_ERRORS_SCHEMA] },
+      })
+      const fixture = TestBed.createComponent(CaseShellComponent)
+      return {
+        fixture,
+        open: (params) => {
+          params$.next(params)
+          fixture.detectChanges()
+        },
+      }
+    }
+
+    it('builds one chat, keeps it from case to case in the same namespace, and builds another for another namespace', () => {
+      const { fixture, open } = render()
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+      expect(StubCaseChatComponent.destroyed).toBe(0)
+
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+      expect(StubCaseChatComponent.destroyed).toBe(0)
+
+      open({ ns: 'ns-b', case: 'c-3' })
+      expect(StubCaseChatComponent.constructed).toBe(2)
+      expect(StubCaseChatComponent.destroyed).toBe(1)
+
+      fixture.destroy()
+    })
+
+    it('builds no chat on the home of a namespace, and one when a case opens', () => {
+      const { fixture, open } = render()
+
+      open({ ns: 'ns-a' })
+      expect(StubCaseChatComponent.constructed).toBe(0)
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+
+      fixture.destroy()
     })
   })
 

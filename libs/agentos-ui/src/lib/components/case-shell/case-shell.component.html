@@ -114,14 +114,18 @@
   <main class="case-shell__main">
     @if (activeCaseId()) {
       <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
-      <agentos-case-chat
-        [showToolCallsOverride]="showToolCalls()"
-        [canContinue]="canContinueActiveCase()"
-        (starToggled)="onStarToggled($event)"
-        (deleteRequested)="onDeleteRequested($event)"
-        (continueRequested)="continueSourceId.set($event)"
-        (updateRequested)="onCaseUpdateRequested($event)"
-      />
+      <!-- Keyed on the namespace: the chat reads ?ns once (autocomplete, /model, # files, members), so a case of
+           another namespace ("Continue in…") needs a new instance. A case switch inside one namespace reuses it. -->
+      @for (chatNamespace of [namespaceId()]; track chatNamespace) {
+        <agentos-case-chat
+          [showToolCallsOverride]="showToolCalls()"
+          [canContinue]="canContinueActiveCase()"
+          (starToggled)="onStarToggled($event)"
+          (deleteRequested)="onDeleteRequested($event)"
+          (continueRequested)="continueSourceId.set($event)"
+          (updateRequested)="onCaseUpdateRequested($event)"
+        />
+      }
     } @else {
       <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
     }

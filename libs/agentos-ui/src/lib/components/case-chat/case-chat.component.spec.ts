@@ -2282,6 +2282,91 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  /**
+   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in…" opens a
+   * case of another namespace). Until then an old instance must not act on a case of the other namespace (#1887).
+   */
+  describe('namespace of the chat', () => {
+    let original: typeof EventSource
+    let params: Subject<Record<string, string>>
+
+    beforeEach(() => {
+      original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      params = new Subject<Record<string, string>>()
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = original
+      jest.restoreAllMocks()
+    })
+
+    function openOn(namespaceId: string, caseId: string): ComponentRef<CaseChatComponent> {
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: caseId, ns: namespaceId } }, queryParams: params },
+      })
+      const ref = makeComponent()
+      ref.instance.ngOnInit()
+      return ref
+    }
+
+    it('does not open a stream nor load the members of a case of another namespace', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        const streams = (globalThis.EventSource as unknown as jest.Mock).mock.calls.length
+        memberState.listMembers.mockClear()
+
+        params.next({ ns: 'ns-2', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-1')
+        expect(globalThis.EventSource).toHaveBeenCalledTimes(streams)
+        expect(memberState.listMembers).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still follows a case of its own namespace', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        memberState.listMembers.mockClear()
+
+        params.next({ ns: 'ns-1', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-2')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events')
+        expect(memberState.listMembers).toHaveBeenCalledWith('c-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('follows a case when the address carries no namespace, as before', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        params.next({ case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('a chat built for the new namespace loads the models, and the prompts and agents, of that namespace', () => {
+      const ref = openOn('ns-2', 'c-3')
+      try {
+        expect(aiModels.listAvailable).toHaveBeenCalledWith('ns-2')
+        expect(ref.injector.get(ComposerAutocompleteService)['namespaceId']).toBe('ns-2')
+        expect(memberState.listMembers).toHaveBeenCalledWith('c-3')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
   describe('/effort command', () => {
     const loadCase = (): void => {
       TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])

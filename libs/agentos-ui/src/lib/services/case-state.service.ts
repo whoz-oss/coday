@@ -182,10 +182,16 @@ export class CaseStateService {
    * Continue a case in another namespace: the server creates a new case there, holding the conversation as a file,
    * and returns it. [newCaseId] is chosen by the caller and sent again on a retry, so that the same case is returned
    * instead of a second one. The new case belongs to another namespace than the list held here, so it is not added
-   * to it: the list of the target is loaded when the shell navigates there.
+   * to it: the list of the target is loaded when the shell navigates there. With [includeFiles] the files of the case
+   * are copied too (the server refuses with a 422 above its size limit).
    */
-  continueIn(sourceCaseId: string, targetNamespaceId: string, newCaseId: string): Observable<Case> {
-    return this.continuationApi.continueCase(sourceCaseId, { targetNamespaceId, caseId: newCaseId })
+  continueIn(
+    sourceCaseId: string,
+    targetNamespaceId: string,
+    newCaseId: string,
+    includeFiles: boolean
+  ): Observable<Case> {
+    return this.continuationApi.continueCase(sourceCaseId, { targetNamespaceId, caseId: newCaseId, includeFiles })
   }
 
   /**

@@ -37,8 +37,10 @@ function randomUuid(): string {
  * Visibility is controlled by the host through [open]; it closes the dialog on [continued] and on [cancelled].
  *
  * **A retry never creates a second case.** The id of the case to create is chosen here, once per opening of the dialog
- * and per chosen namespace, and sent with every attempt: pressing Continue again after a failure, or twice in a row,
- * asks for the same case, which the server returns instead of creating another.
+ * and per request (chosen namespace, copy of the files), and sent with every attempt. When an attempt got no answer
+ * from the server (a network failure, status 0) the case may exist: the same id is sent again and the server returns
+ * it. When the server did answer (a refusal, an error) it created nothing or deleted what it had created, so the next
+ * attempt gets a new id: the old one would only be refused as already used.
  *
  * Accessibility: `role="dialog"` and `aria-modal`, labelled by its title and described by its notice; Esc and a click on
  * the backdrop cancel, except while the case is being created; the progress and the error are announced.
@@ -75,6 +77,9 @@ export class ContinueCaseDialogComponent {
     () => this.targets().find((target) => target.id === this.selectedId()) ?? this.targets()[0] ?? null
   )
 
+  /** Whether the files of the case are copied too: checked on every opening. */
+  protected readonly includeFiles = signal(true)
+
   /** The case is being created: nothing can be changed, pressed or closed meanwhile. */
   protected readonly submitting = signal(false)
 
@@ -104,6 +109,7 @@ export class ContinueCaseDialogComponent {
 
   private reset(): void {
     this.selectedId.set(this.targets()[0]?.id ?? null)
+    this.includeFiles.set(true)
     this.newCaseId = randomUuid()
     this.error.set(null)
     this.submitting.set(false)
@@ -117,6 +123,14 @@ export class ContinueCaseDialogComponent {
     this.error.set(null)
   }
 
+  /** Copying the files or not is another request than the previous one: a new id, and no error carried over. */
+  protected onIncludeFilesChanged(event: Event): void {
+    if (this.submitting()) return
+    this.includeFiles.set((event.target as HTMLInputElement).checked)
+    this.newCaseId = randomUuid()
+    this.error.set(null)
+  }
+
   protected onContinue(): void {
     // Set before the request leaves: a second press, even in the same tick, finds the dialog busy.
     if (this.submitting()) return
@@ -126,7 +140,7 @@ export class ContinueCaseDialogComponent {
     this.submitting.set(true)
     this.error.set(null)
     this.caseState
-      .continueIn(caseId, target.id, this.newCaseId)
+      .continueIn(caseId, target.id, this.newCaseId, this.includeFiles())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (created) => {
@@ -135,6 +149,9 @@ export class ContinueCaseDialogComponent {
         },
         error: (err: unknown) => {
           this.submitting.set(false)
+          // No answer at all: the case may have been created, the retry must find it with the same id. Any answer
+          // of the server means nothing is left under that id (refused, or created then deleted by the server).
+          if (!(err instanceof HttpErrorResponse && err.status === 0)) this.newCaseId = randomUuid()
           this.error.set(
             `The case could not be created: ${(err instanceof HttpErrorResponse ? err.error?.message : null) ?? 'please try again'}`
           )

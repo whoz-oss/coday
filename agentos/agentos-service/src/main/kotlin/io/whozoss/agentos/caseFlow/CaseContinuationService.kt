@@ -6,7 +6,11 @@ import io.whozoss.agentos.casePlugin.CaseTranscriptMarkdown
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.exchange.ExchangeCapabilityService
+import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
+import io.whozoss.agentos.git.GitExchangeRoot
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -16,6 +20,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -26,6 +31,8 @@ import io.whozoss.agentos.user.User
 import mu.KLogging
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.time.Clock
 import java.util.UUID
 
@@ -56,6 +63,12 @@ data class ContinuedCase(
  * A target namespace without any agent is not an error: the handoff message is stored and the runtime ends on the
  * usual "no default agent" warning.
  *
+ * **Files.** On request ([continueCase] `includeFiles`) the files of the source case are copied to the new one, all or
+ * nothing: never the Git workspace (`repo/`) nor reserved entries, never through a link, and within
+ * [MAX_COPIED_BYTES] in total. Everything that can refuse the copy (access to the directory the source's files panel
+ * shows, an unusable Git workspace, the size) is checked before the case is created. The copy is written to the case
+ * root of the new case, like the transcript, which then lists what was actually copied.
+ *
  * The caller's write access to the source is checked by the controller (`@PreAuthorize`); this service owns the
  * rules about the target.
  */
@@ -67,6 +80,8 @@ class CaseContinuationService(
     private val permissionService: PermissionService,
     private val caseGuestPolicy: CaseGuestPolicy,
     private val exchangeStorageService: ExchangeStorageService,
+    private val exchangeRootResolver: ExchangeRootResolver,
+    private val exchangeCapabilityService: ExchangeCapabilityService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     private val clock: Clock,
 ) {
@@ -74,15 +89,20 @@ class CaseContinuationService(
      * Continues [sourceCaseId] in [targetNamespaceId] and returns the new case.
      *
      * @param requestedCaseId id the new case must have, to make the call idempotent; random when null
+     * @param includeFiles whether the files of the source case are copied to the new one; ignored by a replay
      * @throws ResourceNotFoundException the source or the target namespace does not exist
-     * @throws AccessDeniedException the caller is a guest of the source, or cannot read the target namespace
+     * @throws AccessDeniedException the caller is a guest of the source, cannot read the target namespace, or cannot
+     *   read the case that owns the files of the source
      * @throws BadRequestException the target is the namespace of the source
-     * @throws ConflictException [requestedCaseId] designates another case
+     * @throws ConflictException [requestedCaseId] designates another case, or the files of the source are not
+     *   available right now
+     * @throws UnprocessableEntityException the files to copy exceed [MAX_COPIED_BYTES]
      */
     fun continueCase(
         sourceCaseId: UUID,
         targetNamespaceId: UUID,
         requestedCaseId: UUID?,
+        includeFiles: Boolean,
         caller: User,
     ): ContinuedCase {
         val source = caseService.findById(sourceCaseId) ?: throw ResourceNotFoundException("Case not found: $sourceCaseId")
@@ -100,7 +120,7 @@ class CaseContinuationService(
         val replay = findContinuation(requestedCaseId, source, target, caller)
         return when {
             replay != null -> ContinuedCase(replay, created = false)
-            else -> createContinuation(source, target, requestedCaseId, caller)
+            else -> createContinuation(source, target, requestedCaseId, includeFiles, caller)
         }
     }
 
@@ -131,36 +151,69 @@ class CaseContinuationService(
         source: Case,
         target: Namespace,
         requestedCaseId: UUID?,
+        includeFiles: Boolean,
         caller: User,
     ): ContinuedCase {
         // Read before creating, and never through the runtime: the source must not be rehydrated nor touched.
         val events = caseEventService.findByParent(source.id).effectiveConversation()
         val link = linkTo(source)
-        val transcript =
-            CaseTranscriptMarkdown
-                .render(
-                    source =
-                        CaseTranscriptMarkdown.TranscriptSource(
-                            title = source.title,
-                            namespaceName = namespaceService.findById(source.namespaceId)?.name ?: source.namespaceId.toString(),
-                            createdAt = source.metadata.created,
-                            link = link,
-                            generatedAt = clock.instant(),
-                            guestIds = guestAuthors(source, events),
-                        ),
-                    events = events,
-                )
+        val transcriptSource =
+            CaseTranscriptMarkdown.TranscriptSource(
+                title = source.title,
+                namespaceName = namespaceService.findById(source.namespaceId)?.name ?: source.namespaceId.toString(),
+                createdAt = source.metadata.created,
+                link = link,
+                generatedAt = clock.instant(),
+                guestIds = guestAuthors(source, events),
+            )
+        // Every refusal about the files comes before the case exists.
+        val filesPlan = if (includeFiles) planFiles(source, caller) else null
 
         val continued = insert(source, target, requestedCaseId, caller)
         if (continued.created) {
-            populate(continued.case, source, caller, transcript, link)
+            val copied = populate(continued.case, source, caller, transcriptSource, events, filesPlan, link)
             caseListUpdateBroadcaster.publishCaseCreated(target.id)
             logger.info {
                 "[CaseContinuation] user ${caller.id} continued case ${source.id} (ns ${source.namespaceId}) " +
-                    "as ${continued.case.id} in ns ${target.id}"
+                    "as ${continued.case.id} in ns ${target.id}, includeFiles=$includeFiles, " +
+                    "${copied.size} file(s) copied, ${filesPlan?.totalBytes ?: 0} byte(s)"
             }
         }
         return continued
+    }
+
+    /** The files of the source to copy, and where they are. */
+    private class FilesPlan(
+        val root: Path,
+        val files: List<ExchangeFileEntry>,
+    ) {
+        val totalBytes: Long get() = files.sumOf { it.size }
+    }
+
+    /**
+     * Lists what would be copied, and refuses what cannot be: the directory the files panel of the source shows is
+     * owned by another case of the family that the caller cannot read (403), the workspace is not usable right now
+     * (409), the total is above [MAX_COPIED_BYTES] (422). Nothing is written.
+     */
+    private fun planFiles(
+        source: Case,
+        caller: User,
+    ): FilesPlan {
+        val root = exchangeRootResolver.resolve(source)
+        if (root.ownerCaseId != source.id) {
+            exchangeCapabilityService.requireCaseAccess(caller.id.toString(), source.id, root, Action.READ)
+        }
+        if (root.unavailableReason != null) throw ConflictException(FILES_UNAVAILABLE_MESSAGE)
+        // `repo/` is the Git workspace: a checkout is never copied, and not even walked.
+        val files = exchangeStorageService.listFilesForCopy(root.path, excludedTopLevel = setOf(GitExchangeRoot.REPOSITORY_DIRECTORY))
+        val total = files.sumOf { it.size }
+        if (total > MAX_COPIED_BYTES) {
+            throw UnprocessableEntityException(
+                "The files of this case total ${(total + MEBIBYTE - 1) / MEBIBYTE} MB, above the " +
+                    "${MAX_COPIED_BYTES / MEBIBYTE} MB limit. Continue without copying the files.",
+            )
+        }
+        return FilesPlan(root.path, files)
     }
 
     /**
@@ -188,17 +241,22 @@ class CaseContinuationService(
         }
 
     /**
-     * Gives the caller ADMIN on the new case, writes the transcript and sends the handoff message, in this order.
-     * The case exists by now, so a failure soft-deletes it rather than leaving an empty conversation, then is
-     * rethrown. An ADMIN grant already made is not revoked.
+     * Gives the caller ADMIN on the new case, copies the files when asked, writes the transcript and sends the handoff
+     * message, in this order. The case exists by now, so a failure soft-deletes it rather than leaving an empty
+     * conversation, then is rethrown. An ADMIN grant already made is not revoked, and the files already copied stay on
+     * disk under the deleted case, like the files of any deleted case.
+     *
+     * @return what was copied
      */
     private fun populate(
         case: Case,
         source: Case,
         caller: User,
-        transcript: String,
+        transcriptSource: CaseTranscriptMarkdown.TranscriptSource,
+        events: List<CaseEvent>,
+        filesPlan: FilesPlan?,
         link: String,
-    ) {
+    ): List<CaseTranscriptMarkdown.CopiedFile> =
         try {
             permissionService.grantPermission(
                 userId = caller.id.toString(),
@@ -206,12 +264,22 @@ class CaseContinuationService(
                 entityId = case.id.toString(),
                 relation = PermissionRelation.ADMIN,
             )
-            // Written at the case root, not through the Git-aware exchange resolver: with Git workspaces a new
-            // top-level case may get a worktree whose binding is still being requested, which the resolver refuses to
-            // write through. For a top-level case both resolve to this very root, and the provisioner only needs
-            // `repo/` to be empty, so a file next to it is safe.
+            // Everything is written at the case root, not through the Git-aware exchange resolver: with Git workspaces a
+            // new top-level case may get a worktree whose binding is still being requested, which the resolver refuses
+            // to write through. For a top-level case both resolve to this very root, and the provisioner only needs
+            // `repo/` to be empty: nothing is ever written under it (it is excluded at the source), so a file next to
+            // it is safe.
+            val root = exchangeStorageService.caseRoot(case.namespaceId, case.id, case.metadata.created)
+            val copied = filesPlan?.let { copyFiles(it, root) }.orEmpty()
+            // Rendered after the copy, so that its list of files is exact.
+            val filesSection =
+                when (filesPlan) {
+                    null -> CaseTranscriptMarkdown.TranscriptFiles.NotCopied
+                    else -> CaseTranscriptMarkdown.TranscriptFiles.Copied(copied)
+                }
+            val transcript = CaseTranscriptMarkdown.render(transcriptSource.copy(files = filesSection), events)
             exchangeStorageService.writeNew(
-                root = exchangeStorageService.caseRoot(case.namespaceId, case.id, case.metadata.created),
+                root = root,
                 relativePath = CaseTranscriptMarkdown.FILE_NAME,
                 bytes = transcript.toByteArray(Charsets.UTF_8),
                 scope = ExchangeScope.CASE,
@@ -222,12 +290,46 @@ class CaseContinuationService(
                 actor = Actor(id = caller.id.toString(), displayName = caller.displayName(), role = ActorRole.USER),
                 content = listOf(MessageContent.Text(handoff(source.title, link))),
             )
+            copied
         } catch (e: Exception) {
             logger.warn { "[CaseContinuation] continuing case ${source.id} as ${case.id} failed, deleting it" }
             runCatching { caseService.delete(case.id) }
                 .onFailure { logger.warn(it) { "[CaseContinuation] could not delete the half-created case ${case.id}" } }
             throw e
         }
+
+    /**
+     * Copies the planned files to [targetRoot], in path order, under the same relative path. A `transcript.md` at the
+     * root of the source gives way to the one of the new case: it is stored as `previous-transcript.md` (then
+     * `previous-transcript-2.md`...). A file that vanished since the listing is skipped; any other failure fails the
+     * call.
+     */
+    private fun copyFiles(
+        plan: FilesPlan,
+        targetRoot: Path,
+    ): List<CaseTranscriptMarkdown.CopiedFile> {
+        val taken = plan.files.mapTo(mutableSetOf()) { it.path.lowercase() }
+        val copied = mutableListOf<CaseTranscriptMarkdown.CopiedFile>()
+        plan.files.forEach { entry ->
+            val storedPath = if (entry.path.equals(CaseTranscriptMarkdown.FILE_NAME, ignoreCase = true)) freeName(taken) else entry.path
+            try {
+                exchangeStorageService.copyFile(plan.root, entry.path, targetRoot, storedPath)
+                copied += CaseTranscriptMarkdown.CopiedFile(sourcePath = entry.path, storedPath = storedPath)
+            } catch (e: NoSuchFileException) {
+                logger.warn { "[CaseContinuation] file ${entry.path} vanished before it was copied, skipped" }
+            }
+        }
+        return copied
+    }
+
+    /** The first of `previous-transcript.md`, `previous-transcript-2.md`... that no file to copy has. */
+    private fun freeName(taken: MutableSet<String>): String {
+        val name =
+            generateSequence(1) { it + 1 }
+                .map { n -> if (n == 1) PREVIOUS_TRANSCRIPT else "previous-transcript-$n.md" }
+                .first { it !in taken }
+        taken += name
+        return name
     }
 
     /** Lower-case ids of the human authors of [events] who are guests of [source]. */
@@ -261,5 +363,12 @@ class CaseContinuationService(
     companion object : KLogging() {
         private const val TITLE_PREFIX = "Continued: "
         private const val MAX_TITLE_LENGTH = 80
+        private const val MEBIBYTE = 1024L * 1024L
+        private const val PREVIOUS_TRANSCRIPT = "previous-transcript.md"
+        private const val FILES_UNAVAILABLE_MESSAGE =
+            "The files of this case are not available right now. Retry, or continue without the files."
+
+        /** The most the files of a case may total to be copied: 50 MiB. Above it the call is refused (422). */
+        const val MAX_COPIED_BYTES = 50L * MEBIBYTE
     }
 }

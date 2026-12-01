@@ -22,7 +22,7 @@ const NAMESPACES = [
 
 interface ContinueCall {
   path: string
-  body: { targetNamespaceId: string; caseId: string }
+  body: { targetNamespaceId: string; caseId: string; includeFiles: boolean }
 }
 
 /**
@@ -31,7 +31,7 @@ interface ContinueCall {
  */
 async function mockApi(
   page: Page,
-  continueAnswer: (call: ContinueCall, attempt: number) => { status: number; body: unknown }
+  continueAnswer: (call: ContinueCall, attempt: number) => { status: number; body: unknown } | 'abort'
 ): Promise<{ calls: ContinueCall[] }> {
   const calls: ContinueCall[] = []
   await page.addInitScript(() => {
@@ -58,6 +58,8 @@ async function mockApi(
       const call = { path, body: request.postDataJSON() as ContinueCall['body'] }
       calls.push(call)
       const answer = continueAnswer(call, calls.length)
+      // A network failure: the browser gets no answer at all (status 0).
+      if (answer === 'abort') return route.abort('failed')
       return json(answer.status, answer.body)
     }
     if (method !== 'GET') return json(405, { message: `Unexpected ${method} ${path}` })
@@ -115,6 +117,8 @@ test('continue in: the dialog lists the other namespaces, personal first, and op
   expect(options.map((option) => option.trim())).toEqual(['Me (personal)', 'Alpha'])
   await expect(dialog).toContainText('A new case will be created in Me with the text of this conversation.')
   await expect(dialog).toContainText('Tool calls and tool outputs are not copied.')
+  // The files are copied unless the user says otherwise.
+  await expect(dialog.getByLabel('Also copy the case files')).toBeChecked()
 
   await dialog.locator('select').selectOption(OTHER_NS)
   await expect(dialog).toContainText('A new case will be created in Alpha')
@@ -124,11 +128,58 @@ test('continue in: the dialog lists the other namespaces, personal first, and op
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]!.body.targetNamespaceId).toBe(OTHER_NS)
   expect(calls[0]!.body.caseId).toMatch(UUID)
+  expect(calls[0]!.body.includeFiles).toBe(true)
   await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
   await expect(dialog).toHaveCount(0)
 })
 
-test('continue in: a failure shows an error, keeps the URL, and the retry asks for the same case', async ({ page }) => {
+test('continue in: unchecking the box continues without the files', async ({ page }) => {
+  const { calls } = await mockApi(page, (call) => ({
+    status: 200,
+    body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId },
+  }))
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+
+  await dialog.getByLabel('Also copy the case files').uncheck()
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.body.includeFiles).toBe(false)
+  await expect(page).toHaveURL(new RegExp(`ns=${PERSONAL_NS}&case=${calls[0]!.body.caseId}`))
+})
+
+test('continue in: files over the limit show the message of the server, create nothing, and can be retried without them', async ({
+  page,
+}) => {
+  const message = 'The files of this case total 80 MB, above the 50 MB limit. Continue without copying the files.'
+  const { calls } = await mockApi(page, (call) =>
+    call.body.includeFiles
+      ? { status: 422, body: { message } }
+      : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
+  )
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect(dialog.getByRole('alert')).toContainText(message)
+  await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
+  await expect(dialog).toBeVisible()
+
+  // Unchecking the box is another request: another case id, without the files.
+  await dialog.getByLabel('Also copy the case files').uncheck()
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect(calls[1]!.body.includeFiles).toBe(false)
+  expect(calls[1]!.body.caseId).not.toBe(calls[0]!.body.caseId)
+  await expect(page).toHaveURL(new RegExp(`ns=${PERSONAL_NS}&case=${calls[1]!.body.caseId}`))
+})
+
+test('continue in: after an answer of the server the retry asks for a new case, never for the id the server refused', async ({
+  page,
+}) => {
   const { calls } = await mockApi(page, (call, attempt) =>
     attempt === 1
       ? { status: 500, body: { message: 'Namespace not found: nope' } }
@@ -143,7 +194,28 @@ test('continue in: a failure shows an error, keeps the URL, and the retry asks f
   await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
   await expect(dialog).toBeVisible()
 
-  // Retry: the same id, so the server returns the case it may already have created instead of a second one.
+  // The server answered: it created nothing, or deleted what it had created. The old id could only be refused as
+  // already used, so the retry carries another one.
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect(calls[1]!.body.caseId).not.toBe(calls[0]!.body.caseId)
+  await expect(page).toHaveURL(new RegExp(`ns=${PERSONAL_NS}&case=${calls[1]!.body.caseId}`))
+})
+
+test('continue in: after a network failure the retry asks for the same case, which the server may already have created', async ({
+  page,
+}) => {
+  const { calls } = await mockApi(page, (call, attempt) =>
+    attempt === 1 ? 'abort' : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
+  )
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect(dialog.getByRole('alert')).toContainText('The case could not be created')
+  await expect(dialog).toBeVisible()
+
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect.poll(() => calls.length).toBe(2)
   expect(calls[1]!.body.caseId).toBe(calls[0]!.body.caseId)

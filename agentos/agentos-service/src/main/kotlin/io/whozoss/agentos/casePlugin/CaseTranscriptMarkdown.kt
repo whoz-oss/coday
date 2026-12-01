@@ -39,10 +39,35 @@ import java.time.Instant
  */
 object CaseTranscriptMarkdown {
     /**
+     * What the transcript says about the files of the source case.
+     *
+     * It describes what was actually done: the transcript is rendered once the copy is over.
+     */
+    sealed interface TranscriptFiles {
+        /** The caller did not ask for the files: the transcript says so, and that file references point to the source. */
+        data object NotCopied : TranscriptFiles
+
+        /** The files that were copied, in path order (an empty list: the source had none). */
+        data class Copied(
+            val files: List<CopiedFile>,
+        ) : TranscriptFiles
+    }
+
+    /**
+     * One file copied to the new case: its path in the source, and the path it is stored under in the new case.
+     * They differ when the name was already taken by the transcript of the new case (see the service).
+     */
+    data class CopiedFile(
+        val sourcePath: String,
+        val storedPath: String,
+    )
+
+    /**
      * What the header says about the source case.
      *
      * @param link Relative app link to the source case, resolved by the reader against the origin of the app.
      * @param guestIds Lower-case ids of the authors of the source that are guests of it; their name gets a suffix.
+     * @param files What happened to the files of the source case.
      */
     data class TranscriptSource(
         val title: String,
@@ -51,6 +76,7 @@ object CaseTranscriptMarkdown {
         val link: String,
         val generatedAt: Instant,
         val guestIds: Set<String> = emptySet(),
+        val files: TranscriptFiles = TranscriptFiles.NotCopied,
     )
 
     const val FILE_NAME = "transcript.md"
@@ -65,10 +91,35 @@ object CaseTranscriptMarkdown {
         return buildString {
             append(header(source))
             append("\n\n")
+            append(filesSection(source.files))
+            append("\n\n")
             append(if (blocks.isEmpty()) NO_MESSAGES else blocks.joinToString("\n\n"))
             append('\n')
         }
     }
+
+    private fun filesSection(files: TranscriptFiles): String =
+        when (files) {
+            is TranscriptFiles.NotCopied ->
+                "> The files of the source case were not copied. " +
+                    "References to files in this conversation point to the source case."
+            is TranscriptFiles.Copied ->
+                buildList {
+                    add("## Files copied from the source case")
+                    add("")
+                    if (files.files.isEmpty()) {
+                        add("_The source case had no files._")
+                    } else {
+                        files.files.forEach { add(fileBullet(it)) }
+                    }
+                }.joinToString("\n")
+        }
+
+    private fun fileBullet(file: CopiedFile): String =
+        when (file.storedPath) {
+            file.sourcePath -> "- `${file.sourcePath}`"
+            else -> "- `${file.sourcePath}` (stored as `${file.storedPath}`)"
+        }
 
     private fun header(source: TranscriptSource): String =
         listOf(

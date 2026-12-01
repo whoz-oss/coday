@@ -45,6 +45,11 @@ describe('ContinueCaseDialogComponent', () => {
   const root = () => fixture.nativeElement as HTMLElement
   const dialog = () => root().querySelector<HTMLElement>('[role="dialog"]')
   const select = () => root().querySelector<HTMLSelectElement>('select')!
+  const checkbox = () => root().querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  async function toggleFiles(): Promise<void> {
+    checkbox().click()
+    await settle()
+  }
   const button = (label: string) =>
     Array.from(root().querySelectorAll<HTMLButtonElement>('button')).find(
       (b) => (b.textContent ?? '').trim() === label
@@ -98,7 +103,8 @@ describe('ContinueCaseDialogComponent', () => {
   it('names the selected namespace in the notice, and follows a change', async () => {
     expect(text()).toContain('A new case will be created in My space with the text of this conversation.')
     expect(text()).toContain('Tool calls and tool outputs are not copied.')
-    expect(text()).toContain('People with admin rights on that namespace can see the new case.')
+    expect(text()).toContain('If you copy the files, they are copied as they are.')
+    expect(text()).toContain('People with admin rights on that namespace can see the new case and its files.')
 
     await pick('b')
 
@@ -114,7 +120,74 @@ describe('ContinueCaseDialogComponent', () => {
     await settle()
 
     expect(continueIn).toHaveBeenCalledTimes(1)
-    expect(continueIn).toHaveBeenCalledWith('source-1', 'a', expect.stringMatching(UUID))
+    expect(continueIn).toHaveBeenCalledWith('source-1', 'a', expect.stringMatching(UUID), true)
+  })
+
+  it('offers to copy the case files, checked, and sends false once it is unchecked', async () => {
+    expect(text()).toContain('Also copy the case files')
+    expect(checkbox().checked).toBe(true)
+
+    await toggleFiles()
+    button('Continue').click()
+    await settle()
+
+    expect(continueIn).toHaveBeenCalledTimes(1)
+    expect(continueIn).toHaveBeenCalledWith('source-1', 'me', expect.stringMatching(UUID), false)
+  })
+
+  it('checks the box again on every opening, even after it was unchecked', async () => {
+    await toggleFiles()
+    expect(checkbox().checked).toBe(false)
+
+    host.open.set(false)
+    await settle()
+    host.open.set(true)
+    await settle()
+
+    expect(checkbox().checked).toBe(true)
+  })
+
+  it('asks for another case id when the files are toggled, and forgets the error', async () => {
+    button('Continue').click()
+    request.error(new HttpErrorResponse({ status: 422, error: { message: 'The files of this case total 80 MB' } }))
+    await settle()
+    const first = continueIn.mock.calls[0]![2]
+    request = new Subject<Case>()
+    continueIn.mockReturnValue(request)
+
+    await toggleFiles()
+    expect(root().querySelector('[role="alert"]')).toBeNull()
+    button('Continue').click()
+    await settle()
+
+    expect(continueIn.mock.calls[1]![3]).toBe(false)
+    expect(continueIn.mock.calls[1]![2]).not.toBe(first)
+  })
+
+  it('locks the box while the case is being created', async () => {
+    button('Continue').click()
+    await settle()
+
+    expect(checkbox().disabled).toBe(true)
+  })
+
+  it('shows the message of the server as it is when the files are over the limit', async () => {
+    button('Continue').click()
+    request.error(
+      new HttpErrorResponse({
+        status: 422,
+        error: {
+          message: 'The files of this case total 80 MB, above the 50 MB limit. Continue without copying the files.',
+        },
+      })
+    )
+    await settle()
+
+    expect(root().querySelector('[role="alert"]')?.textContent).toContain(
+      'The files of this case total 80 MB, above the 50 MB limit. Continue without copying the files.'
+    )
+    expect(dialog()).not.toBeNull()
+    expect(button('Continue').disabled).toBe(false)
   })
 
   it('shows the progress while the case is created, and locks the dialog', async () => {
@@ -174,9 +247,23 @@ describe('ContinueCaseDialogComponent', () => {
     )
   })
 
-  it('retries with the same case id, so a retry cannot create a second case', async () => {
+  it.each([500, 409, 422])('retries with another case id after the server answered %s', async (status) => {
     button('Continue').click()
-    request.error(new HttpErrorResponse({ status: 500 }))
+    request.error(new HttpErrorResponse({ status }))
+    await settle()
+    request = new Subject<Case>()
+    continueIn.mockReturnValue(request)
+
+    button('Continue').click()
+    await settle()
+
+    expect(continueIn).toHaveBeenCalledTimes(2)
+    expect(continueIn.mock.calls[1]![2]).not.toBe(continueIn.mock.calls[0]![2])
+  })
+
+  it('retries with the same case id when the server never answered (status 0), so no second case is created', async () => {
+    button('Continue').click()
+    request.error(new HttpErrorResponse({ status: 0 }))
     await settle()
     request = new Subject<Case>()
     continueIn.mockReturnValue(request)

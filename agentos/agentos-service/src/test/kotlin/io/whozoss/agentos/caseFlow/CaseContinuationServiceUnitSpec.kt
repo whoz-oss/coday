@@ -7,13 +7,18 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.exception.UnprocessableEntityException
+import io.whozoss.agentos.exchange.ExchangeCapabilityService
+import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
+import io.whozoss.agentos.exchange.ResolvedExchangeRoot
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
@@ -30,8 +35,11 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.user.User
 import org.springframework.security.access.AccessDeniedException
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -99,6 +107,16 @@ class CaseContinuationServiceUnitSpec :
             val caseEventService = mockk<CaseEventService>()
             val namespaceService = mockk<NamespaceService>()
             val broadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
+
+            /** Where the files of the source live: its own case root, unless a test says another directory owns them. */
+            var sourceRoot: (Case) -> ResolvedExchangeRoot = { case ->
+                ResolvedExchangeRoot(exchange.caseRoot(case.namespaceId, case.id, case.metadata.created), case.id)
+            }
+            val exchangeRootResolver =
+                mockk<ExchangeRootResolver> {
+                    every { resolve(any<Case>()) } answers { sourceRoot(firstArg()) }
+                }
+            val exchangeCapabilityService = mockk<ExchangeCapabilityService>(relaxed = true)
             val caseService: CaseService =
                 mockk {
                     every { findById(any(), any()) } answers {
@@ -123,17 +141,21 @@ class CaseContinuationServiceUnitSpec :
                     }
                 }
 
-            val service =
+            fun newService(storage: ExchangeStorageService = exchange) =
                 CaseContinuationService(
                     caseService = caseService,
                     caseEventService = caseEventService,
                     namespaceService = namespaceService,
                     permissionService = permissionService,
                     caseGuestPolicy = caseGuestPolicy,
-                    exchangeStorageService = exchange,
+                    exchangeStorageService = storage,
+                    exchangeRootResolver = exchangeRootResolver,
+                    exchangeCapabilityService = exchangeCapabilityService,
                     caseListUpdateBroadcaster = broadcaster,
                     clock = Clock.fixed(now, ZoneOffset.UTC),
                 )
+
+            val service = newService()
 
             init {
                 every { namespaceService.findById(any(), any()) } answers { namespaces[firstArg()] }
@@ -187,7 +209,26 @@ class CaseContinuationServiceUnitSpec :
             fun continueCase(
                 target: UUID = targetNamespace.id,
                 requested: UUID? = null,
-            ) = service.continueCase(source.id, target, requested, caller)
+                includeFiles: Boolean = false,
+            ) = service.continueCase(source.id, target, requested, includeFiles, caller)
+
+            /** Puts a file in the files of the source, where the files panel of the source shows it. */
+            fun sourceFile(
+                path: String,
+                content: String = path,
+            ) {
+                exchange.writeNew(
+                    sourceRoot(source).path,
+                    path,
+                    content.toByteArray(),
+                    ExchangeScope.CASE,
+                )
+            }
+
+            fun targetFile(
+                case: Case,
+                path: String,
+            ): Path = exchange.caseRoot(case.namespaceId, case.id, case.metadata.created).resolve(path)
         }
 
         // -------------------------------------------------------------------------
@@ -488,19 +529,9 @@ class CaseContinuationServiceUnitSpec :
             val failing = mockk<ExchangeStorageService>()
             every { failing.caseRoot(any(), any(), any()) } returns f.mount.resolve("x")
             every { failing.writeNew(any(), any(), any(), any()) } throws java.io.IOException("disk full")
-            val service =
-                CaseContinuationService(
-                    caseService = f.caseService,
-                    caseEventService = f.caseEventService,
-                    namespaceService = f.namespaceService,
-                    permissionService = f.permissionService,
-                    caseGuestPolicy = f.caseGuestPolicy,
-                    exchangeStorageService = failing,
-                    caseListUpdateBroadcaster = f.broadcaster,
-                    clock = Clock.fixed(now, ZoneOffset.UTC),
-                )
+            val service = f.newService(failing)
 
-            shouldThrow<java.io.IOException> { service.continueCase(f.source.id, targetNamespace.id, null, caller) }
+            shouldThrow<java.io.IOException> { service.continueCase(f.source.id, targetNamespace.id, null, false, caller) }
 
             f.deleted shouldBe listOf(f.created.single().id)
             f.sent shouldBe emptyList()
@@ -550,5 +581,250 @@ class CaseContinuationServiceUnitSpec :
             f.cases.getValue(f.source.id) shouldBe f.source
             verify(exactly = 0) { f.caseService.getCaseRuntime(any()) }
             verify(exactly = 0) { f.caseService.edit(any(), any()) }
+        }
+
+        // -------------------------------------------------------------------------
+        // The files of the source
+        // -------------------------------------------------------------------------
+
+        "with includeFiles the files are copied, folders and content included, but never repo/, and the transcript lists them" {
+            val f = Fixture()
+            f.sourceFile("a.txt", "alpha")
+            f.sourceFile("docs/b.md", "bravo")
+            f.sourceFile("repo/c.kt", "charlie")
+            f.sourceFile("Repo/d.kt", "delta")
+
+            f.continueCase(includeFiles = true)
+
+            val case = f.created.single()
+            Files.readString(f.targetFile(case, "a.txt")) shouldBe "alpha"
+            Files.readString(f.targetFile(case, "docs/b.md")) shouldBe "bravo"
+            Files.exists(f.targetFile(case, "repo")) shouldBe false
+            Files.exists(f.targetFile(case, "Repo")) shouldBe false
+            val transcript = f.transcriptOf(case)
+            transcript shouldContain "## Files copied from the source case"
+            transcript shouldContain "- `a.txt`"
+            transcript shouldContain "- `docs/b.md`"
+            transcript shouldNotContain "c.kt"
+            transcript shouldNotContain "d.kt"
+            transcript shouldNotContain "were not copied"
+        }
+
+        "the files are copied before the transcript and the handoff message, so the agent finds them" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+
+            f.continueCase(includeFiles = true)
+
+            f.sent.single().transcriptExisted shouldBe true
+            Files.exists(f.targetFile(f.created.single(), "a.txt")) shouldBe true
+        }
+
+        "without includeFiles no file is copied, the files of the source are not even resolved, and the transcript says so" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+
+            f.continueCase(includeFiles = false)
+
+            val case = f.created.single()
+            Files.exists(f.targetFile(case, "a.txt")) shouldBe false
+            f.transcriptOf(case) shouldContain "The files of the source case were not copied."
+            verify(exactly = 0) { f.exchangeRootResolver.resolve(any<Case>()) }
+        }
+
+        "a source without files says so in the transcript" {
+            val f = Fixture()
+
+            f.continueCase(includeFiles = true)
+
+            f.transcriptOf(f.created.single()) shouldContain "_The source case had no files._"
+        }
+
+        "the files of the source stay, byte for byte, and its transcript is not touched" {
+            val f = Fixture()
+            f.sourceFile("a.txt", "alpha")
+            f.sourceFile("docs/b.md", "bravo")
+            val before = Files.readAllBytes(f.sourceRoot(f.source).path.resolve("docs/b.md"))
+
+            f.continueCase(includeFiles = true)
+
+            Files.readString(f.sourceRoot(f.source).path.resolve("a.txt")) shouldBe "alpha"
+            Files.readAllBytes(f.sourceRoot(f.source).path.resolve("docs/b.md")).contentEquals(before) shouldBe true
+            Files.exists(f.sourceRoot(f.source).path.resolve("transcript.md")) shouldBe false
+        }
+
+        "a transcript.md of the source is stored as previous-transcript.md, and the new transcript.md is the generated one" {
+            val f = Fixture()
+            f.sourceFile("transcript.md", "THE OLD TRANSCRIPT")
+            f.sourceFile("previous-transcript.md", "AN OLDER ONE")
+
+            f.continueCase(includeFiles = true)
+
+            val case = f.created.single()
+            Files.readString(f.targetFile(case, "previous-transcript.md")) shouldBe "AN OLDER ONE"
+            Files.readString(f.targetFile(case, "previous-transcript-2.md")) shouldBe "THE OLD TRANSCRIPT"
+            val transcript = f.transcriptOf(case)
+            transcript shouldContain "# Transcript of \"Billing migration\""
+            transcript shouldNotContain "THE OLD TRANSCRIPT"
+            transcript shouldContain "- `transcript.md` (stored as `previous-transcript-2.md`)"
+            transcript shouldContain "- `previous-transcript.md`"
+        }
+
+        "files over 50 MiB are refused with a 422, and nothing is created" {
+            val f = Fixture()
+            val root = f.sourceRoot(f.source).path
+            Files.createDirectories(root)
+            // A sparse file: it weighs 51 MiB for the service, not on the disk.
+            RandomAccessFile(root.resolve("big.bin").toFile(), "rw").use { it.setLength(51L * 1024 * 1024) }
+
+            val failure = shouldThrow<UnprocessableEntityException> { f.continueCase(includeFiles = true) }
+
+            failure.message shouldBe
+                "The files of this case total 51 MB, above the 50 MB limit. Continue without copying the files."
+            f.created shouldBe emptyList()
+            f.sent shouldBe emptyList()
+            verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
+        }
+
+        "files of exactly 50 MiB are copied, and the same files are not looked at without includeFiles" {
+            val f = Fixture()
+            val root = f.sourceRoot(f.source).path
+            Files.createDirectories(root)
+            RandomAccessFile(root.resolve("limit.bin").toFile(), "rw").use { it.setLength(CaseContinuationService.MAX_COPIED_BYTES) }
+
+            f.continueCase(includeFiles = true)
+
+            Files.size(f.targetFile(f.created.single(), "limit.bin")) shouldBe CaseContinuationService.MAX_COPIED_BYTES
+        }
+
+        "a checkout in repo/ never counts towards the limit" {
+            val f = Fixture()
+            val root = f.sourceRoot(f.source).path
+            Files.createDirectories(root.resolve("repo"))
+            RandomAccessFile(root.resolve("repo/huge.bin").toFile(), "rw").use { it.setLength(80L * 1024 * 1024) }
+            f.sourceFile("a.txt")
+
+            f.continueCase(includeFiles = true)
+
+            Files.exists(f.targetFile(f.created.single(), "a.txt")) shouldBe true
+        }
+
+        "the oversized files do not matter when they are not asked for" {
+            val f = Fixture()
+            val root = f.sourceRoot(f.source).path
+            Files.createDirectories(root)
+            RandomAccessFile(root.resolve("big.bin").toFile(), "rw").use { it.setLength(51L * 1024 * 1024) }
+
+            f.continueCase(includeFiles = false)
+
+            f.created.size shouldBe 1
+        }
+
+        "files owned by another case of the family that the caller cannot read are refused, nothing is created" {
+            val f = Fixture()
+            val owner = UUID.randomUUID()
+            f.sourceRoot = { case -> ResolvedExchangeRoot(f.exchange.caseRoot(case.namespaceId, owner, case.metadata.created), owner) }
+            every {
+                f.exchangeCapabilityService.requireCaseAccess(caller.id.toString(), f.source.id, any(), Action.READ)
+            } throws AccessDeniedException("Case exchange access denied")
+
+            shouldThrow<AccessDeniedException> { f.continueCase(includeFiles = true) }
+
+            f.created shouldBe emptyList()
+            f.sent shouldBe emptyList()
+        }
+
+        "files owned by another case of the family are copied when the caller can read that case" {
+            val f = Fixture()
+            val owner = UUID.randomUUID()
+            f.sourceRoot = { case -> ResolvedExchangeRoot(f.exchange.caseRoot(case.namespaceId, owner, case.metadata.created), owner) }
+            f.sourceFile("shared.txt", "from the family")
+
+            f.continueCase(includeFiles = true)
+
+            Files.readString(f.targetFile(f.created.single(), "shared.txt")) shouldBe "from the family"
+            verify(exactly = 1) { f.exchangeCapabilityService.requireCaseAccess(caller.id.toString(), f.source.id, any(), Action.READ) }
+        }
+
+        "the files of a case that owns them are not subject to a second access check" {
+            val f = Fixture()
+
+            f.continueCase(includeFiles = true)
+
+            verify(exactly = 0) { f.exchangeCapabilityService.requireCaseAccess(any(), any(), any(), any()) }
+        }
+
+        "an unusable Git workspace is a 409 with the message to show, and nothing is created" {
+            val f = Fixture()
+            f.sourceRoot = { case ->
+                ResolvedExchangeRoot(
+                    path = f.exchange.caseRoot(case.namespaceId, case.id, case.metadata.created),
+                    ownerCaseId = case.id,
+                    unavailableReason = "The workspace for this case is still being prepared.",
+                )
+            }
+
+            shouldThrow<ConflictException> { f.continueCase(includeFiles = true) }.message shouldBe
+                "The files of this case are not available right now. Retry, or continue without the files."
+
+            f.created shouldBe emptyList()
+            f.sent shouldBe emptyList()
+        }
+
+        "an unusable Git workspace does not matter when the files are not asked for" {
+            val f = Fixture()
+            f.sourceRoot = { case ->
+                ResolvedExchangeRoot(f.exchange.caseRoot(case.namespaceId, case.id, case.metadata.created), case.id, "preparing")
+            }
+
+            f.continueCase(includeFiles = false)
+
+            f.created.size shouldBe 1
+        }
+
+        "a replay returns the existing continuation whatever includeFiles says, and copies nothing again" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+            val requested = UUID.randomUUID()
+            val first = f.continueCase(requested = requested, includeFiles = true)
+            Files.delete(f.targetFile(first.case, "a.txt"))
+
+            val second = f.continueCase(requested = requested, includeFiles = false)
+
+            second.created shouldBe false
+            second.case.id shouldBe first.case.id
+            Files.exists(f.targetFile(first.case, "a.txt")) shouldBe false
+        }
+
+        "when copying a file fails the new case is deleted, no message is sent and the failure is thrown" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+            val failing = spyk(f.exchange)
+            every { failing.copyFile(any(), any(), any(), any()) } throws IOException("disk full")
+            val service = f.newService(failing)
+
+            shouldThrow<IOException> { service.continueCase(f.source.id, targetNamespace.id, null, true, caller) }
+
+            f.deleted shouldBe listOf(f.created.single().id)
+            f.sent shouldBe emptyList()
+            f.transcriptExists(f.created.single()) shouldBe false
+            verify(exactly = 0) { f.broadcaster.publishCaseCreated(any()) }
+        }
+
+        "a file that vanished since the listing is skipped, and not listed in the transcript" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+            f.sourceFile("gone.txt")
+            val flaky = spyk(f.exchange)
+            every { flaky.copyFile(any(), "gone.txt", any(), any()) } throws java.nio.file.NoSuchFileException("gone.txt")
+            val service = f.newService(flaky)
+
+            service.continueCase(f.source.id, targetNamespace.id, null, true, caller)
+
+            val case = f.created.single()
+            val transcript = f.transcriptOf(case)
+            transcript shouldContain "- `a.txt`"
+            transcript shouldNotContain "gone.txt"
+            f.deleted shouldBe emptyList()
         }
     })

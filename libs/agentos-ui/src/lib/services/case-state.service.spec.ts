@@ -287,9 +287,13 @@ describe('CaseStateService', () => {
       svc.loadCases('ns-1')
       let result: Case | undefined
 
-      svc.continueIn('a', 'other', 'new-1').subscribe((c) => (result = c))
+      svc.continueIn('a', 'other', 'new-1', true).subscribe((c) => (result = c))
 
-      expect(continuationMock.continueCase).toHaveBeenCalledWith('a', { targetNamespaceId: 'other', caseId: 'new-1' })
+      expect(continuationMock.continueCase).toHaveBeenCalledWith('a', {
+        targetNamespaceId: 'other',
+        caseId: 'new-1',
+        includeFiles: true,
+      })
       expect(result).toBe(created)
       // The new case belongs to another namespace: the list held here is left as it is.
       expect(svc.cases()).toEqual([caseWith('a')])
@@ -300,7 +304,7 @@ describe('CaseStateService', () => {
       continuationMock.continueCase.mockReturnValue(throwError(() => new Error('boom')))
       let failed = false
 
-      svc.continueIn('a', 'other', 'new-1').subscribe({ error: () => (failed = true) })
+      svc.continueIn('a', 'other', 'new-1', false).subscribe({ error: () => (failed = true) })
 
       expect(failed).toBe(true)
     })

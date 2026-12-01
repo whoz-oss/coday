@@ -5,11 +5,13 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
@@ -58,6 +60,8 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
     @Autowired lateinit var userService: UserService
 
+    @Autowired lateinit var exchangeStorageService: ExchangeStorageService
+
     private val actor = Actor(id = UUID.randomUUID().toString(), displayName = "Alice", role = ActorRole.USER)
 
     private fun namespace(name: String) = namespaceService.create(Namespace(name = "$name-${UUID.randomUUID()}"))
@@ -83,7 +87,22 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     private fun continueBody(
         target: UUID,
         caseId: UUID? = null,
-    ) = """{ "targetNamespaceId": "$target"${caseId?.let { ", \"caseId\": \"$it\"" } ?: ""} }"""
+        includeFiles: Boolean? = null,
+    ) = """{ "targetNamespaceId": "$target"${caseId?.let { ", \"caseId\": \"$it\"" } ?: ""}${includeFiles?.let { ", \"includeFiles\": $it" } ?: ""} }"""
+
+    /** A file in the files of [case], where its files panel shows it. */
+    private fun fileOf(
+        case: Case,
+        path: String,
+        content: String,
+    ) {
+        exchangeStorageService.writeNew(
+            exchangeStorageService.caseRoot(case.namespaceId, case.id, case.metadata.created),
+            path,
+            content.toByteArray(),
+            ExchangeScope.CASE,
+        )
+    }
 
     private fun idOf(response: String): UUID =
         UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(response)!!.groupValues[1])
@@ -147,7 +166,11 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 while (caseService.getById(newId).status in setOf(CaseStatus.PENDING, CaseStatus.RUNNING)) delay(50)
             }
             caseService.getById(newId).status shouldNotBe CaseStatus.ERROR
-            caseEventService.findByParent(newId).filterIsInstance<MessageEvent>().size shouldBe 1
+            // The handoff is the first message. A platform default agent, if the profile has one, may answer after it:
+            // the test does not depend on that.
+            val first = caseEventService.findByParent(newId).filterIsInstance<MessageEvent>().first()
+            first.actor.role shouldBe ActorRole.USER
+            (first.content.single() as MessageContent.Text).content shouldContain "transcript.md"
             mockMvc
                 .perform(get("/api/cases/$newId/files/content").param("path", "transcript.md"))
                 .andExpect(status().isOk)
@@ -200,7 +223,75 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .perform(get("/api/cases/by-parentId/${target.id}"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(1)))
-            caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().size shouldBe 1
+            caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().first().actor.role shouldBe ActorRole.USER
+            caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().count { it.actor.role == ActorRole.USER } shouldBe 1
+        }
+
+        "with includeFiles the files of the case are readable in the new case, and listed in its transcript" {
+            val source = namespace("continue-files-source")
+            val target = namespace("continue-files-target")
+            val case = sourceCase(source)
+            fileOf(case, "notes/plan.md", "the plan")
+            fileOf(case, "repo/checkout.kt", "never copied")
+
+            val newId =
+                idOf(
+                    mockMvc
+                        .perform(
+                            post("/api/cases/${case.id}/continue")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(continueBody(target.id, includeFiles = true)),
+                        ).andExpect(status().isOk)
+                        .andReturn()
+                        .response.contentAsString,
+                )
+
+            mockMvc
+                .perform(get("/api/cases/$newId/files/content").param("path", "notes/plan.md"))
+                .andExpect(status().isOk)
+                .andReturn()
+                .response.contentAsString shouldContain "the plan"
+            mockMvc.perform(get("/api/cases/$newId/files/content").param("path", "repo/checkout.kt")).andExpect(status().isNotFound)
+            mockMvc
+                .perform(get("/api/cases/$newId/files/content").param("path", "transcript.md"))
+                .andExpect(status().isOk)
+                .andReturn()
+                .response.contentAsString.let {
+                    it shouldContain "- `notes/plan.md`"
+                    it shouldNotContain "checkout.kt"
+                }
+            // The files of the source are still there.
+            mockMvc
+                .perform(get("/api/cases/${case.id}/files/content").param("path", "notes/plan.md"))
+                .andExpect(status().isOk)
+        }
+
+        "without includeFiles, or with it false, the files of the case are not copied" {
+            val source = namespace("continue-nofiles-source")
+            val target = namespace("continue-nofiles-target")
+            val case = sourceCase(source)
+            fileOf(case, "notes/plan.md", "the plan")
+
+            listOf(null, false).forEach { includeFiles ->
+                val newId =
+                    idOf(
+                        mockMvc
+                            .perform(
+                                post("/api/cases/${case.id}/continue")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(continueBody(target.id, includeFiles = includeFiles)),
+                            ).andExpect(status().isOk)
+                            .andReturn()
+                            .response.contentAsString,
+                    )
+
+                mockMvc.perform(get("/api/cases/$newId/files/content").param("path", "notes/plan.md")).andExpect(status().isNotFound)
+                mockMvc
+                    .perform(get("/api/cases/$newId/files/content").param("path", "transcript.md"))
+                    .andExpect(status().isOk)
+                    .andReturn()
+                    .response.contentAsString shouldContain "were not copied"
+            }
         }
 
         "a caseId already used by another case is a 409" {

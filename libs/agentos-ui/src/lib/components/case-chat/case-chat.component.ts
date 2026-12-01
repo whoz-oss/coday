@@ -1425,6 +1425,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // Re-initialise when the ?case query param changes (case-shell navigates with queryParams).
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const newCaseId = params['case'] as string
+      // Another namespace: the shell re-creates the chat for it (this instance reads its namespace once), so this
+      // one must never open a stream nor load members of a case it has the wrong namespace for.
+      const paramNamespace = params['ns'] as string | undefined
+      if (paramNamespace && paramNamespace !== this.namespaceId) return
       if (newCaseId && newCaseId !== this.caseId) {
         // The last keystrokes belong to the case they were typed in, even if the draft effect has not flushed yet.
         this.drafts.save(this.caseId, this.inputValue())

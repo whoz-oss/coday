@@ -33,9 +33,20 @@
           </select>
         </label>
 
+        <label class="continue-case-dialog__checkbox">
+          <input
+            type="checkbox"
+            [checked]="includeFiles()"
+            [disabled]="submitting()"
+            (change)="onIncludeFilesChanged($event)"
+          />
+          <span>Also copy the case files</span>
+        </label>
+
         <p [id]="noticeId" class="continue-case-dialog__notice">
           A new case will be created in {{ target.name }} with the text of this conversation. Tool calls and tool
-          outputs are not copied. People with admin rights on that namespace can see the new case.
+          outputs are not copied. If you copy the files, they are copied as they are. People with admin rights on that
+          namespace can see the new case and its files.
         </p>
       } @else {
         <p class="continue-case-dialog__notice">There is no other namespace to continue in.</p>

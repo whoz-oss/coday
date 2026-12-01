@@ -68,6 +68,29 @@
   }
 }
 
+.continue-case-dialog__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-text, #1d1d1f);
+  cursor: pointer;
+
+  input {
+    margin: 0;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-primary, #007aff);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+}
+
 .continue-case-dialog__notice,
 .continue-case-dialog__status {
   margin: 0;

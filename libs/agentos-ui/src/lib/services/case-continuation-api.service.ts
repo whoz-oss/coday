@@ -12,6 +12,11 @@ export interface ContinueCaseRequest {
    * instead of creating another, which is what makes a retry or a double click safe.
    */
   caseId: string
+  /**
+   * Whether the files of the case are copied to the new one (never its Git workspace). The server defaults to false;
+   * the UI always says it.
+   */
+  includeFiles: boolean
 }
 
 /**

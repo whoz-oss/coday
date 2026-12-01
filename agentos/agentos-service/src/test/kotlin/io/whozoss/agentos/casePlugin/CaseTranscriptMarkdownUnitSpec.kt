@@ -83,6 +83,55 @@ class CaseTranscriptMarkdownUnitSpec :
             CaseTranscriptMarkdown.render(source(), emptyList()).trimEnd().endsWith("_No messages._") shouldBe true
         }
 
+        "files that were not requested are said not to be copied, and no list is shown" {
+            val markdown = CaseTranscriptMarkdown.render(source(), emptyList())
+
+            markdown shouldContain "> The files of the source case were not copied. References to files in this conversation point to the source case."
+            markdown shouldNotContain "## Files copied"
+        }
+
+        "files requested from a source that had none say so" {
+            val markdown =
+                CaseTranscriptMarkdown.render(
+                    source().copy(files = CaseTranscriptMarkdown.TranscriptFiles.Copied(emptyList())),
+                    emptyList(),
+                )
+
+            markdown shouldContain "## Files copied from the source case"
+            markdown shouldContain "_The source case had no files._"
+            markdown shouldNotContain "were not copied"
+        }
+
+        "the files copied are listed in the order given, a renamed one with the name it is stored under" {
+            val markdown =
+                CaseTranscriptMarkdown.render(
+                    source().copy(
+                        files =
+                            CaseTranscriptMarkdown.TranscriptFiles.Copied(
+                                listOf(
+                                    CaseTranscriptMarkdown.CopiedFile("a.txt", "a.txt"),
+                                    CaseTranscriptMarkdown.CopiedFile("docs/spec.md", "docs/spec.md"),
+                                    CaseTranscriptMarkdown.CopiedFile("transcript.md", "previous-transcript.md"),
+                                ),
+                            ),
+                    ),
+                    listOf(message(alice, MessageContent.Text("Hello"))),
+                )
+
+            val lines =
+                listOf(
+                    "- `a.txt`",
+                    "- `docs/spec.md`",
+                    "- `transcript.md` (stored as `previous-transcript.md`)",
+                )
+            val positions = lines.map { markdown.indexOf(it) }
+            positions.all { it >= 0 } shouldBe true
+            positions shouldBe positions.sorted()
+            // The section sits between the header and the conversation.
+            (markdown.indexOf("## Files copied") < markdown.indexOf("**Alice**")) shouldBe true
+            (markdown.indexOf("> Conversation text only") < markdown.indexOf("## Files copied")) shouldBe true
+        }
+
         "user, agent and team messages, a question with options, an answer, a warning and an error come in input order" {
             val question =
                 QuestionEvent(

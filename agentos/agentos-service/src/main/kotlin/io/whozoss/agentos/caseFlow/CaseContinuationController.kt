@@ -24,6 +24,13 @@ data class ContinueCaseRequest(
                 "case already created by this continuation instead of creating another one.",
     )
     val caseId: UUID? = null,
+    @field:Schema(
+        description =
+            "Whether the files of the case are copied to the new case (never its Git workspace, and in total at " +
+                "most 50 MB). False when omitted. Ignored when the call replays an existing continuation.",
+        defaultValue = "false",
+    )
+    val includeFiles: Boolean = false,
 )
 
 /**
@@ -49,7 +56,10 @@ class CaseContinuationController(
                 "of this one as transcript.md and starts with a handoff message answered by the default agent of " +
                 "that namespace. The source case is not modified. 400 when the target is the namespace of the case, " +
                 "403 without write access to the case, as a guest of it or without read access to the target, " +
-                "404 for an unknown target namespace, 409 when caseId designates another case.",
+                "404 for an unknown target namespace, 409 when caseId designates another case or, with includeFiles, " +
+                "when the files of the case are not available right now, 422 when the files to copy exceed the " +
+                "50 MB limit (nothing is created). With includeFiles the files of the case (never repo/) are " +
+                "copied and listed in transcript.md.",
     )
     @PostMapping(
         "/api/cases/{id}/continue",
@@ -66,6 +76,7 @@ class CaseContinuationController(
                 sourceCaseId = id,
                 targetNamespaceId = request.targetNamespaceId,
                 requestedCaseId = request.caseId,
+                includeFiles = request.includeFiles,
                 caller = userService.getCurrentUser(),
             )
         // The caller holds ADMIN on it: the grant is part of the creation, and a replay requires WRITE.
