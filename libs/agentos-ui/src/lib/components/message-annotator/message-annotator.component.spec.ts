@@ -140,7 +140,7 @@ describe('MessageAnnotatorComponent', () => {
     expect(commentInput()).toBeNull()
   })
 
-  it('offers nothing for a selection over two messages, in a message that cannot be commented, or when disabled', async () => {
+  it('offers nothing over two messages, in a message that cannot be commented, or when disabled', async () => {
     await select('step two', 'Second')
     expect(button()).toBeNull()
 
@@ -176,6 +176,30 @@ describe('MessageAnnotatorComponent', () => {
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     await settle()
     expect(commentInput()).toBeNull()
+  })
+
+  it('keeps a comment being written on an Escape pressed elsewhere, closes on the Escape of its field', async () => {
+    await select('step two')
+    await writeComment('half written')
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect(commentInput()?.value).toBe('half written')
+
+    commentInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await settle()
+    expect(commentInput()).toBeNull()
+  })
+
+  it('closes, comment written or not, when the chat asks it to', async () => {
+    await select('step two')
+    await writeComment('half written')
+
+    annotator().close()
+    await settle()
+
+    expect(commentInput()).toBeNull()
+    expect(annotator().isWriting()).toBe(false)
   })
 
   it('keeps a comment being written on a press elsewhere', async () => {
@@ -243,7 +267,7 @@ describe('MessageAnnotatorComponent', () => {
     await writeComment('half')
     expect(annotator().isWriting()).toBe(true)
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    commentInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await settle()
 
     expect(annotator().isWriting()).toBe(false)

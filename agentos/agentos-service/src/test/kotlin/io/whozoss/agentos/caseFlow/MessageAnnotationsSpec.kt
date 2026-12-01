@@ -20,7 +20,12 @@ class MessageAnnotationsSpec :
         val caseId = UUID.randomUUID()
         val agent = Actor(id = "agent-1", displayName = "Dev", role = ActorRole.AGENT)
         val answer =
-            MessageEvent(namespaceId = namespaceId, caseId = caseId, actor = agent, content = listOf(MessageContent.Text("1. a\n2. b")))
+            MessageEvent(
+                namespaceId = namespaceId,
+                caseId = caseId,
+                actor = agent,
+                content = listOf(MessageContent.Text("1. a\n2. b")),
+            )
         val warning = WarnEvent(namespaceId = namespaceId, caseId = caseId, message = "careful")
         /** The effective conversation of the case: the answer, and a warning that is not a message. */
         val conversation: List<CaseEvent> = listOf(answer, warning)
@@ -87,11 +92,13 @@ class MessageAnnotationsSpec :
             val request =
                 AddMessageRequest(
                     content = "fix it",
-                    annotations = listOf(MessageAnnotationRequest(comment = "why b?", eventId = answer.id, quote = "2. b")),
+                    annotations =
+                        listOf(MessageAnnotationRequest(comment = "why b?", eventId = answer.id, quote = "2. b")),
                 )
             request.toMessageContent() shouldBe listOf(comment(), MessageContent.Text("fix it"))
             request.copy(content = " ").toMessageContent() shouldBe listOf(comment())
             AddMessageRequest(content = "").toMessageContent() shouldBe listOf(MessageContent.Text(""))
-            AddMessageRequest(content = "hi", annotations = emptyList()).toMessageContent() shouldBe listOf(MessageContent.Text("hi"))
+            AddMessageRequest(content = "hi", annotations = emptyList()).toMessageContent() shouldBe
+                listOf(MessageContent.Text("hi"))
         }
     })

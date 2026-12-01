@@ -4,9 +4,11 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.sdk.api.case.CaseMessageMode
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 /** The comments on passages through the real service and runtime (the fixture of [CaseServiceRerunSpec]). */
@@ -118,6 +120,26 @@ class CaseServiceAnnotationSpec :
                         rerunOf = f.userMessages().first().id,
                     )
                 }
+            } finally {
+                f.service.shutdown()
+            }
+        }
+
+        "the comments are checked after the request itself: a wrong request is refused for what it is" {
+            val f = RerunFixture()
+            try {
+                f.send("one")
+                val unknown = MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "q", comment = "c")
+
+                shouldThrow<ResponseStatusException> {
+                    f.service.addMessage(
+                        f.caseId,
+                        f.author,
+                        listOf(unknown),
+                        mode = CaseMessageMode.HUMAN,
+                        agentName = "someone",
+                    )
+                }.reason shouldBe "agentName requires AGENT mode"
             } finally {
                 f.service.shutdown()
             }

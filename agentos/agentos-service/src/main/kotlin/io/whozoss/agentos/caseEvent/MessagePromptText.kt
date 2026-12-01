@@ -48,11 +48,27 @@ internal fun List<MessageContent>.summaryText(): String {
     val text = filterIsInstance<MessageContent.Text>().joinToString(" ") { it.content }
     val comments =
         filterIsInstance<MessageContent.Annotation>().joinToString(" ") { annotation ->
-            val passage = annotation.quote.oneLine()
-            val shown = if (passage.length > SUMMARY_QUOTE_CHARS) passage.take(SUMMARY_QUOTE_CHARS - 1) + "…" else passage
-            "(comment on \"$shown\": ${annotation.comment.oneLine()})"
+            "(comment on \"${annotation.quote.oneLine().cut(SUMMARY_QUOTE_CHARS)}\": ${annotation.comment.oneLine()})"
         }
     return listOf(text, comments).filter { it.isNotBlank() }.joinToString(" ")
 }
 
+/**
+ * What the user wrote in a message, joined by [separator]: its text parts and the comments it carries, without the
+ * passages they quote (those are the words of an earlier message). For what reads the user's own words, such as the
+ * language they write in or the people they name.
+ */
+internal fun List<MessageContent>.writtenText(separator: String = " "): String =
+    mapNotNull {
+        when (it) {
+            is MessageContent.Text -> it.content
+            is MessageContent.Annotation -> it.comment
+            else -> null
+        }
+    }.joinToString(separator)
+
 private fun String.oneLine(): String = trim().replace(Regex("\\s+"), " ")
+
+/** [this] cut to [max] characters (code points, so that an emoji is never split), an ellipsis marking the cut. */
+private fun String.cut(max: Int): String =
+    if (codePointCount(0, length) <= max) this else substring(0, offsetByCodePoints(0, max - 1)) + "…"

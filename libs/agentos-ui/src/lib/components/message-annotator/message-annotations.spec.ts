@@ -26,6 +26,12 @@ describe('message annotations', () => {
     expect(excerpt('abcdefghij', 6)).toBe('abcde…')
   })
 
+  it('never splits an emoji when it cuts an excerpt', () => {
+    // 🚀 is two UTF-16 units: counted as one character, kept whole.
+    expect(excerpt('abc🚀def', 5)).toBe('abc🚀…')
+    expect(excerpt('abc🚀', 4)).toBe('abc🚀')
+  })
+
   describe('locateQuote', () => {
     const text = 'Plan. Step one. Step two. Step one.'
 
@@ -38,7 +44,8 @@ describe('message annotations', () => {
     })
 
     it('ignores the whitespace a selection across blocks adds', () => {
-      // The rendered list "<li>first</li><li>second</li>" has the text "firstsecond"; its selection reads "first\nsecond".
+      // The rendered list "<li>first</li><li>second</li>" has the text "firstsecond",
+      // its selection reads "first\nsecond".
       expect(locateQuote('Items: firstsecond done', 'first\nsecond')).toEqual({ from: 7, to: 18 })
     })
 

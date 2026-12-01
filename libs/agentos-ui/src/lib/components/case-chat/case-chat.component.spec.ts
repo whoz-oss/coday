@@ -2910,6 +2910,62 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
+    it('never puts back more than 50 comments on a rewind', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        const note = { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'from the message' }
+        const notes = Array.from({ length: 30 }, () => note)
+        const rewound = userMessageWith('m-user', [...notes, { type: 'Text', content: 'x' }])
+        ref.instance['events'].set([agentAnswer, rewound] as never)
+        ref.instance['annotations'].set(Array.from({ length: 30 }, (_, index) => draft(`waiting-${index}`)))
+
+        ref.instance['rewindTarget'].set(rewound as unknown as CaseMessageEvent)
+        ref.instance['rewind']()
+
+        const annotations = ref.instance['annotations']()
+        expect(annotations).toHaveLength(50)
+        expect(annotations.filter((annotation) => annotation.comment === 'from the message')).toHaveLength(20)
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    it('takes out, before posting, a comment on a message the conversation no longer holds, and says so', async () => {
+      const ref = makeComponent()
+      ref.instance['events'].set([agentAnswer] as never)
+      ref.instance['annotations'].set([draft('kept'), { ...draft('gone'), eventId: 'm-gone' }])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(http.post).not.toHaveBeenCalled()
+      expect(ref.instance['annotations']().map((annotation) => annotation.id)).toEqual(['kept'])
+      expect(ref.instance['sendError']()).toContain('no longer in the conversation')
+      expect(ref.instance['inputValue']()).toBe('fix it')
+
+      await ref.instance['submit']()
+      expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('says why the server refused a message that carried comments', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(
+        throwError(
+          () => new HttpErrorResponse({ status: 400, error: { message: 'A comment on a passage cannot be empty' } })
+        )
+      )
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['sendError']()).toBe('The message was not sent: A comment on a passage cannot be empty')
+    })
+
     it('forgets the comments of a case when the chat moves to another one', () => {
       const original = globalThis.EventSource
       globalThis.EventSource = jest.fn(() =>
@@ -3029,6 +3085,31 @@ describe('CaseChatComponent — submit with attachments', () => {
         } finally {
           prototype.scrollIntoView = originalScroll
         }
+      })
+
+      it('closes a comment being written when the chat moves to another case', () => {
+        const { ref, host } = render([agentAnswer])
+        const annotator = ref.instance['annotator']()!
+        const range = document.createRange()
+        range.selectNodeContents(host)
+        annotator['passage'].set({ eventId: 'm-agent', quote: 'step two', from: 0, to: 8, range, element: host })
+        annotator['writing'].set(true)
+        expect(annotator.isWriting()).toBe(true)
+
+        ref.instance['reinitialise']()
+
+        expect(annotator.isWriting()).toBe(false)
+        expect(annotator['passage']()).toBeNull()
+      })
+
+      it('disables the cross of the comments while their message is on its way', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1')])
+        ref.instance['sending'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(true)
       })
 
       it('lists the comments waiting for the next message, and removes one with its cross', () => {

@@ -23,7 +23,9 @@ internal const val MAX_ANNOTATION_COMMENT_CHARS = 10_000
  */
 internal fun AddMessageRequest.toMessageContent(): List<MessageContent> {
     val comments =
-        annotations.orEmpty().map { MessageContent.Annotation(eventId = it.eventId, quote = it.quote, comment = it.comment) }
+        annotations.orEmpty().map {
+            MessageContent.Annotation(eventId = it.eventId, quote = it.quote, comment = it.comment)
+        }
     return if (comments.isNotEmpty() && content.isBlank()) comments else comments + MessageContent.Text(content)
 }
 
@@ -51,7 +53,8 @@ internal fun validateAnnotations(
     val annotations = content.filterIsInstance<MessageContent.Annotation>()
     if (annotations.isEmpty()) return
     when {
-        answerToEventId != null -> throw BadRequestException("An answer to a question cannot carry comments on passages")
+        answerToEventId != null ->
+            throw BadRequestException("An answer to a question cannot carry comments on passages")
         rerunOf != null -> throw BadRequestException("A re-run message cannot carry comments on passages")
         annotations.size > MAX_ANNOTATIONS_PER_MESSAGE ->
             throw BadRequestException("A message carries at most $MAX_ANNOTATIONS_PER_MESSAGE comments on passages")

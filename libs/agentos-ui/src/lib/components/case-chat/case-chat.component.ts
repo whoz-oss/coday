@@ -549,6 +549,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         .join(', ')}`
   )
   protected readonly sendError = signal('')
+  /** A message is on its way: its comments are already taken, removing one now would not take it out of it. */
+  protected readonly sending = signal(false)
   private readonly selectedTeamAgent = signal<string | null>(null)
 
   /**
@@ -1935,11 +1937,21 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.annotator()?.reveal(annotation.eventId, annotation.quote)
   }
 
-  /** The comments that went with a message leave the composer; the ones added meanwhile stay. */
-  private dropSentAnnotations(sent: DraftAnnotation[]): void {
-    if (!sent.length) return
-    const ids = new Set(sent.map((annotation) => annotation.id))
+  /** [removed] leave the composer (the comments that went with a message); the ones added meanwhile stay. */
+  private removeAnnotations(removed: DraftAnnotation[]): void {
+    if (!removed.length) return
+    const ids = new Set(removed.map((annotation) => annotation.id))
     this.annotations.update((current) => current.filter((annotation) => !ids.has(annotation.id)))
+  }
+
+  /**
+   * The comments of [annotations] about a message the loaded conversation does not hold: another case's, or one
+   * taken out by a rewind elsewhere. None while the stream has not loaded the case yet: nothing is known then.
+   */
+  private staleAnnotations(annotations: DraftAnnotation[]): DraftAnnotation[] {
+    if (!annotations.length || this.events().length === 0) return []
+    const conversation = new Set(this.effectiveEvents().map((event) => event.id))
+    return annotations.filter((annotation) => !conversation.has(annotation.eventId))
   }
 
   protected closeSlashAutocomplete(): void {
@@ -2048,6 +2060,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.attachments.reset()
     this.referencedFiles.set([])
     this.annotations.set([])
+    // A comment being written is about a message of the case left behind.
+    this.annotator()?.close()
     this.voice.reset()
     this.connectSse()
   }
@@ -2103,10 +2117,24 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
     // Referenced files are sent like uploaded ones (awaited, kept on a failed send), but have nothing to upload.
     const references = this.referencedFiles()
-    // The comments on passages go with the message; only the ones sent leave the composer.
+    // The comments on passages go with the message; only the ones sent leave the composer. One about a message that
+    // the conversation no longer holds would be refused, and every send with it: it leaves, the user is told, and the
+    // message waits to be sent again.
     const annotations = this.annotations()
+    const stale = this.staleAnnotations(annotations)
+    if (stale.length > 0) {
+      this.removeAnnotations(stale)
+      this.sendError.set(
+        stale.length === 1
+          ? 'A comment was about a message no longer in the conversation: it was removed. Send the message again.'
+          : `${stale.length} comments were about messages no longer in the conversation: they were removed. ` +
+              'Send the message again.'
+      )
+      return
+    }
     if (this.attachments.hasAttachments() || references.length > 0) {
       this.submitting = true
+      this.sending.set(true)
       try {
         const caseIdAtSubmit = this.caseId
         const mentions: string[] = []
@@ -2129,21 +2157,23 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           this.inputValue.set('')
           this.attachments.reset()
           this.referencedFiles.update((current) => withoutFileReferences(current, references))
-          this.dropSentAnnotations(annotations)
+          this.removeAnnotations(annotations)
         } else if (sent) {
           // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
           this.drafts.clear(caseIdAtSubmit)
         }
       } finally {
         this.submitting = false
+        this.sending.set(false)
       }
       return
     }
     this.submitting = true
+    this.sending.set(true)
     const caseIdAtSubmit = this.caseId
     try {
       const sent = await this.postMessage(content, false, annotations)
-      if (sent && this.caseId === caseIdAtSubmit) this.dropSentAnnotations(annotations)
+      if (sent && this.caseId === caseIdAtSubmit) this.removeAnnotations(annotations)
       if (sent && this.caseId === caseIdAtSubmit && this.inputValue().trim() === content) this.inputValue.set('')
       // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
       else if (sent && this.caseId !== caseIdAtSubmit) this.drafts.clear(caseIdAtSubmit)
@@ -2273,7 +2303,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     ).then(
       () => true,
       (err) => {
-        this.sendError.set('The message was not sent. Please try again.')
+        // A comment the server refuses would be refused again on every retry: say which rule it breaks.
+        const reason =
+          annotations.length > 0 && err instanceof HttpErrorResponse && err.status === 400
+            ? (err.error as { message?: string } | null)?.message
+            : undefined
+        this.sendError.set(
+          reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
+        )
         console.error('[CaseChat] Failed to send message', err)
         if (!humanOnly) this.isRunning.set(false)
         return false
@@ -2475,12 +2512,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         )
         .map((e) => e.id)
     )
+    // Never more than a message carries: the waiting ones first, then those of the rewound message.
     const annotations = [
       ...this.annotations().filter((annotation) => kept.has(annotation.eventId)),
       ...annotationsOf(target)
         .filter((annotation) => kept.has(annotation.eventId))
         .map(({ eventId, quote, comment }) => this.newDraft({ eventId, quote, comment, from: -1, to: -1 })),
-    ]
+    ].slice(0, MAX_ANNOTATIONS_PER_MESSAGE)
     this.rewinding = true
     this.http
       .post(`${this.config.basePath}/api/cases/${caseIdAtRewind}/rewind`, { eventId: target.id })

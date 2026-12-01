@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.*
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
@@ -1154,6 +1155,32 @@ class AgentAdvancedSpec :
             hint shouldContain "Respond in the same language"
         }
 
+        "buildLanguageHint reads the comments of a user on passages, not the passages they quote" {
+            val agent = makeParserAgent()
+            val comment = "Pourquoi faire la migration avant la sauvegarde ? ".repeat(6)
+            val events =
+                listOf(
+                    MessageEvent(
+                        namespaceId = UUID.randomUUID(),
+                        caseId = UUID.randomUUID(),
+                        actor = Actor("user1", "User One", ActorRole.USER),
+                        content =
+                            listOf(
+                                MessageContent.Annotation(
+                                    eventId = UUID.randomUUID(),
+                                    quote = "Run the schema migration before taking the backup",
+                                    comment = comment,
+                                ),
+                            ),
+                    ),
+                )
+
+            val hint = agent.buildLanguageHint(events)!!
+
+            hint shouldContain "Pourquoi faire la migration"
+            hint shouldNotContain "Run the schema migration"
+        }
+
         "buildLanguageHint accumulates multiple short messages until minChars is reached" {
             val agent = makeParserAgent()
             val namespaceId = UUID.randomUUID()
@@ -1597,11 +1624,16 @@ class AgentAdvancedSpec :
                     actor = Actor("user1", "User One", ActorRole.USER),
                     content =
                         listOf(
-                            MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "remove old.txt", comment = "no, keep it"),
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = "remove old.txt",
+                                comment = "no, keep it",
+                            ),
                         ),
                 )
             val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
-            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns ConfirmationDecision.REJECTED
+            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns
+                ConfirmationDecision.REJECTED
             val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
             val agent =
                 AgentAdvanced(

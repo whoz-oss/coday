@@ -62,7 +62,12 @@ class CaseEventNodeMapperMessageSpec :
                     MessageContent.Text("Please fix it."),
                 )
             val original =
-                MessageEvent(namespaceId = UUID.randomUUID(), caseId = UUID.randomUUID(), actor = userActor, content = content)
+                MessageEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = userActor,
+                    content = content,
+                )
 
             val roundTripped = nodeMapper.toDomain(nodeMapper.fromDomain(original)) as MessageEvent
 

@@ -65,7 +65,11 @@ class SideQuestionTranscriptUnitSpec :
                     actor = user,
                     content =
                         listOf(
-                            MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "AuthService", comment = "not there"),
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = "AuthService",
+                                comment = "not there",
+                            ),
                             MessageContent.Text("look again"),
                         ),
                 )

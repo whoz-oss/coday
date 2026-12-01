@@ -270,7 +270,11 @@ class CaseSummaryServiceUnitSpec :
                     actor = userActor,
                     content =
                         listOf(
-                            MessageContent.Annotation(eventId = UUID.randomUUID(), quote = passage, comment = "too\nvague"),
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = passage,
+                                comment = "too\nvague",
+                            ),
                             MessageContent.Text("Rewrite step 3 in French"),
                         ),
                 )

@@ -508,7 +508,6 @@ class CaseServiceImpl(
         if (rerunOf != null && answerToEventId != null) {
             throw BadRequestException("A message cannot both answer a question and re-run a message")
         }
-        validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
         val explicitAgent = mode == CaseMessageMode.AGENT
         val mentionedName = content.filterIsInstance<MessageContent.Text>().firstOrNull()?.content?.let(AgentMention::extractName)
         when {
@@ -525,6 +524,8 @@ class CaseServiceImpl(
         if (mode != null && getById(caseId).status.isTerminal()) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Reopen the case before posting messages")
         }
+        // After the checks that cost nothing: the comments read the conversation of the case.
+        validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
         if (explicitAgent) {
             val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
             val case = getById(caseId)

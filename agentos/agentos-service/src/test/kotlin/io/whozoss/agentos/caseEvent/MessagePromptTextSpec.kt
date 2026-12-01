@@ -46,8 +46,32 @@ class MessagePromptTextSpec :
                 """.trimIndent()
         }
 
+        "a summary input keeps the text first, and cuts a long passage without splitting an emoji" {
+            // The emoji (two UTF-16 units) straddles the cut: it is dropped whole, never cut in half.
+            val passage = "x".repeat(SUMMARY_QUOTE_CHARS - 2) + "\uD83D\uDE80" + "tail"
+            val content =
+                listOf(
+                    MessageContent.Annotation(eventId = eventId, quote = passage, comment = "why?"),
+                    MessageContent.Text("fix it"),
+                )
+
+            val summary = content.summaryText()
+
+            val kept = "x".repeat(SUMMARY_QUOTE_CHARS - 2) + "\uD83D\uDE80"
+            summary shouldBe "fix it (comment on \"$kept…\": why?)"
+        }
+
+        "what a user wrote is the text and the comments, not the quoted passages" {
+            listOf(
+                MessageContent.Annotation(eventId = eventId, quote = "@carol wrote this", comment = "@bob look"),
+                MessageContent.Text("and fix it"),
+            ).writtenText() shouldBe "@bob look and fix it"
+        }
+
         "a message of comments only has no trailing text" {
-            listOf(MessageContent.Annotation(eventId = eventId, quote = "step 2", comment = "too vague")).promptText() shouldBe
+            val commentOnly =
+                listOf(MessageContent.Annotation(eventId = eventId, quote = "step 2", comment = "too vague"))
+            commentOnly.promptText() shouldBe
                 "[Comment on a passage of an earlier message]\n> step 2\n\ntoo vague"
         }
     })

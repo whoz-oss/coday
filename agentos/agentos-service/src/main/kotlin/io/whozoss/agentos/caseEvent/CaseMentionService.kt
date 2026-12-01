@@ -39,10 +39,7 @@ class CaseMentionService(
         ignoring: String? = null,
     ) {
         // The comments on passages name people too; the passages themselves are quotes of earlier messages.
-        val text =
-            (content.filterIsInstance<MessageContent.Text>().map { it.content } +
-                content.filterIsInstance<MessageContent.Annotation>().map { it.comment })
-                .joinToString("\n")
+        val text = content.writtenText("\n")
         val handles = mentionedHandles(text) - setOfNotNull(ignoring?.lowercase())
         if (handles.isNotEmpty()) {
             runCatching {

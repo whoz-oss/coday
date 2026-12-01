@@ -36,10 +36,16 @@ export function toAnnotationRequests(drafts: DraftAnnotation[]): MessageAnnotati
   return drafts.map(({ eventId, quote, comment }) => ({ eventId, quote, comment }))
 }
 
-/** [text] on one line, cut to [max] characters with an ellipsis. */
+/** [text] on one line, cut to [max] characters (code points: an emoji is never split) with an ellipsis. */
 export function excerpt(text: string, max = 80): string {
   const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line
+  const characters = Array.from(line)
+  return characters.length > max
+    ? `${characters
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`
+    : line
 }
 
 function escapeRegExp(text: string): string {

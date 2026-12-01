@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agent.AgentIntentionGenerator.Companion.ANSWER_TOOL
 import io.whozoss.agentos.caseEvent.promptText
+import io.whozoss.agentos.caseEvent.writtenText
 import io.whozoss.agentos.caseFlow.preferredLanguage
 import io.whozoss.agentos.caseFlow.userDisplayName
 import io.whozoss.agentos.config.LimitsConfigProperties
@@ -1244,11 +1245,8 @@ class AgentAdvanced(
         val collected = mutableListOf<String>()
         var total = 0
         for (message in userMessages) {
-            val text =
-                message.content
-                    .filterIsInstance<MessageContent.Text>()
-                    .joinToString(" ") { it.content.trim() }
-                    .trim()
+            // What the user wrote, their comments on passages included (not the passages, words of an answer).
+            val text = message.content.writtenText().trim()
             if (text.isEmpty()) continue
             collected.add(text)
             total += text.length
@@ -1307,11 +1305,8 @@ class AgentAdvanced(
         val collected = mutableListOf<String>()
         var total = 0
         for (message in userMessages) {
-            val text =
-                message.content
-                    .filterIsInstance<MessageContent.Text>()
-                    .joinToString(" ") { it.content.trim() }
-                    .trim()
+            // What the user wrote, their comments on passages included (not the passages, words of an answer).
+            val text = message.content.writtenText().trim()
             if (text.isEmpty()) continue
             collected.add(text)
             total += text.length

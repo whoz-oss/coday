@@ -121,7 +121,8 @@ class AgentAdvancedContextSpec :
         "the comments of the user on passages are read before the text of the message, inside the user tag" {
             val answer = agentMessage(agentId, "Agent", "1. a\n2. b")
             val comment = MessageContent.Annotation(eventId = answer.id, quote = "2. b", comment = "why b?")
-            val events = listOf(answer, userMessage("fix it").copy(content = listOf(comment, MessageContent.Text("fix it"))))
+            val commented = userMessage("fix it").copy(content = listOf(comment, MessageContent.Text("fix it")))
+            val events = listOf(answer, commented)
 
             val messages = context.convertEventsToMessages(events)
 

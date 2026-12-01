@@ -248,9 +248,9 @@
                             <p class="case-chat__transcript">{{ messageText(item).trim() }}</p>
                           </div>
                         } @else if (item.files.length > 0 || item.annotations.length > 0) {
-                          <!-- The comments on passages the message carries come first, as quotes; then its text; then the
-                               files it carries, as chips: the lines that tell them to the agent are not shown. A message
-                               of comments or files only has no text to render. -->
+                          <!-- The comments on passages the message carries come first, as quotes; then its text;
+                               then the files it carries, as chips: the lines that tell them to the agent are not
+                               shown. A message of comments or files only has no text to render. -->
                           <div class="case-chat__bubble case-chat__bubble--with-files" dsBlueprint>
                             @if (item.annotations.length > 0) {
                               <ul class="case-chat__bubble-annotations" aria-label="Comments on passages">
@@ -304,7 +304,8 @@
                           ></div>
                         }
                       } @else {
-                        <!-- An agent's answer: a passage selected in it can be commented (see agentos-message-annotator). -->
+                        <!-- An agent's answer: a passage selected in it can be commented
+                             (see agentos-message-annotator). -->
                         <div
                           class="case-chat__bubble case-chat__message-text--markdown"
                           [attr.data-message-id]="item.event.id"
@@ -639,7 +640,7 @@
                   <agentos-annotation-chip
                     [quote]="annotation.quote"
                     [comment]="annotation.comment"
-                    [disabled]="attachments.isUploading()"
+                    [disabled]="attachments.isUploading() || sending()"
                     (opened)="revealAnnotation(annotation)"
                     (removed)="removeAnnotation(annotation.id)"
                   />

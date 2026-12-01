@@ -202,8 +202,8 @@ export class MessageAnnotatorComponent {
     effect((onCleanup) => {
       const container = this.container()
       if (!container) return
-      const settled = (event: Event) => this.onSelectionSettled(event)
-      const scrolled = () => this.reposition()
+      const settled = (event: Event): void => this.onSelectionSettled(event)
+      const scrolled = (): void => this.reposition()
       container.addEventListener('mouseup', settled)
       container.addEventListener('keyup', settled)
       container.addEventListener('touchend', settled)
@@ -278,14 +278,21 @@ export class MessageAnnotatorComponent {
     this.close()
   }
 
-  protected close(): void {
+  /**
+   * Closes the button or the comment field, and lets go of the passage. The chat calls it when the messages on
+   * display are replaced (another case, a reopen, a rewind): a comment written there would be about a message that
+   * is no longer on screen.
+   */
+  close(): void {
     this.passage.set(null)
     this.writing.set(false)
     this.popover.set(null)
   }
 
+  /** Escape closes the popover, except over a comment being written: the field itself closes on its own Escape. */
   protected onEscape(): void {
-    if (this.passage()) this.close()
+    if (!this.passage() || (this.writing() && this.composer()?.hasText())) return
+    this.close()
   }
 
   /** A press elsewhere closes the popover, unless a comment is being written. */
