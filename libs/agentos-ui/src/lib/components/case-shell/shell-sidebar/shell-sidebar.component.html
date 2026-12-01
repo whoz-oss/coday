@@ -57,22 +57,26 @@
             }
           </div>
         </div>
-        @if (canConfigureNamespace() && selectedNamespace()) {
-          <button
-            type="button"
-            class="shell-sidebar__ns-config-btn"
-            [title]="'Configure ' + selectedNamespace()?.name"
-            [attr.aria-label]="'Configure ' + selectedNamespace()?.name"
-            (click)="configureNamespaceRequested.emit()"
-          >
-            <span class="material-icons" aria-hidden="true">settings</span>
-          </button>
-        }
+        <button
+          type="button"
+          class="shell-sidebar__search-toggle"
+          title="Filter cases"
+          aria-label="Filter cases"
+          [class.shell-sidebar__search-toggle--active]="searchVisible()"
+          [attr.aria-expanded]="searchVisible()"
+          [attr.aria-controls]="searchVisible() ? searchInputId : null"
+          (click)="toggleSearch()"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <path d="m21 21-4.3-4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
         <agentos-notification-bell variant="sidebar" />
       </div>
 
-      <!-- Row 2: New case + Search -->
-      <div class="shell-sidebar__bottom-row" [class.shell-sidebar__bottom-row--wide]="effectiveWidth() >= 400">
+      <!-- Row 2: New case. Row 3: filter, only when open or active -->
+      <div class="shell-sidebar__bottom-row">
         <button
           type="button"
           class="btn btn-primary shell-sidebar__new-case-btn"
@@ -87,14 +91,34 @@
           New case
         </button>
 
-        <input
-          class="input shell-sidebar__search"
-          placeholder="Filter cases…"
-          type="search"
-          aria-label="Filter cases"
-          [value]="caseFilter()"
-          (input)="caseFilter.set($any($event.target).value)"
-        />
+        @if (searchVisible()) {
+          <div class="shell-sidebar__search-row">
+            <input
+              #searchInput
+              class="input shell-sidebar__search"
+              [id]="searchInputId"
+              placeholder="Filter cases…"
+              type="search"
+              aria-label="Filter cases"
+              [value]="caseFilter()"
+              (input)="caseFilter.set($any($event.target).value)"
+              (keyup.escape)="closeSearch()"
+            />
+            @if (caseFilter()) {
+              <button
+                type="button"
+                class="shell-sidebar__search-clear"
+                title="Clear filter"
+                aria-label="Clear filter"
+                (click)="closeSearch()"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </button>
+            }
+          </div>
+        }
       </div>
     </div>
 

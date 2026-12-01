@@ -1,6 +1,7 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
+import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
 import { ShellSidebarComponent } from './shell-sidebar.component'
 
@@ -120,6 +121,133 @@ describe('ShellSidebarComponent', () => {
 
       expect(newCaseButton(ref).disabled).toBe(false)
       expect(newCaseButton(ref).title).toBe('New case')
+    })
+  })
+
+  describe('Header, expanded', () => {
+    const query = <T extends HTMLElement>(ref: ComponentRef<ShellSidebarComponent>, selector: string): T | null =>
+      host(ref).querySelector<T>(selector)
+    const toggle = (ref: ComponentRef<ShellSidebarComponent>) =>
+      query<HTMLButtonElement>(ref, '.shell-sidebar__search-toggle')!
+    const searchInput = (ref: ComponentRef<ShellSidebarComponent>) =>
+      query<HTMLInputElement>(ref, '.shell-sidebar__search')
+    const clearButton = (ref: ComponentRef<ShellSidebarComponent>) =>
+      query<HTMLButtonElement>(ref, '.shell-sidebar__search-clear')
+    const filter = (ref: ComponentRef<ShellSidebarComponent>): string => ref.instance['caseFilter']()
+
+    /** Clicks the toggle and renders. */
+    function clickToggle(ref: ComponentRef<ShellSidebarComponent>): void {
+      toggle(ref).click()
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    /** Types a filter in the visible input and renders. */
+    function typeFilter(ref: ComponentRef<ShellSidebarComponent>, value: string): void {
+      const input = searchInput(ref)!
+      input.value = value
+      input.dispatchEvent(new Event('input'))
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    it('renders no configure gear, even for a namespace administrator', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canConfigureNamespace', true)
+      ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__ns-config-btn')).toBeNull()
+    })
+
+    it('hides the filter input by default and offers a closed search toggle', () => {
+      const ref = makeComponentRef()
+
+      expect(searchInput(ref)).toBeNull()
+      const button = toggle(ref)
+      expect(button.title).toBe('Filter cases')
+      expect(button.getAttribute('aria-label')).toBe('Filter cases')
+      expect(button.getAttribute('aria-expanded')).toBe('false')
+      expect(button.hasAttribute('aria-controls')).toBe(false)
+      expect(button.classList).not.toContain('shell-sidebar__search-toggle--active')
+    })
+
+    it('opens and focuses the filter input on click', async () => {
+      const ref = makeComponentRef()
+
+      clickToggle(ref)
+
+      const input = searchInput(ref)!
+      expect(input).not.toBeNull()
+      expect(toggle(ref).getAttribute('aria-expanded')).toBe('true')
+      expect(toggle(ref).getAttribute('aria-controls')).toBe(input.id)
+      expect(toggle(ref).classList).toContain('shell-sidebar__search-toggle--active')
+
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(document.activeElement).toBe(input)
+    })
+
+    it('keeps the input visible while a filter is active, and a click on the toggle clears and hides it', () => {
+      const ref = makeComponentRef()
+      clickToggle(ref)
+      typeFilter(ref, 'sprint')
+
+      expect(filter(ref)).toBe('sprint')
+      expect(toggle(ref).classList).toContain('shell-sidebar__search-toggle--active')
+      expect(clearButton(ref)).not.toBeNull()
+
+      clickToggle(ref)
+
+      expect(searchInput(ref)).toBeNull()
+      expect(filter(ref)).toBe('')
+      expect(toggle(ref).getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('clears the filter and hides the input on Escape', () => {
+      const ref = makeComponentRef()
+      clickToggle(ref)
+      typeFilter(ref, 'sprint')
+
+      searchInput(ref)!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape' }))
+      ref.changeDetectorRef.detectChanges()
+
+      expect(searchInput(ref)).toBeNull()
+      expect(filter(ref)).toBe('')
+    })
+
+    it('clears the filter and hides the input with the clear button', () => {
+      const ref = makeComponentRef()
+      clickToggle(ref)
+      typeFilter(ref, 'sprint')
+
+      clearButton(ref)!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(searchInput(ref)).toBeNull()
+      expect(filter(ref)).toBe('')
+    })
+
+    it('shows no clear button while the open input is empty', () => {
+      const ref = makeComponentRef()
+      clickToggle(ref)
+
+      expect(searchInput(ref)).not.toBeNull()
+      expect(clearButton(ref)).toBeNull()
+    })
+
+    it('keeps a filter set in the compact rail visible once expanded, and one click on the toggle clears it', () => {
+      const ref = makeComponentRef()
+      ref.instance['toggleCompact']()
+      ref.instance['caseFilter'].set('sprint')
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(searchInput(ref)).not.toBeNull()
+      expect(searchInput(ref)!.value).toBe('sprint')
+      expect(toggle(ref).classList).toContain('shell-sidebar__search-toggle--active')
+
+      clickToggle(ref)
+
+      expect(searchInput(ref)).toBeNull()
+      expect(filter(ref)).toBe('')
     })
   })
 
