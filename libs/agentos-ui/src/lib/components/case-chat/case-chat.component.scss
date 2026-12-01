@@ -792,12 +792,18 @@
     white-space: pre-wrap;
   }
 
-  // The comments waiting in the composer for the next message, as chips in a row that wraps.
+  // The comments waiting in the composer for the next message, as chips in a row that wraps. The row never takes
+  // more than about three lines of chips: beyond, it scrolls, so that the composer keeps its place on screen and the
+  // conversation stays readable however many passages are commented.
   &__annotations {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     gap: 0.375rem;
     min-width: 0;
+    max-height: min(30vh, 7.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 0.5rem 0.75rem 0;
   }
 
