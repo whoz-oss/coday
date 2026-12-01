@@ -181,6 +181,34 @@ describe('ExchangeContentViewerComponent selection popover', () => {
     })
   })
 
+  describe('without selection actions', () => {
+    it('opens no composer and leaves no highlight on a settled selection', () => {
+      create()
+      fixture.componentRef.setInput('selectionActions', false)
+      settle()
+      selectInMarkdown('two')
+      expect(popover()).toBeNull()
+      expect(composerInput()).toBeNull()
+      expect(md().querySelector('mark.agentos-selection')).toBeNull()
+    })
+
+    it('ignores the selection posted by the bridge of an HTML page', () => {
+      create('page.html', '<p>hello world</p>', false)
+      fixture.componentRef.setInput('selectionActions', false)
+      settle()
+      post({ type: 'agentos-exchange-selection', text: 'hello', rect: { left: 10, top: 20, right: 60, bottom: 40 } })
+      expect(popover()).toBeNull()
+      expect(composerInput()).toBeNull()
+    })
+
+    it('keeps the editor in place', () => {
+      create()
+      fixture.componentRef.setInput('selectionActions', false)
+      settle()
+      expect(md().getAttribute('contenteditable')).toBe('true')
+    })
+  })
+
   describe('position', () => {
     it('goes under the last line of the selection, left-aligned with its start', () => {
       markLines = [

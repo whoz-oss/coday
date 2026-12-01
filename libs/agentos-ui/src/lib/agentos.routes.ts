@@ -353,6 +353,15 @@ export const AGENTOS_ROUTES: Route[] = [
                 loadComponent: () =>
                   import('./components/namespace-form/namespace-form.component').then((m) => m.NamespaceFormComponent),
               },
+              // --- Namespace files (full-page document space) ---
+              {
+                path: 'files',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/namespace-files/namespace-files.component').then(
+                    (m) => m.NamespaceFilesComponent
+                  ),
+              },
               // --- Auth Settings ---
               {
                 path: 'auth-settings/new',

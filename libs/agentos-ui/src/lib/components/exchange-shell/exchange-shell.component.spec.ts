@@ -1861,6 +1861,99 @@ describe('ExchangeShellComponent file manager', () => {
   })
 })
 
+describe('ExchangeShellComponent namespace-only input', () => {
+  const nsListing = {
+    ...listing,
+    capability: 'READ_WRITE',
+    entries: [{ path: 'a.md', name: 'a.md', directory: false, size: 1, lastModified: '' }],
+    totalEntries: 1,
+  }
+
+  function setup() {
+    const route = new BehaviorSubject<Record<string, string>>({})
+    const api = {
+      browseCaseFilesExchange: jest.fn().mockReturnValue(of(listing)),
+      browseNamespaceFilesExchange: jest.fn().mockReturnValue(of(nsListing)),
+      getCaseFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getNamespaceFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getNamespaceFileContentExchange: jest.fn().mockReturnValue(of({ content: 'body', etag: 'e' })),
+      createNamespaceFolderExchange: jest.fn().mockReturnValue(of({})),
+      getNamespaceFolderSummaryExchange: jest.fn().mockReturnValue(of({ path: 'docs', files: 1, directories: 0 })),
+    }
+    TestBed.configureTestingModule({
+      imports: [ExchangeShellComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { queryParams: route } },
+        { provide: ExchangeControllerService, useValue: api },
+        { provide: CaseWorkspaceService, useValue: { watch: jest.fn(), enabled$: of(false) } },
+      ],
+    })
+    const fixture = TestBed.createComponent(ExchangeShellComponent)
+    fixture.componentRef.setInput('namespaceId', 'ns-1')
+    fixture.componentRef.setInput('mode', 'page')
+    fixture.componentRef.setInput('active', true)
+    fixture.detectChanges()
+    return { fixture, shell: fixture.componentInstance, api, route, state: TestBed.inject(ExchangeStateService) }
+  }
+
+  it('browses the namespace only, with the page layout and no case section', () => {
+    const { fixture, api } = setup()
+    const host = fixture.nativeElement as HTMLElement
+    expect(api.browseNamespaceFilesExchange).toHaveBeenCalledWith('ns-1', '', 0, undefined, 'NAME')
+    expect(api.browseCaseFilesExchange).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
+    expect(host.querySelector('[data-track="ExchangeDrawer-caseSection"]')).toBeNull()
+    expect(host.classList.contains('exchange-shell--page')).toBe(true)
+    fixture.destroy()
+  })
+
+  it('ignores the query params', () => {
+    const { fixture, api, route, state } = setup()
+    const init = jest.spyOn(state, 'initializeForCase')
+    api.browseNamespaceFilesExchange.mockClear()
+
+    route.next({ ns: 'other', case: 'c-9' })
+    fixture.detectChanges()
+
+    expect(init).not.toHaveBeenCalled()
+    expect(api.browseCaseFilesExchange).not.toHaveBeenCalled()
+    expect(api.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+    fixture.destroy()
+  })
+
+  it('re-initialises on a namespace change, dropping the open file and a pending folder confirmation', async () => {
+    const { fixture, shell, api } = setup()
+    shell['onFileSelected']({ scope: NAMESPACE, path: 'a.md' })
+    await shell['onFolderDeleteRequest']({ scope: NAMESPACE, path: 'docs' })
+    expect(shell['selectedFile']()).not.toBeNull()
+    expect(shell['confirmOpen']()).toBe(true)
+
+    fixture.componentRef.setInput('namespaceId', 'ns-2')
+    fixture.detectChanges()
+
+    expect(api.browseNamespaceFilesExchange).toHaveBeenLastCalledWith('ns-2', '', 0, undefined, 'NAME')
+    expect(shell['selectedFile']()).toBeNull()
+    expect(shell['confirmOpen']()).toBe(false)
+    fixture.destroy()
+  })
+
+  it('writes to the namespace', async () => {
+    const { fixture, shell, api } = setup()
+
+    await shell['onFolderCreate']({ scope: NAMESPACE, name: 'docs' })
+
+    expect(api.createNamespaceFolderExchange).toHaveBeenCalledWith('ns-1', { path: 'docs' })
+    fixture.destroy()
+  })
+
+  it('does not clear the state it was given when it is destroyed', () => {
+    const { fixture, state } = setup()
+    const clear = jest.spyOn(state, 'clear')
+    fixture.destroy()
+    expect(clear).not.toHaveBeenCalled()
+  })
+})
+
 describe('ExchangeShellComponent editing', () => {
   const ref = { scope: CASE, path: 'notes/todo.md' }
   const entry = (lastModified: string, path = 'notes/todo.md') => ({
