@@ -50,7 +50,8 @@ import java.util.UUID
  *   then its summary of the work so far, and resuming the sub-case lets it continue
  *
  * **Timeout** is an inactivity budget, applied independently to each sub-case: any activity of the
- * sub-case, or of a delegation it waits on, restarts it, and human cost confirmation does not count.
+ * sub-case, or of a delegation it waits on, restarts it. Neither human cost confirmation nor a tool call in
+ * progress counts: a running tool is bounded by its own timeout, and a build can stay silent for minutes.
  * A sub-case silent for the whole budget is stopped with its descendants and left IDLE, so the
  * delegating agent can resume it.
  *
@@ -287,7 +288,7 @@ class DelegationTool(
                     runtime = subRuntime,
                     timeoutMs = timeoutMs,
                     onActivity = { subCaseManager.recordActivity(parentCaseId) },
-                ) { subCaseManager.isCostPaused(subCaseId) }
+                ) { subCaseManager.isCostPaused(subCaseId) || subRuntime.isToolRunning }
             if (finalStatus == null) {
                 val error = stopSilentSubCase(subRuntime)
                 outcome = SubCaseOutcome.TIMEOUT
@@ -437,7 +438,8 @@ class DelegationTool(
 /**
  * Waits until [runtime] hands back ([CaseStatus.IDLE]) or ends, and returns that status, or null once it
  * has shown no activity for [timeoutMs]. Any activity restarts the budget and is reported to [onActivity];
- * a human confirmation is not inactivity. Samples activity and pauses at most once a second.
+ * the time [isPaused] holds (a human confirmation, a tool call in progress) is not inactivity. Samples activity
+ * and pauses at most once a second.
  */
 internal suspend fun awaitDelegationStatus(
     runtime: CaseRuntime,
