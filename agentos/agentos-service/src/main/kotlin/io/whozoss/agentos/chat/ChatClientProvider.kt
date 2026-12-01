@@ -30,7 +30,8 @@ import org.springframework.stereotype.Service
  *
  * The prompt cache choice ([getChatClient] `promptCacheTtl`) is required so every caller decides it: agent
  * runs pass the choice of the user they run for, utility calls (case naming, summary, prompt translation) pass
- * [PromptCacheTtl.STANDARD]. Only [PromptCacheTtl.EXTENDED] for Claude models via Requesty changes the request.
+ * [PromptCacheTtl.STANDARD]. Claude models via Requesty get explicit cache markers of that lifetime; other models
+ * and providers get the request Spring AI builds.
  */
 @Service
 class ChatClientProvider(

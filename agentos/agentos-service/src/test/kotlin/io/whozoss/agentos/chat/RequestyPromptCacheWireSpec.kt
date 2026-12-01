@@ -212,22 +212,23 @@ class RequestyPromptCacheWireSpec :
         fun JsonNode.cacheControlCount(): Int =
             (if (has("cache_control")) 1 else 0) + elements().asSequence().sumOf { it.cacheControlCount() }
 
-        fun assertOneHourMarkers(
+        fun assertMarkers(
             body: String,
+            marker: String,
             model: String = claude,
         ) {
             val request = mapper.readTree(body)
             withClue("requesty.auto_cache must be false, body was: $body") {
                 request.get("requesty")?.get("auto_cache")?.asBoolean() shouldBe false
             }
-            val oneHour = mapper.readTree("""{"type":"ephemeral","ttl":"1h"}""")
-            withClue("the system message must carry a 1h cache_control, body was: $body") {
-                (request.message("system").get("content").last().get("cache_control") == oneHour) shouldBe true
+            val expected = mapper.readTree(marker)
+            withClue("the system message must carry the cache_control $marker, body was: $body") {
+                (request.message("system").get("content").last().get("cache_control") == expected) shouldBe true
             }
-            withClue("the last message (tool result) must carry a 1h cache_control, body was: $body") {
+            withClue("the last message (tool result) must carry the cache_control $marker, body was: $body") {
                 val tool = request.message("tool")
                 tool.get("tool_call_id").asText() shouldBe "call-1"
-                (tool.get("content").last().get("cache_control") == oneHour) shouldBe true
+                (tool.get("content").last().get("cache_control") == expected) shouldBe true
             }
             withClue("the assistant tool-call message must not be touched, body was: $body") {
                 request.message("assistant").cacheControlCount() shouldBe 0
@@ -238,6 +239,11 @@ class RequestyPromptCacheWireSpec :
             request.get("max_completion_tokens").asInt() shouldBe 1024
             request.get("tools").size() shouldBe 1
         }
+
+        fun assertOneHourMarkers(
+            body: String,
+            model: String = claude,
+        ) = assertMarkers(body, """{"type":"ephemeral","ttl":"1h"}""", model)
 
         listOf(false, true).forEach { streaming ->
             val mode = if (streaming) "streaming (WebClient)" else "blocking (RestClient)"
@@ -255,16 +261,12 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming).body)
             }
 
-            "$mode, Requesty with 5m: the body is byte-for-byte the one sent before the setting existed" {
-                val baseline = send(originalChatClient(), streaming)
-                val fiveMinutes = send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
+            "$mode, Requesty with 5m: the body carries 5-minute markers and turns automatic caching off" {
+                // Requesty's automatic caching never caches the first request of a run: the markers are explicit.
+                val sent = send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
 
-                fiveMinutes.body shouldBe baseline.body
-                fiveMinutes.framing shouldBe baseline.framing
-                withClue("no cache field expected with 5m, body was: ${fiveMinutes.body}") {
-                    fiveMinutes.body.contains("cache_control") shouldBe false
-                    fiveMinutes.body.contains("requesty") shouldBe false
-                }
+                assertMarkers(sent.body, """{"type":"ephemeral"}""")
+                sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
             }
 
             "$mode, another provider with 1h: the body is byte-for-byte the one sent before the setting existed" {
@@ -328,7 +330,7 @@ class RequestyPromptCacheWireSpec :
                 .clientConnector(JdkClientHttpConnector())
                 .baseUrl(stub.baseUrl)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer sk-test")
-                .filter(RequestyPromptCache.filter())
+                .filter(RequestyPromptCache.filter(PromptCacheTtl.EXTENDED))
                 .build()
                 .post()
                 .uri(ProviderStubServer.OPENAI_PATH)

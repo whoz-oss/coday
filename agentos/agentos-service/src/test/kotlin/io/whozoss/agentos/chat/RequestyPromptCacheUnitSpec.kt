@@ -8,6 +8,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeSameInstanceAs
+import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 
 class RequestyPromptCacheUnitSpec :
     StringSpec({
@@ -32,7 +33,7 @@ class RequestyPromptCacheUnitSpec :
         /** The body after a pass that must have placed markers. */
         fun marked(json: String): ObjectNode {
             val body = body(json)
-            withClue("expected markers to be placed in $json") { RequestyPromptCache.addOneHourCacheControl(body) shouldBe true }
+            withClue("expected markers to be placed in $json") { RequestyPromptCache.addCacheControl(body, PromptCacheTtl.EXTENDED) shouldBe true }
             return body
         }
 
@@ -40,7 +41,7 @@ class RequestyPromptCacheUnitSpec :
         fun assertUntouched(json: String) {
             val body = body(json)
             val snapshot = body.deepCopy()
-            withClue("expected $json to be left as is") { RequestyPromptCache.addOneHourCacheControl(body) shouldBe false }
+            withClue("expected $json to be left as is") { RequestyPromptCache.addCacheControl(body, PromptCacheTtl.EXTENDED) shouldBe false }
             body shouldBeJson snapshot
         }
 
@@ -107,7 +108,7 @@ class RequestyPromptCacheUnitSpec :
         }
 
         // ---------------------------------------------------------------------------------------------
-        // addOneHourCacheControl
+        // addCacheControl
         // ---------------------------------------------------------------------------------------------
 
         "a string system message and the last user message get a one-hour marker, and auto caching is turned off" {
@@ -125,6 +126,24 @@ class RequestyPromptCacheUnitSpec :
                 json("""[{"type":"text","text":"Hello","cache_control":{"type":"ephemeral","ttl":"1h"}}]""")
             result.get("model").asText() shouldBe "anthropic/claude-sonnet-4-5"
             result.get("temperature").asDouble() shouldBe 0.7
+        }
+
+        "with the standard lifetime the same two messages get a 5-minute marker, and auto caching is turned off" {
+            val body =
+                body(
+                    """{"model":"anthropic/claude-opus-5-5","messages":[
+                    {"role":"system","content":"You are helpful."},
+                    {"role":"user","content":"Hello"}]}""",
+                )
+
+            RequestyPromptCache.addCacheControl(body, PromptCacheTtl.STANDARD) shouldBe true
+
+            // Anthropic's default lifetime is 5 minutes: no ttl is sent.
+            val fiveMinutes = json("""{"type":"ephemeral"}""")
+            body.get("requesty") shouldBeJson json("""{"auto_cache":false}""")
+            body.message(0).get("content").get(0).get("cache_control") shouldBeJson fiveMinutes
+            body.message(1).get("content").get(0).get("cache_control") shouldBeJson fiveMinutes
+            body.cacheControlCount() shouldBe 2
         }
 
         "a system message already made of parts gets the marker on its last text part" {
@@ -247,7 +266,7 @@ class RequestyPromptCacheUnitSpec :
                 )
             val snapshot = once.deepCopy()
 
-            RequestyPromptCache.addOneHourCacheControl(once) shouldBe false
+            RequestyPromptCache.addCacheControl(once, PromptCacheTtl.EXTENDED) shouldBe false
             once shouldBeJson snapshot
             once.cacheControlCount() shouldBe 2
         }
@@ -273,6 +292,7 @@ class RequestyPromptCacheUnitSpec :
                 RequestyPromptCache.rewriteChatCompletionsBody(
                     "/v1/chat/completions",
                     mapper.writeValueAsBytes(mapOf("messages" to listOf(mapOf("role" to "user", "content" to text)))),
+                    PromptCacheTtl.EXTENDED,
                 )
 
             mapper.readTree(rewritten).get("messages").get(0).get("content").get(0).get("text").asText() shouldBe text
@@ -330,7 +350,7 @@ class RequestyPromptCacheUnitSpec :
         val chatBytes = """{"messages":[{"role":"user","content":"Hello"}],"temperature":0.7}""".toByteArray()
 
         "the raw body of a chat completions call is rewritten, numbers kept as written" {
-            val rewritten = RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", chatBytes)
+            val rewritten = RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", chatBytes, PromptCacheTtl.EXTENDED)
 
             val text = String(rewritten)
             mapper.readTree(text).get("requesty").get("auto_cache").asBoolean() shouldBe false
@@ -338,8 +358,8 @@ class RequestyPromptCacheUnitSpec :
         }
 
         "the raw body of another endpoint is returned as is" {
-            RequestyPromptCache.rewriteChatCompletionsBody("/v1/embeddings", chatBytes) shouldBeSameInstanceAs chatBytes
-            RequestyPromptCache.rewriteChatCompletionsBody(null, chatBytes) shouldBeSameInstanceAs chatBytes
+            RequestyPromptCache.rewriteChatCompletionsBody("/v1/embeddings", chatBytes, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs chatBytes
+            RequestyPromptCache.rewriteChatCompletionsBody(null, chatBytes, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs chatBytes
         }
 
         "a raw body that is not JSON, or not an object, is returned as is" {
@@ -347,15 +367,15 @@ class RequestyPromptCacheUnitSpec :
             val array = "[1,2]".toByteArray()
             val empty = ByteArray(0)
 
-            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", garbage) shouldBeSameInstanceAs garbage
-            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", array) shouldBeSameInstanceAs array
-            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", empty) shouldBeSameInstanceAs empty
+            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", garbage, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs garbage
+            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", array, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs array
+            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", empty, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs empty
         }
 
         "a raw body above the size cap is returned as is" {
             val huge = RequestyPromptCacheTestBodies.chatBody(RequestyPromptCache.MAX_REWRITE_BYTES.toInt() + 1)
 
-            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", huge) shouldBeSameInstanceAs huge
+            RequestyPromptCache.rewriteChatCompletionsBody("/v1/chat/completions", huge, PromptCacheTtl.EXTENDED) shouldBeSameInstanceAs huge
         }
     })
 
