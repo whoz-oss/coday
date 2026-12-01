@@ -7792,6 +7792,9 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          agentId:
+            type: string
+            format: uuid
           args:
             type: string
           enrichmentPhases:

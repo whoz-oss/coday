@@ -113,6 +113,7 @@ class CaseEventNodeMapperToolSpec :
         }
 
         "ToolRequestEvent with the model response that requested it survives the round-trip and a soft delete" {
+            val agentId = UUID.randomUUID()
             val original =
                 ToolRequestEvent(
                     metadata = EntityMetadata(id = UUID.randomUUID()),
@@ -125,6 +126,7 @@ class CaseEventNodeMapperToolSpec :
                     roundId = "round-1",
                     roundText = "Let me look.",
                     providerCallId = "toolu_01",
+                    agentId = agentId,
                 )
 
             val node = nodeMapper.fromDomain(original)
@@ -135,6 +137,7 @@ class CaseEventNodeMapperToolSpec :
                 event.roundId shouldBe "round-1"
                 event.roundText shouldBe "Let me look."
                 event.providerCallId shouldBe "toolu_01"
+                event.agentId shouldBe agentId
             }
             removed.metadata.removed shouldBe true
         }
@@ -154,6 +157,7 @@ class CaseEventNodeMapperToolSpec :
             roundTripped.roundId shouldBe null
             roundTripped.roundText shouldBe null
             roundTripped.providerCallId shouldBe null
+            roundTripped.agentId shouldBe null
         }
 
         // ─── ToolResponseEvent ───────────────────────────────────────────────────────

@@ -201,6 +201,8 @@ class ToolRequestEventNode(
     val roundText: String? = null,
     /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.providerCallId]; null on nodes that pre-date it. */
     val providerCallId: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.agentId]; null on nodes that pre-date it. */
+    val agentId: String? = null,
     created: Instant = Instant.now(),
     createdBy: String? = null,
     modified: Instant = Instant.now(),

@@ -279,6 +279,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 roundId = round,
                 roundText = text,
                 providerCallId = "toolu_$id",
+                agentId = agentId,
             )
 
             fun response(id: String) =
@@ -321,7 +322,9 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
 
             readBack.map { it.id } shouldBe recorded.map { it.id }
             fun rounds(events: List<CaseEvent>) =
-                events.filterIsInstance<ToolRequestEvent>().map { Triple(it.roundId, it.roundText, it.providerCallId) }
+                events.filterIsInstance<ToolRequestEvent>().map {
+                    listOf(it.roundId, it.roundText, it.providerCallId, it.agentId)
+                }
             rounds(readBack) shouldBe rounds(recorded)
             val agent =
                 AgentSimple(

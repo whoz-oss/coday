@@ -513,11 +513,11 @@ class AgentSimple(
      *
      * Tool calls are replayed as the model sent them, so that a turn repeats the prefix the provider cached during
      * the previous one: one assistant message per model response ([ToolRequestEvent.roundId]), with the text the
-     * model wrote before its calls ([ToolRequestEvent.roundText]) and the ids it gave them
-     * ([ToolRequestEvent.providerCallId], when every provider accepts them). The agent's message stored at the end
-     * of the run repeats those texts at its start (the stream is stored whole), so that start is left out of it, see
-     * [ownMessage]. Calls recorded without their response (older events) are grouped up to the next message, as
-     * before.
+     * model wrote before its calls ([ToolRequestEvent.roundText], for this agent's own calls) and the ids it gave
+     * them ([ToolRequestEvent.providerCallId], when every provider accepts them). The agent's message stored at the
+     * end of the run repeats those texts at its start (the stream is stored whole), so that start is left out of it,
+     * see [ownMessage]. Calls recorded without their response (older events) are grouped up to the next message or
+     * the end of the run.
      */
     internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
         val events = allEvents.sinceContextReset()
@@ -608,6 +608,13 @@ class AgentSimple(
                     roundTexts.clear()
                 }
 
+                // A run that ended without a message (a redirect, a provider error) leaves its texts behind: the
+                // next run's message does not repeat them.
+                is AgentFinishedEvent -> {
+                    flush()
+                    roundTexts.clear()
+                }
+
                 else -> {
                     // Ignore other event types for message conversion
                 }
@@ -649,12 +656,13 @@ class AgentSimple(
      * referenced in that assistant turn. Violating this constraint causes a hard HTTP 400
      * from the provider. Because `convertEventsToMessages` accumulates tool requests
      * and only materialises the `AssistantMessage` when a model response or a conversational
-     * boundary ends (a `MessageEvent`, `QuestionEvent`, `AnswerEvent`, or the end of the list),
+     * boundary ends (a `MessageEvent`, `QuestionEvent`, `AnswerEvent`, `AgentFinishedEvent`, or the end of the list),
      * this flush must be called at every such boundary — and only at those boundaries.
      *
-     * The requests of one model response ([ToolRequestEvent.roundId]) get that response's text
+     * The requests of one model response ([ToolRequestEvent.roundId]) of this agent get that response's text
      * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts]; calls are
-     * replayed under [replayCallId]. Requests recorded without their response get no text, as before.
+     * replayed under [replayCallId]. Requests recorded without their response get no text, as before, and so do
+     * another agent's: its words are not replayed as this agent's own, its message says them.
      *
      * The accumulated calls come from recorded [ToolRequestEvent]s only: the calls of an assistant round
      * that a [ToolImagesProduced] cut short before they ran have no event, so they are simply absent.
@@ -689,7 +697,7 @@ class AgentSimple(
                 )
             }
         val assistant = AssistantMessage.builder().toolCalls(toolCalls)
-        if (requests.first().roundId != null) {
+        if (requests.first().roundId != null && requests.first().agentId == id) {
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
             roundTexts.append(text)
@@ -801,6 +809,7 @@ class AgentSimple(
                         roundId = round?.id,
                         roundText = round?.text,
                         providerCallId = round?.providerCallId,
+                        agentId = id,
                     ),
                 )
 

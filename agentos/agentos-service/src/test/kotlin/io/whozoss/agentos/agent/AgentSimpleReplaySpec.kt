@@ -11,6 +11,9 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
+import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
+import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
@@ -100,6 +103,7 @@ class AgentSimpleReplaySpec :
             roundId = roundId,
             roundText = roundText,
             providerCallId = providerCallId,
+            agentId = agentId,
         )
 
         fun toolResponse(id: String) =
@@ -131,6 +135,8 @@ class AgentSimpleReplaySpec :
         fun agent(
             requests: MutableList<Prompt>,
             tools: List<StandardTool<*>> = listOf(tool),
+            id: UUID = agentId,
+            name: String = "test",
             reply: (Int) -> ChatResponse,
         ): AgentSimple {
             val raw = mockk<ChatModel>()
@@ -143,8 +149,8 @@ class AgentSimpleReplaySpec :
             val model = AiModel(aiProviderId = UUID.randomUUID(), apiModelName = "test")
             val tracked = UsageTrackingChatModel(raw, UsageAccumulator(), AiApiType.OpenAI, model, maxToolRounds = 10)
             return AgentSimple(
-                metadata = EntityMetadata(id = agentId),
-                name = "test",
+                metadata = EntityMetadata(id = id),
+                name = name,
                 chatClient = ChatClient.builder(tracked).build(),
                 tools = tools,
                 llmProvider = "test",
@@ -321,5 +327,101 @@ class AgentSimpleReplaySpec :
             val callIds = replayed.filterIsInstance<AssistantMessage>().flatMap { it.toolCalls }.map { it.id() }
             responseIds shouldBe listOf("r1", "r2", claudeId)
             callIds shouldBe listOf("r1", "r2", claudeId)
+        }
+
+        "another agent's response text is not replayed as this agent's own words" {
+            val otherAgentId = UUID.randomUUID()
+            val firstTurn = userMessage("@A look it up")
+            val runA =
+                agent(CopyOnWriteArrayList(), id = otherAgentId, name = "A") { index ->
+                    if (index == 0) response("Let me look.", call("toolu_a", """{"n":1}""")) else response("Done.")
+                }.run(listOf(firstTurn)) { true }.toList()
+            val storedA = runA.filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+
+            val nextTurn = listOf(firstTurn) + storedA + userMessage("@B what now?")
+            val replayed = replayAgent().convertEventsToMessages(nextTurn)
+
+            // A's words come once, in its own message, not as this agent's text before A's calls.
+            replayed.map(::shape) shouldBe
+                listOf(
+                    "user <user name=\"User\">@A look it up</user>",
+                    "assistant text=null calls=[toolu_a testTool {\"n\":1}]",
+                    "tool [toolu_a testTool done]",
+                    "user <agent name=\"A\">Let me look.Done.</agent>",
+                    "user <user name=\"User\">@B what now?</user>",
+                )
+        }
+
+        "after another agent hands over without a message, this agent's own text is replayed once" {
+            val redirectTool =
+                object : StandardTool<Nothing> {
+                    override val name = "REDIRECT__redirect"
+                    override val description = "Hands the case to another agent"
+                    override val inputSchema = """{"type":"object","properties":{}}"""
+                    override val version = "1"
+                    override val paramType: Class<Nothing>? = null
+
+                    override suspend fun execute(
+                        input: Nothing?,
+                        context: ToolContext,
+                    ): ToolExecutionResult = throw AgentInterrupt.Redirect("test")
+                }
+            val firstTurn = userMessage("@A hand it over")
+            val runA =
+                agent(CopyOnWriteArrayList(), listOf(redirectTool), id = UUID.randomUUID(), name = "A") { index ->
+                    if (index == 0) {
+                        val redirect = AssistantMessage.ToolCall("toolu_r", "function", redirectTool.name, "{}")
+                        response("Handing over.", redirect)
+                    } else {
+                        error("A is not called again after its redirect")
+                    }
+                }.run(listOf(firstTurn)) { true }.toList()
+            runA.filterIsInstance<MessageEvent>() shouldHaveSize 0
+            runA.filterIsInstance<AgentSelectedEvent>().single().agentName shouldBe "test"
+
+            // This agent runs in the same turn, on the case as A left it.
+            val caseAfterA: List<CaseEvent> = listOf(firstTurn) + runA
+            val requests = CopyOnWriteArrayList<Prompt>()
+            val run =
+                agent(requests) { index ->
+                    if (index == 0) response("I'll check.", call("toolu_b", """{"n":2}""")) else response("Done.")
+                }.run(caseAfterA) { true }.toList()
+            val livePrompt = requests[1].instructions
+
+            val replayed = replayAgent().convertEventsToMessages(caseAfterA + run + userMessage("Go on"))
+
+            replayed.map(::shape) shouldBe
+                livePrompt.map(::shape) + "assistant text=Done. calls=[]" + "user <user name=\"User\">Go on</user>"
+        }
+
+        "a run that ended without a message does not leave its texts to the next run's message" {
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "Let me look.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    // The run stopped there (a provider error), and a new run of the same agent followed.
+                    AgentFinishedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        agentName = "test",
+                    ),
+                    request("r2", roundId = "round-2", roundText = "Again.", providerCallId = "toolu_b"),
+                    toolResponse("r2"),
+                    agentMessage("Again.Done."),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            replayed.map(::shape) shouldBe
+                listOf(
+                    "user <user name=\"User\">Go</user>",
+                    "assistant text=Let me look. calls=[toolu_a testTool {}]",
+                    "tool [toolu_a testTool done]",
+                    "assistant text=Again. calls=[toolu_b testTool {}]",
+                    "tool [toolu_b testTool done]",
+                    "assistant text=Done. calls=[]",
+                )
         }
     })

@@ -263,10 +263,10 @@ data class MessageEvent(
  * existing [ToolRequestEvent] construction sites that do not pass this parameter
  * continue to work without change.
  *
- * [roundId], [roundText] and [providerCallId] record which model response requested the call, so that a later
- * turn replays the conversation exactly as the model saw it, and the provider finds the prefix it cached. They are
- * null on events recorded before they existed, and for runtimes that do not record them: those calls are replayed
- * as before.
+ * [roundId], [roundText], [providerCallId] and [agentId] record which model response requested the call, so that a
+ * later turn replays the conversation exactly as the model saw it, and the provider finds the prefix it cached. They
+ * are null on events recorded before they existed, and for runtimes that do not record them: those calls are
+ * replayed as before.
  */
 data class ToolRequestEvent(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -287,6 +287,9 @@ data class ToolRequestEvent(
     /** The id the model gave this call, which differs from [toolRequestId]. */
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val providerCallId: String? = null,
+    /** The agent whose model requested the call: [roundText] is that agent's own words, not another agent's. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val agentId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_REQUEST
 }
