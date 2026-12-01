@@ -176,6 +176,21 @@ describe('LaunchPageComponent namespace launch', () => {
     })
   })
 
+  it('does not offer archived definitions even if the server returns them', async () => {
+    const service = api({
+      getWorkflowDefinitions: jest.fn().mockReturnValue(of({
+        items: [
+          { workflowType: 'delivery', version: '1.0.0', definitionHash: HASH, status: 'ACTIVE' },
+          { workflowType: 'delivery', version: '2.0.0', definitionHash: 'b'.repeat(64), status: 'DEPRECATED' },
+        ],
+      })),
+    })
+    await setup(service)
+    const definitions = (fixture.componentInstance as unknown as { definitions: () => Array<{ version: string }> }).definitions()
+    expect(definitions.map((definition) => definition.version)).toEqual(['1.0.0'])
+    expect(form().controls['definitionKey'].value).toBe(KEY)
+  })
+
   it('requires an explicit choice when versions coexist and submits the chosen version and hash', async () => {
     const service = api({
       getWorkflowDefinitions: jest.fn().mockReturnValue(

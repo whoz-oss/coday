@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
@@ -36,7 +37,7 @@ class Neo4jWorkflowRepository(
     private val transitionAppender: WorkflowTransitionAppender,
     private val codeTransitions: SpringDataNeo4jWorkflowCodeTransitionRepository,
     private val objectMapper: ObjectMapper,
-    private val deletionGuard: WorkflowDefinitionDeletionGuard,
+    private val archiveGuard: WorkflowDefinitionArchiveGuard,
     private val definitionCreator: WorkflowDefinitionCreator,
 ) : WorkflowRepository {
 
@@ -57,6 +58,12 @@ class Neo4jWorkflowRepository(
     override fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord) {
         if (!definitionCreator.createIfAbsent(scope, record)) {
             val stored = findDefinition(scope, record.workflowType, record.version)
+            if (stored?.status == WorkflowDefinitionStatuses.DEPRECATED) {
+                throw workflowException(
+                    WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                    "This version is archived. Register a new version; an archived version is never reactivated.",
+                )
+            }
             if (stored?.definitionHash != record.definitionHash) {
                 throw workflowException(
                     "WORKFLOW_DEFINITION_ALREADY_EXISTS",
@@ -66,17 +73,21 @@ class Neo4jWorkflowRepository(
         }
     }
 
+    /**
+     * Archives (soft-deletes) the definition: it is never removed from the store. Refused while a non-terminal run
+     * pins it; idempotent on an already archived definition.
+     */
     @Transactional
-    override fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
-        val id = WorkflowDefinitionNode.compositeId(scope.organizationId, workflowType, version)
-        if (deletionGuard.lock(scope.organizationId, workflowType, version) == null) return false
-        deletionGuard.assertUnused(scope.organizationId, workflowType, version)
-        definitions.deleteById(id)
+    override fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
+        val state = archiveGuard.lockState(scope.organizationId, workflowType, version) ?: return false
+        if (state.status == WorkflowDefinitionStatuses.DEPRECATED) return true
+        archiveGuard.assertNoActiveRuns(scope.organizationId, workflowType, version)
+        archiveGuard.markDeprecated(scope.organizationId, workflowType, version, Instant.now())
         return true
     }
 
     override fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) {
-        deletionGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
+        archiveGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
     }
 
     // ------------------------------------------------------------------
@@ -104,7 +115,7 @@ class Neo4jWorkflowRepository(
         val type = record.instance["workflowType"] as? String
         val version = record.instance["definitionVersion"] as? String
         if (type != null && version != null) {
-            deletionGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
+            archiveGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
                 (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty())
         }
         instances.save(WorkflowInstanceNode.fromDomain(scope, record, objectMapper))

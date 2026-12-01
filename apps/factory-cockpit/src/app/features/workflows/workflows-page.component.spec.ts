@@ -69,6 +69,23 @@ describe('WorkflowsPageComponent', () => {
     expect(host.querySelector('[data-workflow-hash]')?.textContent).toContain('abcdef012345…')
   })
 
+  it('loads archived definitions on toggle and marks only archived cards', async () => {
+    const api = createApi({
+      getWorkflowDefinitions: jest.fn().mockReturnValueOnce(of([definitions[0]]))
+        .mockReturnValue(of([{ ...definitions[0], status: 'ACTIVE' }, { ...definitions[1], status: 'DEPRECATED' }])),
+    })
+    const { host, fixture } = await setup(api)
+    expect(api.getWorkflowDefinitions).toHaveBeenCalledWith(undefined, false)
+    expect(host.querySelector('[data-workflow-archived-badge]')).toBeNull()
+
+    query<HTMLElement>(host, '[data-show-archived] button').click()
+    fixture.detectChanges()
+    expect(api.getWorkflowDefinitions).toHaveBeenLastCalledWith(undefined, true)
+    expect(host.querySelectorAll('[data-workflow-archived-badge]')).toHaveLength(1)
+    expect(host.querySelector('[data-workflow-card="adw_full@v2"] [data-workflow-archived-badge]')).not.toBeNull()
+    expect(host.querySelector('[data-workflow-card="adw_simple_sdlc@v1"] [data-workflow-archived-badge]')).toBeNull()
+  })
+
   it('renders a raw array payload as definition cards', async () => {
     const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(definitions)) })
     const { host } = await setup(api)

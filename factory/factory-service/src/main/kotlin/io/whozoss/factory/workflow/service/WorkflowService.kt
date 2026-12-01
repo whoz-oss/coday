@@ -46,6 +46,7 @@ import io.whozoss.factory.workflow.domain.WorkflowBlockerDto
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowExecution
@@ -169,14 +170,14 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Deletes a definition; `false` when no definition matches the given identity. */
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
-    fun listDefinitions(scope: TenantScope): Map<String, Any?> =
-        mapOf("items" to repository.listDefinitions(scope).map { definitionJson(it) })
+    fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: TenantScope, workflowType: String, version: String): Map<String, Any?>? =
@@ -187,26 +188,32 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
-    fun listDefinitions(scope: OrganizationScope): Map<String, Any?> =
-        mapOf("items" to repository.listDefinitions(scope).map { definitionJson(it) })
+    fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: OrganizationScope, workflowType: String, version: String): Map<String, Any?>? =
         repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
 
-    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = mapOf(
-        "workflowType" to record.workflowType,
-        "version" to record.version,
-        "definitionHash" to record.definitionHash,
-        "definition" to record.definition,
-        "legacyContracts" to record.toPolicyDefinition().steps.filter { it.contract == null }
-            .associate { it.id to LegacyStepContract.metadata(it) },
-    )
+    private fun visibleDefinitions(records: List<WorkflowDefinitionRecord>, includeDeprecated: Boolean): List<WorkflowDefinitionRecord> =
+        if (includeDeprecated) records else records.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
+
+    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = buildMap {
+        put("workflowType", record.workflowType)
+        put("version", record.version)
+        put("definitionHash", record.definitionHash)
+        put("definition", record.definition)
+        put("legacyContracts", record.toPolicyDefinition().steps.filter { it.contract == null }
+            .associate { it.id to LegacyStepContract.metadata(it) })
+        put("status", record.status)
+        record.deprecatedAt?.let { put("deprecatedAt", it.toString()) }
+    }
 
     // ------------------------------------------------------------------
     // Projections (declarative store + governed instances)
@@ -412,6 +419,13 @@ class WorkflowService(
                 ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND)
             else -> resolveUniqueDefinition(scope, command.workflowType)
         }
+        // An archived definition cannot start a NEW run. An existing run replays its pinned identity untouched.
+        if (existing == null && definitionRecord.status == WorkflowDefinitionStatuses.DEPRECATED) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                "The workflow definition '${definitionRecord.workflowType}@${definitionRecord.version}' is archived and cannot be used for a new run.",
+            )
+        }
         if (selectedHash != null && definitionRecord.definitionHash != selectedHash) {
             throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_MISMATCH, "The selected definition changed. Reload and select it again.")
         }
@@ -536,11 +550,22 @@ class WorkflowService(
         }
     }
 
+    /**
+     * Resolves the only ACTIVE definition of [workflowType]. Archived versions are ignored, so archiving the old
+     * version makes the type resolvable again. When only archived versions remain, the archived error is raised.
+     */
     private fun resolveUniqueDefinition(scope: TenantScope, workflowType: String): WorkflowDefinitionRecord {
         val matches = repository.listDefinitions(scope).filter { it.workflowType == workflowType }
         if (matches.isEmpty()) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND)
-        if (matches.size > 1) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_AMBIGUOUS)
-        return matches.first()
+        val active = matches.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
+        if (active.isEmpty()) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                "Every version of '$workflowType' is archived and cannot be used for a new run.",
+            )
+        }
+        if (active.size > 1) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_AMBIGUOUS)
+        return active.first()
     }
 
     /**

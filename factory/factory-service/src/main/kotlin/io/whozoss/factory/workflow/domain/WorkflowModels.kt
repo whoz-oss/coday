@@ -175,6 +175,15 @@ fun executionPolicyOf(definition: Map<String, Any?>): WorkflowExecutionPolicy? {
     return WorkflowExecutionPolicy(plugin)
 }
 
+/**
+ * Lifecycle status of a registered workflow definition. A definition is `ACTIVE` by default; deleting it archives it
+ * (`DEPRECATED`): it stays readable by type/version for historical runs but can no longer start a new run.
+ */
+object WorkflowDefinitionStatuses {
+    const val ACTIVE = "ACTIVE"
+    const val DEPRECATED = "DEPRECATED"
+}
+
 /** A validated workflow definition aggregate as persisted. */
 data class WorkflowDefinitionRecord(
     val workflowType: String,
@@ -184,6 +193,10 @@ data class WorkflowDefinitionRecord(
     val schemaVersion: String = WORKFLOW_DEFINITION_SCHEMA_VERSION,
     /** Optional execution-plugin selection of the definition (Factory Forge). */
     val executionPolicy: WorkflowExecutionPolicy? = null,
+    /** Lifecycle status; defaults to [WorkflowDefinitionStatuses.ACTIVE]. Not part of the definition hash. */
+    val status: String = WorkflowDefinitionStatuses.ACTIVE,
+    /** When the definition was archived, if it is. */
+    val deprecatedAt: Instant? = null,
 ) {
     /** The optional execution block as a normalized definition fragment. */
     val execution: Map<String, Any?>?

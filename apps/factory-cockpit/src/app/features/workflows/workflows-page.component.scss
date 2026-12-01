@@ -123,3 +123,17 @@ h1 {
   color: var(--sf-text-muted);
   flex-shrink: 0;
 }
+
+/* Archived definitions keep their link but read as reduced emphasis. */
+.wf-card--archived {
+  opacity: 0.7;
+}
+.wf-card__archived {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--sf-text-muted);
+  padding: 2px 10px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-pill, 0);
+  background: var(--color-surface-muted);
+}

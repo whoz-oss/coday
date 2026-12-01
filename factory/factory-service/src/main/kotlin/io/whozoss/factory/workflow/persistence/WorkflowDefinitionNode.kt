@@ -3,6 +3,7 @@ package io.whozoss.factory.workflow.persistence
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
@@ -28,6 +29,9 @@ data class WorkflowDefinitionNode(
     val schemaVersion: String,
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
+    /** Lifecycle status; nullable so that nodes written before archiving existed read as `ACTIVE`. */
+    val status: String? = null,
+    val deprecatedAt: Instant? = null,
 ) {
     fun toDomain(objectMapper: ObjectMapper): WorkflowDefinitionRecord {
         val definitionMap = objectMapper.readJsonMap(definition)
@@ -38,6 +42,8 @@ data class WorkflowDefinitionNode(
             definition = definitionMap,
             schemaVersion = schemaVersion,
             executionPolicy = executionPolicyOf(definitionMap),
+            status = status ?: WorkflowDefinitionStatuses.ACTIVE,
+            deprecatedAt = deprecatedAt,
         )
     }
 
@@ -57,6 +63,8 @@ data class WorkflowDefinitionNode(
             definitionHash = record.definitionHash,
             definition = objectMapper.writeJson(record.definition),
             schemaVersion = record.schemaVersion,
+            status = record.status,
+            deprecatedAt = record.deprecatedAt,
         )
     }
 }

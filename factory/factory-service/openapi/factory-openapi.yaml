@@ -1609,8 +1609,16 @@ paths:
     get:
       tags:
       - workflows
-      summary: List registered workflow definitions.
+      summary: List registered workflow definitions. Archived definitions are excluded
+        unless includeDeprecated is true.
       operationId: listWorkflowDefinition
+      parameters:
+      - name: includeDeprecated
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         "200":
           description: OK
@@ -2468,8 +2476,11 @@ paths:
     delete:
       tags:
       - workflows
-      summary: Delete a workflow definition by type and version.
-      operationId: deleteDefinitionWorkflowDefinition
+      summary: Archive a workflow definition. Refused while an active workflow uses
+        it or an active parent Run has it in its frozen catalog.
+      description: "The deleted=true response field is retained for compatibility\
+        \ and means archived, not physically removed."
+      operationId: archiveDefinitionWorkflowDefinition
       parameters:
       - name: workflowType
         in: path

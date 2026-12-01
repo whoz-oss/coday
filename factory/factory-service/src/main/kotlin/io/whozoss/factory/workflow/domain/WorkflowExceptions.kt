@@ -33,6 +33,18 @@ object WorkflowErrorCodes {
     const val WORKFLOW_DEFINITION_MISMATCH = "WORKFLOW_DEFINITION_MISMATCH"
 
     /**
+     * 409 — the workflow definition is archived (`DEPRECATED`): it cannot start a new run and an archived
+     * `type@version` is never reactivated by a re-registration. Existing runs that pin it are unaffected.
+     */
+    const val WORKFLOW_DEFINITION_DEPRECATED = "WORKFLOW_DEFINITION_DEPRECATED"
+
+    /**
+     * 409 — archiving a definition is refused because at least one non-terminal run (pending, ready, running,
+     * waiting, blocked or needs_research) pins it. Finished, failed, cancelled and destroyed runs never block.
+     */
+    const val WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN = "WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN"
+
+    /**
      * 400 — the workflow definition declares an execution plugin
      * (`execution.plugin`) that is absent from the PF4J plugin manager or not
      * started. The run is refused before any persistence or external effect.

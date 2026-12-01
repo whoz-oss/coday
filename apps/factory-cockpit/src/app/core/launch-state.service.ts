@@ -50,6 +50,7 @@ export class LaunchStateService {
             (definition) =>
               !!definition.workflowType &&
               !!definition.version &&
+              definition.status !== 'DEPRECATED' &&
               /^[0-9a-f]{64}$/.test(definition.definitionHash ?? '')
           )
         )

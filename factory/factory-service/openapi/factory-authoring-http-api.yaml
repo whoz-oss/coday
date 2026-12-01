@@ -14,8 +14,14 @@ paths:
     get:
       operationId: list_definitions
       summary: List registered definitions in the authenticated organization (no execution).
+      parameters:
+        - name: includeDeprecated
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Include archived definitions, which are excluded by default.
       responses:
-        '200': { description: 'data.items contains registered identities and canonical hashes.' }
+        '200': { description: 'data.items contains registered identities, canonical hashes and status (ACTIVE or DEPRECATED).' }
         '401': { description: Operator authentication required. }
     post:
       operationId: register_definition
@@ -23,14 +29,15 @@ paths:
       description: >-
         Submit the canonical definition object. Identical canonical content at the same type/version
         is idempotent and returns the same identity/hash. Different content at that identity is rejected
-        with 409; choose a new version. No overwrite, delete, active-run mutation or implicit execution.
+        with 409; choose a new version. Archived versions cannot be registered again, even with identical content.
+        No overwrite, delete, active-run mutation or implicit execution.
       requestBody:
         $ref: '#/components/requestBodies/Definition'
       responses:
         '201': { description: 'data contains workflowType, version and definitionHash (also on identical replay).' }
         '400': { description: 'error contains code, message and details.path from the canonical validator.' }
         '401': { description: Operator authentication required; worker result capabilities are not accepted. }
-        '409': { description: WORKFLOW_DEFINITION_ALREADY_EXISTS with different content. }
+        '409': { description: 'WORKFLOW_DEFINITION_ALREADY_EXISTS with different content or WORKFLOW_DEFINITION_DEPRECATED for an archived version.' }
   /api/factory/workflow-definitions/validate:
     post:
       operationId: validate_definition
@@ -58,7 +65,7 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: 'data contains workflowType, version, definitionHash and definition.' }
+        '200': { description: 'data contains workflowType, version, definitionHash, definition and status; archived versions remain readable.' }
         '401': { description: Operator authentication required. }
         '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in this organization. }
 components:
