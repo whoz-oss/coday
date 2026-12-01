@@ -65,23 +65,28 @@ chunk, a message, a status change. The model's reasoning within a call emits not
 working is never cut off by this timer; its run stays bounded by
 `agentos.limits.agent-max-iterations` and `agentos.limits.case-max-iterations`.
 
+A tool call in progress pauses the timer, from its request to its result: a build or
+a test run legitimately stays silent for minutes, and the tool is bounded by its own
+timeout (the `timeoutSeconds` of a bash tool, the MCP `toolCallTimeoutSeconds`, the
+HTTP_API call timeout). The timer resumes with its remaining budget once the result
+is emitted.
+
 For `ProductEngineer → BmadOrchestrator → BmadBuilder`, Orchestrator emits nothing
 while it waits for Builder, so its delegation relays Builder's activity to
-Orchestrator's case: ProductEngineer keeps waiting as long as Builder works. Activity
-is only relayed when it happens: while Builder is silent, Orchestrator looks silent
-too, so ProductEngineer's budget bounds the silence of the whole delegated subtree.
-Giving Orchestrator a longer budget for Builder does not extend ProductEngineer's;
-give the outer agent a budget at least as long as the longest silent step below it.
+Orchestrator's case. Orchestrator's own delegation call is a tool call in progress,
+so ProductEngineer's timer is paused for as long as Orchestrator waits: each level
+bounds the silence of its direct child, and Orchestrator's budget is the one that
+stops a silent Builder.
 
 When usage tracking is enabled, time spent waiting for a human cost confirmation, on
 the child or on one of its descendants, is not counted. Each parallel delegation has
 its own timer, starting after its child case has been created or resumed. Loading the
 completed case's event history has a separate timeout.
 
-A single silent step longer than the budget still expires it: an LLM call that
-streams nothing for that long (a long reasoning, a large tool call being written) or
-a long tool run. Raise the delegating agent's budget if its children legitimately
-stay silent that long.
+A single silent LLM call longer than the budget still expires it: a call that
+streams nothing for that long (a long reasoning, a large tool call being written).
+Raise the delegating agent's budget if its children legitimately stay silent that
+long. A long tool run does not expire it, as described above.
 
 On expiration, AgentOS stops the child and its active descendants as the Stop button
 does: the call in progress is cancelled and the child ends idle. The delegation

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.chat
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import mu.KLogging
 import org.springframework.core.io.buffer.DataBuffer
@@ -16,28 +17,38 @@ import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The cost a provider reported for the request in flight, e.g. Requesty's `usage.cost`.
+ * What a provider reported for the request in flight beyond the standard usage: its cost, e.g. Requesty's
+ * `usage.cost`, and the prompt tokens it wrote to its cache, e.g. Requesty's
+ * `usage.prompt_tokens_details.caching_tokens`.
  *
  * Spring AI parses OpenAI-compatible responses into a fixed `Usage` record and silently drops
- * unknown fields, so the reported cost must be read from the raw HTTP response by
- * [ProviderCostCapture] before parsing. [UsageTrackingChatModel] clears it before each request
- * and takes it when accounting that request; one instance is bound to one agent run, whose
- * requests are sequential.
+ * unknown fields, so both must be read from the raw HTTP response by [ProviderCostCapture] before
+ * parsing. [UsageTrackingChatModel] clears them before each request and takes them when accounting
+ * that request; one instance is bound to one agent run, whose requests are sequential.
  */
 class ProviderReportedCost {
     private val pending = AtomicReference<Double?>(null)
+    private val pendingCacheWrites = AtomicReference<Long?>(null)
 
     fun report(cost: Double) = pending.set(cost)
 
+    fun reportCacheWrites(tokens: Long) = pendingCacheWrites.set(tokens)
+
     fun take(): Double? = pending.getAndSet(null)
 
-    fun clear() = pending.set(null)
+    fun takeCacheWrites(): Long? = pendingCacheWrites.getAndSet(null)
+
+    fun clear() {
+        pending.set(null)
+        pendingCacheWrites.set(null)
+    }
 }
 
-/** HTTP hooks reading `usage.cost` from OpenAI-compatible responses, without altering them. */
+/** HTTP hooks reading `usage.cost` and cache writes from OpenAI-compatible responses, without altering them. */
 object ProviderCostCapture : KLogging() {
     private val mapper = jacksonObjectMapper()
     private const val COST_FIELD = "\"cost\""
+    private const val CACHE_WRITES_FIELD = "\"caching_tokens\""
     private const val SSE_DATA_PREFIX = "data:"
 
     /** Blocking path (`call()`): buffers the JSON body, reads the cost, and replays the body. */
@@ -47,7 +58,7 @@ object ProviderCostCapture : KLogging() {
             val isJson = response.headers.contentType?.isCompatibleWith(MediaType.APPLICATION_JSON) == true
             if (!response.statusCode.is2xxSuccessful || !isJson) return@ClientHttpRequestInterceptor response
             val bytes = response.body.use { it.readAllBytes() }
-            extractCost(bytes)?.let(sink::report)
+            report(bytes, sink)
             BufferedResponse(response, bytes)
         }
 
@@ -61,19 +72,41 @@ object ProviderCostCapture : KLogging() {
             )
         }
 
-    internal fun extractCost(json: ByteArray): Double? =
-        runCatching {
-            mapper
-                .readTree(json)
-                .path("usage")
-                .path("cost")
-                .takeIf { it.isNumber }
-                ?.doubleValue()
-                ?.takeIf { it.isFinite() && it >= 0 }
-        }.getOrElse {
+    internal fun extractCost(json: ByteArray): Double? = usageOf(json)?.let(::costOf)
+
+    /** Prompt tokens written to the cache, as Requesty reports them; null when the response does not say. */
+    internal fun extractCacheWrites(json: ByteArray): Long? = usageOf(json)?.let(::cacheWritesOf)
+
+    /** Reports what [json] holds to [sink], parsing it once. */
+    private fun report(
+        json: ByteArray,
+        sink: ProviderReportedCost,
+    ) {
+        val usage = usageOf(json) ?: return
+        costOf(usage)?.let(sink::report)
+        cacheWritesOf(usage)?.let(sink::reportCacheWrites)
+    }
+
+    private fun usageOf(json: ByteArray): JsonNode? =
+        runCatching { mapper.readTree(json).path("usage") }.getOrElse {
             logger.debug { "Provider response is not readable JSON; reported cost ignored" }
             null
         }
+
+    private fun costOf(usage: JsonNode): Double? =
+        usage
+            .path("cost")
+            .takeIf { it.isNumber }
+            ?.doubleValue()
+            ?.takeIf { it.isFinite() && it >= 0 }
+
+    private fun cacheWritesOf(usage: JsonNode): Long? =
+        usage
+            .path("prompt_tokens_details")
+            .path("caching_tokens")
+            .takeIf { it.isIntegralNumber }
+            ?.longValue()
+            ?.takeIf { it >= 0 }
 
     /** Splits the byte stream on newlines so multi-byte characters and JSON never break mid-line. */
     internal class SseCostScanner(
@@ -103,8 +136,9 @@ object ProviderCostCapture : KLogging() {
 
         private fun line(bytes: ByteArray) {
             val text = bytes.toString(Charsets.UTF_8).trim()
-            if (!text.startsWith(SSE_DATA_PREFIX) || !text.contains(COST_FIELD)) return
-            extractCost(text.removePrefix(SSE_DATA_PREFIX).trim().toByteArray())?.let(sink::report)
+            if (!text.startsWith(SSE_DATA_PREFIX)) return
+            if (!text.contains(COST_FIELD) && !text.contains(CACHE_WRITES_FIELD)) return
+            report(text.removePrefix(SSE_DATA_PREFIX).trim().toByteArray(), sink)
         }
     }
 

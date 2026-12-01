@@ -6,6 +6,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.netty.buffer.UnpooledByteBufAllocator
+import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferFactory
 import org.springframework.core.io.buffer.DefaultDataBufferFactory
@@ -54,7 +55,7 @@ class RequestyPromptCacheHooksUnitSpec :
         ): Pair<MockBlockingRequest, ByteArray> {
             val request = MockBlockingRequest(HttpMethod.POST, URI(url)).apply { headers.contentLength = body.size.toLong() }
             var sent: ByteArray? = null
-            RequestyPromptCache.interceptor().intercept(
+            RequestyPromptCache.interceptor(PromptCacheTtl.EXTENDED).intercept(
                 request,
                 body,
                 ClientHttpRequestExecution { _, bytes ->
@@ -128,7 +129,7 @@ class RequestyPromptCacheHooksUnitSpec :
         fun passOn(request: ClientRequest): ClientRequest {
             var passed: ClientRequest? = null
             RequestyPromptCache
-                .filter()
+                .filter(PromptCacheTtl.EXTENDED)
                 .filter(
                     request,
                     ExchangeFunction { next ->

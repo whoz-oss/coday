@@ -8213,12 +8213,21 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          agentId:
+            type: string
+            format: uuid
           args:
             type: string
           enrichmentPhases:
             type: array
             items:
               $ref: "#/components/schemas/EnrichmentPhaseTrace"
+          providerCallId:
+            type: string
+          roundId:
+            type: string
+          roundText:
+            type: string
           toolName:
             type: string
           toolRequestId:

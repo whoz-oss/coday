@@ -18,6 +18,7 @@ import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import io.whozoss.agentos.usage.CostRunStopped
 import org.springframework.ai.anthropic.AnthropicChatOptions
+import org.springframework.ai.anthropic.api.AnthropicApi
 import org.springframework.ai.anthropic.api.AnthropicCacheOptions
 import org.springframework.ai.anthropic.api.AnthropicCacheStrategy
 import org.springframework.ai.chat.client.ChatClient
@@ -143,6 +144,47 @@ class UsageTrackingChatModelSpec :
             split.output shouldBe (10.0 plusOrMinus 1e-9)
             split.cache shouldBe 0.0
             split.total shouldBe (30.0 plusOrMinus 1e-9)
+        }
+
+        "cache writes the provider reported outside the standard usage are counted as such, not as input" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                // Requesty's caching_tokens: 6 of the 10 prompt tokens were written to the cache.
+                reported.reportCacheWrites(6)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            val priced =
+                model.copy(pricing = ModelPricing(inputMTokens = 1_000_000.0, outputMTokens = 1_000_000.0, cacheWrite = 2_000_000.0))
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, priced, providerCost = reported).call(Prompt("Hello"))
+
+            accumulator.total.inputTokens shouldBe 4L
+            accumulator.total.cacheWriteTokens shouldBe 6L
+            accumulator.lastContextTokens shouldBe 15L
+            // 4 input at 1, 6 written at 2, 5 output at 1.
+            accumulator.total.estimatedCostUsd shouldBe (21.0 plusOrMinus 1e-9)
+            accumulator.pricedCostSplit() shouldBe CostSplit(4.0, 5.0, 12.0)
+        }
+
+        "reported cache writes are ignored when the standard usage already counts them" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            val accumulator = UsageAccumulator()
+            val anthropic = AnthropicApi.Usage(4, 5, 3, 0)
+            every { raw.call(any<Prompt>()) } answers {
+                reported.reportCacheWrites(6)
+                ChatResponse(
+                    listOf(Generation(AssistantMessage("Done"))),
+                    ChatResponseMetadata.builder().usage(DefaultUsage(7, 5, 12, anthropic)).build(),
+                )
+            }
+            UsageTrackingChatModel(raw, accumulator, AiApiType.Anthropic, model, providerCost = reported).call(Prompt("Hello"))
+
+            accumulator.total.inputTokens shouldBe 4L
+            accumulator.total.cacheWriteTokens shouldBe 3L
         }
 
         "a provider-reported cost without pricing is a known cost with no attribution" {
