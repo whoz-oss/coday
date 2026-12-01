@@ -48,7 +48,7 @@ interface WorkflowRepository {
      * Archives (soft-deletes) the definition: `false` when it does not exist, idempotent on an archived definition,
      * refused while a non-terminal run pins it. The node is never physically removed.
      */
-    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
+    fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
 
     fun findDefinition(scope: TenantScope, workflowType: String, version: String): WorkflowDefinitionRecord? =
         findDefinition(OrganizationScope(scope.organizationId), workflowType, version)
@@ -56,8 +56,8 @@ interface WorkflowRepository {
         listDefinitions(OrganizationScope(scope.organizationId))
     fun saveDefinition(scope: TenantScope, record: WorkflowDefinitionRecord) =
         saveDefinition(OrganizationScope(scope.organizationId), record)
-    fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        deleteDefinition(OrganizationScope(scope.organizationId), workflowType, version)
+    fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
+        archiveDefinition(OrganizationScope(scope.organizationId), workflowType, version)
 
     /** Acquire all catalog pins in deterministic order before materializing any fragment in the same transaction. */
     fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) = Unit

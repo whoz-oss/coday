@@ -2478,7 +2478,9 @@ paths:
       - workflows
       summary: Archive a workflow definition. Refused while an active workflow uses
         it or an active parent Run has it in its frozen catalog.
-      operationId: deleteDefinitionWorkflowDefinition
+      description: "The deleted=true response field is retained for compatibility\
+        \ and means archived, not physically removed."
+      operationId: archiveDefinitionWorkflowDefinition
       parameters:
       - name: workflowType
         in: path

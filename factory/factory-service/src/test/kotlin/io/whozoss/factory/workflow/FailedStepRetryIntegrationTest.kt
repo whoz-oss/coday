@@ -336,9 +336,27 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `a failed run remains readable through HTTP after its definition is archived`() {
+        seedFailedRun()
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        val detail = restTemplate.exchange(
+            "/api/factory/workflows/$workflow?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(detail.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(detail.body)["state"]).isEqualTo("existing")
+        val actions = restTemplate.exchange(
+            "/api/factory/workflows/$workflow/actions?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(actions.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(retryActions(data(actions.body))).hasSize(1)
+    }
+
+    @Test
     fun `a failed run can be retried after its definition is archived but new runs are refused`() {
         val seed = seedFailedRun()
-        assertThat(workflowService.deleteDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
         assertNewRunRefused()
         val response = postRetry(seed.instanceRevision)
         assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
@@ -362,7 +380,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
             0,
         )
         workflowService.remove(scope, namespace, workflow)
-        assertThat(workflowService.deleteDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
         assertNewRunRefused()
         val restored = workflowService.restore(scope, namespace, workflow)
         assertThat(restored.status).isEqualTo(200)

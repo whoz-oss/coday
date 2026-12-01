@@ -18,6 +18,9 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Integration tests of the workflow aggregate against a real PostgreSQL
@@ -112,12 +115,12 @@ class WorkflowServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `type-only start selects the active version and refuses an entirely archived type`() {
         registerDefinition("wf-version-choice", "1.0.0")
         registerDefinition("wf-version-choice", "2.0.0")
-        assertThat(service.deleteDefinition(organizationScope, "wf-version-choice", "1.0.0")).isTrue()
+        assertThat(service.archiveDefinition(organizationScope, "wf-version-choice", "1.0.0")).isTrue()
         val started = startWorkflow("wf-version-run", "wf-version-choice")
         assertThat(data(started)["definitionVersion"]).isEqualTo("2.0.0")
 
         registerDefinition("wf-all-archived")
-        assertThat(service.deleteDefinition(organizationScope, "wf-all-archived", "1.0.0")).isTrue()
+        assertThat(service.archiveDefinition(organizationScope, "wf-all-archived", "1.0.0")).isTrue()
         assertThatThrownBy { startWorkflow("wf-no-active-version", "wf-all-archived") }
             .isInstanceOf(WorkflowException::class.java)
             .extracting("errorCode")
@@ -135,12 +138,51 @@ class WorkflowServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         @Suppress("UNCHECKED_CAST")
         val interactionId = (data(opened)["interaction"] as Map<String, Any?>)["interactionId"] as String
         service.replyInteraction(organizationScope, namespace, "wf-archive-replay-run", interactionId, 2, "approve", null, "alice")
-        assertThat(service.deleteDefinition(organizationScope, "wf-archive-replay", "1.0.0")).isTrue()
+        assertThat(service.archiveDefinition(organizationScope, "wf-archive-replay", "1.0.0")).isTrue()
         assertThat(service.getProjection(organizationScope, namespace, "wf-archive-replay-run")["state"]).isEqualTo("existing")
         assertThat(service.workflowActions(organizationScope, namespace, "wf-archive-replay-run", true, "alice")).isNotNull
         val replay = startWorkflow("wf-archive-replay-run", "wf-archive-replay")
         assertThat(replay.status).isEqualTo(200)
         assertThat(data(replay)["idempotent"]).isEqualTo(true)
+    }
+
+    @Test
+    fun `archive and workflow start cannot both win`() {
+        val type = "wf-start-archive-race"
+        registerDefinition(type)
+        val executor = Executors.newFixedThreadPool(2)
+        val ready = CountDownLatch(2)
+        val go = CountDownLatch(1)
+        try {
+            val start = executor.submit<Result<io.whozoss.factory.workflow.service.WorkflowHttpResult>> {
+                ready.countDown()
+                check(go.await(10, TimeUnit.SECONDS))
+                runCatching { startWorkflow("wf-racing-start", type) }
+            }
+            val archive = executor.submit<Result<Boolean>> {
+                ready.countDown()
+                check(go.await(10, TimeUnit.SECONDS))
+                runCatching { service.archiveDefinition(organizationScope, type, "1.0.0") }
+            }
+            check(ready.await(10, TimeUnit.SECONDS))
+            go.countDown()
+            val started = start.get(30, TimeUnit.SECONDS)
+            val archived = archive.get(30, TimeUnit.SECONDS)
+            if (started.isSuccess) {
+                assertThat(started.getOrThrow().status).isEqualTo(201)
+                assertThat((archived.exceptionOrNull() as WorkflowException).errorCode)
+                    .isEqualTo(WorkflowErrorCodes.WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN)
+                assertThat(repository.findInstance(organizationScope, namespace, "wf-racing-start")).isNotNull
+            } else {
+                assertThat((started.exceptionOrNull() as WorkflowException).errorCode)
+                    .isEqualTo(WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED)
+                assertThat(archived.getOrThrow()).isTrue()
+                assertThat(repository.findInstance(organizationScope, namespace, "wf-racing-start")).isNull()
+            }
+        } finally {
+            go.countDown()
+            executor.shutdownNow()
+        }
     }
 
     // ------------------------------------------------------------------

@@ -131,15 +131,15 @@ class WorkflowDefinitionController(
     }
 
     @DeleteMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Archive a workflow definition. Refused while an active workflow uses it or an active parent Run has it in its frozen catalog.")
-    fun deleteDefinition(
+    @Operation(operationId = "deleteDefinitionWorkflowDefinition", summary = "Archive a workflow definition. Refused while an active workflow uses it or an active parent Run has it in its frozen catalog.", description = "The deleted=true response field is retained for compatibility and means archived, not physically removed.")
+    fun archiveDefinition(
         @PathVariable workflowType: String,
         @PathVariable version: String,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, requireNamespace = false)
-        val deleted = service.deleteDefinition(caller.scope, workflowType, version)
-        if (!deleted) {
+        val archived = service.archiveDefinition(caller.scope, workflowType, version)
+        if (!archived) {
             throw workflowException(
                 WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND,
                 "Workflow definition was not found.",

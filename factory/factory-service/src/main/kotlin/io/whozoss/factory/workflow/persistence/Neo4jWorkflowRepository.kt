@@ -37,7 +37,7 @@ class Neo4jWorkflowRepository(
     private val transitionAppender: WorkflowTransitionAppender,
     private val codeTransitions: SpringDataNeo4jWorkflowCodeTransitionRepository,
     private val objectMapper: ObjectMapper,
-    private val deletionGuard: WorkflowDefinitionDeletionGuard,
+    private val archiveGuard: WorkflowDefinitionArchiveGuard,
     private val definitionCreator: WorkflowDefinitionCreator,
 ) : WorkflowRepository {
 
@@ -78,16 +78,16 @@ class Neo4jWorkflowRepository(
      * pins it; idempotent on an already archived definition.
      */
     @Transactional
-    override fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
-        val state = deletionGuard.lockState(scope.organizationId, workflowType, version) ?: return false
+    override fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
+        val state = archiveGuard.lockState(scope.organizationId, workflowType, version) ?: return false
         if (state.status == WorkflowDefinitionStatuses.DEPRECATED) return true
-        deletionGuard.assertNoActiveRuns(scope.organizationId, workflowType, version)
-        deletionGuard.markDeprecated(scope.organizationId, workflowType, version, Instant.now())
+        archiveGuard.assertNoActiveRuns(scope.organizationId, workflowType, version)
+        archiveGuard.markDeprecated(scope.organizationId, workflowType, version, Instant.now())
         return true
     }
 
     override fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) {
-        deletionGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
+        archiveGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
     }
 
     // ------------------------------------------------------------------
@@ -115,7 +115,7 @@ class Neo4jWorkflowRepository(
         val type = record.instance["workflowType"] as? String
         val version = record.instance["definitionVersion"] as? String
         if (type != null && version != null) {
-            deletionGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
+            archiveGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
                 (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty())
         }
         instances.save(WorkflowInstanceNode.fromDomain(scope, record, objectMapper))

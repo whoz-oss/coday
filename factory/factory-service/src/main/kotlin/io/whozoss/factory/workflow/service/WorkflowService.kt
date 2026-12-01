@@ -172,8 +172,8 @@ class WorkflowService(
 
     /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
@@ -190,8 +190,8 @@ class WorkflowService(
 
     /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =

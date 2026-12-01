@@ -19,7 +19,7 @@ import java.time.ZoneOffset
  * pin ([assertPinsAvailable]).
  */
 @Component
-class WorkflowDefinitionDeletionGuard(
+class WorkflowDefinitionArchiveGuard(
     private val client: Neo4jClient,
     private val objectMapper: ObjectMapper,
 ) {
@@ -105,7 +105,7 @@ class WorkflowDefinitionDeletionGuard(
             val rows = client.query(
                 """
                 MATCH (i:WorkflowInstance {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey})
-                WHERE i.status = 'active' AND i.id > ${'$'}after
+                WHERE i.status = 'active' AND (${'$'}after = '' OR i.id > ${'$'}after)
                 OPTIONAL MATCH (p:WorkflowProjection {id: i.id})
                 WITH i, p WHERE p IS NULL
                 RETURN i.id AS id, i.instance AS instance ORDER BY id LIMIT 100

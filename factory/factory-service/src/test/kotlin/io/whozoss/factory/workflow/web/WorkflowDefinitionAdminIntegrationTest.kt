@@ -1,7 +1,7 @@
 package io.whozoss.factory.workflow.web
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import io.whozoss.factory.workflow.persistence.WorkflowDefinitionDeletionGuard
+import io.whozoss.factory.workflow.persistence.WorkflowDefinitionArchiveGuard
 import io.whozoss.factory.workflow.persistence.WorkflowDefinitionPinMigration
 import io.whozoss.factory.workflow.domain.WorkflowException
 import org.springframework.transaction.PlatformTransactionManager
@@ -52,7 +52,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     private lateinit var pinMigration: WorkflowDefinitionPinMigration
 
     @Autowired
-    private lateinit var deletionGuard: WorkflowDefinitionDeletionGuard
+    private lateinit var deletionGuard: WorkflowDefinitionArchiveGuard
 
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
