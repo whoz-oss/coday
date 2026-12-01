@@ -101,25 +101,11 @@ private fun usersCountCypher(filters: UsersListFilters): Pair<String, Map<String
     usersScope(filters, null).let { (scope, params) -> "$scope RETURN count(DISTINCT u)" to params }
 
 /**
- * The texts a users `fullText` filter is matched against: each field, plus the full name as displayed, in both orders, so
- * "jane smith" and "smith jane" find a user whose names are stored apart. A null name counts as empty, so
- * a one-name user has no stray space in the full name and a null never breaks the OR chain.
- */
-private val SEARCHED_TEXTS =
-    listOf(
-        "u.email",
-        "u.externalId",
-        "u.firstname",
-        "u.lastname",
-        "trim(COALESCE(u.firstname, '') + ' ' + COALESCE(u.lastname, ''))",
-        "trim(COALESCE(u.lastname, '') + ' ' + COALESCE(u.firstname, ''))",
-    )
-
-/**
- * The MATCH/WHERE selecting the listed users. Every caller-supplied value is a bound parameter and CONTAINS is
- * literal, so the filter text cannot change the statement. "Active" is the `removed` property, like every other
- * user and namespace read. `externalId IS NOT NULL` is meant to let the planner read the `:User(externalId)` index in
- * order; a namespace filter starts from the namespace's links.
+ * The MATCH/WHERE selecting the listed users. Every caller-supplied value is a bound parameter and the text matches
+ * are literal, so the filter text cannot change the statement. The matches are case-sensitive and not wrapped in a
+ * function, so `:User(externalId)` (STARTS WITH) and `user_email_text` (CONTAINS) can serve them. "Active" is the
+ * `removed` property, like every other user and namespace read. `externalId IS NOT NULL` is meant to let the planner
+ * read the `:User(externalId)` index in order; a namespace filter starts from the namespace's links.
  */
 private fun usersScope(
     filters: UsersListFilters,
@@ -138,7 +124,7 @@ private fun usersScope(
         params["afterExternalId"] = it
     }
     filters.fullText?.takeIf { it.isNotBlank() }?.let {
-        predicates += SEARCHED_TEXTS.joinToString(" OR ", "(", ")") { text -> $$"toLower($$text) CONTAINS toLower($fullText)" }
+        predicates += $$"(u.externalId STARTS WITH $fullText OR u.email CONTAINS $fullText)"
         params["fullText"] = it
     }
     return "$match WHERE ${predicates.joinToString(" AND ")}" to params

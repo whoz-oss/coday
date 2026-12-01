@@ -131,8 +131,8 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
 
     private fun namespaceWithPlainAndLiteralUsers(t: String): Triple<Namespace, User, User> {
         val ns = namespace()
-        val literal = user("lit-$t", lastname = "O'Brien.*$t")
-        val other = user("oth-$t", lastname = "plain$t")
+        val literal = user("lit-$t", email = "O'Brien.*$t")
+        val other = user("oth-$t", email = "plain$t")
         link(literal, ns, PermissionRelation.MEMBER)
         link(other, ns, PermissionRelation.MEMBER)
         return Triple(ns, literal, other)
@@ -204,35 +204,51 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             count(unknown) shouldBe 0
         }
 
-        "fullText matches email, externalId, firstname and lastname case-insensitively, whatever the null name properties" {
+        "fullText matches an email substring, case-sensitively" {
             val t = token()
-            val a = user("1-a-$t", email = "Zq$t@mail.io") // names stay null: a null must not break the OR chain
-            val b = user("2-ZQ$t")
-            val c = user("3-c-$t", firstname = "xZq$t")
-            val d = user("4-d-$t", lastname = "Zq$t y")
-            user("5-f-$t", email = "other@mail.io")
+            val hit = user("1-a-$t", email = "x.zq$t@mail.io")
+            user("2-b-$t", email = "other@mail.io")
 
-            val page = list(body(fullText = "zQ$t"))
-
-            page.externalIds() shouldContainExactly listOf(a, b, c, d).map { it.externalId }
-            count(fullText = "zQ$t") shouldBe 4
+            list(body(fullText = "zq$t@")).externalIds() shouldContainExactly listOf(hit.externalId)
+            count(fullText = "zq$t@") shouldBe 1
+            list(body(fullText = "ZQ$t@")).externalIds() shouldContainExactly emptyList()
+            count(fullText = "ZQ$t@") shouldBe 0
         }
 
-        "fullText spanning first and last name matches the full name in both orders, and the single fields still match" {
+        "fullText matches an externalId prefix or the whole externalId, case-sensitively, but not an infix" {
             val t = token()
-            val full = user("1-a-$t", firstname = "Jane$t", lastname = "Smith")
-            val firstOnly = user("2-b-$t", firstname = "Jane$t") // a null name must not leave a stray space in the full name
-            val otherLast = user("3-c-$t", firstname = "Jane$t", lastname = "Doe")
-            user("4-d-$t", lastname = "Smith$t")
+            val a = user("Ab-$t-1")
+            val b = user("Ab-$t-2")
 
-            val fullName = list(body(fullText = "jane$t smith"))
+            list(body(fullText = "Ab-$t")).externalIds() shouldContainExactly listOf(a, b).map { it.externalId }
+            list(body(fullText = a.externalId)).externalIds() shouldContainExactly listOf(a.externalId)
+            list(body(fullText = a.externalId.lowercase())).externalIds() shouldContainExactly emptyList()
+            list(body(fullText = "b-$t")).externalIds() shouldContainExactly emptyList()
+            count(fullText = "Ab-$t") shouldBe 2
+        }
 
-            fullName.externalIds() shouldContainExactly listOf(full.externalId)
-            count(fullText = "jane$t smith") shouldBe 1
-            list(body(fullText = "SMITH JANE$t")).externalIds() shouldContainExactly listOf(full.externalId)
-            list(body(fullText = "e$t sm")).externalIds() shouldContainExactly listOf(full.externalId)
-            list(body(fullText = "Jane$t")).externalIds() shouldContainExactly listOf(full, firstOnly, otherLast).map { it.externalId }
-            list(body(fullText = "jane$t  smith")).externalIds() shouldContainExactly emptyList()
+        "fullText does not match first name, last name or full name" {
+            val t = token()
+            user("1-a-$t", firstname = "Jane$t", lastname = "Smith$t")
+
+            listOf("Jane$t", "Smith$t", "Jane$t Smith$t").forEach { list(body(fullText = it)).externalIds() shouldContainExactly emptyList() }
+            count(fullText = "Jane$t") shouldBe 0
+        }
+
+        "a user matching both externalId and email is listed once, and results stay in externalId order" {
+            val t = token()
+            val both = user("m-$t-b", email = "m-$t@mail.io")
+            val prefixOnly = user("m-$t-a")
+            val emailOnly = user("a-$t", email = "who-m-$t@mail.io")
+
+            list(body(fullText = "m-$t")).externalIds() shouldContainExactly listOf(emailOnly, prefixOnly, both).map { it.externalId }
+            count(fullText = "m-$t") shouldBe 3
+        }
+
+        "the TEXT index on the user email exists" {
+            driver.session().use {
+                it.run("SHOW INDEXES YIELD name, type WHERE name = 'user_email_text' RETURN type").single()["type"].asString() shouldBe "TEXT"
+            }
         }
 
         "fullText is matched literally as a bound parameter: a wildcard-looking text matches only itself" {
