@@ -174,10 +174,205 @@
     font-size: 14px;
   }
 
-  &--team {
+  &--team,
+  &--room {
     color: var(--color-accent-800);
     border-color: var(--color-accent-300);
     background: var(--color-accent-200);
+  }
+}
+
+// The agents invited into the case (the room): a chip that opens the Share case panel, where they are managed.
+.case-chat__header-agents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent-800);
+  padding: 2px 7px;
+  border: 1px solid var(--color-accent-300);
+  border-radius: var(--radius-pill, 0);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+
+  .material-icons {
+    font-size: 14px;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--color-accent-200);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+// The message that gave an agent the floor: a compact marker of the room, centered between the bubbles.
+.case-chat__handoff {
+  flex-shrink: 0;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 90%;
+  min-width: 0;
+  padding: 4px 12px;
+  border: 1px dashed var(--color-accent-300);
+  border-radius: var(--radius-pill, var(--radius-md, 0));
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.case-chat__handoff-icon {
+  flex: none;
+  font-size: 15px;
+  color: var(--color-accent-700);
+}
+
+.case-chat__handoff-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  strong {
+    font-weight: 600;
+    color: var(--color-text);
+  }
+}
+
+.case-chat__handoff-time {
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: 0.65rem;
+  color: var(--color-text-tertiary);
+}
+
+// The hands the invited agents have up: one slim row each, above the composer, never over the conversation.
+.case-chat__hands {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.case-chat__hand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--color-accent-300);
+  border-radius: var(--radius-md, 0);
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg));
+  font-size: 13px;
+  animation: autocomplete-in 0.12s ease;
+}
+
+.case-chat__hand-icon {
+  flex: none;
+  font-size: 16px;
+  color: var(--color-accent-700);
+}
+
+.case-chat__hand-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.case-chat__hand-agent {
+  font-weight: 600;
+}
+
+.case-chat__hand-reason {
+  color: var(--color-text-secondary);
+}
+
+.case-chat__hand-action {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &--primary {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-text-inverse);
+
+    &:hover:not(:disabled) {
+      background: var(--color-accent);
+      opacity: 0.9;
+    }
+  }
+}
+
+.case-chat__hand-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-md, 0);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+
+  .material-icons {
+    font-size: 16px;
+  }
+
+  &:hover {
+    background: var(--color-bg-hover);
+    color: var(--color-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .case-chat__hand {
+    animation: none;
   }
 }
 

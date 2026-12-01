@@ -76,11 +76,28 @@
             <span
               class="case-chat__header-mode"
               [class.case-chat__header-mode--team]="mode === 'team'"
+              [class.case-chat__header-mode--room]="mode === 'room'"
               [title]="conversationModeHint()"
             >
-              <span class="material-icons" aria-hidden="true">{{ mode === 'team' ? 'groups' : 'person' }}</span>
-              {{ mode === 'team' ? 'Team' : 'Solo' }}
+              <span class="material-icons" aria-hidden="true">{{
+                mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person'
+              }}</span>
+              {{ mode === 'team' ? 'Team' : mode === 'room' ? 'Room' : 'Solo' }}
             </span>
+          }
+          @if (invitedAgents().length > 0) {
+            <!-- The agents listening to the discussion: the chip opens the Share case panel, where they are managed. -->
+            <button
+              type="button"
+              class="case-chat__header-agents"
+              [title]="invitedAgentsTitle()"
+              [attr.aria-label]="invitedAgentsTitle()"
+              [disabled]="isGuest()"
+              (click)="onInvitedAgentsClick()"
+            >
+              <span class="material-icons" aria-hidden="true">smart_toy</span>
+              {{ invitedAgents().length }}
+            </button>
           }
           @if (activeCase()?.runCostThreshold !== null && activeCase()?.runCostThreshold !== undefined) {
             <span class="case-chat__header-cost-threshold" title="Run cost threshold">
@@ -466,6 +483,24 @@
                     </div>
                   }
                 }
+              } @else if (item.kind === 'handoff') {
+                <!-- A person gave the floor to an agent that raised its hand: a compact marker of the room, not a bubble. -->
+                <div class="case-chat__handoff" role="status">
+                  <span class="material-icons case-chat__handoff-icon" aria-hidden="true">pan_tool</span>
+                  <span class="case-chat__handoff-text">
+                    <strong>{{ handoffGiver(item.event) }}</strong> gave the floor to
+                    <strong>{{ item.handRaise.agentName }}</strong>
+                    @if (item.handRaise.reason) {
+                      <span class="case-chat__handoff-reason"> &mdash; {{ item.handRaise.reason }}</span>
+                    }
+                  </span>
+                  <time
+                    class="case-chat__handoff-time"
+                    [attr.datetime]="item.event.timestamp"
+                    [title]="formatMessageTimestampTitle(item.event.timestamp)"
+                    >{{ formatMessageTime(item.event.timestamp) }}
+                  </time>
+                </div>
               } @else if (item.kind === 'delegation') {
                 <agentos-delegation-card [delegation]="item.delegation" [namespaceId]="namespaceId" />
               } @else if (item.kind === 'toolGroup') {
@@ -560,6 +595,42 @@
         </section>
       }
 
+      @if (handRaises().length > 0) {
+        <!-- The hands the invited agents have up: not a timeline item, a bar above the composer that the room settles by
+             giving the floor or dismissing. A guest sees them, but cannot act. -->
+        <section class="case-chat__hands" role="region" aria-label="Raised hands">
+          @for (hand of handRaises(); track hand.agentName) {
+            <div class="case-chat__hand">
+              <span class="material-icons case-chat__hand-icon" aria-hidden="true">pan_tool</span>
+              <span class="case-chat__hand-text">
+                <strong class="case-chat__hand-agent">{{ hand.agentName }}</strong>
+                <span class="case-chat__hand-reason"> &mdash; {{ hand.reason }}</span>
+              </span>
+              @if (canManageRoom()) {
+                <button
+                  type="button"
+                  class="case-chat__hand-action case-chat__hand-action--primary"
+                  [disabled]="!canYieldFloor()"
+                  [title]="yieldFloorTitle()"
+                  (click)="yieldFloor(hand)"
+                >
+                  Give the floor
+                </button>
+                <button
+                  type="button"
+                  class="case-chat__hand-dismiss"
+                  title="Dismiss"
+                  [attr.aria-label]="'Dismiss the hand of ' + hand.agentName"
+                  (click)="dismissHandRaise(hand)"
+                >
+                  <span class="material-icons" aria-hidden="true">close</span>
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
+
       <div class="case-chat__composer" dsBlueprint [class.case-chat__composer--paused]="runCostPaused()">
         @if (runCostPaused()) {
           <!-- A run stopped at its cost threshold asks its decision in place of the composer, like a question to the
@@ -616,9 +687,11 @@
                 ? 'Message the people of this case. As a guest, you cannot address agents.'
                 : teamChat()
                   ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
-                  : isRunning()
-                    ? 'Agent is working — use /btw to ask a side question'
-                    : 'Reply…'
+                  : roomChat()
+                    ? 'Message the room — the invited agents listen; @mention one to get a reply'
+                    : isRunning()
+                      ? 'Agent is working — use /btw to ask a side question'
+                      : 'Reply…'
             "
             rows="3"
             [value]="inputValue()"
@@ -655,7 +728,7 @@
               />
             }
             <span class="case-chat__actions-hint"></span>
-            @if (teamChat() && addressedAgent() && isRunning()) {
+            @if (roomChat() && addressedAgent() && isRunning()) {
               <div class="case-chat__notice-bar" role="status">
                 <span>Wait for the agent to finish before calling another one.</span>
               </div>
@@ -685,7 +758,7 @@
               @if (isRunning() && !isGuest()) {
                 <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
               }
-              @if (!isRunning() || teamChat()) {
+              @if (!isRunning() || roomChat()) {
                 <ds-icon-button
                   icon="send"
                   variant="primary"

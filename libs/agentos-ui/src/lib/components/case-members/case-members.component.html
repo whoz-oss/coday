@@ -121,6 +121,54 @@
         }
       </fieldset>
 
+      <fieldset class="case-members__section">
+        <legend class="case-members__label">
+          Agents
+          <span class="case-members__label-hint">listening to the discussion</span>
+        </legend>
+
+        @if (selectedAgents().length === 0) {
+          <p class="case-members__empty-hint">No agents invited.</p>
+        } @else {
+          <ul class="case-members__members case-members__agents">
+            @for (agent of selectedAgents(); track agent.name) {
+              <li class="case-members__member">
+                <div class="case-members__member-info">
+                  <span class="case-members__member-name">&#64;{{ agent.name }}</span>
+                  @if (agent.description) {
+                    <span class="case-members__member-email">{{ agent.description }}</span>
+                  }
+                </div>
+                <button
+                  class="case-members__member-remove"
+                  type="button"
+                  [title]="'Remove ' + agent.name"
+                  (click)="removeAgent(agent.name)"
+                >
+                  &#215;
+                </button>
+              </li>
+            }
+          </ul>
+          <p class="case-members__hint">
+            Invited agents listen silently and raise their hand when they spot a risk or a blind spot.
+          </p>
+        }
+
+        @if (agentLimitReached()) {
+          <p class="case-members__hint" role="status">
+            At most {{ maxInvitedAgents }} agents can be invited into a case.
+          </p>
+        }
+
+        <ds-autocomplete-input
+          [dataSource]="agentDataSource"
+          [disabled]="agentLimitReached()"
+          placeholder="Invite an agent…"
+          (itemSelected)="onAgentSelected($event)"
+        />
+      </fieldset>
+
       @if (errorMessage()) {
         <p class="case-members__error">{{ errorMessage() }}</p>
       }

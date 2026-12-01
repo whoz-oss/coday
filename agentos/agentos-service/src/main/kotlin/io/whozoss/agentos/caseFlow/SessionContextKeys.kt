@@ -38,4 +38,12 @@ object SessionContextKeys {
 
     /** Last name, in [USER_CONTEXT]. */
     const val LAST_NAME = "lastName"
+
+    /**
+     * Written by agentos on the message that gives the floor to an agent that raised its hand
+     * ([CaseService.yieldFloorToAgent]): a map with `agentName`, `reason`, `invitedBy` (who gave the floor) and
+     * `instructions` (what the agent is told). Shown to the LLM with the rest of the context, and to the clients,
+     * which render the message as a marker ("agent given the floor by someone") rather than as a plain message.
+     */
+    const val HAND_RAISE = "handRaise"
 }

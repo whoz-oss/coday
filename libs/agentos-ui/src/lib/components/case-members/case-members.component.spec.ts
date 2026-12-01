@@ -1,14 +1,19 @@
 import { TestBed } from '@angular/core/testing'
+import { signal } from '@angular/core'
 import { By } from '@angular/platform-browser'
-import { AutocompleteItem, ConfirmDialogComponent } from '@whoz-oss/design-system'
+import { AutocompleteInputComponent, AutocompleteItem, ConfirmDialogComponent } from '@whoz-oss/design-system'
 import {
+  AgentConfig,
   CaseMembershipControllerService,
   MemberItem,
   MemberItemRoleEnum,
   NamespaceMembershipControllerService,
+  User,
   UserControllerService,
 } from '@whoz-oss/agentos-api-client'
-import { firstValueFrom, of, throwError } from 'rxjs'
+import { firstValueFrom, of, Subject, throwError } from 'rxjs'
+import { AgentStateService } from '../../services/agent-state.service'
+import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { UserStateService } from '../../services/user-state.service'
 import { CaseMembersComponent } from './case-members.component'
 
@@ -38,6 +43,15 @@ describe('CaseMembersComponent', () => {
   }
   let namespaceMembership: { getMembersNamespaceMembership: jest.Mock }
   let userController: { listAllUser: jest.Mock }
+  let agentRoom: { listAgents: jest.Mock; updateAgents: jest.Mock }
+  let agentState: { listEffective: jest.Mock }
+
+  /** The agents of the namespace the user may invite, as the effective search would list them. */
+  const effectiveAgents: AgentConfig[] = [
+    { name: 'Architect', description: 'Reviews the design', modelName: 'm' },
+    { name: 'QA-Architect', description: 'Looks for test gaps', modelName: 'm' },
+    { name: 'Writer', modelName: 'm' },
+  ]
 
   /** The real CaseMemberStateService runs on top of mocked API services, so the spec sees which endpoints are hit. */
   function render(isAdmin: boolean) {
@@ -47,6 +61,8 @@ describe('CaseMembersComponent', () => {
         { provide: CaseMembershipControllerService, useValue: caseMembership },
         { provide: NamespaceMembershipControllerService, useValue: namespaceMembership },
         { provide: UserControllerService, useValue: userController },
+        { provide: CaseAgentRoomStateService, useValue: agentRoom },
+        { provide: AgentStateService, useValue: agentState },
         { provide: UserStateService, useValue: { currentUser: () => ({ id: 'me', isAdmin }), loadMe: jest.fn() } },
       ],
     })
@@ -72,6 +88,8 @@ describe('CaseMembersComponent', () => {
     }
     namespaceMembership = { getMembersNamespaceMembership: jest.fn().mockReturnValue(of(namespaceMembers)) }
     userController = { listAllUser: jest.fn().mockReturnValue(of([])) }
+    agentRoom = { listAgents: jest.fn().mockReturnValue(of([])), updateAgents: jest.fn() }
+    agentState = { listEffective: jest.fn().mockReturnValue(of(effectiveAgents)) }
   })
 
   it.each([
@@ -102,6 +120,288 @@ describe('CaseMembersComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Failed to load case members')
     expect(fixture.nativeElement.textContent).toContain('me@example.com')
     expect(await suggestedIds(fixture)).toEqual([])
+  })
+
+  describe('agents invited into the room', () => {
+    const architect = { name: 'Architect', description: 'Reviews the design' }
+    const qa = { name: 'QA-Architect', description: 'Looks for test gaps' }
+    const colleagueItem: AutocompleteItem = {
+      id: 'ns-colleague',
+      name: 'colleague',
+      description: 'colleague@example.com',
+    }
+
+    const agentsSection = (fixture: ReturnType<typeof render>): HTMLElement =>
+      fixture.nativeElement.querySelectorAll('.case-members__section')[2]
+    const agentAutocomplete = (fixture: ReturnType<typeof render>): AutocompleteInputComponent =>
+      fixture.debugElement.queryAll(By.css('ds-autocomplete-input'))[2]!.componentInstance
+    const searchAgents = async (fixture: ReturnType<typeof render>, query: string): Promise<string[]> =>
+      (await firstValueFrom(fixture.componentInstance['agentDataSource'].search(query))).map((item) => item.id)
+    /** Picks [name] in the agent autocomplete, as a click on a suggestion does. */
+    const invite = (fixture: ReturnType<typeof render>, name: string): void => {
+      fixture.componentInstance['onAgentSelected']({ id: name, name })
+      fixture.detectChanges()
+    }
+    /** Renders the panel and spies on what it asks to close. */
+    function renderWithCloseSpy(): { fixture: ReturnType<typeof render>; closed: jest.Mock } {
+      const fixture = render(false)
+      const closed = jest.fn()
+      fixture.componentInstance.closeRequested.subscribe(closed)
+      return { fixture, closed }
+    }
+
+    it('is a third section, under the members and the guests, that says nobody is invited', () => {
+      const fixture = render(false)
+
+      const section = agentsSection(fixture)
+      expect(section.querySelector('legend')?.textContent).toContain('Agents')
+      expect(section.querySelector('.case-members__label-hint')?.textContent).toContain('listening to the discussion')
+      expect(section.textContent).toContain('No agents invited.')
+      expect(section.querySelector('ds-autocomplete-input')).not.toBeNull()
+      expect(agentRoom.listAgents).toHaveBeenCalledWith(CASE_ID)
+      expect(agentState.listEffective).toHaveBeenCalledWith(NS_ID)
+    })
+
+    it('lists the invited agents with their description, removable, and explains what they do', () => {
+      agentRoom.listAgents.mockReturnValue(of([architect, { name: 'Dev', description: null }]))
+      const fixture = render(false)
+
+      const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+      expect(rows).toHaveLength(2)
+      expect(rows[0]!.querySelector('.case-members__member-name')?.textContent).toBe('@Architect')
+      expect(rows[0]!.querySelector('.case-members__member-email')?.textContent).toBe('Reviews the design')
+      // No description: no empty line.
+      expect(rows[1]!.querySelector('.case-members__member-email')).toBeNull()
+      expect(rows[0]!.querySelector('.case-members__member-remove')).not.toBeNull()
+      expect(agentsSection(fixture).textContent).toContain('listen silently and raise their hand')
+      expect(agentsSection(fixture).textContent).not.toContain('No agents invited.')
+    })
+
+    it('suggests the agents of the namespace by name or description, never the ones already invited', async () => {
+      agentRoom.listAgents.mockReturnValue(of([architect]))
+      const fixture = render(false)
+
+      expect(await searchAgents(fixture, 'arch')).toEqual(['QA-Architect'])
+      expect(await searchAgents(fixture, 'design')).toEqual([])
+      expect(await searchAgents(fixture, 'gaps')).toEqual(['QA-Architect'])
+    })
+
+    it('keeps the panel usable, with no agents, when they cannot be loaded', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+      agentRoom.listAgents.mockReturnValue(throwError(() => ({ status: 404 })))
+      agentState.listEffective.mockReturnValue(throwError(() => ({ status: 500 })))
+      const fixture = render(false)
+
+      expect(fixture.nativeElement.textContent).not.toContain('Failed to load case members')
+      expect(agentsSection(fixture).textContent).toContain('No agents invited.')
+      expect(await searchAgents(fixture, 'a')).toEqual([])
+      warn.mockRestore()
+    })
+
+    it('adds a picked agent to the list at once, once, and stops suggesting it', async () => {
+      const fixture = render(false)
+
+      invite(fixture, 'Architect')
+      invite(fixture, 'Architect')
+
+      const names = Array.from(agentsSection(fixture).querySelectorAll('.case-members__member-name')).map(
+        (name) => name.textContent
+      )
+      expect(names).toEqual(['@Architect'])
+      expect(await searchAgents(fixture, 'architect')).toEqual(['QA-Architect'])
+      expect(agentRoom.updateAgents).not.toHaveBeenCalled()
+    })
+
+    it('saves the invited agents on Save, without touching the members, then closes', () => {
+      agentRoom.updateAgents.mockReturnValue(of([architect, qa]))
+      const { fixture, closed } = renderWithCloseSpy()
+      invite(fixture, 'Architect')
+      invite(fixture, 'QA-Architect')
+
+      fixture.componentInstance['submit']()
+
+      expect(agentRoom.updateAgents).toHaveBeenCalledWith(CASE_ID, ['Architect', 'QA-Architect'])
+      expect(caseMembership.updateMembersCaseMembership).not.toHaveBeenCalled()
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('saves the removal of an invited agent, and an emptied room', () => {
+      agentRoom.listAgents.mockReturnValue(of([architect, qa]))
+      agentRoom.updateAgents.mockReturnValueOnce(of([architect])).mockReturnValueOnce(of([]))
+      const { fixture, closed } = renderWithCloseSpy()
+      const remove = (name: string) =>
+        (
+          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member')).find((row) =>
+            row.textContent?.includes(name)
+          )!.querySelector('.case-members__member-remove') as HTMLButtonElement
+        ).click()
+
+      remove('QA-Architect')
+      fixture.detectChanges()
+      fixture.componentInstance['submit']()
+      expect(agentRoom.updateAgents).toHaveBeenLastCalledWith(CASE_ID, ['Architect'])
+
+      remove('Architect')
+      fixture.detectChanges()
+      fixture.componentInstance['submit']()
+      expect(agentRoom.updateAgents).toHaveBeenLastCalledWith(CASE_ID, [])
+      expect(closed).toHaveBeenCalledTimes(2)
+    })
+
+    it('closes at once, calling nothing, when neither the members nor the agents changed', () => {
+      agentRoom.listAgents.mockReturnValue(of([architect, qa]))
+      const { fixture, closed } = renderWithCloseSpy()
+
+      // Same agents, picked again in another order: not a change.
+      fixture.componentInstance['removeAgent']('Architect')
+      invite(fixture, 'Architect')
+      fixture.componentInstance['submit']()
+
+      expect(agentRoom.updateAgents).not.toHaveBeenCalled()
+      expect(caseMembership.updateMembersCaseMembership).not.toHaveBeenCalled()
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('saves only the members when only they changed', () => {
+      caseMembership.updateMembersCaseMembership.mockReturnValue(of([...caseMembers, namespaceMembers[1]!]))
+      const { fixture, closed } = renderWithCloseSpy()
+      fixture.componentInstance['onMemberSelected'](colleagueItem)
+
+      fixture.componentInstance['submit']()
+
+      expect(caseMembership.updateMembersCaseMembership).toHaveBeenCalledTimes(1)
+      expect(agentRoom.updateAgents).not.toHaveBeenCalled()
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('saves both when both changed, and closes once, after the two', () => {
+      caseMembership.updateMembersCaseMembership.mockReturnValue(of([...caseMembers, namespaceMembers[1]!]))
+      agentRoom.updateAgents.mockReturnValue(of([architect]))
+      const { fixture, closed } = renderWithCloseSpy()
+      fixture.componentInstance['onMemberSelected'](colleagueItem)
+      invite(fixture, 'Architect')
+
+      fixture.componentInstance['submit']()
+
+      expect(caseMembership.updateMembersCaseMembership).toHaveBeenCalledWith(CASE_ID, [
+        { userId: 'ns-colleague', role: 'MEMBER' },
+      ])
+      expect(agentRoom.updateAgents).toHaveBeenCalledWith(CASE_ID, ['Architect'])
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('says why the server refused the agents, with its own message, and stays open', () => {
+      agentRoom.updateAgents.mockReturnValue(
+        throwError(() => ({ status: 400, error: { message: "Agent 'Ghost' is not available in this namespace" } }))
+      )
+      const { fixture, closed } = renderWithCloseSpy()
+      invite(fixture, 'Ghost')
+
+      fixture.componentInstance['submit']()
+      fixture.detectChanges()
+
+      expect(fixture.nativeElement.querySelector('.case-members__error')?.textContent).toContain('Ghost')
+      expect(closed).not.toHaveBeenCalled()
+      expect(fixture.componentInstance['isSubmitting']()).toBe(false)
+    })
+
+    it('keeps what the members saved when the agents are refused, and stays open', () => {
+      caseMembership.updateMembersCaseMembership.mockReturnValue(of([...caseMembers, namespaceMembers[1]!]))
+      agentRoom.updateAgents.mockReturnValue(throwError(() => ({ status: 403 })))
+      const { fixture, closed } = renderWithCloseSpy()
+      fixture.componentInstance['onMemberSelected'](colleagueItem)
+      invite(fixture, 'Architect')
+
+      fixture.componentInstance['submit']()
+      fixture.detectChanges()
+
+      expect(fixture.nativeElement.querySelector('.case-members__error')?.textContent).toContain(
+        'Only a case admin can invite agents'
+      )
+      expect(closed).not.toHaveBeenCalled()
+      // The members are saved: saving again must not send them a second time.
+      caseMembership.updateMembersCaseMembership.mockClear()
+      agentRoom.updateAgents.mockReturnValue(of([architect]))
+      fixture.componentInstance['submit']()
+      expect(caseMembership.updateMembersCaseMembership).not.toHaveBeenCalled()
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops at ten agents: the autocomplete is disabled and says why', () => {
+      const ten = Array.from({ length: 10 }, (_, i) => ({ name: `agent-${i}`, description: null }))
+      agentRoom.listAgents.mockReturnValue(of(ten))
+      const fixture = render(false)
+
+      expect(agentAutocomplete(fixture).disabled).toBe(true)
+      expect(agentsSection(fixture).textContent).toContain('At most 10 agents')
+      invite(fixture, 'Eleventh')
+      expect(fixture.componentInstance['selectedAgents']()).toHaveLength(10)
+    })
+
+    it('leaves the autocomplete enabled below ten agents', () => {
+      agentRoom.listAgents.mockReturnValue(of([architect]))
+      const fixture = render(false)
+
+      expect(agentAutocomplete(fixture).disabled).toBe(false)
+      expect(agentsSection(fixture).textContent).not.toContain('At most 10 agents')
+    })
+
+    it('waits for the current user before listing the agents that can be invited, which depend on who they are', () => {
+      const me = signal<User | null>(null)
+      const loadedMe = new Subject<User>()
+      TestBed.configureTestingModule({
+        imports: [CaseMembersComponent],
+        providers: [
+          { provide: CaseMembershipControllerService, useValue: caseMembership },
+          { provide: NamespaceMembershipControllerService, useValue: namespaceMembership },
+          { provide: UserControllerService, useValue: userController },
+          { provide: CaseAgentRoomStateService, useValue: agentRoom },
+          { provide: AgentStateService, useValue: agentState },
+          { provide: UserStateService, useValue: { currentUser: me, loadMe: jest.fn(() => loadedMe) } },
+        ],
+      })
+      const fixture = TestBed.createComponent(CaseMembersComponent)
+      fixture.componentRef.setInput('caseId', CASE_ID)
+      fixture.componentRef.setInput('namespaceId', NS_ID)
+      fixture.detectChanges()
+
+      expect(agentState.listEffective).not.toHaveBeenCalled()
+      expect(caseMembership.getMembersCaseMembership).not.toHaveBeenCalled()
+
+      // What loadMe does: the user is in the state before the call answers.
+      me.set({ id: 'me' } as User)
+      loadedMe.next({ id: 'me' } as User)
+      fixture.detectChanges()
+
+      expect(agentState.listEffective).toHaveBeenCalledWith(NS_ID)
+      expect(fixture.componentInstance['selectedMembers']()).toHaveLength(1)
+    })
+
+    it('still loads the panel when the current user cannot be loaded', () => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      TestBed.configureTestingModule({
+        imports: [CaseMembersComponent],
+        providers: [
+          { provide: CaseMembershipControllerService, useValue: caseMembership },
+          { provide: NamespaceMembershipControllerService, useValue: namespaceMembership },
+          { provide: UserControllerService, useValue: userController },
+          { provide: CaseAgentRoomStateService, useValue: agentRoom },
+          { provide: AgentStateService, useValue: agentState },
+          {
+            provide: UserStateService,
+            useValue: { currentUser: signal<User | null>(null), loadMe: () => throwError(() => ({ status: 500 })) },
+          },
+        ],
+      })
+      const fixture = TestBed.createComponent(CaseMembersComponent)
+      fixture.componentRef.setInput('caseId', CASE_ID)
+      fixture.componentRef.setInput('namespaceId', NS_ID)
+      fixture.detectChanges()
+
+      expect(fixture.componentInstance['selectedMembers']()).toHaveLength(1)
+      expect(fixture.nativeElement.textContent).not.toContain('Failed to load case members')
+      error.mockRestore()
+    })
   })
 
   describe('guests, invited from outside the namespace', () => {

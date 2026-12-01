@@ -258,6 +258,8 @@ class CaseController(
                     // modelName is not changed here for the same reason. See setModel.
                     // summary and summaryMessageCount are not changed here either: they belong to
                     // CaseSummaryService, a client cannot overwrite them.
+                    // invitedAgentNames is not changed here either: see PUT /api/cases/{caseId}/agents
+                    // (CaseAgentRoomController), which validates the agents.
                 )
             }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
@@ -539,6 +541,7 @@ internal fun toDto(entity: Case) =
         reasoningEffort = entity.reasoningEffort,
         modelName = entity.modelName,
         summary = entity.summary,
+        invitedAgentNames = entity.invitedAgentNames,
         created = entity.metadata.created,
         modified = entity.metadata.modified,
         // lastMessageAt is not stored on Case — it is resolved at list time by

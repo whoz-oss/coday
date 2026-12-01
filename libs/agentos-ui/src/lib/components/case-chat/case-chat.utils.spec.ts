@@ -14,6 +14,7 @@ import {
 import {
   effectiveConversation,
   findLegitimateAnswer,
+  handRaiseContextOf,
   isAuthorOf,
   isTeammateOf,
   rerunErrorMessage,
@@ -347,6 +348,61 @@ describe('textOfMessage and withText', () => {
     withText(event, 'new')
 
     expect(textOfMessage(event)).toBe('old')
+  })
+})
+
+describe('handRaiseContextOf', () => {
+  const withContext = (sessionContext: Record<string, unknown> | undefined): CaseMessageEvent =>
+    ({ ...message('m-1', ActorRoleEnum.USER), sessionContext }) as CaseMessageEvent
+
+  it('reads who gave the floor, to whom and for what', () => {
+    const event = withContext({
+      handRaise: { agentName: 'QA-Architect', reason: 'The retry is untested', invitedBy: 'Benjamin', instructions: 'x' },
+    })
+
+    expect(handRaiseContextOf(event)).toEqual({
+      agentName: 'QA-Architect',
+      reason: 'The retry is untested',
+      invitedBy: 'Benjamin',
+    })
+  })
+
+  it('does not carry the instructions given to the agent: they are for the model', () => {
+    const event = withContext({ handRaise: { agentName: 'A', reason: 'r', instructions: 'secret' } })
+
+    expect(handRaiseContextOf(event)).toEqual({ agentName: 'A', reason: 'r' })
+  })
+
+  it('is null for a message without a hand raise, or with a session context of another shape', () => {
+    expect(handRaiseContextOf(withContext(undefined))).toBeNull()
+    expect(handRaiseContextOf(withContext({ page: 'home' }))).toBeNull()
+    expect(handRaiseContextOf(withContext({ handRaise: 'yes' }))).toBeNull()
+    expect(handRaiseContextOf(withContext({ handRaise: null }))).toBeNull()
+  })
+
+  it('is null when the agent or the reason is missing, so that no marker is shown with holes in it', () => {
+    expect(handRaiseContextOf(withContext({ handRaise: { reason: 'r' } }))).toBeNull()
+    expect(handRaiseContextOf(withContext({ handRaise: { agentName: '', reason: 'r' } }))).toBeNull()
+    expect(handRaiseContextOf(withContext({ handRaise: { agentName: 'A' } }))).toBeNull()
+  })
+
+  it('is null for a passive message to the room, or for an agent message, that carries the same context', () => {
+    const context = { handRaise: { agentName: 'A', reason: 'r', invitedBy: 'Benjamin' } }
+    const passive = { ...withContext(context), startsAgentTurn: false } as CaseMessageEvent
+    const fromAgent = { ...message('m-2', ActorRoleEnum.AGENT), sessionContext: context } as CaseMessageEvent
+
+    expect(handRaiseContextOf(passive)).toBeNull()
+    expect(handRaiseContextOf(fromAgent)).toBeNull()
+  })
+
+  it('reads a message that starts an agent turn, whether it says so or leaves it out', () => {
+    const context = { handRaise: { agentName: 'A', reason: 'r' } }
+
+    expect(handRaiseContextOf({ ...withContext(context), startsAgentTurn: true } as CaseMessageEvent)).toEqual({
+      agentName: 'A',
+      reason: 'r',
+    })
+    expect(handRaiseContextOf(withContext(context))).toEqual({ agentName: 'A', reason: 'r' })
   })
 })
 

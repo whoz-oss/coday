@@ -265,6 +265,42 @@ interface CaseService : EntityService<Case, UUID> {
     ): Case
 
     /**
+     * Replace the agents invited into the case as silent observers ([Case.invitedAgentNames]) with [agentNames].
+     *
+     * The names are stored as given: checking that they are agents the caller may use is the caller's job (see
+     * [CaseAgentRoomController]). Goes through [edit], so only that field changes.
+     *
+     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist or is soft-deleted
+     * @throws [io.whozoss.agentos.exception.ConflictException] if concurrent writes keep winning
+     */
+    fun setInvitedAgents(
+        caseId: UUID,
+        agentNames: List<String>,
+    ): Case
+
+    /**
+     * Give the floor to [agentName], which raised its hand in the case for [reason]: a normal agent turn starts, run
+     * by [actor] and charged to their budget, exactly as if [actor] had addressed the agent by name.
+     *
+     * The turn opens with a message of [actor] that names the agent and the point it raised (plus [guidance] when it
+     * is not blank), whose `sessionContext` carries a `handRaise` entry (`agentName`, `reason`, `invitedBy`, and the
+     * `instructions` given to the agent), so that clients can show the floor was given. The hand of the agent, if
+     * still up, is lowered once the turn is admitted, as answered rather than dismissed.
+     *
+     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist
+     * @throws [io.whozoss.agentos.exception.ConflictException] if the case is terminated
+     * @throws [io.whozoss.agentos.exception.BadRequestException] if [agentName] is not an agent [actor] can use here
+     * @throws org.springframework.web.server.ResponseStatusException (409) if a turn is already active
+     */
+    fun yieldFloorToAgent(
+        caseId: UUID,
+        actor: Actor,
+        agentName: String,
+        reason: String,
+        guidance: String? = null,
+    )
+
+    /**
      * Start a turn that a [CaseLaunchGate] held back, if there is one to start.
      *
      * Resumes a `PENDING` case whose turn was deferred by this process and nothing else: a case

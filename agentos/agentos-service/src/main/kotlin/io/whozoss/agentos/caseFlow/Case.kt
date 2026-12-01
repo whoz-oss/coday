@@ -97,4 +97,14 @@ data class Case(
      * rule (a new summary once enough user messages have followed). Null when there is no summary yet.
      */
     val summaryMessageCount: Int? = null,
+    /**
+     * Names of the agents invited into the case as silent observers (the "room"): they watch the discussion and
+     * raise their hand ([CaseRoomObserverService]) when they spot a risk, a contradiction or a blind spot. A name is
+     * the exact [io.whozoss.agentos.agentConfig.AgentConfig.name] of an agent deployed in the namespace of the case.
+     * Empty means nobody observes, which is the default.
+     *
+     * Written by [CaseService.setInvitedAgents] only: REST clients cannot set it through create and update, nor
+     * through `PUT /api/cases/{id}` (which keeps it as it is).
+     */
+    val invitedAgentNames: List<String> = emptyList(),
 ) : Entity

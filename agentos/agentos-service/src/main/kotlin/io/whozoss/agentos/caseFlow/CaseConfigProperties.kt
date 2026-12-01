@@ -14,6 +14,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * - AGENTOS_CASE_GLOBAL_EVENTS_POLL_INTERVAL_MS
  * - AGENTOS_CASE_SUMMARY_ENABLED
  * - AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT
+ * - AGENTOS_CASE_ROOM_OBSERVER_ENABLED
+ * - AGENTOS_CASE_ROOM_OBSERVER_DEBOUNCE_MS
  *
  * Example (application.yml):
  * ```yaml
@@ -24,6 +26,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *     global-events-poll-interval-ms: 5000  # 5 s (default)
  *     summary-enabled: true            # case summaries feeding the case search (default)
  *     admin-case-listing-default: OWN       # OWN, SWITCH or ALL (default OWN)
+ *     room-observer-enabled: true           # invited agents watch the case and raise their hand (default)
+ *     room-observer-debounce-ms: 3500       # quiet time after a human message before the observer reads (default)
  * ```
  */
 @ConfigurationProperties(prefix = "agentos.case")
@@ -88,4 +92,21 @@ data class CaseConfigProperties(
      * Defaults to [AdminCaseListing.OWN].
      */
     val adminCaseListingDefault: AdminCaseListing = AdminCaseListing.OWN,
+
+    /**
+     * Whether the agents invited into a case ([Case.invitedAgentNames]) watch its discussion and raise their hand
+     * ([CaseRoomObserverService]). Each evaluation is one small utility LLM call on the namespace default model.
+     * Set to false to switch the feature off: invited agents stay listed, and no hand is raised.
+     *
+     * Defaults to true.
+     */
+    val roomObserverEnabled: Boolean = true,
+
+    /**
+     * Quiet time, after a human message of a case, before its observer reads the discussion. A new human message
+     * during that time restarts it, so that a burst of messages costs one evaluation, not one per message.
+     *
+     * Defaults to 3.5 s (3 500 ms).
+     */
+    val roomObserverDebounceMs: Long = 3_500L,
 )

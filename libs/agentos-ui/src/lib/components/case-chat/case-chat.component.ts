@@ -67,8 +67,10 @@ import {
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { CaseStateService } from '../../services/case-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
-import { memberMentions } from '../composer-autocomplete/member-mention'
-import { MemberMention } from '../composer-autocomplete/member-mention'
+import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
+import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.models'
+import { leadingMentionOf, yieldFloorErrorMessage } from '../../services/case-agent-room.utils'
+import { MemberMention, memberMentions } from '../composer-autocomplete/member-mention'
 import { memberLabel } from '../namespace-members/namespace-members.util'
 import { avatarUrlsOf, hueOf, initialsOf, PresentMember, presentMembers } from './case-presence'
 import { gravatarUrl } from '../../services/gravatar.utils'
@@ -118,6 +120,7 @@ import { CaseMembersComponent } from '../case-members/case-members.component'
 import {
   effectiveConversation,
   findLegitimateAnswer,
+  handRaiseContextOf,
   isAuthorOf,
   isTeammateOf,
   rerunErrorMessage,
@@ -277,6 +280,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly aiModels = inject(AiModelStateService)
   private readonly userState = inject(UserStateService)
   private readonly memberState = inject(CaseMemberStateService)
+  private readonly agentRoom = inject(CaseAgentRoomStateService)
   /** The reply typed and not sent, kept per case until it is sent (#1812). */
   private readonly drafts = inject(ComposerDraftService)
 
@@ -456,19 +460,42 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected readonly teamChat = computed(() => this.memberCount() > 1)
 
+  /** The agents invited into the case as silent observers (the "room"); empty until they are loaded. */
+  protected readonly invitedAgents = signal<CaseInvitedAgent[]>([])
+
   /**
-   * Who the next message reaches, said in the header: `solo` (every message goes to the agent) or `team` (the agent
-   * answers only when it is @mentioned). Null until the members are known, so that a shared case does not flash as solo.
+   * The case is a room as soon as it is shared with someone else OR has invited agents, a person alone with their
+   * agents included. A room is read on the collaborative stream (which carries the raised hands even while the case is
+   * idle), and its messages are plain messages to the room unless an agent is addressed: that is what lets the invited
+   * agents listen and raise their hand, where the legacy solo mode would send every message to the default agent.
+   * Without invited agents and with nobody else, nothing changes: the case is the legacy solo conversation.
    */
-  protected readonly conversationMode = computed<'solo' | 'team' | null>(() =>
-    this.memberCount() === 0 ? null : this.teamChat() ? 'team' : 'solo'
+  protected readonly roomChat = computed(() => this.teamChat() || this.invitedAgents().length > 0)
+
+  /**
+   * Who the next message reaches, said in the header: `solo` (every message goes to the agent), `team` (the agent
+   * answers only when it is @mentioned) or `room` (alone with invited agents: they listen, and answer when @mentioned).
+   * Null until the members are known, so that a shared case does not flash as solo.
+   */
+  protected readonly conversationMode = computed<'solo' | 'team' | 'room' | null>(() =>
+    this.memberCount() === 0 ? null : this.teamChat() ? 'team' : this.invitedAgents().length > 0 ? 'room' : 'solo'
   )
 
   /** What the mode chip of the header says on hover. */
-  protected readonly conversationModeHint = computed(() =>
-    this.conversationMode() === 'team'
-      ? 'Team conversation: your messages are for the people of the case. @mention an agent to get a reply; @mentioning a person only notifies them.'
-      : 'Solo conversation: every message you send goes straight to the agent.'
+  protected readonly conversationModeHint = computed(() => {
+    switch (this.conversationMode()) {
+      case 'team':
+        return 'Team conversation: your messages are for the people of the case. @mention an agent to get a reply; @mentioning a person only notifies them.'
+      case 'room':
+        return 'Room conversation: the invited agents listen to your messages and raise their hand when they spot a risk. @mention an agent to get a reply.'
+      default:
+        return 'Solo conversation: every message you send goes straight to the agent.'
+    }
+  })
+
+  /** The tooltip of the invited agents chip of the header. */
+  protected readonly invitedAgentsTitle = computed(
+    () => `Invited agents: ${this.invitedAgents().map((agent) => agent.name).join(', ')}`
   )
 
   /** The people the case is shared with, as last read. */
@@ -554,9 +581,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   protected readonly addressedAgent = computed(() => {
     if (this.isGuest()) return null
-    const name = this.selectedTeamAgent()
     const text = this.inputValue().trimStart()
-    return name && (text === `@${name}` || text.startsWith(`@${name} `) || text.startsWith(`@${name}\n`)) ? name : null
+    const name = this.selectedTeamAgent()
+    if (name && (text === `@${name}` || text.startsWith(`@${name} `) || text.startsWith(`@${name}\n`))) return name
+    // An invited agent typed by hand (`@Architect hello`) is addressed as well as one picked in the suggestions.
+    const typed = leadingMentionOf(text)
+    return typed && this.invitedAgents().some((agent) => agent.name === typed) ? typed : null
   })
 
   /**
@@ -680,17 +710,159 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private applyMemberCount(count: number): void {
     const wasTeamChat = this.teamChat()
+    const wasRoom = this.roomChat()
     this.memberCount.set(count)
-    if (this.teamChat() === wasTeamChat) return
-    this.selectedTeamAgent.set(null)
-    this.autocomplete.effortSuggestions.set([])
-    if (this.eventSource || this.streamUnavailable()) this.retryStream()
+    this.settleRoomChange(wasTeamChat, wasRoom)
   }
 
-  /** The sharing panel was saved or dismissed: close the drawer, and read the members again, they may have changed. */
+  /**
+   * Reacts to the case becoming (or ceasing to be) a team discussion or a room. A change of what the stream
+   * subscribes to (collaborative or not) reopens it; the draft and the timeline are kept.
+   */
+  private settleRoomChange(wasTeamChat: boolean, wasRoom: boolean): void {
+    if (this.teamChat() === wasTeamChat && this.roomChat() === wasRoom) return
+    this.selectedTeamAgent.set(null)
+    this.autocomplete.effortSuggestions.set([])
+    if (this.roomChat() !== wasRoom && (this.eventSource || this.streamUnavailable())) this.retryStream()
+    // Only the collaborative stream carries the hands: without a room there is none left to show.
+    if (!this.roomChat()) this.handRaises.set([])
+  }
+
+  /** The invited agents request in flight, dropped when the chat moves to another case or asks again. */
+  private invitedAgentsRequest: Subscription | null = null
+
+  /**
+   * Reads the agents invited into the case, which decides with the members whether the case is a room. A failure
+   * leaves the chat as it is.
+   */
+  private loadInvitedAgents(): void {
+    this.invitedAgentsRequest?.unsubscribe()
+    const caseIdAtRequest = this.caseId
+    this.invitedAgentsRequest = this.agentRoom
+      .listAgents(caseIdAtRequest)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (agents) => {
+          if (this.caseId !== caseIdAtRequest) return
+          this.applyInvitedAgents(Array.isArray(agents) ? agents : [])
+        },
+        error: (err) => console.warn('[CaseChat] Failed to load the invited agents of the case', err),
+      })
+  }
+
+  private applyInvitedAgents(agents: CaseInvitedAgent[]): void {
+    const wasTeamChat = this.teamChat()
+    const wasRoom = this.roomChat()
+    this.invitedAgents.set(agents)
+    this.settleRoomChange(wasTeamChat, wasRoom)
+  }
+
+  /** The sharing panel was saved or dismissed: close the drawer, and read the members and agents again, they may have changed. */
   protected onMembersPanelClosed(): void {
     this.exchangeOpen.set(false)
     this.loadMembers()
+    this.loadInvitedAgents()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hands raised by the invited agents
+  // ---------------------------------------------------------------------------
+
+  /** The hands the invited agents have up, as the last `case-hand-raises` frame of the stream said (the whole list). */
+  protected readonly handRaises = signal<CaseHandRaise[]>([])
+
+  /** The agent whose floor is being given, while the request is in flight. */
+  protected readonly yieldingFloorAgent = signal<string | null>(null)
+
+  /**
+   * Whether the current user can manage the room: give the floor to an agent that raised its hand, or dismiss the hand.
+   * The server requires Case WRITE for both (`canAttach`, the same gate as the exchange upload), and refuses a guest
+   * outright. A plain member can read the case and see the hands, but not act on them.
+   */
+  protected readonly canManageRoom = computed(() => this.canAttach() && !this.isGuest())
+
+  /** Giving the floor starts an agent turn under the caller's budget: not while a turn runs, nor to who cannot manage. */
+  protected readonly canYieldFloor = computed(
+    () => this.canManageRoom() && !this.isRunning() && !this.composerClosed() && this.yieldingFloorAgent() === null
+  )
+
+  /** Why "Give the floor" is disabled when it is because of a running turn. */
+  protected readonly yieldFloorTitle = computed(() =>
+    this.isRunning() ? 'Wait for the current turn to finish' : 'Let this agent speak on this point'
+  )
+
+  /**
+   * Gives the floor to the agent that raised its hand: the server starts a normal turn of that agent, whose messages
+   * come through the stream. The running state is set at once, like on a send, and given back when the server refuses
+   * (a 409 leaves the hand up, which is why it is not removed here).
+   */
+  protected yieldFloor(hand: CaseHandRaise): void {
+    if (!this.canYieldFloor()) return
+    const caseIdAtYield = this.caseId
+    this.sendError.set('')
+    this.yieldingFloorAgent.set(hand.agentName)
+    this.isRunning.set(true)
+    this.streamingText.set('')
+    this.agentRoom
+      .yieldFloor(caseIdAtYield, hand.agentName)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        // Accepted: the turn is on its way, the stream carries it. The hand is lowered by the next frame.
+        next: () => undefined,
+        complete: () => {
+          if (this.caseId === caseIdAtYield) this.yieldingFloorAgent.set(null)
+        },
+        error: (err: unknown) => {
+          console.error('[CaseChat] Failed to give the floor to an agent', err)
+          // The chat moved to another case meanwhile: its state was reset, and is not ours to touch.
+          if (this.caseId !== caseIdAtYield) return
+          this.yieldingFloorAgent.set(null)
+          this.isRunning.set(this.isRunningPerLog())
+          const failure = err instanceof HttpErrorResponse ? err : undefined
+          this.sendError.set(yieldFloorErrorMessage(failure?.status, failure?.error?.message))
+        },
+      })
+  }
+
+  /** Lowers a hand without hearing the agent: it leaves the banner at once, the next frame confirms it. */
+  protected dismissHandRaise(hand: CaseHandRaise): void {
+    if (!this.canManageRoom()) return
+    const caseIdAtDismiss = this.caseId
+    this.handRaises.update((current) => current.filter((raised) => raised.agentName !== hand.agentName))
+    this.agentRoom
+      .dismissHandRaise(caseIdAtDismiss, hand.agentName)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: (err: unknown) => {
+          console.error('[CaseChat] Failed to dismiss a raised hand', err)
+          if (this.caseId !== caseIdAtDismiss) return
+          // Still up on the server: put it back, in the order it was raised.
+          this.handRaises.update((current) =>
+            current.some((raised) => raised.agentName === hand.agentName)
+              ? current
+              : [...current, hand].sort((a, b) => a.raisedAt.localeCompare(b.raisedAt))
+          )
+          this.sendError.set('The hand could not be dismissed. Try again.')
+        },
+      })
+  }
+
+  /** The chip of the invited agents opens the sharing panel, where they are managed; a guest has no such panel. */
+  protected onInvitedAgentsClick(): void {
+    if (!this.isGuest()) this.openMembersPanel()
+  }
+
+  /**
+   * Who gave the floor, for the marker of the timeline: the author of the message as the event itself names them
+   * (You for the current user, else their name), never a name the message context claims.
+   */
+  protected handoffGiver(event: CaseMessageEvent): string {
+    return this.actorLabel(event.actor)
+  }
+
+  /** Whether a message is the one that gave an agent the floor: a room marker, not a message to edit, re-run or rewind. */
+  protected isHandoffMessage(message: CaseMessageEvent): boolean {
+    return handRaiseContextOf(message) !== null
   }
 
   /** The chat models the case can be switched to, loaded once for the namespace (empty until then, or on failure). */
@@ -1048,6 +1220,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       if (e.type === 'MessageEvent') {
         const msg = e as CaseMessageEvent
         const role = msg.actor.role
+        // The message that gave an agent the floor is a marker of the room, not a bubble: it breaks the group of
+        // messages around it, and opens the turn of the agent like any user message that starts one.
+        const handRaise = handRaiseContextOf(msg)
+        if (handRaise) {
+          lastMessageRole = null
+          warningsThisTurn.clear()
+          lastAgentMessageIndex = null
+          items.push({ kind: 'handoff', eventId: e.id, event: msg, handRaise })
+          continue
+        }
         const author = `${role}:${msg.actor.id}`
         const isFirstInGroup = author !== lastMessageRole
         lastMessageRole = author
@@ -1223,7 +1405,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /** Whether the buttons are offered under a message: not under a teammate's turn, nor under a message to the team. */
   protected hasMessageActions(message: CaseMessageEvent): boolean {
-    return !this.isTeammate(message.actor) && !this.isTeamMessage(message)
+    return !this.isTeammate(message.actor) && !this.isTeamMessage(message) && !this.isHandoffMessage(message)
   }
 
   /** Initials of the author of a human turn: of their name in the member list, else of the name the event carries. */
@@ -1283,6 +1465,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         return item.groupId
       case 'technical':
       case 'notice':
+      case 'handoff':
         return item.eventId
       case 'streaming':
         return 'streaming'
@@ -1326,7 +1509,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected get canSend(): boolean {
     return (
       (!!this.inputValue().trim() || this.attachments.hasAttachments() || this.referencedFiles().length > 0) &&
-      (!this.isRunning() || (this.teamChat() && !this.addressedAgent())) &&
+      (!this.isRunning() || (this.roomChat() && !this.addressedAgent())) &&
       // Only a confirmed deletion closes the composer: a dead stream alone may just be a backend
       // restarting, and a message posted then still reaches a healthy case.
       !this.composerClosed() &&
@@ -1421,6 +1604,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       .subscribe((models) => this.availableModels.set(chatModelOptions(models)))
     this.connectSse()
     this.loadMembers()
+    this.loadInvitedAgents()
 
     // Re-initialise when the ?case query param changes (case-shell navigates with queryParams).
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
@@ -1437,8 +1621,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // The new case is a plain conversation until its own members say otherwise.
         this.memberCount.set(0)
         this.memberDirectory.set([])
+        this.invitedAgents.set([])
         this.reinitialise()
         this.loadMembers()
+        this.loadInvitedAgents()
       }
     })
   }
@@ -1536,7 +1722,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   private connectSse(): void {
-    const query = this.teamChat() ? '?includePreviousEvents=true&collaborative=true' : ''
+    const query = this.roomChat() ? '?includePreviousEvents=true&collaborative=true' : ''
     const url = `${this.config.basePath}/api/cases/${this.caseId}/events${query}`
 
     this.eventSource = this.zone.runOutsideAngular(() => new EventSource(url))
@@ -1755,6 +1941,20 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       }
     })
 
+    // The hands the invited agents have up: a frame of its own too, the whole list each time (empty = none up), sent
+    // on connect and whenever a hand goes up or down. The collaborative stream only.
+    this.eventSource.addEventListener('case-hand-raises', (msg: Event) => {
+      if (this.eventSource !== source) return
+      try {
+        const { handRaises } = JSON.parse((msg as globalThis.MessageEvent<string>).data) as {
+          handRaises?: CaseHandRaise[]
+        }
+        this.zone.run(() => this.handRaises.set(Array.isArray(handRaises) ? handRaises : []))
+      } catch (err) {
+        console.warn('[AgentOS SSE] failed to parse hand raise data', err)
+      }
+    })
+
     this.eventSource.onerror = () => {
       if (this.eventSource !== source) return
       const closed = source.readyState === EVENT_SOURCE_CLOSED
@@ -1763,6 +1963,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         this.isRunning.set(false)
         // Without a stream nobody can be said to be here: the next one opens with the list as it stands then.
         this.presentUserIds.set([])
+        // Same for the raised hands: the next stream starts with a snapshot of the hands up at that moment.
+        this.handRaises.set([])
         // Do not mark terminal on transport error: EventSource may reconnect.
         // CLOSED is the exception — the browser will not retry, so say the stream is gone
         // rather than leave a chat that silently never updates again.
@@ -1965,6 +2167,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private reinitialise(): void {
     this.selectedTeamAgent.set(null)
     this.sendError.set('')
+    this.handRaises.set([])
+    this.yieldingFloorAgent.set(null)
     // Cancel any pending terminal-close timer before reconnecting: a stale timer must
     // not close the freshly created EventSource for the reopened case.
     if (this.terminalCloseTimer !== null) {
@@ -2198,7 +2402,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private postMessage(content: string, resumeAgent = false): Promise<boolean> {
     this.sendError.set('')
     // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
-    const collaborative = (this.teamChat() || this.isGuest()) && !resumeAgent
+    const collaborative = (this.roomChat() || this.isGuest()) && !resumeAgent
     const agentName = collaborative ? this.addressedAgent() : null
     const humanOnly = collaborative && !agentName
     if (!humanOnly) {
@@ -2244,7 +2448,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.activeEditId() === null &&
       this.pendingRerun() === null &&
       isAuthorOf(message.actor, this.currentUserId()) &&
-      !this.isTeamMessage(message)
+      !this.isTeamMessage(message) &&
+      !this.isHandoffMessage(message)
     )
   }
 
@@ -2384,6 +2589,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       message.actor.role === 'USER' &&
       !this.isTeammate(message.actor) &&
       !this.isTeamMessage(message) &&
+      !this.isHandoffMessage(message) &&
       this.canRewind()
     )
   }

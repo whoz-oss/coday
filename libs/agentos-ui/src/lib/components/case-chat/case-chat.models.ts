@@ -10,6 +10,7 @@ import { DelegationPresentation } from '../delegation/models/delegation.models'
 import { TurnMetrics } from './turn-metrics'
 import { MentionedFile } from '../composer-attachments/composer-attachments.utils'
 import { ExchangeFileRef } from '../../services/exchange-state.service'
+import { HandRaiseContext } from '../../services/case-agent-room.models'
 
 export interface ToolCall {
   requestId: string
@@ -73,3 +74,8 @@ export type TimelineItem =
   | { kind: 'technical'; item: TechnicalItem; eventId: string }
   | { kind: 'question'; event: QuestionEvent; answer?: AnswerEvent }
   | { kind: 'delegation'; delegation: DelegationPresentation }
+  /**
+   * The message that gave an agent the floor after it raised its hand: shown as a compact marker of the room (who gave
+   * the floor, to whom, for what), not as the user bubble the server wrote it as.
+   */
+  | { kind: 'handoff'; eventId: string; event: CaseMessageEvent; handRaise: HandRaiseContext }

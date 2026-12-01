@@ -35,6 +35,8 @@ import java.util.UUID
  *   been opened by this user (meaning it is unread). Same population rules as `favorite`.
  * @property scheduledPromptId Id of the ScheduledPrompt that triggered this case, or null when the
  *   case was started by a human user or a delegation tool.
+ * @property invitedAgentNames Names of the agents invited into the case as silent observers. Read-only: ignored on
+ *   create and update, changed through `PUT /api/cases/{caseId}/agents` only.
  * @property runCostThreshold Per-case override of the run cost threshold, in the platform currency
  *   unit. On a root case, null means "inherit from the namespace or platform default", never "no limit" or
  *   "zero". A sub-case does not inherit: its root case's threshold covers the whole tree, and null means it
@@ -138,4 +140,11 @@ data class CaseDto(
                 "Must be null for a sub-case.",
     )
     val worktree: Boolean? = null,
+    @field:Schema(
+        description =
+            "Names of the agents invited into the case as silent observers, who raise their hand when they spot " +
+                "a risk. Empty when nobody is invited. Read-only: ignored on create and update, changed through " +
+                "PUT /api/cases/{caseId}/agents only.",
+    )
+    val invitedAgentNames: List<String> = emptyList(),
 )
