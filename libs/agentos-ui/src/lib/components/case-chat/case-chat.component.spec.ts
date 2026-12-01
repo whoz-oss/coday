@@ -3072,21 +3072,48 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('takes out, before posting, a comment on a message the conversation no longer holds, and says so', async () => {
+    it('takes out, before posting, a comment on an answer a re-run cut out, and says so', async () => {
       const ref = makeComponent()
-      ref.instance['events'].set([agentAnswer] as never)
-      ref.instance['annotations'].set([draft('kept'), { ...draft('gone'), eventId: 'm-gone' }])
+      const ask = userMessageWith('m-ask', [{ type: 'Text', content: 'plan it' }])
+      // The answer is loaded, then cut out by the re-run of the question it answers.
+      ref.instance['events'].set([ask, agentAnswer, { ...ask, id: 'm-ask-2', rerunOf: 'm-ask' }] as never)
+      ref.instance['annotations'].set([draft('on-cut')])
       ref.instance['inputValue'].set('fix it')
 
       await ref.instance['submit']()
 
       expect(http.post).not.toHaveBeenCalled()
-      expect(ref.instance['annotations']().map((annotation) => annotation.id)).toEqual(['kept'])
+      expect(ref.instance['annotations']()).toEqual([])
       expect(ref.instance['sendError']()).toContain('no longer in the conversation')
       expect(ref.instance['inputValue']()).toBe('fix it')
+    })
+
+    it('keeps and posts a comment on a message the stream has not replayed yet (right after a rewind)', async () => {
+      const ref = makeComponent()
+      // Only the start of the case is back: the commented answer is not loaded yet.
+      ref.instance['events'].set([userMessageWith('m-first', [{ type: 'Text', content: 'plan it' }])] as never)
+      ref.instance['annotations'].set([draft('not-replayed-yet')])
+      ref.instance['inputValue'].set('fix it')
 
       await ref.instance['submit']()
-      expect(http.post).toHaveBeenCalledTimes(1)
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        annotations: [{ eventId: 'm-agent', quote: 'step two', comment: 'why?' }],
+      })
+      expect(ref.instance['sendError']()).toBe('')
+    })
+
+    it('lets the comments be removed again once a message is sent, with or without files', async () => {
+      const ref = makeComponent()
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('with a file')
+      attachments(ref).addFiles([new File(['x'], 'plan.pdf')])
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
     })
 
     it('says why the server refused a message that carried comments', async () => {
@@ -3248,6 +3275,19 @@ describe('CaseChatComponent — submit with attachments', () => {
 
         const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
         expect(cross.disabled).toBe(true)
+      })
+
+      it('enables the cross of a comment added after a plain message was sent', async () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['inputValue'].set('plain')
+        await ref.instance['submit']()
+        ref.instance['isRunning'].set(false)
+
+        ref.instance['annotations'].set([draft('added-after')])
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(false)
       })
 
       it('lists the comments waiting for the next message, and removes one with its cross', () => {

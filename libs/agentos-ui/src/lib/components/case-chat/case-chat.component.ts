@@ -1975,13 +1975,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * The comments of [annotations] about a message the loaded conversation does not hold: another case's, or one
-   * taken out by a rewind elsewhere. None while the stream has not loaded the case yet: nothing is known then.
+   * The comments of [annotations] about a message that is loaded but no longer part of the conversation (cut out by a
+   * re-run): the rule of the effect that prunes the composer, checked again right before a post. A comment on a
+   * message not loaded is kept: the stream may still be replaying the case (after a rewind, for one), and the server
+   * says why if it refuses it.
    */
   private staleAnnotations(annotations: DraftAnnotation[]): DraftAnnotation[] {
-    if (!annotations.length || this.events().length === 0) return []
+    if (!annotations.length) return []
+    const loaded = new Set(this.events().map((event) => event.id))
     const conversation = new Set(this.effectiveEvents().map((event) => event.id))
-    return annotations.filter((annotation) => !conversation.has(annotation.eventId))
+    return annotations.filter((annotation) => loaded.has(annotation.eventId) && !conversation.has(annotation.eventId))
   }
 
   protected closeSlashAutocomplete(): void {
@@ -2209,6 +2212,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       else if (sent && this.caseId !== caseIdAtSubmit) this.drafts.clear(caseIdAtSubmit)
     } finally {
       this.submitting = false
+      this.sending.set(false)
     }
   }
 
