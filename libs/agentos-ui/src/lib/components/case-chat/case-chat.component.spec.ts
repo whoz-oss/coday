@@ -39,6 +39,7 @@ import { of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
+import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
@@ -173,6 +174,8 @@ describe('CaseChatComponent — submit with attachments', () => {
     refreshNamespace: jest.Mock
   }
   let calls: string[]
+  /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
+  let gitChanges: { count: WritableSignal<number | null>; bind: jest.Mock }
   let showTechnical: ReturnType<typeof signal<boolean>>
   let aiModels: { listAvailable: jest.Mock }
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
@@ -200,6 +203,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     // The reply drafts live in localStorage, which outlives a test: one test's draft must not fill the next composer.
     localStorage.clear()
     calls = []
+    gitChanges = { count: signal<number | null>(null), bind: jest.fn() }
     showTechnical = signal(true)
     aiModels = {
       listAvailable: jest.fn().mockReturnValue(
@@ -275,6 +279,11 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
       ],
+    })
+    // The state is component-level: it is replaced on the component, not on the root injector.
+    TestBed.overrideComponent(CaseChatComponent, {
+      remove: { providers: [CaseGitChangesStateService] },
+      add: { providers: [{ provide: CaseGitChangesStateService, useValue: gitChanges }] },
     })
   })
 
@@ -3192,6 +3201,145 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['isGuestAuthor']({ id: 'u-3', role: ActorRoleEnum.AGENT, displayName: 'Jane' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ id: 'u-2', role: ActorRoleEnum.USER, displayName: 'Bob' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ role: ActorRoleEnum.USER, displayName: 'Nobody' })).toBe(false)
+    })
+  })
+
+  /** The badge of the Files button counts the files changed in the Git workspace of the case (#1890), nothing else. */
+  describe('changed files badge on the Files button (#1890)', () => {
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function render(): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const badge = (host: HTMLElement): HTMLElement | null => host.querySelector('.case-chat__exchange-badge')
+    /** The native button of the Files icon button, which carries the title the user reads. */
+    const filesButton = (host: HTMLElement): HTMLButtonElement =>
+      host.querySelector<HTMLButtonElement>('[data-track="CaseChat-openFiles"]')!
+
+    it('shows the number of changed files, with a title that says what it counts', () => {
+      gitChanges.count.set(3)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)?.textContent?.trim()).toBe('3')
+        expect(filesButton(host).title).toBe('Files · 3 changed files')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('says changed file, in the singular, for one', () => {
+      gitChanges.count.set(1)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)?.textContent?.trim()).toBe('1')
+        expect(filesButton(host).title).toBe('Files · 1 changed file')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it.each([0, null])('shows no badge and a plain title when the count is %s', (count) => {
+      gitChanges.count.set(count)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)).toBeNull()
+        expect(filesButton(host).title).toBe('Files')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('never falls back on the total number of file entries of the exchanges', () => {
+      exchangeState.fileCount.set(7)
+      gitChanges.count.set(null)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)).toBeNull()
+        expect(filesButton(host).title).not.toContain('7')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('hides the badge while the Files drawer is open, and brings it back when it closes', () => {
+      gitChanges.count.set(3)
+      const { ref, host } = render()
+      try {
+        ref.instance['exchangeOpen'].set(true)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)).toBeNull()
+
+        ref.instance['exchangeOpen'].set(false)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)?.textContent?.trim()).toBe('3')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('follows the count as it changes', () => {
+      gitChanges.count.set(2)
+      const { ref, host } = render()
+      try {
+        gitChanges.count.set(5)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)?.textContent?.trim()).toBe('5')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('tells the state which case is on display and whether the drawer is open', () => {
+      const { ref } = render()
+      try {
+        expect(gitChanges.bind).toHaveBeenLastCalledWith('c-1', false)
+
+        ref.instance['exchangeOpen'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(gitChanges.bind).toHaveBeenLastCalledWith('c-1', true)
+      } finally {
+        ref.destroy()
+      }
     })
   })
 
