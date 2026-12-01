@@ -44,6 +44,83 @@ paths:
       summary: Clear the caches of the configuration files read from the filesystem
       tags:
       - filesystem-cache-controller
+  /api/admin/notifications/channels/{channelId}:
+    put:
+      description: "Secrets (schema properties marked writeOnly) are never returned.\
+        \ A secret that is absent, null or empty keeps its stored value; clearSecrets\
+        \ removes the named ones. 400 with one error per invalid field, nothing written\
+        \ then; 404 on an unknown channel."
+      operationId: updateNotificationAdminChannel
+      parameters:
+      - in: path
+        name: channelId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationChannelUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: The administration view after the change
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationConfigurationError"
+          description: The configuration is invalid
+      summary: Turns a channel on or off and sets its configuration
+      tags:
+      - notification-admin
+  /api/admin/notifications/configuration:
+    get:
+      operationId: getNotificationAdminConfiguration
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: OK
+      summary: "Channels and types of the instance, with their status, settings and\
+        \ defaults"
+      tags:
+      - notification-admin
+  /api/admin/notifications/types/{typeId}:
+    put:
+      description: A default with enabled=null returns the pair to the default of
+        the catalog. 400 on a channel the type does not allow or that is not registered;
+        404 on an unknown type. Nothing is written on an error.
+      operationId: updateNotificationAdminType
+      parameters:
+      - in: path
+        name: typeId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationTypeUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: OK
+      summary: Turns a type on or off and sets its instance defaults per channel
+      tags:
+      - notification-admin
   /api/agent-configs:
     post:
       operationId: createAgentConfig
@@ -7076,6 +7153,150 @@ components:
       required:
       - namespaceExternalId
       - role
+    NotificationAdminCategory:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        subgroup:
+          type: string
+        title:
+          type: string
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminType"
+      required:
+      - description
+      - id
+      - title
+      - types
+    NotificationAdminChannel:
+      type: object
+      properties:
+        configurationSchema:
+          $ref: "#/components/schemas/JsonNode"
+          description: JSON Schema of the configuration (a flat object); absent when
+            the channel has nothing to configure.
+        description:
+          type: string
+        enabled:
+          type: boolean
+          description: False when an administrator turned the channel off. A channel
+            with no setting is enabled.
+        id:
+          type: string
+        reasonCode:
+          type: string
+          description: "Safe code explaining the status, when there is one."
+        secrets:
+          type: array
+          description: "For each secret field of the schema, whether a value is stored.\
+            \ Never the value."
+          items:
+            $ref: "#/components/schemas/NotificationAdminSecretState"
+        status:
+          type: string
+          description: Whether the channel can deliver now. Anything but AVAILABLE
+            means it is not attempted and hidden from users.
+          enum:
+          - AVAILABLE
+          - DISABLED
+          - NOT_CONFIGURED
+          - INVALID_CONFIGURATION
+        title:
+          type: string
+        values:
+          $ref: "#/components/schemas/JsonNode"
+          description: The stored configuration without its secret fields; an empty
+            object when none is stored.
+      required:
+      - description
+      - enabled
+      - id
+      - secrets
+      - status
+      - title
+      - values
+    NotificationAdminConfiguration:
+      type: object
+      description: "What an administrator can set for notifications: every registered\
+        \ channel and every type of the catalog. No secret value is ever part of it."
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminCategory"
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminChannel"
+      required:
+      - categories
+      - channels
+    NotificationAdminSecretState:
+      type: object
+      properties:
+        configured:
+          type: boolean
+        field:
+          type: string
+      required:
+      - configured
+      - field
+    NotificationAdminType:
+      type: object
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminTypeChannel"
+        description:
+          type: string
+        enabled:
+          type: boolean
+          description: False when an administrator turned the type off. A type with
+            no setting is enabled.
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - channels
+      - description
+      - enabled
+      - id
+      - title
+    NotificationAdminTypeChannel:
+      type: object
+      properties:
+        available:
+          type: boolean
+          description: Whether the channel can deliver now.
+        catalogDefault:
+          type: boolean
+          description: The default declared by the catalog.
+        channelId:
+          type: string
+        effectiveDefault:
+          type: boolean
+          description: "What applies to a user who made no choice: the instance default,\
+            \ else the catalog default."
+        instanceDefault:
+          type: boolean
+          description: The default an administrator set for this pair; absent when
+            none.
+        registered:
+          type: boolean
+          description: False when no channel of this id is registered.
+      required:
+      - available
+      - catalogDefault
+      - channelId
+      - effectiveDefault
+      - registered
     NotificationCatalog:
       type: object
       description: "What the caller can configure: only the visible types and the\
@@ -7134,6 +7355,52 @@ components:
       - description
       - id
       - title
+    NotificationChannelUpdateRequest:
+      type: object
+      properties:
+        clearSecrets:
+          type: array
+          description: Names of the secret fields to clear.
+          items:
+            type: string
+        configuration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "The configuration as a flat object. Absent leaves it unchanged.\
+            \ Non-secret fields are replaced by exactly what is sent; a secret that\
+            \ is absent, null or empty keeps its stored value."
+        enabled:
+          type: boolean
+          description: Turns the channel on or off; absent keeps the current value.
+      required:
+      - clearSecrets
+    NotificationConfigurationError:
+      type: object
+      description: "A rejected configuration: one error per field, never the value."
+      properties:
+        fieldErrors:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationConfigurationFieldError"
+        message:
+          type: string
+      required:
+      - fieldErrors
+      - message
+    NotificationConfigurationFieldError:
+      type: object
+      properties:
+        code:
+          type: string
+        field:
+          type: string
+          description: The name of the property in the schema.
+        message:
+          type: string
+          description: "Built from the schema, never from the submitted value."
+      required:
+      - code
+      - field
+      - message
     NotificationEntity:
       type: object
       properties:
@@ -7275,6 +7542,29 @@ components:
       - defaultEnabled
       - enabled
       - overridden
+    NotificationTypeDefaultChange:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+          description: The instance default for the pair; null returns to the default
+            of the catalog.
+      required:
+      - channelId
+    NotificationTypeUpdateRequest:
+      type: object
+      properties:
+        defaults:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationTypeDefaultChange"
+        enabled:
+          type: boolean
+          description: Turns the type on or off; absent keeps the current value.
+      required:
+      - defaults
     NotificationUnreadCount:
       type: object
       properties:

@@ -9,6 +9,7 @@ api/ai-model-controller.service.ts
 api/ai-provider-controller.service.ts
 api/api.ts
 api/auth-setting-controller.service.ts
+api/case-continuation-controller.service.ts
 api/case-controller.service.ts
 api/case-event-rest-controller.service.ts
 api/case-membership-controller.service.ts
@@ -28,6 +29,7 @@ api/namespace-default-agent-controller.service.ts
 api/namespace-git-controller.service.ts
 api/namespace-membership-controller.service.ts
 api/namespace-permission-endpoints.service.ts
+api/notification-admin.service.ts
 api/notifications.service.ts
 api/o-auth-callback-controller.service.ts
 api/plugin-controller.service.ts
@@ -87,6 +89,7 @@ model/config-operation-view-dto.ts
 model/config-secret-input-dto.ts
 model/configuration-entry.ts
 model/confirmation-resolved-event.ts
+model/continue-case-request.ts
 model/continue-cost-request.ts
 model/cost-breakdown-dto.ts
 model/cumulative-usage-dto.ts
@@ -136,9 +139,18 @@ model/namespace-git.ts
 model/namespace-list-item.ts
 model/namespace-role-entry.ts
 model/namespace.ts
+model/notification-admin-category.ts
+model/notification-admin-channel.ts
+model/notification-admin-configuration.ts
+model/notification-admin-secret-state.ts
+model/notification-admin-type-channel.ts
+model/notification-admin-type.ts
 model/notification-catalog.ts
 model/notification-category.ts
+model/notification-channel-update-request.ts
 model/notification-channel.ts
+model/notification-configuration-error.ts
+model/notification-configuration-field-error.ts
 model/notification-entity.ts
 model/notification-item.ts
 model/notification-mark-all-read.ts
@@ -147,6 +159,8 @@ model/notification-preference-change.ts
 model/notification-preference.ts
 model/notification-preferences-update-request.ts
 model/notification-type-channel.ts
+model/notification-type-default-change.ts
+model/notification-type-update-request.ts
 model/notification-type.ts
 model/notification-unread-count.ts
 model/o-auth-callback-request.ts

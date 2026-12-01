@@ -7,6 +7,9 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.whozoss.agentos.notification.admin.NotificationChannelSetting
+import io.whozoss.agentos.notification.admin.NotificationInstancePolicy
+import io.whozoss.agentos.notification.admin.NotificationTypeSetting
 import io.whozoss.agentos.notification.catalog.CoreNotificationCatalogProvider
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
 import io.whozoss.agentos.notification.channel.InAppNotificationChannel
@@ -47,9 +50,11 @@ class NotificationDispatcherSpec :
         class FakeEmail(
             private val availability: NotificationChannelAvailabilityStatus = NotificationChannelAvailabilityStatus.AVAILABLE,
             private val send: () -> NotificationDeliveryResult = { NotificationDeliveryResult(NotificationDeliveryStatus.ACCEPTED) },
+            schema: JsonNode? = null,
         ) : NotificationChannel {
             var calls = 0
-            override val descriptor = NotificationChannelDescriptor(NotificationIds.EMAIL, "E-mail", "d")
+            var lastConfiguration: JsonNode? = null
+            override val descriptor = NotificationChannelDescriptor(NotificationIds.EMAIL, "E-mail", "d", schema)
 
             override fun availability(configuration: JsonNode?) = NotificationChannelAvailability(availability)
 
@@ -58,6 +63,7 @@ class NotificationDispatcherSpec :
                 configuration: JsonNode?,
             ): NotificationDeliveryResult {
                 calls++
+                lastConfiguration = configuration
                 return send()
             }
         }
@@ -67,6 +73,7 @@ class NotificationDispatcherSpec :
         ) {
             val repository = InMemoryNotificationRepository()
             val preferences = InMemoryNotificationPreferenceRepository()
+            val settings = InMemoryNotificationSettingRepository()
             val broadcaster = NotificationBroadcaster()
             val signals = mutableListOf<NotificationSignal>()
             val userService = mockk<UserService>()
@@ -80,9 +87,10 @@ class NotificationDispatcherSpec :
                 every { pluginManager.getExtensions(NotificationCatalogProvider::class.java) } returns emptyList()
                 val catalog = NotificationCatalogRegistry(listOf(CoreNotificationCatalogProvider()), pluginManager)
                 val channels = NotificationChannelRegistry(listOfNotNull(InAppNotificationChannel(), email), pluginManager)
+                val policy = NotificationInstancePolicy(channels, settings)
                 val recorder =
-                    NotificationRecorder(repository, preferences, catalog, channels, NotificationPreferenceResolver(), clock)
-                dispatcher = NotificationDispatcher(catalog, userService, recorder, repository, channels, broadcaster, clock)
+                    NotificationRecorder(repository, preferences, catalog, policy, NotificationPreferenceResolver(), clock)
+                dispatcher = NotificationDispatcher(catalog, userService, recorder, repository, channels, policy, broadcaster, clock)
                 // Subscribed before any publication: the flow replays nothing.
                 CoroutineScope(Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) {
                     broadcaster.events().collect { signals += it }
@@ -252,5 +260,102 @@ class NotificationDispatcherSpec :
 
             receipt.duplicate shouldBe false
             f.signals.size shouldBe 1
+        }
+
+        fun typeSetting(
+            enabled: Boolean = true,
+            defaults: Map<NotificationChannelId, Boolean> = emptyMap(),
+        ) = NotificationTypeSetting(NotificationIds.CASE_ADDED, enabled, defaults, clock.instant(), "admin")
+
+        fun channelSetting(
+            channelId: NotificationChannelId,
+            enabled: Boolean = true,
+            configuration: com.fasterxml.jackson.databind.node.ObjectNode = mapper.createObjectNode(),
+        ) = NotificationChannelSetting(channelId, enabled, configuration, clock.instant(), "admin")
+
+        "a type an administrator turned off is recorded but delivered nowhere: no inbox entry, no signal, no channel call" {
+            val email = FakeEmail()
+            val f = Fixture(email)
+            f.settings.saveTypeSetting(typeSetting(enabled = false))
+
+            val receipt = f.dispatcher.publish(f.event())
+
+            listOf(NotificationIds.IN_APP, NotificationIds.EMAIL).forEach {
+                val delivery = f.deliveryOf(receipt.notificationId, it)
+                delivery.state shouldBe NotificationDeliveryState.SUPPRESSED
+                delivery.reasonCode shouldBe NotificationReasonCodes.TYPE_DISABLED
+            }
+            f.repository.countInbox(recipient.id, clock.instant()) shouldBe 0
+            f.signals.isEmpty() shouldBe true
+            email.calls shouldBe 0
+        }
+
+        "a disabled type is not replayed once it is enabled again" {
+            val f = Fixture()
+            f.settings.saveTypeSetting(typeSetting(enabled = false))
+            f.dispatcher.publish(f.event())
+            f.settings.saveTypeSetting(typeSetting(enabled = true))
+
+            f.repository.countInbox(recipient.id, clock.instant()) shouldBe 0
+            f.dispatcher.publish(f.event())
+            f.repository.countInbox(recipient.id, clock.instant()) shouldBe 1
+        }
+
+        "an in-app channel an administrator turned off is suppressed as unavailable: no inbox entry, no signal" {
+            val f = Fixture()
+            f.settings.saveChannelSetting(channelSetting(NotificationIds.IN_APP, enabled = false))
+
+            val receipt = f.dispatcher.publish(f.event())
+
+            val inApp = f.deliveryOf(receipt.notificationId, NotificationIds.IN_APP)
+            inApp.state shouldBe NotificationDeliveryState.SUPPRESSED
+            inApp.reasonCode shouldBe NotificationReasonCodes.CHANNEL_UNAVAILABLE
+            f.repository.countInbox(recipient.id, clock.instant()) shouldBe 0
+            f.signals.isEmpty() shouldBe true
+        }
+
+        "a channel with a required field and no stored configuration is not attempted" {
+            val schema =
+                mapper.readTree("""{"type":"object","required":["host"],"properties":{"host":{"type":"string"}}}""")
+            val email = FakeEmail(schema = schema)
+            val f = Fixture(email)
+
+            val receipt = f.dispatcher.publish(f.event())
+
+            email.calls shouldBe 0
+            f.deliveryOf(receipt.notificationId, NotificationIds.EMAIL).reasonCode shouldBe NotificationReasonCodes.CHANNEL_UNAVAILABLE
+        }
+
+        "the channel receives exactly the configuration stored for it" {
+            val schema =
+                mapper.readTree("""{"type":"object","required":["host"],"properties":{"host":{"type":"string"}}}""")
+            val email = FakeEmail(schema = schema)
+            val f = Fixture(email)
+            val stored = mapper.createObjectNode().put("host", "smtp.example.com")
+            f.settings.saveChannelSetting(channelSetting(NotificationIds.EMAIL, configuration = stored))
+
+            f.dispatcher.publish(f.event())
+
+            email.calls shouldBe 1
+            email.lastConfiguration shouldBe stored
+        }
+
+        "an instance default of off wins over the catalog for a user with no choice, not over a user's own choice" {
+            val f = Fixture()
+            f.settings.saveTypeSetting(typeSetting(defaults = mapOf(NotificationIds.IN_APP to false)))
+            val other = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "o", email = "o")
+            every { f.userService.findByIds(listOf(other.id)) } returns listOf(other)
+            f.preferences.upsert(
+                NotificationPreference(other.id, NotificationIds.CASE_ADDED, NotificationIds.IN_APP, true),
+                clock.instant(),
+            )
+
+            val withoutChoice = f.dispatcher.publish(f.event())
+            val withChoice = f.dispatcher.publish(f.event(recipientId = other.id))
+
+            val denied = f.deliveryOf(withoutChoice.notificationId, NotificationIds.IN_APP)
+            denied.state shouldBe NotificationDeliveryState.SUPPRESSED
+            denied.reasonCode shouldBe NotificationReasonCodes.USER_DISABLED
+            f.deliveryOf(withChoice.notificationId, NotificationIds.IN_APP).state shouldBe NotificationDeliveryState.ACCEPTED
         }
     })

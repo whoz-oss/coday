@@ -23,7 +23,8 @@ data class Notification(
 
 /**
  * Outcome of one channel for one notification. The first three are the results of the SDK contract; [SUPPRESSED] is
- * the service's own: the channel was not attempted, because the user turned it off or it is not available.
+ * the service's own: the channel was not attempted, because an administrator turned the type off, the user turned the
+ * channel off or it is not available.
  *
  * A channel that is eligible but not attempted yet is stored as [RETRYABLE_FAILURE] with zero attempts, so that no
  * extra state exists for a window that lasts one call.
@@ -67,5 +68,6 @@ data class RecordedNotification(
 object NotificationReasonCodes {
     const val USER_DISABLED = "USER_DISABLED"
     const val CHANNEL_UNAVAILABLE = "CHANNEL_UNAVAILABLE"
+    const val TYPE_DISABLED = "TYPE_DISABLED"
     const val EXCEPTION = "EXCEPTION"
 }

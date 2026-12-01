@@ -1,5 +1,7 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.notification.admin.NotificationInstancePolicy
+import io.whozoss.agentos.notification.admin.NotificationPolicySnapshot
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
 import io.whozoss.agentos.notification.channel.NotificationChannelRegistry
 import io.whozoss.agentos.sdk.notification.NotificationEvent
@@ -25,7 +27,8 @@ import java.time.Instant
  *    the recipient returns the original notification as a duplicate, with no side effect.
  * 3. Each channel other than the inbox is attempted on its own: a failing one is recorded as a retryable failure
  *    (with a safe reason code, never the exception message) and neither blocks the others nor touches the inbox item.
- *    There is no retry loop yet: no such channel exists in this lot.
+ *    There is no retry loop yet: no such channel exists in this lot. The channel receives the configuration the
+ *    administrator stored for it (decrypted, never logged), or null when none is stored.
  * 4. When the inbox delivery was accepted, the recipient's stream is woken up.
  */
 @Service
@@ -36,6 +39,7 @@ class NotificationDispatcher(
     private val recorder: NotificationRecorder,
     private val repository: NotificationRepository,
     private val channelRegistry: NotificationChannelRegistry,
+    private val instancePolicy: NotificationInstancePolicy,
     private val broadcaster: NotificationBroadcaster,
     private val clock: Clock,
 ) : NotificationEventPublisher {
@@ -63,7 +67,8 @@ class NotificationDispatcher(
         event: NotificationEvent,
         recorded: RecordedNotification,
     ): NotificationPublishReceipt {
-        val deliveries = recorded.deliveries.map { attempt(event, recorded, it) }
+        val policy = instancePolicy.snapshot()
+        val deliveries = recorded.deliveries.map { attempt(event, recorded, it, policy) }
         val inAppAccepted =
             deliveries.any { it.channelId == NotificationIds.IN_APP && it.state == NotificationDeliveryState.ACCEPTED }
         if (inAppAccepted) {
@@ -77,6 +82,7 @@ class NotificationDispatcher(
         event: NotificationEvent,
         recorded: RecordedNotification,
         delivery: NotificationDelivery,
+        policy: NotificationPolicySnapshot,
     ): NotificationDelivery {
         val pending =
             delivery.state == NotificationDeliveryState.RETRYABLE_FAILURE &&
@@ -100,7 +106,7 @@ class NotificationDispatcher(
                                 createdAt = recorded.notification.createdAt,
                                 idempotencyKey = event.idempotencyKey,
                             ),
-                            null,
+                            policy.configuration(delivery.channelId),
                         )
                     } catch (e: Exception) {
                         // Only the class goes to the log: the message may carry configuration or content.

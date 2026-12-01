@@ -51,6 +51,10 @@ import io.whozoss.agentos.notification.NotificationNodeNeo4jRepository
 import io.whozoss.agentos.notification.NotificationPreferenceNodeNeo4jRepository
 import io.whozoss.agentos.notification.NotificationPreferenceRepository
 import io.whozoss.agentos.notification.NotificationRepository
+import io.whozoss.agentos.notification.admin.Neo4jNotificationSettingRepository
+import io.whozoss.agentos.notification.admin.NotificationChannelSettingNodeNeo4jRepository
+import io.whozoss.agentos.notification.admin.NotificationSettingRepository
+import io.whozoss.agentos.notification.admin.NotificationTypeSettingNodeNeo4jRepository
 import io.whozoss.agentos.permissions.FavoriteRepository
 import io.whozoss.agentos.permissions.Neo4jFavoriteRepository
 import io.whozoss.agentos.permissions.Neo4jPermissionRepository
@@ -443,6 +447,22 @@ class Neo4jPersistenceConfiguration {
     ): NotificationPreferenceRepository {
         logger.info { "[Persistence] Neo4jNotificationPreferenceRepository active" }
         return Neo4jNotificationPreferenceRepository(notificationPreferenceNodeNeo4jRepository)
+    }
+
+    @Bean
+    fun neo4jNotificationSettingRepository(
+        channelSettingNodeNeo4jRepository: NotificationChannelSettingNodeNeo4jRepository,
+        typeSettingNodeNeo4jRepository: NotificationTypeSettingNodeNeo4jRepository,
+        fieldEncryptor: FieldEncryptor,
+        objectMapper: ObjectMapper,
+    ): NotificationSettingRepository {
+        logger.info { "[Persistence] Neo4jNotificationSettingRepository active" }
+        return Neo4jNotificationSettingRepository(
+            channelSettingNodeNeo4jRepository,
+            typeSettingNodeNeo4jRepository,
+            fieldEncryptor,
+            objectMapper,
+        )
     }
 
     @Bean

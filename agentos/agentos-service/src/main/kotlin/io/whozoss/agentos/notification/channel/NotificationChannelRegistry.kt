@@ -1,8 +1,8 @@
 package io.whozoss.agentos.notification.channel
 
+import io.whozoss.agentos.notification.admin.NotificationChannelConfigurationSchema
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannel
-import io.whozoss.agentos.sdk.notification.channel.NotificationChannelAvailabilityStatus
 import jakarta.annotation.PostConstruct
 import mu.KLogging
 import org.pf4j.PluginManager
@@ -12,8 +12,9 @@ import org.springframework.stereotype.Component
  * Every notification channel: the ones the service registers as Spring beans and the PF4J extensions, merged at
  * startup. A duplicate channel id fails the startup.
  *
- * A channel that is not available is invisible: it is not offered to users and never attempted. Runtime configuration
- * belongs to the administration lot, so availability is asked without one.
+ * A channel whose configuration schema uses more than [NotificationChannelConfigurationSchema] supports fails the
+ * startup too. Whether a channel can deliver right now (enabled, configured, available) is decided by
+ * [io.whozoss.agentos.notification.admin.NotificationInstancePolicy], which knows the settings of the instance.
  */
 @Component
 class NotificationChannelRegistry(
@@ -32,21 +33,12 @@ class NotificationChannelRegistry(
 
     fun find(id: NotificationChannelId): NotificationChannel? = byId[id]
 
-    /** The channels that can deliver right now. A channel whose availability check fails counts as unavailable. */
-    fun available(): List<NotificationChannel> =
-        byId.values.filter { channel ->
-            runCatching { channel.availability(null).status == NotificationChannelAvailabilityStatus.AVAILABLE }
-                .getOrElse {
-                    logger.warn { "[NotificationChannels] availability check failed for ${channel::class.java.name}" }
-                    false
-                }
-        }
-
     private fun merge(): Map<NotificationChannelId, NotificationChannel> {
         val channels = LinkedHashMap<NotificationChannelId, NotificationChannel>()
         (springChannels + pluginManager.getExtensions(NotificationChannel::class.java))
             .distinctBy { it::class.java.name to it.descriptor.id }
             .forEach { channel ->
+                NotificationChannelConfigurationSchema.check(channel.descriptor)
                 channels.put(channel.descriptor.id, channel)?.let { previous ->
                     error(
                         "Duplicate notification channel '${channel.descriptor.id.value}' registered by " +
