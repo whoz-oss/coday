@@ -14,6 +14,9 @@ interface CaseEventList {
      */
     fun add(event: CaseEvent)
 
+    /** Adds [event] unless an event with the same id is already present. Returns true when added. */
+    fun addIfAbsent(event: CaseEvent): Boolean
+
     /**
      * Get all events in the list (read-only view).
      */

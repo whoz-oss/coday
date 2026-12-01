@@ -704,7 +704,6 @@ class CaseServiceImpl(
 
         logger.info { "Running agent: $agentName for case $caseId" }
         val usageAccumulator = if (usageConfig.enabled) UsageAccumulator() else null
-        val eventIds by lazy { events.mapTo(mutableSetOf()) { it.id } }
         val context =
             AgentExecutionContext(
                 namespaceId = runtime.namespaceId,
@@ -718,12 +717,7 @@ class CaseServiceImpl(
                     saved
                 },
                 usageAccumulator = usageAccumulator,
-                publishSavedEvent = { event ->
-                    if (eventIds.add(event.id)) {
-                        runtime.pushEvents(listOf(event))
-                        runtime.emitEvent(event)
-                    }
-                },
+                publishSavedEvent = { event -> runtime.publishPersisted(event) },
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agent = agentService.findAgentByName(agentName, context, this)

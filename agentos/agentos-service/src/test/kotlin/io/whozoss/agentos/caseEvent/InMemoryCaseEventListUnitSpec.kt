@@ -182,6 +182,26 @@ class InMemoryCaseEventListUnitSpec :
             eventList.getById(event2.id) shouldBe event2
         }
 
+        "addIfAbsent adds an event once and ignores a second call with the same event" {
+            val eventList = InMemoryCaseEventList()
+            val event = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
+
+            eventList.addIfAbsent(event) shouldBe true
+            eventList.addIfAbsent(event) shouldBe false
+
+            eventList.getAll() shouldHaveSize 1
+            eventList.getById(event.id) shouldBe event
+        }
+
+        "addIfAbsent returns false for an event passed as input event" {
+            val event = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
+            val eventList = InMemoryCaseEventList(listOf(event))
+
+            eventList.addIfAbsent(event) shouldBe false
+
+            eventList.getAll() shouldHaveSize 1
+        }
+
         "getById should be O(1) efficient" {
             val eventList = InMemoryCaseEventList()
 

@@ -27,6 +27,7 @@ import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
@@ -2236,6 +2237,67 @@ class CaseRuntimeSpec : StringSpec() {
             runtime.run()
             runAgentCalled shouldBe emptyList()
             runtime.statusFlow.value shouldBe CaseStatus.IDLE
+        }
+
+        // -------------------------------------------------------------------------
+        // publishPersisted: events persisted outside the runtime
+        // -------------------------------------------------------------------------
+
+        "publishPersisted ignores and does not emit an event already present in inputEvents" {
+            val caseId = UUID.randomUUID()
+            val existing = MessageEvent(namespaceId = namespaceId, caseId = caseId, actor = userActor, content = userMessage)
+            val runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> emptyList() },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { _, _, _, _, _ -> },
+                    inputEvents = listOf(existing),
+                )
+            val emitted = CopyOnWriteArrayList<CaseEvent>()
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) { runtime.events.collect { emitted += it } }
+
+            runtime.publishPersisted(existing) shouldBe false
+
+            // Sentinel: once it is observed, anything emitted before it has been observed too.
+            val sentinel = WarnEvent(namespaceId = namespaceId, caseId = caseId, message = "sentinel")
+            runtime.emitEvent(sentinel)
+            withTimeout(2000) { while (emitted.none { it.id == sentinel.id }) delay(5) }
+
+            emitted.map { it.id } shouldBe listOf(sentinel.id)
+            collector.cancel()
+        }
+
+        "publishPersisted adds a new event and emits it exactly once even when called twice" {
+            val caseId = UUID.randomUUID()
+            val event = MessageEvent(namespaceId = namespaceId, caseId = caseId, actor = userActor, content = userMessage)
+            val runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> emptyList() },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { _, _, _, _, _ -> },
+                )
+            val emitted = CopyOnWriteArrayList<CaseEvent>()
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) { runtime.events.collect { emitted += it } }
+
+            runtime.publishPersisted(event) shouldBe true
+            runtime.publishPersisted(event) shouldBe false
+
+            val sentinel = WarnEvent(namespaceId = namespaceId, caseId = caseId, message = "sentinel")
+            runtime.emitEvent(sentinel)
+            withTimeout(2000) { while (emitted.none { it.id == sentinel.id }) delay(5) }
+
+            emitted.map { it.id } shouldBe listOf(event.id, sentinel.id)
+            collector.cancel()
         }
 
         // -------------------------------------------------------------------------
