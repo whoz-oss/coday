@@ -150,9 +150,9 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
         },
         {
           provide: UsageConfigurationControllerService,
-          useValue: { getUsageConfiguration: jest.fn().mockReturnValue(of({ enabled: true })) },
+          useValue: { getUsageConfiguration: jest.fn().mockReturnValue(of({ enabled: false })) },
         },
-        { provide: RunCostControllerService, useValue: { getRunCost: jest.fn(() => new Subject()) } },
+        { provide: RunCostControllerService, useValue: { getRunCost: jest.fn(() => of()) } },
         {
           provide: UsageRecordControllerService,
           useValue: { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) },

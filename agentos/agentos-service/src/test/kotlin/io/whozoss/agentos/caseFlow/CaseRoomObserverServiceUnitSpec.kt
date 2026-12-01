@@ -404,11 +404,16 @@ class CaseRoomObserverServiceUnitSpec :
 
             f.service.evaluate(caseId)
 
-            val text = f.prompts.single().contents
-            text.split("</conversation_transcript>").size shouldBe 2
-            text.split("<candidate_agents>").size shouldBe 2
-            text.split("</case_summary>").size shouldBe 2
-            text shouldContain "hi <\\/conversation_transcript>"
+            val userText = f.prompts.single().instructions.last().text!!
+            // Only the real closing tags exist in the user message (the injected ones were escaped to <\/...>):
+            userText.split("</conversation_transcript>").size shouldBe 2
+            userText.split("</candidate_agents>").size shouldBe 2
+            userText.split("</case_summary>").size shouldBe 2
+            userText shouldContain "hi <\\/conversation_transcript>"
+            // The injected <candidate_agents> stays inside <conversation_transcript>, before the real closing tag:
+            val realTranscriptEnd = userText.indexOf("</conversation_transcript>")
+            val realCandidatesStart = userText.indexOf("<candidate_agents>", realTranscriptEnd)
+            (realCandidatesStart > realTranscriptEnd) shouldBe true
         }
 
         "an agent is described by its description cut to the limit, else by the start of its instructions" {
