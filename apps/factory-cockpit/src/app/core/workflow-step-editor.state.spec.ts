@@ -659,6 +659,20 @@ describe('agent step model override (WZ-36392)', () => {
     expect(state.selected()?.responsibility).toEqual({ kind: 'agent', name: 'Architect', model: 'small' })
   })
 
+  it('uses the shared model identifier vectors', () => {
+    const definition = (model: string) => ({
+      workflowType: 'm',
+      title: 'M',
+      steps: [{ id: 'a', name: 'A', responsibility: { kind: 'agent', name: 'Dev', model }, dependsOn: [] }],
+    })
+    for (const valid of ['small', 'claude-sonnet-4-5', 'anthropic.claude-3-5-sonnet-20240620-v1:0']) {
+      expect(validateStructure(definition(valid))).toBeNull()
+    }
+    for (const invalid of ['', '  ', 'has space', 'a://b', 'https://x/m', 'a'.repeat(129), '-lead']) {
+      expect(validateStructure(definition(invalid))).toContain('model must be')
+    }
+  })
+
   it('validates the model format and refuses a model on a non-agent step', () => {
     const base = {
       workflowType: 'm',

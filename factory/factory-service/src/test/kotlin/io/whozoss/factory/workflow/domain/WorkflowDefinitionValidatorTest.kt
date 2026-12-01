@@ -219,6 +219,20 @@ class WorkflowDefinitionValidatorTest {
     }
 
     @Test
+    fun `uses the shared model identifier vectors`() {
+        for (valid in listOf("small", "claude-sonnet-4-5", "anthropic.claude-3-5-sonnet-20240620-v1:0")) {
+            assertThat(WorkflowDefinitionValidator.validate(definition(stepWithModel("agent", valid))))
+                .describedAs("model=$valid").isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+        }
+        for (invalid in listOf("", "  ", "has space", "a://b", "https://x/m", "a".repeat(129), "-lead")) {
+            assertThat(errorCode(definition(stepWithModel("agent", invalid))))
+                .describedAs("model=$invalid").isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
+            assertThat(errorPath(definition(stepWithModel("agent", invalid))))
+                .isEqualTo("steps[0].responsibility.model")
+        }
+    }
+
+    @Test
     fun `accepts an API model name with a version separator`() {
         val result = WorkflowDefinitionValidator.validate(
             definition(stepWithModel("agent", "anthropic.claude-3-5-sonnet-20240620-v1:0")),

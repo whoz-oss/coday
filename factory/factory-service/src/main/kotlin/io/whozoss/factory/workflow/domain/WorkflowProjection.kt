@@ -110,7 +110,7 @@ object WorkflowProjectionValidator {
                     if (ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT) {
                         return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
                     }
-                    if (responsibilityModel !is String || !MODEL_ID.matches(responsibilityModel) || responsibilityModel.contains("://")) {
+                    if (!ModelIdentifier.isValid(responsibilityModel)) {
                         return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility.model")
                     }
                 }

@@ -41,13 +41,6 @@ private val EXECUTION_FIELDS = setOf("plugin")
 private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions")
 private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model")
 
-/**
- * Bounded model identifier: an AgentOS alias or API model name (for example `small` or
- * `anthropic.claude-3-5-sonnet-20240620-v1:0`). URLs and blanks are refused; AgentOS remains the authority on
- * whether the name exists.
- */
-internal val MODEL_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
-
 object WorkflowDefinitionValidator {
 
     private fun failure(code: String, path: String, details: Map<String, Any?> = emptyMap()) =
@@ -163,10 +156,10 @@ object WorkflowDefinitionValidator {
                     return failure(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY, "$base.responsibility")
                 }
                 val model = responsibilityRecord["model"]
-                if (model !is String || !MODEL_ID.matches(model) || model.contains("://")) {
+                if (!ModelIdentifier.isValid(model)) {
                     return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.responsibility.model")
                 }
-                responsibilityModel = model
+                responsibilityModel = model as String
             }
             val rawDependencies = step["dependsOn"]
             if (rawDependencies !is List<*>) return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.dependsOn")
