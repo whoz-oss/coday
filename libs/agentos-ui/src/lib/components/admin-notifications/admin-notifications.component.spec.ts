@@ -239,6 +239,63 @@ describe('AdminNotificationsComponent', () => {
     )
   })
 
+  it('keeps what was typed in a channel form when something else is saved, and rebuilds it when the channel itself changes', () => {
+    render()
+    const typeInto = (value: string): void => {
+      const input = channelCard('pigeon').querySelector('input[type="text"]') as HTMLInputElement
+      input.value = value
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+    const save = (): void => {
+      Array.from(channelCard('pigeon').querySelectorAll('button'))
+        .find((b) => b.textContent?.includes('Save configuration'))
+        ?.click()
+    }
+    typeInto('south')
+
+    // Another setting is saved: only a type differs, the channel is untouched.
+    const other = configuration()
+    other.categories[0].types[0] = { ...other.categories[0].types[0], enabled: false }
+    state.configuration.set(other)
+    fixture.detectChanges()
+
+    expect((channelCard('pigeon').querySelector('input[type="text"]') as HTMLInputElement).value).toBe('south')
+    save()
+    expect(state.saveChannelConfiguration).toHaveBeenLastCalledWith(
+      'pigeon',
+      { configuration: { loft: 'south' }, clearSecrets: [] },
+      expect.any(Function)
+    )
+
+    // The stored values of the channel change: its form is rebuilt from the server state.
+    const saved = configuration()
+    saved.channels[1] = { ...saved.channels[1], values: { loft: 'east' } }
+    state.configuration.set(saved)
+    fixture.detectChanges()
+
+    expect((channelCard('pigeon').querySelector('input[type="text"]') as HTMLInputElement).value).toBe('east')
+  })
+
+  it('forgets a Clear box ticked before the form of the channel was rebuilt', () => {
+    render()
+    const clear = (): HTMLInputElement =>
+      Array.from(channelCard('pigeon').querySelectorAll('input[type="checkbox"]')).find((input) =>
+        input.parentElement?.textContent?.includes('Clear the stored')
+      ) as HTMLInputElement
+    clear().checked = true
+    clear().dispatchEvent(new Event('change'))
+    fixture.detectChanges()
+    expect(clear().checked).toBe(true)
+
+    const saved = configuration()
+    saved.channels[1] = { ...saved.channels[1], values: { loft: 'east' } }
+    state.configuration.set(saved)
+    fixture.detectChanges()
+
+    expect(clear().checked).toBe(false)
+  })
+
   it('groups the types by category, with the optional subgroup', () => {
     render()
 

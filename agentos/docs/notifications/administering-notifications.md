@@ -54,7 +54,7 @@ save a choice for a type that is disabled or a channel that is not available (th
 
 Every change is logged by the service (`NotificationAdminService`): who (the admin's external id), which channel or type, the enabled state
 before and after, and the **names** of the configuration fields that changed (a secret is flagged as such). A value is never logged. The
-stored settings also carry the time and the author of the last change (`modifiedAt`, `modifiedBy`).
+stored settings also carry the time and the author of the last change (`modifiedAt`, `modifiedBy`). If two administrators save the same channel or type at the same time, the last save is kept.
 
 ## Delegated mode
 

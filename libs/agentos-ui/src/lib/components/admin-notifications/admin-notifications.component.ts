@@ -58,21 +58,55 @@ export class AdminNotificationsComponent implements OnInit {
   protected readonly categories = computed(() => this.configuration()?.categories ?? [])
 
   /**
-   * The channels with the schema and the values their form is given. Computed once per configuration: the form rebuilds
-   * itself when it is handed a new schema, so these must keep their identity between two change detections.
+   * The generated form of a channel rebuilds itself, and drops what was typed, when it is handed a new schema object.
+   * The schema and the initial value of a channel are therefore kept as long as what they are built from (schema,
+   * secret states, stored values) is unchanged: saving another channel or toggling a type leaves this form alone, and a
+   * save of this channel, which changes its stored values, rebuilds it from the server state.
    */
-  protected readonly channelViews = computed(() =>
-    this.channels().map((channel) => ({
-      channel,
-      schema: formSchemaOf(channel.configurationSchema as JsonSchemaObject | null, channel.secrets),
-      value: initialFormValue(channel.values),
-    }))
-  )
+  private readonly viewCache = new Map<
+    string,
+    { key: string; schema: JsonSchemaObject | null; value: Record<string, unknown> }
+  >()
 
-  /** What the admin typed in each channel form, by channel id; never read back from the server. */
-  private readonly formValues = signal<Record<string, Record<string, unknown> | null>>({})
-  /** The secrets the admin chose to clear, by channel id. */
-  protected readonly clearing = signal<Record<string, string[]>>({})
+  protected readonly channelViews = computed(() => {
+    const channels = this.channels()
+    const seen = new Set<string>()
+    const views = channels.map((channel) => {
+      seen.add(channel.id)
+      const key = JSON.stringify([channel.configurationSchema, channel.secrets, channel.values])
+      let cached = this.viewCache.get(channel.id)
+      if (cached?.key !== key) {
+        cached = {
+          key,
+          schema: formSchemaOf(channel.configurationSchema as JsonSchemaObject | null, channel.secrets),
+          value: initialFormValue(channel.values),
+        }
+        this.viewCache.set(channel.id, cached)
+      }
+      return { channel, schema: cached.schema, value: cached.value }
+    })
+    for (const id of [...this.viewCache.keys()]) if (!seen.has(id)) this.viewCache.delete(id)
+    return views
+  })
+
+  /**
+   * What the admin typed in each channel form, by channel id, with the key of the form it was typed in; never read back
+   * from the server. A value typed in a form that was rebuilt since is stale and ignored.
+   */
+  private readonly formValues = signal<Record<string, { key: string; value: Record<string, unknown> | null }>>({})
+  /** The secrets the admin chose to clear, by channel id, with the key of the form they were chosen in. */
+  protected readonly clearing = signal<Record<string, { key: string; fields: string[] }>>({})
+
+  /** Identity of the form currently shown for a channel (see [viewCache]). */
+  private keyOf(channelId: string): string {
+    this.channelViews()
+    return this.viewCache.get(channelId)?.key ?? ''
+  }
+
+  private clearingOf(channelId: string): string[] {
+    const entry = this.clearing()[channelId]
+    return entry && entry.key === this.keyOf(channelId) ? entry.fields : []
+  }
 
   ngOnInit(): void {
     this.state.load()
@@ -101,7 +135,7 @@ export class AdminNotificationsComponent implements OnInit {
   }
 
   protected isClearing(channelId: string, field: string): boolean {
-    return this.clearing()[channelId]?.includes(field) ?? false
+    return this.clearingOf(channelId).includes(field)
   }
 
   protected onChannelEnabled(channel: NotificationAdminChannel, event: Event): void {
@@ -109,25 +143,28 @@ export class AdminNotificationsComponent implements OnInit {
   }
 
   protected onFormChange(channelId: string, value: Record<string, unknown> | null): void {
-    this.formValues.update((values) => ({ ...values, [channelId]: value }))
+    const key = this.keyOf(channelId)
+    this.formValues.update((values) => ({ ...values, [channelId]: { key, value } }))
   }
 
   protected onClearChange(channelId: string, field: string, event: Event): void {
     const checked = (event.target as HTMLInputElement).checked
+    const key = this.keyOf(channelId)
     this.clearing.update((current) => {
-      const others = (current[channelId] ?? []).filter((name) => name !== field)
-      return { ...current, [channelId]: checked ? [...others, field] : others }
+      const others = this.clearingOf(channelId).filter((name) => name !== field)
+      return { ...current, [channelId]: { key, fields: checked ? [...others, field] : others } }
     })
   }
 
   protected saveConfiguration(channel: NotificationAdminChannel): void {
+    const typed = this.formValues()[channel.id]
     const body = toUpdateRequest(
-      this.formValues()[channel.id] ?? null,
+      typed && typed.key === this.keyOf(channel.id) ? typed.value : null,
       secretFieldsOf(channel.configurationSchema as JsonSchemaObject | null),
-      this.clearing()[channel.id] ?? []
+      this.clearingOf(channel.id)
     )
     this.state.saveChannelConfiguration(channel.id, body, () =>
-      this.clearing.update((current) => ({ ...current, [channel.id]: [] }))
+      this.clearing.update((current) => ({ ...current, [channel.id]: { key: '', fields: [] } }))
     )
   }
 
