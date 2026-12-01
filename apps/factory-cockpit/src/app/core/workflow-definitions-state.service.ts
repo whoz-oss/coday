@@ -25,12 +25,14 @@ export class WorkflowDefinitionsStateService {
   readonly error = signal<FactoryApiError | null>(null)
   readonly uploading = signal(false)
   readonly deletingKey = signal<string | null>(null)
+  /** When true, archived (`DEPRECATED`) definitions are listed too. Hidden by default. */
+  readonly showArchived = signal(false)
 
   load(): void {
     this.loading.set(true)
     this.error.set(null)
     this.api
-      .getWorkflowDefinitions()
+      .getWorkflowDefinitions(undefined, this.showArchived())
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (payload) => this.definitions.set(extractWorkflowDefinitions(payload)),
@@ -39,6 +41,12 @@ export class WorkflowDefinitionsStateService {
           this.error.set(error)
         },
       })
+  }
+
+  /** Shows or hides archived definitions, then reloads the list from the backend. */
+  setShowArchived(value: boolean): void {
+    this.showArchived.set(value)
+    this.load()
   }
 
   upload(file: File): Observable<void> {

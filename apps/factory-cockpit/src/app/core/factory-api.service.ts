@@ -5,6 +5,9 @@ import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, Work
 
 export type WorkflowState = 'active' | 'removed'
 
+/** Lifecycle status of a registered workflow definition. `DEPRECATED` means archived. */
+export type WorkflowDefinitionStatus = 'ACTIVE' | 'DEPRECATED'
+
 /** Normalized error surfaced by {@link FactoryApiService}. */
 export interface FactoryApiError {
   code: string
@@ -83,6 +86,7 @@ export interface WorkflowDefinition {
   workflowType?: string
   version?: string
   definitionHash?: string
+  status?: WorkflowDefinitionStatus
   [key: string]: unknown
 }
 
@@ -125,6 +129,11 @@ export interface FullWorkflowDefinition {
   title?: string
   trustedExecution?: boolean
   steps?: FullWorkflowStep[]
+  /**
+   * Read-only registry status attached from the backend wrapper. Never part of an authored payload, so it is
+   * stripped before any save. Absent means the definition is active.
+   */
+  registryStatus?: WorkflowDefinitionStatus
   [key: string]: unknown
 }
 
@@ -693,9 +702,16 @@ export class FactoryApiService {
     )
   }
 
-  /** GET `/api/factory/workflow-definitions[?namespaceId=…]`. */
-  getWorkflowDefinitions(namespaceId?: string): Observable<unknown> {
-    return this.request<unknown>('/api/factory/workflow-definitions', {}, namespaceId)
+  /**
+   * GET `/api/factory/workflow-definitions[?includeDeprecated=true][&namespaceId=…]`. Archived definitions are
+   * excluded by the backend unless `includeDeprecated` is true.
+   */
+  getWorkflowDefinitions(namespaceId?: string, includeDeprecated = false): Observable<unknown> {
+    return this.request<unknown>(
+      '/api/factory/workflow-definitions',
+      includeDeprecated ? { includeDeprecated: 'true' } : {},
+      namespaceId
+    )
   }
 
   /**
@@ -926,11 +942,14 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
     const response = normalized as {
       definition: FullWorkflowDefinition
       legacyContracts?: Record<string, LegacyContract>
+      status?: unknown
     }
     const definition = response.definition
     if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
+    const registryStatus = response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
     return {
       ...definition,
+      ...(registryStatus ? { registryStatus } : {}),
       steps: Array.isArray(definition.steps)
         ? definition.steps.map((step) => {
             const legacyContract = response.legacyContracts?.[step.id]

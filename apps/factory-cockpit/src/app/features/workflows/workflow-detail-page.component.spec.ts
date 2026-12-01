@@ -339,8 +339,9 @@ describe('WorkflowDetailPageComponent', () => {
     const config = (TestBed.inject(MatDialog).open as jest.Mock).mock.calls[0][1]
     expect(config.data.detail).toBe('Simple SDLC · adw_simple_sdlc@v1')
     expect(config.data.destructive).toBe(true)
-    expect(config.data.message).toContain('archived or purged')
-    expect(config.data.message).toContain('Runs are not deleted or changed')
+    expect(config.data.message).toContain('Archive this registered version')
+    expect(config.data.message).toContain('not deleted or changed')
+    expect(config.data.confirmLabel).toBe('Archive workflow')
     expect(api.deleteWorkflowDefinition).not.toHaveBeenCalled()
     expect(fixture.componentInstance.state.definition()).toBe(before)
     expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled()
@@ -455,6 +456,32 @@ describe('WorkflowDetailPageComponent', () => {
       'Prompt',
       'Post-actions',
     ])
+  })
+
+  it('shows an archived definition read-only: badge, no delete, edit still available', async () => {
+    const api = createApi({
+      getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registryStatus: 'DEPRECATED' })),
+    })
+    const { host } = await setup(api)
+    expect(host.querySelector('[data-workflow-archived]')).not.toBeNull()
+    expect(host.querySelector('[data-delete-workflow]')).toBeNull()
+    expect(query<HTMLButtonElement>(host, '[data-edit-workflow]').disabled).toBe(false)
+  })
+
+  it('saving a new version from an archived definition never sends registryStatus', async () => {
+    const api = createApi({
+      getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, version: '1.0.0', registryStatus: 'DEPRECATED' })),
+    })
+    const { host, fixture } = await setup(api)
+    query<HTMLButtonElement>(host, '[data-edit-workflow]').click()
+    fixture.detectChanges()
+    edit(host, '[data-target-version]', '2.0.0')
+    fixture.detectChanges()
+    query<HTMLButtonElement>(host, '[data-save-contract]').click()
+    fixture.detectChanges()
+    const body = api.createWorkflowDefinition.mock.calls[0][0]
+    expect(body).not.toHaveProperty('registryStatus')
+    expect(body.version).toBe('2.0.0')
   })
 
   function edit(host: HTMLElement, selector: string, value: string): void {

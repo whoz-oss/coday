@@ -44,6 +44,10 @@ interface WorkflowRepository {
     fun findDefinition(scope: OrganizationScope, workflowType: String, version: String): WorkflowDefinitionRecord?
     fun listDefinitions(scope: OrganizationScope): List<WorkflowDefinitionRecord>
     fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord)
+    /**
+     * Archives (soft-deletes) the definition: `false` when it does not exist, idempotent on an archived definition,
+     * refused while a non-terminal run pins it. The node is never physically removed.
+     */
     fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
 
     fun findDefinition(scope: TenantScope, workflowType: String, version: String): WorkflowDefinitionRecord? =

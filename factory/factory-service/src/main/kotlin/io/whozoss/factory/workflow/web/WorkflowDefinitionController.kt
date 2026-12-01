@@ -11,6 +11,7 @@ import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidator
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.domain.workflowException
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import io.whozoss.factory.workflow.persistence.WorkflowDefinitionCreator
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
@@ -46,12 +48,13 @@ class WorkflowDefinitionController(
 ) {
 
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "List registered workflow definitions.")
+    @Operation(summary = "List registered workflow definitions. Archived definitions are excluded unless includeDeprecated is true.")
     fun list(
+        @RequestParam(name = "includeDeprecated", required = false, defaultValue = "false") includeDeprecated: Boolean,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, requireNamespace = false)
-        return WorkflowDataEnvelope(service.listDefinitions(caller.scope))
+        return WorkflowDataEnvelope(service.listDefinitions(caller.scope, includeDeprecated))
     }
 
     @GetMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -128,7 +131,7 @@ class WorkflowDefinitionController(
     }
 
     @DeleteMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Delete a workflow definition by type and version.")
+    @Operation(summary = "Archive (soft-delete) a workflow definition by type and version. Refused while an active run uses it.")
     fun deleteDefinition(
         @PathVariable workflowType: String,
         @PathVariable version: String,
@@ -145,6 +148,7 @@ class WorkflowDefinitionController(
         return WorkflowDataEnvelope(
             mapOf(
                 "deleted" to true,
+                "status" to WorkflowDefinitionStatuses.DEPRECATED,
                 "workflowType" to workflowType,
                 "version" to version,
             ),
@@ -173,6 +177,12 @@ class WorkflowDefinitionController(
             }
         } else if (!definitionCreator.createIfAbsent(caller.scope, record)) {
             val stored = service.getDefinition(caller.scope, record.workflowType, record.version)
+            if (stored?.get("status") == WorkflowDefinitionStatuses.DEPRECATED) {
+                throw workflowException(
+                    WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                    "This version is archived. Register a new version; an archived version is never reactivated.",
+                )
+            }
             if (stored?.get("definitionHash") != record.definitionHash) {
                 throw workflowException(
                     "WORKFLOW_DEFINITION_ALREADY_EXISTS",

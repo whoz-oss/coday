@@ -8,6 +8,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.data.neo4j.core.Neo4jClient
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -33,7 +34,9 @@ import org.springframework.util.LinkedMultiValueMap
  *
  * They pin the exact contracts:
  *   - any authenticated user can register definitions (`POST`), upload JSON files
- *     (`POST /upload`), list/get them and delete one by `(type, version)`;
+ *     (`POST /upload`), list/get them and archive one by `(type, version)`;
+ *   - deleting a definition archives it (`DEPRECATED`): it is refused only while a
+ *     non-terminal run pins it, stays readable and is never reactivated;
  *   - invalid JSON and non-conforming definitions are rejected with a clean
  *     `400` and a readable machine code.
  */
@@ -47,6 +50,15 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
     @Autowired
     private lateinit var pinMigration: WorkflowDefinitionPinMigration
+
+    @Autowired
+    private lateinit var deletionGuard: WorkflowDefinitionDeletionGuard
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    private lateinit var neo4jClient: Neo4jClient
 
     private val adminToken: String
         get() = FakeIdp.issueJwt(
@@ -112,6 +124,72 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     @Suppress("UNCHECKED_CAST")
     private fun listItems(response: ResponseEntity<Map<String, Any?>>): List<Map<String, Any?>> =
         (data(response)["items"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
+
+    private fun organizationOf(workflowType: String): String =
+        neo4jDriver.session().use { session ->
+            session.run(
+                "MATCH (d:WorkflowDefinition {workflowType: ${'$'}type}) RETURN d.organizationId AS org LIMIT 1",
+                mapOf("type" to workflowType),
+            ).single()["org"].asString()
+        }
+
+    /** Seeds a node under [organizationId] with the given properties; the id is generated. */
+    private fun seedNode(label: String, organizationId: String, properties: Map<String, Any?>) {
+        neo4jDriver.session().use { session ->
+            session.run(
+                "CREATE (n:$label) SET n += ${'$'}props",
+                mapOf("props" to properties + mapOf("id" to UUID.randomUUID().toString(), "organizationId" to organizationId)),
+            ).consume()
+        }
+    }
+
+    /** A projection of a run with the given lifecycle and status, pinned to [type]@1.0.0 by the startup backfill. */
+    private fun seedProjection(organizationId: String, type: String, lifecycle: String, status: String) {
+        seedNode(
+            "WorkflowProjection",
+            organizationId,
+            mapOf(
+                "workstreamId" to "other-workstream",
+                "lifecycleState" to lifecycle,
+                "status" to status,
+                "projection" to objectMapperJson(mapOf("workflowType" to type)),
+                "definitionVersion" to "1.0.0",
+            ),
+        )
+    }
+
+    /** A parent Run pinning [type]@1.0.0 through its frozen flow catalog, with the given status. */
+    private fun seedParentRun(organizationId: String, type: String, status: String) {
+        seedNode(
+            "FactoryRun",
+            organizationId,
+            mapOf(
+                "workstreamId" to "other-workstream",
+                "status" to status,
+                "flowVersions" to objectMapperJson(mapOf(type to "1.0.0")),
+            ),
+        )
+    }
+
+    /** An instance without projection row: its run status lives only in the instance JSON. */
+    private fun seedOrphanInstance(organizationId: String, type: String, runStatus: String) {
+        seedNode(
+            "WorkflowInstance",
+            organizationId,
+            mapOf(
+                "workstreamId" to "other-workstream",
+                "status" to "active",
+                "instance" to objectMapperJson(
+                    mapOf("workflowType" to type, "definitionVersion" to "1.0.0", "status" to runStatus),
+                ),
+            ),
+        )
+    }
+
+    private fun registerTwoVersions(type: String) {
+        postJson(REGISTER_PATH, adminToken, validDefinition(type))
+        postJson(REGISTER_PATH, adminToken, validDefinition(type, "2.0.0"))
+    }
 
     @Test
     fun `validation uses registration hash without persisting a definition or creating a run`() {
@@ -181,11 +259,13 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         val list = get(REGISTER_PATH, adminToken)
         assertThat(list.statusCode.value()).isEqualTo(200)
         assertThat(listItems(list).map { it["workflowType"] }).contains("wf-admin")
+        assertThat(listItems(list).first { it["workflowType"] == "wf-admin" }["status"]).isEqualTo("ACTIVE")
 
         val detail = get("$REGISTER_PATH/wf-admin/1.0.0", adminToken)
         assertThat(detail.statusCode.value()).isEqualTo(200)
         assertThat(data(detail)["definitionHash"]).isEqualTo(registered["definitionHash"])
         assertThat(data(detail)["definition"]).isEqualTo(validDefinition())
+        assertThat(data(detail)["status"]).isEqualTo("ACTIVE")
         val legacy = data(detail)["legacyContracts"] as Map<*, *>
         assertThat((legacy["gate"] as Map<*, *>)["adoptable"]).isEqualTo(false)
         assertThat((legacy["gate"] as Map<*, *>)["summary"] as String).contains("approval")
@@ -315,85 +395,123 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `admin deletes a definition by type and version`() {
-        postJson(REGISTER_PATH, adminToken, validDefinition())
+    fun `admin archives a definition by type and version`() {
+        postJson(REGISTER_PATH, adminToken, validDefinition("wf-archive"))
 
-        val deleted = delete("$REGISTER_PATH/wf-admin/1.0.0", adminToken)
-        assertThat(deleted.statusCode.value()).isEqualTo(200)
-        assertThat(data(deleted)["deleted"]).isEqualTo(true)
+        val archived = delete("$REGISTER_PATH/wf-archive/1.0.0", adminToken)
+        assertThat(archived.statusCode.value()).isEqualTo(200)
+        assertThat(data(archived)["deleted"]).isEqualTo(true)
+        assertThat(data(archived)["status"]).isEqualTo("DEPRECATED")
 
-        val detail = get("$REGISTER_PATH/wf-admin/1.0.0", adminToken)
-        assertThat(detail.statusCode.value()).isEqualTo(404)
+        val detail = get("$REGISTER_PATH/wf-archive/1.0.0", adminToken)
+        assertThat(detail.statusCode.value()).isEqualTo(200)
+        assertThat(data(detail)["status"]).isEqualTo("DEPRECATED")
+        assertThat(data(detail)["definition"]).isEqualTo(validDefinition("wf-archive"))
 
-        val list = get(REGISTER_PATH, adminToken)
-        assertThat(listItems(list).map { it["workflowType"] }).doesNotContain("wf-admin")
+        assertThat(listItems(get(REGISTER_PATH, adminToken)).map { it["workflowType"] }).doesNotContain("wf-archive")
+        val withArchived = listItems(get("$REGISTER_PATH?includeDeprecated=true", adminToken))
+        assertThat(withArchived.first { it["workflowType"] == "wf-archive" }["status"]).isEqualTo("DEPRECATED")
+
+        val second = delete("$REGISTER_PATH/wf-archive/1.0.0", adminToken)
+        assertThat(second.statusCode.value()).isEqualTo(200)
+        assertThat(data(second)["status"]).isEqualTo("DEPRECATED")
     }
 
     @Test
-    fun `deleting an unknown definition returns 404 WORKFLOW_DEFINITION_NOT_FOUND`() {
+    fun `archiving an unknown definition returns 404 WORKFLOW_DEFINITION_NOT_FOUND`() {
         val response = delete("$REGISTER_PATH/absent/9.9.9", adminToken)
         assertThat(response.statusCode.value()).isEqualTo(404)
         assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_NOT_FOUND")
     }
 
     @Test
-    fun `definition deletion protects exact org pins across workstreams and all lifecycle states`() {
-        val cases = listOf("active", "removed", "purged", "orphan", "parent", "indexed-instance", "indexed-projection", "indexed-parent")
-        cases.forEach { lifecycle ->
-            val type = "protected-$lifecycle"
-            postJson(REGISTER_PATH, adminToken, validDefinition(type))
-            postJson(REGISTER_PATH, adminToken, validDefinition(type, "2.0.0"))
-            val organizationId = neo4jDriver.session().use { session ->
-                session.run("MATCH (d:WorkflowDefinition {workflowType: ${'$'}type}) RETURN d.organizationId AS org LIMIT 1", mapOf("type" to type))
-                    .single()["org"].asString()
-            }
-            neo4jDriver.session().use { session ->
-                val parameters = mapOf(
-                    "org" to organizationId, "id" to "pin-$lifecycle", "lifecycle" to lifecycle,
-                    "instance" to objectMapperJson(mapOf("workflowType" to type, "definitionVersion" to "1.0.0")),
-                    "projection" to objectMapperJson(mapOf("workflowType" to type)),
-                    "versions" to objectMapperJson(mapOf(type to "1.0.0")),
-                    "pinKey" to "$type@1.0.0",
-                )
-                val query = when (lifecycle) {
-                    "parent" -> "CREATE (:FactoryRun {id: ${'$'}id, organizationId: ${'$'}org, workstreamId: 'other-workstream', status: 'completed', flowVersions: ${'$'}versions})"
-                    "orphan" -> "CREATE (:WorkflowInstance {id: ${'$'}id, organizationId: ${'$'}org, instance: ${'$'}instance})"
-                    "indexed-instance" -> "CREATE (:WorkflowInstance {id: ${'$'}id, organizationId: ${'$'}org, pinnedDefinition: ${'$'}pinKey, instance: '{}'})"
-                    "indexed-projection" -> "CREATE (:WorkflowProjection {id: ${'$'}id, organizationId: ${'$'}org, lifecycleState: 'purged', pinnedDefinition: ${'$'}pinKey, projection: '{}'})"
-                    "indexed-parent" -> "CREATE (:FactoryRun {id: ${'$'}id, organizationId: ${'$'}org, pinnedDefinitions: [${'$'}pinKey], flowVersions: '{}'})"
-                    else -> "CREATE (:WorkflowProjection {id: ${'$'}id, organizationId: ${'$'}org, workstreamId: 'other-workstream', lifecycleState: ${'$'}lifecycle, projection: ${'$'}projection, definitionVersion: '1.0.0'})"
-                }
-                session.run(query, parameters).consume()
-            }
-            // Legacy fixtures predate scalar pins: simulate the startup backfill, twice to prove idempotence.
+    fun `re-registering an archived version is refused even with identical content`() {
+        val definition = validDefinition("wf-no-reactivate")
+        postJson(REGISTER_PATH, adminToken, definition)
+        assertThat(delete("$REGISTER_PATH/wf-no-reactivate/1.0.0", adminToken).statusCode.value()).isEqualTo(200)
+
+        val json = postJson(REGISTER_PATH, adminToken, definition)
+        val upload = postMultipart(UPLOAD_PATH, adminToken, "same.json", objectMapperJson(definition))
+        listOf(json, upload).forEach { response ->
+            assertThat(response.statusCode.value()).isEqualTo(409)
+            assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
+        }
+        assertThat(data(get("$REGISTER_PATH/wf-no-reactivate/1.0.0", adminToken))["status"]).isEqualTo("DEPRECATED")
+
+        val newVersion = postJson(REGISTER_PATH, adminToken, validDefinition("wf-no-reactivate", "2.0.0"))
+        assertThat(newVersion.statusCode.value()).isEqualTo(201)
+        assertThat(data(get("$REGISTER_PATH/wf-no-reactivate/2.0.0", adminToken))["status"]).isEqualTo("ACTIVE")
+    }
+
+    @Test
+    fun `archiving is refused while a non-terminal projection of the exact version is active`() {
+        listOf("pending", "ready", "running", "waiting_human", "waiting_external", "blocked", "needs_research").forEach { status ->
+            val type = "blocked-projection-$status"
+            registerTwoVersions(type)
+            seedProjection(organizationOf(type), type, lifecycle = "active", status = status)
             pinMigration.migrate()
-            pinMigration.migrate()
+
             val response = delete("$REGISTER_PATH/$type/1.0.0", adminToken)
             assertThat(response.statusCode.value()).isEqualTo(409)
-            assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_IN_USE")
-            assertThat(get("$REGISTER_PATH/$type/1.0.0", adminToken).statusCode.value()).isEqualTo(200)
+            assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
+            assertThat(data(get("$REGISTER_PATH/$type/1.0.0", adminToken))["status"]).isEqualTo("ACTIVE")
             assertThat(delete("$REGISTER_PATH/$type/2.0.0", adminToken).statusCode.value()).isEqualTo(200)
         }
     }
 
     @Test
-    fun `another organization pin does not block definition deletion`() {
+    fun `archiving is refused while a non-terminal parent run or orphan instance pins the version`() {
+        registerTwoVersions("blocked-parent-run")
+        seedParentRun(organizationOf("blocked-parent-run"), "blocked-parent-run", status = "running")
+        pinMigration.migrate()
+        val parentRun = delete("$REGISTER_PATH/blocked-parent-run/1.0.0", adminToken)
+        assertThat(parentRun.statusCode.value()).isEqualTo(409)
+        assertThat(errorCode(parentRun)).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
+
+        registerTwoVersions("blocked-orphan")
+        seedOrphanInstance(organizationOf("blocked-orphan"), "blocked-orphan", runStatus = "running")
+        pinMigration.migrate()
+        val orphan = delete("$REGISTER_PATH/blocked-orphan/1.0.0", adminToken)
+        assertThat(orphan.statusCode.value()).isEqualTo(409)
+        assertThat(errorCode(orphan)).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
+    }
+
+    @Test
+    fun `finished, failed, cancelled, removed and purged runs never block archiving`() {
+        val type = "free-runs"
+        registerTwoVersions(type)
+        val organizationId = organizationOf(type)
+        listOf("completed", "failed", "cancelled").forEach { status ->
+            seedProjection(organizationId, type, lifecycle = "active", status = status)
+            seedParentRun(organizationId, type, status = status)
+            seedOrphanInstance(organizationId, type, runStatus = status)
+        }
+        seedProjection(organizationId, type, lifecycle = "removed", status = "running")
+        seedProjection(organizationId, type, lifecycle = "purged", status = "running")
+        pinMigration.migrate()
+
+        val archived = delete("$REGISTER_PATH/$type/1.0.0", adminToken)
+        assertThat(archived.statusCode.value()).isEqualTo(200)
+        assertThat(data(archived)["status"]).isEqualTo("DEPRECATED")
+        val detail = data(get("$REGISTER_PATH/$type/1.0.0", adminToken))
+        assertThat(detail["status"]).isEqualTo("DEPRECATED")
+        assertThat(detail["definition"]).isEqualTo(validDefinition(type))
+    }
+
+    @Test
+    fun `another organization pin does not block definition archiving`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("org-isolated-delete"))
         neo4jDriver.session().use { session ->
-            session.run("CREATE (:FactoryRun {id: 'foreign-pin', organizationId: 'foreign-org', flowVersions: ${'$'}versions})",
-                mapOf("versions" to objectMapperJson(mapOf("org-isolated-delete" to "1.0.0")))).consume()
+            session.run(
+                "CREATE (:FactoryRun {id: 'foreign-pin', organizationId: 'foreign-org', status: 'running', pinnedDefinitions: ${'$'}pins})",
+                mapOf("pins" to listOf("org-isolated-delete@1.0.0")),
+            ).consume()
         }
         assertThat(delete("$REGISTER_PATH/org-isolated-delete/1.0.0", adminToken).statusCode.value()).isEqualTo(200)
     }
 
-    @Autowired
-    private lateinit var deletionGuard: WorkflowDefinitionDeletionGuard
-
-    @Autowired
-    private lateinit var transactionManager: PlatformTransactionManager
-
     @Test
-    fun `concurrent pin and deletion serialize on the definition before checking references`() {
+    fun `concurrent pin and archiving serialize on the definition before checking active runs`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("pin-delete-race"))
         val organizationId = neo4jDriver.session().use { session ->
             session.run("MATCH (d:WorkflowDefinition {workflowType: 'pin-delete-race'}) RETURN d.organizationId AS org")
@@ -421,7 +539,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
             pin.get(30, TimeUnit.SECONDS)
             val response = delete.get(30, TimeUnit.SECONDS)
             assertThat(response.statusCode.value()).isEqualTo(409)
-            assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_IN_USE")
+            assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
         } finally {
             release.countDown()
             executor.shutdownNow()
@@ -429,7 +547,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `a deletion winning before a pin refuses the stale catalog`() {
+    fun `an archiving winning before a pin refuses the stale catalog`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("delete-before-pin"))
         val organizationId = neo4jDriver.session().use { session ->
             session.run("MATCH (d:WorkflowDefinition {workflowType: 'delete-before-pin'}) RETURN d.organizationId AS org")
@@ -441,11 +559,8 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
                 deletionGuard.assertPinsAvailable(organizationId, mapOf("delete-before-pin" to "1.0.0"))
             }
         }.isInstanceOf(WorkflowException::class.java)
-            .hasMessageContaining("unavailable")
+            .hasMessageContaining("archived")
     }
-
-    @Autowired
-    private lateinit var neo4jClient: Neo4jClient
 
     private fun objectMapperJson(value: Any?): String =
         ObjectMapper().writeValueAsString(value)

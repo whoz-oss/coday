@@ -1,43 +1,136 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.workflowException
 import org.springframework.data.neo4j.core.Neo4jClient
 import org.springframework.stereotype.Component
+import java.time.Instant
+import java.time.ZoneOffset
 
-/** Serialize deletion with creation of durable pins, never with ordinary run/projection updates. */
+/**
+ * Serializes archiving of a workflow definition with the creation of durable pins, never with ordinary run or
+ * projection updates.
+ *
+ * Archiving (soft delete) is refused only while a NON-TERMINAL run pins the exact `type@version`. Removed, purged,
+ * completed, failed, cancelled and destroyed runs never block it, and an archived definition is refused for any new
+ * pin ([assertPinsAvailable]).
+ */
 @Component
-class WorkflowDefinitionDeletionGuard(private val client: Neo4jClient) {
-    fun lock(organizationId: String, type: String, version: String): String? =
-        client.query("""
+class WorkflowDefinitionDeletionGuard(
+    private val client: Neo4jClient,
+    private val objectMapper: ObjectMapper,
+) {
+
+    /** Locked state of a definition: its hash and its lifecycle status (`ACTIVE` when never archived). */
+    data class LockedDefinition(val hash: String?, val status: String)
+
+    /** Takes the pin lock of the definition and reads its hash and status in one statement; `null` when absent. */
+    fun lockState(organizationId: String, type: String, version: String): LockedDefinition? =
+        client.query(
+            """
             MATCH (d:WorkflowDefinition {id: ${'$'}id})
             SET d.pinLock = coalesce(d.pinLock, 0) + 1
-            RETURN d.definitionHash AS hash
-        """.trimIndent()).bind(WorkflowDefinitionNode.compositeId(organizationId, type, version)).to("id")
-            .fetch().one().orElse(null)?.get("hash") as? String
+            RETURN d.definitionHash AS hash, coalesce(d.status, 'ACTIVE') AS status
+            """.trimIndent(),
+        ).bind(WorkflowDefinitionNode.compositeId(organizationId, type, version)).to("id")
+            .fetch().one().orElse(null)?.let { row ->
+                LockedDefinition(row["hash"] as? String, row["status"] as? String ?: WorkflowDefinitionStatuses.ACTIVE)
+            }
+
+    fun lock(organizationId: String, type: String, version: String): String? =
+        lockState(organizationId, type, version)?.hash
 
     fun assertPinsAvailable(organizationId: String, versions: Map<String, String>, hashes: Map<String, String> = emptyMap()) {
         versions.toSortedMap().forEach { (type, version) ->
-            val hash = lock(organizationId, type, version)
+            val state = lockState(organizationId, type, version)
                 ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND, "The pinned workflow definition '$type@$version' is unavailable.")
-            if (hashes[type] != null && hash != hashes[type]) {
+            if (hashes[type] != null && state.hash != hashes[type]) {
                 throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_MISMATCH, "The pinned workflow definition hash does not match.")
+            }
+            if (state.status == WorkflowDefinitionStatuses.DEPRECATED) {
+                throw workflowException(
+                    WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                    "The workflow definition '$type@$version' is archived and cannot be used for a new run. Edit it and save a new version.",
+                )
             }
         }
     }
 
-    fun assertUnused(organizationId: String, type: String, version: String) {
-        val parameters = mapOf("organizationId" to organizationId, "pinKey" to "$type@$version")
-        val queries = listOf(
-            "MATCH (n:WorkflowInstance {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey}) RETURN count(n) > 0 AS used",
-            "MATCH (n:WorkflowProjection {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey}) RETURN count(n) > 0 AS used",
-            "MATCH (n:FactoryRun {organizationId: ${'$'}organizationId}) WHERE ${'$'}pinKey IN coalesce(n.pinnedDefinitions, []) RETURN count(n) > 0 AS used",
+    /**
+     * Refuses archiving while a non-terminal run uses the exact `type@version`. Three sources are checked: the scalar
+     * projection (lifecycle active and non-terminal status), the parent Run pins, and the instance-without-projection
+     * fallback whose run status lives only in the instance JSON.
+     */
+    fun assertNoActiveRuns(organizationId: String, type: String, version: String) {
+        val pinKey = "$type@$version"
+        val parameters = mapOf(
+            "organizationId" to organizationId,
+            "pinKey" to pinKey,
+            "terminal" to WorkflowStatuses.TERMINAL.toList(),
         )
-        if (queries.any { client.query(it).bindAll(parameters).fetch().one().orElse(null)?.get("used") == true }) {
+        val activeProjection = client.query(
+            """
+            MATCH (p:WorkflowProjection {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey})
+            WHERE coalesce(p.lifecycleState, 'active') = 'active' AND NOT coalesce(p.status, '') IN ${'$'}terminal
+            RETURN count(p) > 0 AS active
+            """.trimIndent(),
+        ).bindAll(parameters).fetch().one().orElse(null)?.get("active") == true
+        val activeParentRun = client.query(
+            """
+            MATCH (r:FactoryRun {organizationId: ${'$'}organizationId})
+            WHERE ${'$'}pinKey IN coalesce(r.pinnedDefinitions, []) AND NOT coalesce(r.status, '') IN ${'$'}terminal
+            RETURN count(r) > 0 AS active
+            """.trimIndent(),
+        ).bindAll(parameters).fetch().one().orElse(null)?.get("active") == true
+        if (activeProjection || activeParentRun || hasActiveInstanceWithoutProjection(organizationId, pinKey)) {
             throw workflowException(
-                "WORKFLOW_DEFINITION_IN_USE",
-                "Cannot delete '$type@$version': a run pins this definition. Active and historical runs, including archived or purged runs, keep their definitions.",
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN,
+                "Cannot archive '$pinKey': at least one active run uses this definition. Wait until it finishes or stop it, then retry. " +
+                    "Finished, failed, cancelled and destroyed runs do not block archiving.",
             )
         }
+    }
+
+    /**
+     * An instance without a projection row is the safety net for a legacy or partially written run. Its run status is
+     * only in the instance JSON, so a non-terminal or unreadable status blocks archiving.
+     */
+    private fun hasActiveInstanceWithoutProjection(organizationId: String, pinKey: String): Boolean {
+        val rows = client.query(
+            """
+            MATCH (i:WorkflowInstance {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey})
+            WHERE i.status = 'active'
+            OPTIONAL MATCH (p:WorkflowProjection {id: i.id})
+            WITH i, p WHERE p IS NULL
+            RETURN i.instance AS instance
+            LIMIT 50
+            """.trimIndent(),
+        ).bindAll(mapOf("organizationId" to organizationId, "pinKey" to pinKey)).fetch().all()
+        return rows.any { row ->
+            val raw = row["instance"] as? String ?: return@any true
+            val status = runCatching { objectMapper.readValue(raw, Map::class.java)["status"] as? String }.getOrNull()
+            status == null || !WorkflowStatuses.isTerminal(status)
+        }
+    }
+
+    /** Archives the definition: `status = DEPRECATED`, the first archive time is kept, the node is never deleted. */
+    fun markDeprecated(organizationId: String, type: String, version: String, now: Instant) {
+        client.query(
+            """
+            MATCH (d:WorkflowDefinition {id: ${'$'}id})
+            SET d.status = ${'$'}status,
+                d.deprecatedAt = coalesce(d.deprecatedAt, ${'$'}now),
+                d.updatedAt = ${'$'}now
+            """.trimIndent(),
+        ).bindAll(
+            mapOf(
+                "id" to WorkflowDefinitionNode.compositeId(organizationId, type, version),
+                "status" to WorkflowDefinitionStatuses.DEPRECATED,
+                "now" to now.atZone(ZoneOffset.UTC),
+            ),
+        ).run()
     }
 }
