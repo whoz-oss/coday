@@ -15,7 +15,7 @@ import {
   tap,
 } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
-import { filterAndSortAgents } from '../../services/agent.utils'
+import { filterAndSortAgents, shadowAgents } from '../../services/agent.utils'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
 import { EffortAutocompleteComponent } from '../effort-autocomplete/effort-autocomplete.component'
@@ -184,11 +184,12 @@ export class ComposerAutocompleteService {
         takeUntilDestroyed(this.destroyRef)
       )
       .subscribe(({ prefix, agents }) => {
-        this.effectiveAgents = agents
+        // One entry per name: a namespace agent shadows the platform agent of the same name.
+        this.effectiveAgents = shadowAgents(agents)
         this.agentsLoaded = true
         // Same for a late answer: the user may have moved on to a `#` mention since.
         if (this.fileMentionActive) return
-        this.atSuggestions.set(filterAndSortAgents(agents, prefix))
+        this.atSuggestions.set(filterAndSortAgents(this.effectiveAgents, prefix))
       })
 
     // File `#` pipeline: debounce → lazy-fetch the manifests on the first `#` (cached, see loadFiles) → rank locally.

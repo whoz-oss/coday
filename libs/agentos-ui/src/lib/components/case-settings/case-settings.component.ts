@@ -32,6 +32,10 @@ const OPENING_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'Enter', ' '])
 /** How long the slider must rest before its level is saved: a run of key presses is one change, not one per step. */
 export const EFFORT_COMMIT_DELAY_MS = 300
 
+/** The tooltip of the chip when nothing says why it is inert. */
+const DEFAULT_CHIP_TITLE =
+  'Reasoning effort and AI model of this case. Click to change them, or type /effort or /model. The effort is not applied to Anthropic and Gemini models.'
+
 /** What takes the focus by itself inside the popover: a mousedown on anything else must not move it away. */
 const FOCUSABLE = 'button, input, select, textarea, [tabindex], [role="slider"], [role="listbox"]'
 
@@ -101,6 +105,9 @@ export class CaseSettingsComponent implements OnDestroy {
   /** True when nothing can be changed now (case ended, case already created): the chip stays, inert. */
   readonly disabled = input(false)
 
+  /** Why the chip is inert, shown as its tooltip while it is disabled; null keeps the usual tooltip. */
+  readonly disabledHint = input<string | null>(null)
+
   /** The entry picked as the model; null model = back to each agent's own. */
   readonly modelSelected = output<ModelChoice>()
 
@@ -136,6 +143,8 @@ export class CaseSettingsComponent implements OnDestroy {
   protected readonly shownEffort = computed(() => this.pendingEffort() ?? this.effort())
 
   protected readonly chipText = computed(() => `${effortLabel(this.shownEffort())} · ${modelLabel(this.model())}`)
+
+  protected readonly chipTitle = computed(() => (this.disabled() ? this.disabledHint() : null) ?? DEFAULT_CHIP_TITLE)
 
   private effortTimer: ReturnType<typeof setTimeout> | null = null
 

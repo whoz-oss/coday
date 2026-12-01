@@ -1,6 +1,22 @@
 import { AgentConfig } from '@whoz-oss/agentos-api-client'
 
 /**
+ * One agent per name: a namespace-level agent (with a `namespaceId`) shadows a platform-level one of the same name,
+ * as the server resolves it when the agent runs. Names are compared case-insensitively; the order of first
+ * appearance is kept.
+ */
+export function shadowAgents(agents: AgentConfig[]): AgentConfig[] {
+  const byName = new Map<string, AgentConfig>()
+  for (const agent of agents) {
+    const key = agent.name.toLowerCase()
+    const kept = byName.get(key)
+    // Map keeps the insertion order of the first appearance when a key is overwritten.
+    if (!kept || (!kept.namespaceId && agent.namespaceId)) byName.set(key, agent)
+  }
+  return [...byName.values()]
+}
+
+/**
  * Filters agents by prefix against name and description, sorted with name matches first.
  *
  * Ordering:

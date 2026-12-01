@@ -702,7 +702,8 @@
               <agentos-case-settings
                 [model]="activeCase()?.modelName ?? null"
                 [effort]="activeCase()?.reasoningEffort ?? null"
-                [disabled]="isTerminal()"
+                [disabled]="isTerminal() || settingsAwaitAgent()"
+                [disabledHint]="settingsHint()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />

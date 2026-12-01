@@ -46,7 +46,7 @@
   #chip
   type="button"
   class="case-settings__chip case-settings__chip--settings"
-  title="Reasoning effort and AI model of this case. Click to change them, or type /effort or /model. The effort is not applied to Anthropic and Gemini models."
+  [attr.title]="chipTitle()"
   aria-haspopup="dialog"
   [attr.aria-expanded]="popoverOpen()"
   [attr.aria-controls]="popoverOpen() ? popoverDialogId : null"

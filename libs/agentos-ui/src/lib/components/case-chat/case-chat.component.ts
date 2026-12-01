@@ -705,6 +705,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (this.teamChat() === wasTeamChat) return
     this.selectedTeamAgent.set(null)
     this.autocomplete.effortSuggestions.set([])
+    this.autocomplete.modelSuggestions.set([])
     if (this.eventSource || this.streamUnavailable()) this.retryStream()
   }
 
@@ -1992,13 +1993,24 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Whether the case-level effort can be changed now: it is saved through the loaded case list (a case
-   * opened through namespace access only is not in it), and a run reads it at its start.
+   * Whether the case-level effort and model can be changed now: they are saved through the loaded case list (a case
+   * opened through namespace access only is not in it), and a run reads them at its start. In a shared case they are
+   * the settings of the agent being addressed, so they can be changed only while the message addresses one.
    */
   private canChangeEffort(): boolean {
     // Not while the agent runs: nothing but /btw is accepted then, and a run reads the effort at its start.
-    return !this.teamChat() && !!this.activeCase() && !this.isTerminal() && !this.isRunning()
+    return (
+      !!this.activeCase() && !this.isTerminal() && !this.isRunning() && (!this.teamChat() || !!this.addressedAgent())
+    )
   }
+
+  /** In a shared case the model and effort chip waits for an agent to be addressed. */
+  protected readonly settingsAwaitAgent = computed(() => this.teamChat() && !this.addressedAgent())
+
+  /** Why the model and effort chip is inert while it awaits an agent; null for a guest, who cannot address one. */
+  protected readonly settingsHint = computed(() =>
+    this.settingsAwaitAgent() && !this.isGuest() ? 'Address an agent with @ to change its model or effort' : null
+  )
 
   protected closeEffortAutocomplete(): void {
     this.autocomplete.effortSuggestions.set([])

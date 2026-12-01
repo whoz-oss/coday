@@ -6,6 +6,7 @@ import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.agent.DefaultAgentResolver
 import io.whozoss.agentos.agentConfig.AgentConfigService
+import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseMentionService
@@ -529,13 +530,13 @@ class CaseServiceImpl(
         if (explicitAgent) {
             val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
             val case = getById(caseId)
-            val targets = userId?.let {
+            val candidates = userId?.let {
                 agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(case.namespaceId, it, agentName)
             }.orEmpty().filter { it.name == agentName }
-            if (targets.size != 1) {
-                throw ResponseStatusException(
+            // A namespace agent shadows a platform agent of the same name, as when the agent runs.
+            val target = shadowedAgentConfig(candidates)
+                ?: throw ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-            }
             caseLaunchGate?.requireAccepting(caseId)
             val runtime = getCaseRuntime(caseId)
             val owner = synchronized(runtime) {
@@ -551,7 +552,7 @@ class CaseServiceImpl(
                 if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return
                 val ready = runtime.addAddressedMessage(actor, content, sessionContext,
                     AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
-                        agentId = targets.single().id, agentName = targets.single().name), owner)
+                        agentId = target.id, agentName = target.name), owner)
                 if (ready && activeRuntimes[caseId] === runtime) launchRun(runtime, owner)
             } catch (error: Exception) {
                 (if (runtime.ownsAdmission(owner)) runtime.claimCancelPending() else null)?.let { status ->
