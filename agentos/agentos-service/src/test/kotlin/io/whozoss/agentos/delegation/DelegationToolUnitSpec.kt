@@ -69,6 +69,7 @@ class DelegationToolUnitSpec :
             timeoutMs: Long = 2_000,
             loadCaseEvents: suspend (UUID) -> List<io.whozoss.agentos.sdk.caseEvent.CaseEvent> = { events },
             eventLoadTimeoutMs: Long = 2_000,
+            allowedModels: List<String> = emptyList(),
         ) = DelegationTool(
             subCaseManager = launcher.also {
                 // DelegationTool records durable lifecycle observations on the parent case.
@@ -82,6 +83,7 @@ class DelegationToolUnitSpec :
             loadCaseEvents = loadCaseEvents,
             timeoutMs = timeoutMs,
             eventLoadTimeoutMs = eventLoadTimeoutMs,
+            allowedModels = allowedModels,
         )
 
         fun idleRuntime(id: UUID = subCaseId): CaseRuntime {
@@ -400,11 +402,14 @@ class DelegationToolUnitSpec :
         // Resume path
         // -------------------------------------------------------------------------
 
-        "routes a delegation with a model to the model-aware sub-case overload, and without one to the historical call" {
+        "routes an allowed model and preserves the declared spelling" {
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false
             val runtime = idleRuntime()
-            val tool = makeTool(launcher, listOf(agentMessage("done")))
+            val tool = makeTool(launcher, listOf(agentMessage("done")), allowedModels = listOf("small", "Large", "large", " "))
+            val schema = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
+            schema["properties"]["model"]["enum"].map { it.asText() } shouldBe listOf("small", "Large")
+            tool.description shouldContain "Models you may choose for a new sub-case: small, Large"
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } returns runtime
             val withModel = DelegationTool.Args(
@@ -412,17 +417,37 @@ class DelegationToolUnitSpec :
             )
             tool.execute(withModel, toolContext).success shouldBe true
             verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") }
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "Large") } returns runtime
+            tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "large"))), toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "Large") }
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) } returns runtime
             tool.execute(singleDelegation(), toolContext).success shouldBe true
             verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) }
         }
 
-        "keeps the model optional in the delegation input schema" {
-            val schema = jacksonObjectMapper().readTree(makeTool(mockk()).inputSchema)
-            val item = schema["properties"]["delegations"]["items"]
-            item["properties"].has("model") shouldBe true
+        "disables model choice by default and rejects any injected model before launching" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher)
+            val item = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
+            item["properties"].has("model") shouldBe false
             item["required"].map { it.asText() } shouldBe listOf("agentName", "task")
+            tool.description shouldNotContain "Models you may choose"
+            val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
+            result.success shouldBe false
+            result.output shouldContain "allowlist"
+            verify(exactly = 0) { launcher.startSubCase(any(), any(), any(), any(), any(), any()) }
+        }
+
+        "refuses the entire batch for an unauthorized model" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher, allowedModels = listOf("small", "Large"))
+            val result = tool.execute(DelegationTool.Args(listOf(
+                DelegationTool.Delegation("sub-agent", "first", model = "small"),
+                DelegationTool.Delegation("researcher", "second", model = "opus"),
+            )), toolContext)
+            result.success shouldBe false
+            verify(exactly = 0) { launcher.startSubCase(any(), any(), any(), any(), any(), any()) }
         }
 
         "routes to resumeSubCase when subCaseId is provided" {
@@ -437,7 +462,7 @@ class DelegationToolUnitSpec :
             val result =
                 tool.execute(
                     DelegationTool.Args(
-                        delegations = listOf(DelegationTool.Delegation("sub-agent", "follow-up", subCaseId)),
+                        delegations = listOf(DelegationTool.Delegation("sub-agent", "follow-up", subCaseId, model = "ignored")),
                     ),
                     toolContext,
                 )

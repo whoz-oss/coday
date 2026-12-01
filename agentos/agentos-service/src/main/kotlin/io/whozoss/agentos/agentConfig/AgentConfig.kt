@@ -119,6 +119,8 @@ data class AgentConfig(
      * Examples: `["*"]` allows all agents, `["*Fixer"]` allows `BugFixer`, `StoryFixer`, etc.
      */
     val subAgents: List<String>? = null,
+    /** Allowed model names for new delegated cases; null or empty exposes no model choice. */
+    val delegationModels: List<String>? = null,
     /**
      * Inactivity budget for each outgoing delegation, in seconds: activity of the sub-case or of its own
      * delegations restarts it. Null inherits the server default.

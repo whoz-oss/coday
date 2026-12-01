@@ -36,7 +36,7 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
         val parentEvents = mutableListOf<CaseEvent>()
         val startedEmitted = CompletableDeferred<Unit>()
         var resumed = false
-        override fun startSubCase(parentCaseId: UUID, namespaceId: UUID, agentName: String, task: String, userId: UUID): CaseRuntime {
+        override fun startSubCase(parentCaseId: UUID, namespaceId: UUID, agentName: String, task: String, userId: UUID, modelName: String?): CaseRuntime {
             startFailure?.let { throw it }
             return runtime
         }

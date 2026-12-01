@@ -4805,6 +4805,10 @@ components:
         createdOn:
           type: string
           format: date-time
+        delegationModels:
+          type: array
+          items:
+            type: string
         delegationTimeoutSeconds:
           type: integer
           format: int32

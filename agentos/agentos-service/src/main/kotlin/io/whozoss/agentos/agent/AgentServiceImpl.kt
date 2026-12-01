@@ -46,6 +46,7 @@ import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.util.StringUtils.nullOrNotBlankItems
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.skill.Skill
@@ -1032,6 +1033,7 @@ class AgentServiceImpl(
             parentCaseId = context.caseId,
             namespaceId = context.namespaceId,
             allowedAgents = allowedAgents,
+            allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
             agentDescriptions = accessibleConfigs.associate { it.name to it.description },
             loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
             timeoutMs =

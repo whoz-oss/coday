@@ -189,6 +189,7 @@ class FilesystemAgentConfigRepository(
             executionMode = model.executionMode,
             advancedExecution = model.advancedExecution,
             subAgents = model.subAgents.nullOrNotBlankItems(),
+            delegationModels = model.delegationModels.nullOrNotBlankItems(),
             delegationTimeoutSeconds = model.delegationTimeoutSeconds,
             docs =
                 model.docs
@@ -246,6 +247,7 @@ private data class AgentConfigYamlModel(
     val modelName: String? = null,
     val integrations: Map<String, List<String>?>? = null,
     val subAgents: List<String>? = null,
+    val delegationModels: List<String>? = null,
     val delegationTimeoutSeconds: Int? = null,
     val docs: List<String>? = null,
     val skillSelectors: List<String>? = null,

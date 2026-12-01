@@ -56,6 +56,13 @@ clears the override. Clients editing an unrelated property must round-trip an
 existing explicit value, as the AgentOS form does. Exports include only explicit
 overrides, keeping inherited agents portable between environments.
 
+## Choosing the model of a sub-case
+
+The delegating agent may opt in with `delegationModels: [small, Large]` in its YAML or API configuration.
+Only these aliases or API model names are offered to the model and accepted when creating a sub-case.
+Without this list no model choice is exposed or accepted. The names must resolve in the execution namespace
+when a sub-case is created. Resuming an existing sub-case never changes its model.
+
 ## Activity, nested delegations and expiration
 
 The timer measures inactivity, not elapsed time. Every event the child case emits

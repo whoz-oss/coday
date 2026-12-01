@@ -1380,26 +1380,6 @@ class CaseServiceImpl(
         agentName: String,
         task: String,
         userId: UUID,
-    ): CaseRuntime = startSubCaseWithModel(parentCaseId, namespaceId, agentName, task, userId, modelName = null)
-
-    @Transactional
-    override fun startSubCase(
-        parentCaseId: UUID,
-        namespaceId: UUID,
-        agentName: String,
-        task: String,
-        userId: UUID,
-        modelName: String,
-    ): CaseRuntime = startSubCaseWithModel(
-        parentCaseId, namespaceId, agentName, task, userId, modelName = modelName.trim().takeIf { it.isNotEmpty() },
-    )
-
-    private fun startSubCaseWithModel(
-        parentCaseId: UUID,
-        namespaceId: UUID,
-        agentName: String,
-        task: String,
-        userId: UUID,
         modelName: String?,
     ): CaseRuntime {
         val ancestorDepth = caseRepository.countAncestorDepth(parentCaseId)
@@ -1418,7 +1398,7 @@ class CaseServiceImpl(
                     namespaceId = namespaceId,
                     title = "Sub-case: $task".take(MAX_SUBCASE_TITLE_LENGTH),
                     parentCaseId = parentCaseId,
-                    modelName = modelName,
+                    modelName = modelName?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
 

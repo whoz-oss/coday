@@ -89,6 +89,8 @@ data class AgentConfigDto(
             ),
     )
     val subAgents: List<String>? = null,
+    /** Model aliases or API names the delegating agent may choose; null or empty disables model choice. */
+    val delegationModels: List<String>? = null,
     @field:Positive
     @field:Schema(
         description = "Seconds each outgoing delegation waits without any activity from its sub-case, nested delegations included, before stopping it. Null or omitted inherits the server default; on PUT this clears an existing override.",
