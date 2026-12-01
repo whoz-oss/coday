@@ -10,15 +10,15 @@
 
 export interface UserGroupUpdateRequest {
   /**
-   * Complete desired set of member external IDs holding the ADMIN role (replace semantics): members not listed are demoted to MEMBER, and an omitted or empty set demotes every current admin. Every listed id must be a member after the update. Must stay empty when a delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent.
+   * Complete desired set of member external IDs holding the ADMIN role (replace semantics): members not listed are demoted to MEMBER. Applies only when non-empty: an omitted or empty set changes no role (to demote every admin, send them in adminExternalIdsToRemove). Every listed id must be a member after the update. Must stay empty when a delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent.
    */
   adminExternalIds: Set<string>
   /**
-   * Delta mode: member external IDs to promote to ADMIN. Null (not sent) differs from empty: sending either delta field, even empty, selects delta mode. Must not be combined with a non-empty adminExternalIds, and every listed id must be a member after the update.
+   * Delta mode: member external IDs to promote to ADMIN; each must be a member after the update.
    */
   adminExternalIdsToAdd?: Set<string>
   /**
-   * Delta mode: member external IDs to demote to MEMBER; a non-admin is left unchanged. Null (not sent) differs from empty: sending either delta field, even empty, selects delta mode. Must not be combined with a non-empty adminExternalIds, nor list an id also in adminExternalIdsToAdd.
+   * Delta mode: member external IDs to demote to MEMBER; a non-admin is left unchanged.
    */
   adminExternalIdsToRemove?: Set<string>
   agentIds: Set<string>

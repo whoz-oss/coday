@@ -14,6 +14,8 @@ import { HttpClient, HttpParams, HttpResponse, HttpEvent, HttpContext } from '@a
 import { Observable } from 'rxjs'
 
 // @ts-ignore
+import { CountResponse } from '../model/count-response'
+// @ts-ignore
 import { CursorPageRequest } from '../model/cursor-page-request'
 // @ts-ignore
 import { UserGroupCreateRequest } from '../model/user-group-create-request'
@@ -41,6 +43,77 @@ export class UserGroupControllerService extends BaseService {
     @Optional() configuration?: Configuration
   ) {
     super(basePath, configuration)
+  }
+
+  /**
+   * Count the members of a group
+   * Counts exactly the members the list walks.
+   * @param userGroupId
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public countMembersUserGroup(
+    userGroupId: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<CountResponse>
+  public countMembersUserGroup(
+    userGroupId: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<CountResponse>>
+  public countMembersUserGroup(
+    userGroupId: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<CountResponse>>
+  public countMembersUserGroup(
+    userGroupId: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (userGroupId === null || userGroupId === undefined) {
+      throw new Error('Required parameter userGroupId was null or undefined when calling countMembersUserGroup.')
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/user-groups/${this.configuration.encodeParam({ name: 'userGroupId', value: userGroupId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/members/count`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<CountResponse>('get', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
   }
 
   /**

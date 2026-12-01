@@ -30,7 +30,8 @@ export class ListFooterComponent {
   readonly error = input.required<boolean>()
   /** Server-loaded rows so far, compared to [total]. */
   readonly loaded = input.required<number>()
-  readonly total = input.required<number>()
+  /** Server count; null while unknown, in which case only the loaded rows are shown. */
+  readonly total = input<number | null>(null)
 
   readonly loadMoreRequested = output<void>()
 

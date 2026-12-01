@@ -6,6 +6,7 @@ import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.common.CountResponse
 import io.whozoss.agentos.sdk.api.common.ListMetadata
 import io.whozoss.agentos.sdk.api.user.GroupsByExternalIdsRequest
 import io.whozoss.agentos.sdk.api.user.UserApi
@@ -79,7 +80,7 @@ class UserController(
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     override fun listAll(): List<UserDto> = userService.findAll().map(::toDto)
 
-    // Not on UserApi: the paged variant stays out of the shared Feign contract.
+    // Not on UserApi: the paged list and count stay out of the shared Feign contract.
     @PostMapping("/list", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.OK)
     @PreAuthorize("hasRole('SUPER_ADMIN')")
@@ -87,17 +88,20 @@ class UserController(
     fun list(
         @Valid @RequestBody request: UsersListRequest,
     ): UsersListResponse =
-        userService
-            .findPage(
-                filters = request.filters ?: UsersListFilters(),
-                limit = request.limit,
-                next = request.next,
-            ).let { page ->
-                UsersListResponse(
-                    data = page.items.map(::toDto),
-                    metadata = ListMetadata(next = page.next, totalCount = page.totalCount),
-                )
-            }
+        userService.findPage(request.filters ?: UsersListFilters(), request).let { page ->
+            UsersListResponse(page.items.map(::toDto), ListMetadata(next = page.next))
+        }
+
+    @PostMapping("/count", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @ResponseStatus(HttpStatus.OK)
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(
+        summary = "Count the users matching the filters of the users list",
+        description = "Counts exactly the users the list walks for the same filters.",
+    )
+    fun count(
+        @Valid @RequestBody filters: UsersListFilters,
+    ): CountResponse = CountResponse(userService.countMatching(filters))
 
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN') or #id.toString() == authentication.name")

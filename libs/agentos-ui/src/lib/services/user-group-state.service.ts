@@ -8,7 +8,7 @@ import {
   UserGroupMembersListResponse,
   UserGroupSearchResult,
 } from '@whoz-oss/agentos-api-client'
-import { forkJoin, Observable } from 'rxjs'
+import { forkJoin, map, Observable } from 'rxjs'
 
 /** Ergonomic input for creating a user group (arrays instead of the generated Set types). */
 export interface CreateUserGroupInput {
@@ -90,6 +90,10 @@ export class UserGroupStateService {
   /** One page of members; `next` is the opaque cursor of the previous page (omit for the first). */
   loadMembersPage(userGroupId: string, next?: string): Observable<UserGroupMembersListResponse> {
     return this.controller.listMembersUserGroup(userGroupId, next ? { next } : {})
+  }
+
+  countMembers(userGroupId: string): Observable<number> {
+    return this.controller.countMembersUserGroup(userGroupId).pipe(map((count) => count.totalCount))
   }
 
   create(input: CreateUserGroupInput): Observable<UserGroupSearchResult> {

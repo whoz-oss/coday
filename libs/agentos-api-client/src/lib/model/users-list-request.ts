@@ -16,7 +16,7 @@ export interface UsersListRequest {
    */
   limit?: number
   /**
-   * Opaque cursor: the `metadata.next` of the previous response; omit for the first page
+   * Opaque cursor: the `metadata.next` of the previous response; omit for the first page. Use it only with the filters it was issued for, otherwise rows are silently skipped.
    */
   next?: string
 }

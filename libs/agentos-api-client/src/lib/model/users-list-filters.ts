@@ -8,13 +8,16 @@
  * Do not edit the class manually.
  */
 
+/**
+ * Filters of the users list, and body of the users count.
+ */
 export interface UsersListFilters {
+  /**
+   * Case-insensitive literal substring match on email, externalId, firstname, lastname and the full name (\'firstname lastname\' or \'lastname firstname\'). Blank means no filter.
+   */
+  fullText?: string
   /**
    * Only users with a direct ADMIN or MEMBER relation on this (non-removed) namespace
    */
   namespaceId?: string
-  /**
-   * Case-insensitive \'contains\' on email, externalId, firstname, lastname and the full name (\'firstname lastname\' or \'lastname firstname\'), matched literally; blank means no filter
-   */
-  query?: string
 }

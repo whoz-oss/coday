@@ -23,12 +23,12 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.util.Base64
 import java.util.UUID
 
 /**
- * `POST /api/users/list` against the embedded Neo4j harness, as a super-admin (the 403 is in
- * [UserControllerSelfRuleIntegrationSpec]). A new spec rather than a case in an existing one: the existing user specs
- * either mock [UserService] or wipe the database, and these tests need real users, namespaces and links.
+ * `POST /api/users/list` and `POST /api/users/count` against the embedded Neo4j harness, as a super-admin (the 403 is in
+ * [UserControllerSelfRuleIntegrationSpec]).
  *
  * The database is shared by every spec, so each test scopes its listing to its own namespace or its own random token.
  */
@@ -48,6 +48,8 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var driver: Driver
 
     @Autowired lateinit var objectMapper: ObjectMapper
+
+    private fun oldFormatCursor() = Base64.getUrlEncoder().withoutPadding().encodeToString("after:5:u-1".toByteArray())
 
     private fun token() = UUID.randomUUID().toString().take(8)
 
@@ -80,20 +82,60 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
 
     private fun JsonNode.next() = this["metadata"]["next"].takeUnless { it.isNull }?.asText()
 
-    private fun JsonNode.total() = this["metadata"]["totalCount"].asInt()
+    private fun filters(
+        namespace: Namespace? = null,
+        fullText: String? = null,
+    ) = listOfNotNull(
+        namespace?.let { "\"namespaceId\": \"${it.id}\"" },
+        fullText?.let { "\"fullText\": ${objectMapper.writeValueAsString(it)}" },
+    ).joinToString(prefix = "{ ", postfix = " }")
 
     private fun body(
         namespace: Namespace? = null,
-        query: String? = null,
+        fullText: String? = null,
         limit: Int? = null,
         next: String? = null,
-    ): String {
-        val filters = listOfNotNull(namespace?.let { "\"namespaceId\": \"${it.id}\"" }, query?.let { "\"query\": ${objectMapper.writeValueAsString(it)}" })
-        return listOfNotNull(
-            limit?.let { "\"limit\": $it" },
-            next?.let { "\"next\": \"$it\"" },
-            "\"filters\": { ${filters.joinToString()} }",
-        ).joinToString(prefix = "{ ", postfix = " }")
+    ) = listOfNotNull(
+        limit?.let { "\"limit\": $it" },
+        next?.let { "\"next\": \"$it\"" },
+        "\"filters\": ${filters(namespace, fullText)}",
+    ).joinToString(prefix = "{ ", postfix = " }")
+
+    private fun count(
+        namespace: Namespace? = null,
+        fullText: String? = null,
+    ): Int =
+        objectMapper
+            .readTree(
+                mockMvc
+                    .perform(post("/api/users/count").contentType(MediaType.APPLICATION_JSON).content(filters(namespace, fullText)))
+                    .andExpect(status().isOk)
+                    .andReturn()
+                    .response.contentAsString,
+            )["totalCount"]
+            .asInt()
+
+    private fun walk(
+        namespace: Namespace? = null,
+        fullText: String? = null,
+        limit: Int = 3,
+    ): List<String> {
+        val maxPages = count(namespace, fullText) / limit + 2
+        val pages =
+            generateSequence(list(body(namespace, fullText, limit))) { page ->
+                page.next()?.let { list(body(namespace, fullText, limit, it)) }
+            }.take(maxPages).toList()
+        pages.last().next() shouldBe null
+        return pages.flatMap { it.externalIds() }
+    }
+
+    private fun namespaceWithPlainAndLiteralUsers(t: String): Triple<Namespace, User, User> {
+        val ns = namespace()
+        val literal = user("lit-$t", lastname = "O'Brien.*$t")
+        val other = user("oth-$t", lastname = "plain$t")
+        link(literal, ns, PermissionRelation.MEMBER)
+        link(other, ns, PermissionRelation.MEMBER)
+        return Triple(ns, literal, other)
     }
 
     init {
@@ -117,40 +159,52 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             first.externalIds() shouldContainExactly listOf(ids[0], ids[1], ids[2])
             middle.externalIds() shouldContainExactly listOf(ids[3], ids[5], ids[6])
             last.externalIds() shouldContainExactly listOf(ids[7])
-            listOf(first.total(), last.next() == null, first.next() != null) shouldContainExactly listOf(7, true, true)
+            listOf(last.next() == null, first.next() != null) shouldContainExactly listOf(true, true)
+            count(ns) shouldBe 6 // users[0] was removed after the first page, users[4] before it
+            walk(ns) shouldContainExactly listOf(ids[1], ids[2], ids[3], ids[5], ids[6], ids[7])
         }
 
         "the default view, with no filter, walks every page in ascending order, listing each seeded user once in order, and ends" {
             val prefix = "dflt-${token()}-"
             val ids = (0 until 7).map { user("$prefix$it").externalId }
-            val seen = mutableListOf<String>()
 
-            val first = list(body(limit = 3))
-            val maxPages = first.total() / 3 + 2 // the walk must end within the table size: a cursor bug fails instead of hanging
-            var page = first
-            var pages = 1
-            while (true) {
-                seen += page.externalIds()
-                val next = page.next() ?: break
-                check(++pages <= maxPages) { "walk exceeded $maxPages pages for ${first.total()} users: the cursor does not advance" }
-                page = list(body(limit = 3, next = next))
-            }
+            val seen = walk()
 
             seen.filter { it.startsWith(prefix) } shouldContainExactly ids
+            seen.size shouldBe count()
         }
 
-        "a removed or unknown namespace gives an empty page with a zero total" {
-            val removed = namespace()
-            link(user("member-${token()}"), removed, PermissionRelation.MEMBER)
-            namespaceService.delete(removed.id)
+        "a user holding both an ADMIN and a MEMBER link is counted once, a removed user not at all" {
+            val ns = namespace()
+            val dual = user("dual-${token()}")
+            val removedUser = user("gone-${token()}")
+            link(dual, ns, PermissionRelation.ADMIN)
+            link(dual, ns, PermissionRelation.MEMBER)
+            link(removedUser, ns, PermissionRelation.MEMBER)
+            link(user("plain-${token()}"), ns, PermissionRelation.MEMBER)
+            userService.delete(removedUser.id)
 
-            listOf(removed, Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "unknown")).forEach {
-                val page = list(body(it))
-                listOf(page.externalIds(), page.total(), page.next()) shouldContainExactly listOf(emptyList<String>(), 0, null)
-            }
+            count(ns) shouldBe 2
+            walk(ns).size shouldBe 2
         }
 
-        "query matches email, externalId, firstname and lastname case-insensitively, whatever the null name properties" {
+        "a removed namespace gives an empty page and a zero count" {
+            val removedNamespace = namespace()
+            link(user("member-${token()}"), removedNamespace, PermissionRelation.MEMBER)
+            namespaceService.delete(removedNamespace.id)
+
+            list(body(removedNamespace)).let { listOf(it.externalIds(), it.next()) } shouldContainExactly listOf(emptyList<String>(), null)
+            count(removedNamespace) shouldBe 0
+        }
+
+        "an unknown namespace gives an empty page and a zero count" {
+            val unknown = Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "unknown")
+
+            list(body(unknown)).let { listOf(it.externalIds(), it.next()) } shouldContainExactly listOf(emptyList<String>(), null)
+            count(unknown) shouldBe 0
+        }
+
+        "fullText matches email, externalId, firstname and lastname case-insensitively, whatever the null name properties" {
             val t = token()
             val a = user("1-a-$t", email = "Zq$t@mail.io") // names stay null: a null must not break the OR chain
             val b = user("2-ZQ$t")
@@ -158,45 +212,47 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             val d = user("4-d-$t", lastname = "Zq$t y")
             user("5-f-$t", email = "other@mail.io")
 
-            val page = list(body(query = "zQ$t"))
+            val page = list(body(fullText = "zQ$t"))
 
             page.externalIds() shouldContainExactly listOf(a, b, c, d).map { it.externalId }
-            page.total() shouldBe 4
+            count(fullText = "zQ$t") shouldBe 4
         }
 
-        "query spanning first and last name matches the full name in both orders, and the single fields still match" {
+        "fullText spanning first and last name matches the full name in both orders, and the single fields still match" {
             val t = token()
             val full = user("1-a-$t", firstname = "Jane$t", lastname = "Smith")
             val firstOnly = user("2-b-$t", firstname = "Jane$t") // a null name must not leave a stray space in the full name
             val otherLast = user("3-c-$t", firstname = "Jane$t", lastname = "Doe")
             user("4-d-$t", lastname = "Smith$t")
 
-            val fullName = list(body(query = "jane$t smith"))
+            val fullName = list(body(fullText = "jane$t smith"))
 
             fullName.externalIds() shouldContainExactly listOf(full.externalId)
-            fullName.total() shouldBe 1
-            list(body(query = "SMITH JANE$t")).externalIds() shouldContainExactly listOf(full.externalId)
-            list(body(query = "e$t sm")).externalIds() shouldContainExactly listOf(full.externalId)
-            list(body(query = "Jane$t")).externalIds() shouldContainExactly listOf(full, firstOnly, otherLast).map { it.externalId }
-            list(body(query = "jane$t  smith")).externalIds() shouldContainExactly emptyList()
+            count(fullText = "jane$t smith") shouldBe 1
+            list(body(fullText = "SMITH JANE$t")).externalIds() shouldContainExactly listOf(full.externalId)
+            list(body(fullText = "e$t sm")).externalIds() shouldContainExactly listOf(full.externalId)
+            list(body(fullText = "Jane$t")).externalIds() shouldContainExactly listOf(full, firstOnly, otherLast).map { it.externalId }
+            list(body(fullText = "jane$t  smith")).externalIds() shouldContainExactly emptyList()
         }
 
-        "query is matched literally as a bound parameter: wildcards, injection and parameter syntax match nothing" {
+        "fullText is matched literally as a bound parameter: a wildcard-looking text matches only itself" {
             val t = token()
-            val ns = namespace()
-            val literal = user("lit-$t", lastname = "O'Brien.*$t")
-            val other = user("oth-$t", lastname = "plain$t")
-            link(literal, ns, PermissionRelation.MEMBER)
-            link(other, ns, PermissionRelation.MEMBER)
+            val (ns, literal, _) = namespaceWithPlainAndLiteralUsers(t)
 
-            list(body(ns, query = ".*$t")).externalIds() shouldContainExactly listOf(literal.externalId)
-            listOf("pla.n$t", "^plain$t$", "plain$t|lit-$t", "x' OR true OR u.externalId CONTAINS '", "\"}) DETACH DELETE u //", "\$query", "\$namespaceId").forEach {
-                list(body(ns, query = it)).externalIds() shouldContainExactly emptyList()
-            }
-            list(body(ns)).externalIds() shouldContainExactly listOf(literal.externalId, other.externalId) // nothing was deleted
+            list(body(ns, fullText = ".*$t")).externalIds() shouldContainExactly listOf(literal.externalId)
         }
 
-        "a blank query applies no filter and namespaceId and query apply together, totals included" {
+        listOf("pla.n%t", "^plain%t$", "plain%t|lit-%t", "x' OR true OR u.externalId CONTAINS '", "\"}) DETACH DELETE u //", "\$fullText", "\$namespaceId").forEach { template ->
+            "fullText $template matches nothing and changes nothing" {
+                val t = token()
+                val (ns, literal, other) = namespaceWithPlainAndLiteralUsers(t)
+
+                list(body(ns, fullText = template.replace("%t", t))).externalIds() shouldContainExactly emptyList()
+                list(body(ns)).externalIds() shouldContainExactly listOf(literal.externalId, other.externalId)
+            }
+        }
+
+        "a blank fullText applies no filter and namespaceId and fullText apply together, counts included" {
             val t = token()
             val ns = namespace()
             val hit = user("ab-$t")
@@ -205,15 +261,16 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             link(miss, ns, PermissionRelation.MEMBER)
             link(user("ab2-$t"), namespace(), PermissionRelation.MEMBER)
 
-            list(body(ns, query = "  ")).externalIds() shouldContainExactly listOf(hit.externalId, miss.externalId)
-            val both = list(body(ns, query = "ab-$t"))
+            list(body(ns, fullText = "  ")).externalIds() shouldContainExactly listOf(hit.externalId, miss.externalId)
+            val both = list(body(ns, fullText = "ab-$t"))
             both.externalIds() shouldContainExactly listOf(hit.externalId)
-            both.total() shouldBe 1
+            count(ns, "ab-$t") shouldBe 1
+            count(ns, "  ") shouldBe 2
         }
 
-        "rejects a limit outside 1..500 and a bad cursor with 400" {
-            listOf("""{ "limit": 0 }""", """{ "limit": 501 }""", """{ "next": "not-a-cursor!" }""").forEach {
-                mockMvc.perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content(it)).andExpect(status().isBadRequest)
+        listOf("""{ "limit": 0 }""", """{ "limit": 501 }""", """{ "next": "not-a-cursor!" }""", """{ "next": "${oldFormatCursor()}" }""").forEach { request ->
+            "POST /list rejects $request with 400" {
+                mockMvc.perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isBadRequest)
             }
         }
     }

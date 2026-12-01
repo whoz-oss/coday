@@ -86,7 +86,7 @@ open class Neo4jUserRepository(
     companion object : KLogging()
 }
 
-internal fun usersPageCypher(
+private fun usersPageCypher(
     filters: UsersListFilters,
     afterExternalId: String?,
     limit: Int,
@@ -101,7 +101,7 @@ private fun usersCountCypher(filters: UsersListFilters): Pair<String, Map<String
     usersScope(filters, null).let { (scope, params) -> "$scope RETURN count(DISTINCT u)" to params }
 
 /**
- * The texts a users `query` is matched against: each field, plus the full name as displayed, in both orders, so
+ * The texts a users `fullText` filter is matched against: each field, plus the full name as displayed, in both orders, so
  * "jane smith" and "smith jane" find a user whose names are stored apart. A null name counts as empty, so
  * a one-name user has no stray space in the full name and a null never breaks the OR chain.
  */
@@ -118,8 +118,8 @@ private val SEARCHED_TEXTS =
 /**
  * The MATCH/WHERE selecting the listed users. Every caller-supplied value is a bound parameter and CONTAINS is
  * literal, so the filter text cannot change the statement. "Active" is the `removed` property, like every other
- * user and namespace read. `externalId IS NOT NULL` lets the planner walk the `:User(externalId)` index in order
- * instead of sorting every user; a namespace filter starts from the namespace's links instead of testing each user.
+ * user and namespace read. `externalId IS NOT NULL` is meant to let the planner read the `:User(externalId)` index in
+ * order; a namespace filter starts from the namespace's links.
  */
 private fun usersScope(
     filters: UsersListFilters,
@@ -137,9 +137,9 @@ private fun usersScope(
         predicates += $$"u.externalId > $afterExternalId"
         params["afterExternalId"] = it
     }
-    filters.query?.takeIf { it.isNotBlank() }?.let {
-        predicates += SEARCHED_TEXTS.joinToString(" OR ", "(", ")") { text -> $$"toLower($$text) CONTAINS toLower($query)" }
-        params["query"] = it
+    filters.fullText?.takeIf { it.isNotBlank() }?.let {
+        predicates += SEARCHED_TEXTS.joinToString(" OR ", "(", ")") { text -> $$"toLower($$text) CONTAINS toLower($fullText)" }
+        params["fullText"] = it
     }
     return "$match WHERE ${predicates.joinToString(" AND ")}" to params
 }

@@ -2,6 +2,7 @@ package io.whozoss.agentos.sdk.api.user
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.swagger.v3.oas.annotations.media.Schema
+import io.whozoss.agentos.sdk.api.common.CursorPaged
 import io.whozoss.agentos.sdk.api.common.CursorPagination
 import io.whozoss.agentos.sdk.api.common.ListMetadata
 import jakarta.validation.constraints.Max
@@ -12,30 +13,30 @@ import java.util.UUID
 @Schema(name = "UsersListRequest")
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class UsersListRequest(
-    @field:Schema(description = "Page size, ${CursorPagination.DEFAULT_LIMIT} when omitted", nullable = true)
+    @field:Schema(description = CursorPagination.LIMIT_DESCRIPTION, nullable = true)
     @field:Min(1)
     @field:Max(CursorPagination.MAX_LIMIT)
-    val limit: Int? = null,
-    @field:Schema(description = "Opaque cursor: the `metadata.next` of the previous response; omit for the first page", nullable = true)
-    val next: String? = null,
+    override val limit: Int? = null,
+    @field:Schema(description = CursorPagination.NEXT_DESCRIPTION, nullable = true)
+    override val next: String? = null,
     val filters: UsersListFilters? = null,
-)
+) : CursorPaged
 
-/** Filters of [UsersListRequest]; every filter that is set applies. */
-@Schema(name = "UsersListFilters")
+/** Filters of [UsersListRequest] (its `filters` property) and body of `POST /api/users/count`; every filter that is set applies. */
+@Schema(name = "UsersListFilters", description = "Filters of the users list, and body of the users count.")
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class UsersListFilters(
     @field:Schema(description = "Only users with a direct ADMIN or MEMBER relation on this (non-removed) namespace", nullable = true)
     val namespaceId: UUID? = null,
     @field:Schema(
-        description = "Case-insensitive 'contains' on email, externalId, firstname, lastname and the full name " +
-            "('firstname lastname' or 'lastname firstname'), matched literally; blank means no filter",
+        description = "Case-insensitive literal substring match on email, externalId, firstname, lastname and the full name " +
+            "('firstname lastname' or 'lastname firstname'). Blank means no filter.",
         nullable = true,
     )
-    val query: String? = null,
+    val fullText: String? = null,
 )
 
-/** Response of the users list; `metadata.totalCount` respects the filters. */
+/** Response of the users list. */
 @Schema(name = "UsersListResponse")
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class UsersListResponse(

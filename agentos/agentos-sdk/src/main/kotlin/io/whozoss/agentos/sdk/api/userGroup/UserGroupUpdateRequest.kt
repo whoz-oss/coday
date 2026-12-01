@@ -9,57 +9,50 @@ import java.util.UUID
 /**
  * Request body for `POST /api/user-groups/{userGroupId}`.
  *
- * Updates a UserGroup. [userExternalIdsToAdd] and [userExternalIdsToRemove] are delta
- * sets applied atomically. [adminExternalIds] is the **complete** desired set of members holding the
- * ADMIN role (replace semantics — members not listed are demoted to MEMBER). [agentIds] is the
- * **complete** desired set of deployed agents (replace semantics, not delta).
+ * [userExternalIdsToAdd] and [userExternalIdsToRemove] are delta sets applied atomically; [agentIds] is the
+ * **complete** desired set of deployed agents. Each set is bounded to [UserGroupLimits.MAX_IDS_PER_REQUEST_SET]
+ * entries, and a roster that would exceed 50,000 members is rejected with 422.
  *
- * Admin delta mode, for a caller that has not loaded the whole roster: send [adminExternalIdsToAdd]
- * and/or [adminExternalIdsToRemove] instead of [adminExternalIds]. Delta mode applies as soon as either
- * is sent (even as an empty set): the "add" members are promoted to ADMIN, the "remove" members are
- * demoted to MEMBER (a non-admin is left as is), and no other member's role changes. Not sending either
- * keeps the replace semantics above. The request is rejected with 422 when a non-empty [adminExternalIds]
- * is sent with a delta field, when a member is in both delta sets, when an "add" member is also in
- * [userExternalIdsToRemove], or when an "add" member is not on the roster after the update. Promoting a
- * member added by the same request is allowed.
+ * Member roles:
+ * - **No change**: [adminExternalIds] is empty or omitted and no delta field is sent.
+ * - **Replace**: [adminExternalIds] is non-empty and no delta field is sent; it is the complete set of ADMIN members,
+ *   the others are demoted to MEMBER.
+ * - **Delta**: [adminExternalIdsToAdd] and/or [adminExternalIdsToRemove] is non-null, even empty. Only the named
+ *   members change role; demoting every admin therefore goes through [adminExternalIdsToRemove].
  *
- * The add/remove/admin sets are bounded to 200 entries per request; the server enforces this.
- * A group can hold at most 50,000 members in total: an update whose resulting roster would exceed
- * that is rejected with 422.
+ * A non-empty [adminExternalIds] with a delta field is rejected with 422, as is a member in both delta sets, an
+ * "add" member also in [userExternalIdsToRemove], or an "add" member not on the roster after the update.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class UserGroupUpdateRequest(
     @field:NotBlank
-    @field:Size(max = 250)
+    @field:Size(max = UserGroupLimits.MAX_NAME_LENGTH)
     val name: String,
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val userExternalIdsToAdd: Set<@NotBlank String> = emptySet(),
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val userExternalIdsToRemove: Set<@NotBlank String> = emptySet(),
     @field:Schema(
         description = "Complete desired set of member external IDs holding the ADMIN role (replace semantics): " +
-            "members not listed are demoted to MEMBER, and an omitted or empty set demotes every current admin. " +
+            "members not listed are demoted to MEMBER. Applies only when non-empty: an omitted or empty set " +
+            "changes no role (to demote every admin, send them in adminExternalIdsToRemove). " +
             "Every listed id must be a member after the update. Must stay empty when a delta field " +
             "(adminExternalIdsToAdd / adminExternalIdsToRemove) is sent.",
     )
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val adminExternalIds: Set<@NotBlank String> = emptySet(),
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val agentIds: Set<UUID> = emptySet(),
     @field:Schema(
-        description = "Delta mode: member external IDs to promote to ADMIN. Null (not sent) differs from empty: " +
-            "sending either delta field, even empty, selects delta mode. Must not be combined with a non-empty " +
-            "adminExternalIds, and every listed id must be a member after the update.",
+        description = "Delta mode: member external IDs to promote to ADMIN; each must be a member after the update.",
         nullable = true,
     )
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val adminExternalIdsToAdd: Set<@NotBlank String>? = null,
     @field:Schema(
-        description = "Delta mode: member external IDs to demote to MEMBER; a non-admin is left unchanged. " +
-            "Null (not sent) differs from empty: sending either delta field, even empty, selects delta mode. " +
-            "Must not be combined with a non-empty adminExternalIds, nor list an id also in adminExternalIdsToAdd.",
+        description = "Delta mode: member external IDs to demote to MEMBER; a non-admin is left unchanged.",
         nullable = true,
     )
-    @field:Size(max = 200)
+    @field:Size(max = UserGroupLimits.MAX_IDS_PER_REQUEST_SET)
     val adminExternalIdsToRemove: Set<@NotBlank String>? = null,
 )

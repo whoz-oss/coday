@@ -91,6 +91,11 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
                 .response.contentAsString,
         )
 
+    private fun countMembers(groupId: UUID): Int =
+        objectMapper
+            .readTree(mockMvc.perform(get("/api/user-groups/$groupId/members/count")).andExpect(status().isOk).andReturn().response.contentAsString)["totalCount"]
+            .asInt()
+
     private fun JsonNode.externalIds() = this["data"].map { it["externalId"].asText() }
 
     private fun JsonNode.next() = this["metadata"]["next"].takeUnless { it.isNull }?.asText()
@@ -221,7 +226,7 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
         // POST /api/user-groups/{userGroupId}/members/list
         // -------------------------------------------------------------------------
 
-        "POST members/list walks the roster page by page, sorted, with the role and the total on every page" {
+        "POST members/list walks the roster page by page, sorted, with the role, and the count equals the walk" {
             val ids = memberIds(token(), 8)
             val group = group(ids, admins = setOf(ids[0]))
 
@@ -230,7 +235,7 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
             val last = page(group.userGroupId, 3, middle.next())
 
             listOf(first, middle, last).map { it.externalIds() } shouldContainExactly listOf(ids.take(3), ids.subList(3, 6), ids.drop(6))
-            listOf(first, middle, last).map { it["metadata"]["totalCount"].asInt() } shouldContainExactly listOf(8, 8, 8)
+            countMembers(group.userGroupId) shouldBe 8
             listOf(first.next() != null, middle.next() != null, last.next() == null) shouldContainExactly listOf(true, true, true)
             first["data"].map { it["role"].asText() } shouldContainExactly listOf("ADMIN", "MEMBER", "MEMBER")
         }
@@ -266,7 +271,7 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
 
             page.externalIds() shouldContainExactly listOf(ids[0], ids[1], ids[3])
             page["data"][1]["role"].asText() shouldBe "ADMIN"
-            page["metadata"]["totalCount"].asInt() shouldBe 3
+            countMembers(group.userGroupId) shouldBe 3
         }
 
         "POST members/list returns an empty page for an empty group and for a removed group" {
@@ -278,16 +283,28 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
                 val page = page(it.userGroupId, 10)
                 page.externalIds() shouldContainExactly emptyList()
                 page.next() shouldBe null
-                page["metadata"]["totalCount"].asInt() shouldBe 0
+                countMembers(it.userGroupId) shouldBe 0
             }
         }
 
-        "POST members/list rejects a limit outside 1..500 with 400" {
-            val group = group(emptyList())
-
-            listOf("""{ "limit": 0 }""", """{ "limit": 501 }""").forEach {
-                listMembers(group.userGroupId, it).andExpect(status().isBadRequest)
+        listOf("""{ "limit": 0 }""", """{ "limit": 501 }""").forEach { request ->
+            "POST members/list rejects $request with 400" {
+                listMembers(group(emptyList()).userGroupId, request).andExpect(status().isBadRequest)
             }
+        }
+
+        "GET members/count equals the length of the full walk, counting a dual-edge user once and skipping removed users" {
+            val ids = memberIds(token(), 7)
+            val group = group(ids)
+            driver.session().use {
+                it.run("MATCH (u:User {externalId: \$e}), (g:UserGroup {id: \$g}) MERGE (u)-[:ADMIN]->(g)", Values.parameters("e", ids[1], "g", group.userGroupId.toString()))
+            }
+            userService.delete(userService.findByExternalId(ids[2])!!.id)
+
+            val walked = generateSequence(page(group.userGroupId, 2)) { previous -> previous.next()?.let { page(group.userGroupId, 2, it) } }.flatMap { it.externalIds() }.toList()
+
+            walked.size shouldBe 6
+            countMembers(group.userGroupId) shouldBe walked.size
         }
 
         // -------------------------------------------------------------------------

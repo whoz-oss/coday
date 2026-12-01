@@ -3712,6 +3712,27 @@ paths:
           description: OK
       tags:
       - user-group-controller
+  /api/user-groups/{userGroupId}/members/count:
+    get:
+      description: Counts exactly the members the list walks.
+      operationId: countMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the members of a group
+      tags:
+      - user-group-controller
   /api/user-groups/{userGroupId}/members/list:
     post:
       operationId: listMembersUserGroup
@@ -3831,6 +3852,26 @@ paths:
                 items:
                   $ref: "#/components/schemas/User"
           description: OK
+      tags:
+      - user-controller
+  /api/users/count:
+    post:
+      description: Counts exactly the users the list walks for the same filters.
+      operationId: countUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListFilters"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the users matching the filters of the users list
       tags:
       - user-controller
   /api/users/groups-by-external-ids:
@@ -4668,6 +4709,14 @@ components:
           format: double
       required:
       - expectedThreshold
+    CountResponse:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+      required:
+      - totalCount
     CursorPageRequest:
       type: object
       properties:
@@ -4680,7 +4729,8 @@ components:
         next:
           type: string
           description: "Opaque cursor: the `metadata.next` of the previous response;\
-            \ omit for the first page"
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     EnrichmentPhaseTrace:
       type: object
       properties:
@@ -5296,13 +5346,6 @@ components:
         next:
           type: string
           description: Cursor of the next page; null on the last page
-        totalCount:
-          type: integer
-          format: int64
-          description: "Number of items matching the request, counted when its first\
-            \ page was read and carried by the cursor"
-      required:
-      - totalCount
     LlmUsage:
       type: object
       properties:
@@ -6907,10 +6950,11 @@ components:
         adminExternalIds:
           type: array
           description: "Complete desired set of member external IDs holding the ADMIN\
-            \ role (replace semantics): members not listed are demoted to MEMBER,\
-            \ and an omitted or empty set demotes every current admin. Every listed\
-            \ id must be a member after the update. Must stay empty when a delta field\
-            \ (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent."
+            \ role (replace semantics): members not listed are demoted to MEMBER.\
+            \ Applies only when non-empty: an omitted or empty set changes no role\
+            \ (to demote every admin, send them in adminExternalIdsToRemove). Every\
+            \ listed id must be a member after the update. Must stay empty when a\
+            \ delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent."
           items:
             type: string
           maxItems: 200
@@ -6918,10 +6962,8 @@ components:
           uniqueItems: true
         adminExternalIdsToAdd:
           type: array
-          description: "Delta mode: member external IDs to promote to ADMIN. Null\
-            \ (not sent) differs from empty: sending either delta field, even empty,\
-            \ selects delta mode. Must not be combined with a non-empty adminExternalIds,\
-            \ and every listed id must be a member after the update."
+          description: "Delta mode: member external IDs to promote to ADMIN; each\
+            \ must be a member after the update."
           items:
             type: string
           maxItems: 200
@@ -6930,9 +6972,7 @@ components:
         adminExternalIdsToRemove:
           type: array
           description: "Delta mode: member external IDs to demote to MEMBER; a non-admin\
-            \ is left unchanged. Null (not sent) differs from empty: sending either\
-            \ delta field, even empty, selects delta mode. Must not be combined with\
-            \ a non-empty adminExternalIds, nor list an id also in adminExternalIdsToAdd."
+            \ is left unchanged."
           items:
             type: string
           maxItems: 200
@@ -6989,17 +7029,18 @@ components:
       - userId
     UsersListFilters:
       type: object
+      description: "Filters of the users list, and body of the users count."
       properties:
+        fullText:
+          type: string
+          description: "Case-insensitive literal substring match on email, externalId,\
+            \ firstname, lastname and the full name ('firstname lastname' or 'lastname\
+            \ firstname'). Blank means no filter."
         namespaceId:
           type: string
           format: uuid
           description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
             namespace
-        query:
-          type: string
-          description: "Case-insensitive 'contains' on email, externalId, firstname,\
-            \ lastname and the full name ('firstname lastname' or 'lastname firstname'),\
-            \ matched literally; blank means no filter"
     UsersListRequest:
       type: object
       properties:
@@ -7014,7 +7055,8 @@ components:
         next:
           type: string
           description: "Opaque cursor: the `metadata.next` of the previous response;\
-            \ omit for the first page"
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     UsersListResponse:
       type: object
       properties:

@@ -10,6 +10,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.pagination.KeysetPage
 import io.whozoss.agentos.pagination.KeysetPaging
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.common.CursorPaged
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupCreateRequest
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -65,16 +66,16 @@ class UserGroupServiceImpl(
     @Transactional(readOnly = true)
     override fun getMembersPage(
         userGroupId: UUID,
-        limit: Int?,
-        next: String?,
+        request: CursorPaged,
     ): KeysetPage<UserGroupMember> =
         KeysetPaging.read(
-            limit = limit,
-            next = next,
-            externalIdOf = UserGroupMember::externalId,
-            totalCount = { userGroupRepository.countMembers(userGroupId) },
+            request = request,
+            keyOf = UserGroupMember::externalId,
             fetch = { afterExternalId, size -> userGroupRepository.findMembersPage(userGroupId, afterExternalId, size) },
         )
+
+    @Transactional(readOnly = true)
+    override fun countMembers(userGroupId: UUID): Long = userGroupRepository.countMembers(userGroupId)
 
     @Transactional(readOnly = true)
     override fun getUsersByAgent(agentConfigId: UUID, namespaceId: UUID): List<UserGroupMember> =
@@ -255,17 +256,17 @@ class UserGroupServiceImpl(
         }
     }
 
-    /**
-     * Picks the role mode of an update. Delta mode applies as soon as either delta field is sent
-     * (null means "not sent", empty means "sent"); [UserGroupUpdateRequest.adminExternalIds] cannot
-     * tell those apart, so a non-empty one is what counts as "sent together" with a delta field.
-     * Without a delta field the update keeps the replace semantics, an empty set demoting every admin.
-     */
+    /** Picks the role mode of an update, as specified on [io.whozoss.agentos.sdk.api.userGroup.UserGroupUpdateRequest]. */
     private fun resolveAdminRoles(request: UserGroupUpdateRequest): AdminRoles {
         val toAdd = request.adminExternalIdsToAdd
         val toRemove = request.adminExternalIdsToRemove
         return when {
-            toAdd == null && toRemove == null -> AdminRoles.Replace(request.adminExternalIds)
+            toAdd == null && toRemove == null ->
+                if (request.adminExternalIds.isEmpty()) {
+                    AdminRoles.Delta(toAdd = emptySet(), toRemove = emptySet())
+                } else {
+                    AdminRoles.Replace(request.adminExternalIds)
+                }
             request.adminExternalIds.isNotEmpty() ->
                 throw UnprocessableEntityException(
                     "adminExternalIds cannot be combined with adminExternalIdsToAdd or adminExternalIdsToRemove",

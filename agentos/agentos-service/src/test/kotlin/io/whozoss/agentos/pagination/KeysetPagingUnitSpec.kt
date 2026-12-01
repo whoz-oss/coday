@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.sdk.api.common.CursorPageRequest
 import java.util.Base64
 
 class KeysetPagingUnitSpec :
@@ -17,12 +18,9 @@ class KeysetPagingUnitSpec :
             limit: Int? = null,
             next: String? = null,
             asked: MutableList<Pair<String?, Int>> = mutableListOf(),
-            counts: MutableList<Unit>? = null,
         ) = KeysetPaging.read(
-            limit = limit,
-            next = next,
-            externalIdOf = { it: String -> it },
-            totalCount = { counts?.add(Unit); rows.size.toLong() },
+            request = CursorPageRequest(limit, next),
+            keyOf = { it: String -> it },
             fetch = { after, size ->
                 asked += after to size
                 rows.filter { after == null || it > after }.take(size)
@@ -31,16 +29,13 @@ class KeysetPagingUnitSpec :
 
         "walks first, middle and last pages, each starting strictly after the previous page's last id" {
             val asked = mutableListOf<Pair<String?, Int>>()
-            val counts = mutableListOf<Unit>()
-            val first = read(limit = 4, asked = asked, counts = counts)
-            val middle = read(limit = 4, next = first.next, asked = asked, counts = counts)
-            val last = read(limit = 4, next = middle.next, asked = asked, counts = counts)
+            val first = read(limit = 4, asked = asked)
+            val middle = read(limit = 4, next = first.next, asked = asked)
+            val last = read(limit = 4, next = middle.next, asked = asked)
 
             listOf(first, middle, last).map { it.items } shouldContainExactly listOf(sorted.take(4), sorted.subList(4, 8), sorted.drop(8))
-            listOf(first, middle, last).map { it.totalCount } shouldContainExactly listOf(10L, 10L, 10L)
             asked.map { it.first } shouldContainExactly listOf(null, "id-04", "id-08")
             last.next shouldBe null
-            counts.size shouldBe 1 // the total rides in the cursor: only the first page counts
         }
 
         "asks for one extra row, so a result that is an exact multiple of the limit ends with a null next" {
@@ -68,21 +63,28 @@ class KeysetPagingUnitSpec :
             page.next shouldBe null
         }
 
-        "a cursor round-trips blank and non-ASCII external ids" {
-            listOf("", " ", "é-ü", "日本語", "a:b/c+d=", ":", "7:x").forEach { id ->
-                val first = KeysetPaging.read(1, null, { it: String -> it }, { 2L }, { _, _ -> listOf(id, "next-row") })
+        listOf("", " ", "é-ü", "日本語", "a:b/c+d=", ":", "7:x").forEach { key ->
+            "a cursor round-trips the key '$key'" {
+                val first = KeysetPaging.read(CursorPageRequest(1), { it: String -> it }, { _, _ -> listOf(key, "next-row") })
                 var resumedAfter: String? = "unset"
 
-                KeysetPaging.read(1, first.next, { it: String -> it }, { 2L }, { after, _ -> resumedAfter = after; emptyList() })
+                KeysetPaging.read(CursorPageRequest(1, first.next), { it: String -> it }, { after, _ -> resumedAfter = after; emptyList() })
 
-                resumedAfter shouldBe id
+                resumedAfter shouldBe key
             }
         }
 
-        "rejects a cursor that is not base64, lacks the prefix, has a non-numeric or negative total, or is the old format, with 400" {
-            fun cursor(raw: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
+        "the cursor carries only the last key, behind a versioned prefix" {
+            val next = read(limit = 4).next!!
 
-            listOf("***not base64***", cursor("id-03"), cursor("after:id-03"), cursor("after:abc:id-03"), cursor("after:-1:id-03"), cursor("after:5"))
-                .forEach { shouldThrow<BadRequestException> { read(next = it) } }
+            String(Base64.getUrlDecoder().decode(next)) shouldBe "key1:id-04"
+        }
+
+        fun cursor(raw: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
+
+        listOf("***not base64***", cursor("id-03"), cursor("key1"), cursor("after:id-03"), cursor("after:5:id-03")).forEach { badCursor ->
+            "rejects the cursor $badCursor with 400" {
+                shouldThrow<BadRequestException> { read(next = badCursor) }
+            }
         }
     })

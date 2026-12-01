@@ -1,6 +1,7 @@
 package io.whozoss.agentos.userGroup
 
 import io.swagger.v3.oas.annotations.Operation
+import io.whozoss.agentos.sdk.api.common.CountResponse
 import io.whozoss.agentos.sdk.api.common.CursorPageRequest
 import io.whozoss.agentos.sdk.api.common.ListMetadata
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupApi
@@ -55,7 +56,7 @@ class UserGroupController(
         @PathVariable userGroupId: UUID,
     ): List<UserGroupMember> = userGroupService.getMembers(userGroupId).map { it.toDto() }
 
-    // Not on UserGroupApi: the paged variant stays out of the shared Feign contract.
+    // Not on UserGroupApi: the paged list and count stay out of the shared Feign contract.
     @PostMapping("/{userGroupId}/members/list", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("hasPermission(#userGroupId, 'UserGroup', 'READ')")
     @HideOnAccessDenied
@@ -64,12 +65,20 @@ class UserGroupController(
         @PathVariable userGroupId: UUID,
         @Valid @RequestBody request: CursorPageRequest,
     ): UserGroupMembersListResponse =
-        userGroupService.getMembersPage(userGroupId, request.limit, request.next).let { page ->
-            UserGroupMembersListResponse(
-                data = page.items.map { it.toDto() },
-                metadata = ListMetadata(next = page.next, totalCount = page.totalCount),
-            )
+        userGroupService.getMembersPage(userGroupId, request).let { page ->
+            UserGroupMembersListResponse(page.items.map { it.toDto() }, ListMetadata(next = page.next))
         }
+
+    @GetMapping("/{userGroupId}/members/count")
+    @PreAuthorize("hasPermission(#userGroupId, 'UserGroup', 'READ')")
+    @HideOnAccessDenied
+    @Operation(
+        summary = "Count the members of a group",
+        description = "Counts exactly the members the list walks.",
+    )
+    fun countMembers(
+        @PathVariable userGroupId: UUID,
+    ): CountResponse = CountResponse(userGroupService.countMembers(userGroupId))
 
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.CREATED)

@@ -62,6 +62,7 @@ model/case-workspace-view.ts
 model/case.ts
 model/confirmation-resolved-event.ts
 model/continue-cost-request.ts
+model/count-response.ts
 model/cursor-page-request.ts
 model/enrichment-phase-trace.ts
 model/entity-metadata.ts

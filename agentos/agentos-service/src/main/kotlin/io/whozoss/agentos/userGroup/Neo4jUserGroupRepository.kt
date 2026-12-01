@@ -13,18 +13,23 @@ private data class UserExternalIdGroupRow(
     val groupName: String,
 )
 
-// Sorts and limits the users before resolving their role. The roster is expanded from the group, so a page costs
-// O(roster) db hits, not O(all users): there is no index order to walk from the group side.
-internal fun membersPageCypher(
-    userGroupId: UUID,
-    afterExternalId: String?,
-    limit: Int,
-): Pair<String, Map<String, Any>> =
+// Members of a group, shared by the page and the count.
+private fun membersScope(afterExternalId: String?): String =
     $$"""
     MATCH (g:UserGroup {id: $userGroupId})
     WHERE NOT COALESCE(g.removed, false)
     MATCH (u:User)-[:MEMBER|ADMIN]->(g)
     WHERE NOT COALESCE(u.removed, false) $${if (afterExternalId != null) "AND u.externalId > \$afterExternalId" else ""}
+    """.trimIndent()
+
+// The roster is expanded from the group, so a page's cost grows with group size.
+private fun membersPageCypher(
+    userGroupId: UUID,
+    afterExternalId: String?,
+    limit: Int,
+): Pair<String, Map<String, Any>> =
+    $$"""
+    $${membersScope(afterExternalId)}
     WITH DISTINCT u, g ORDER BY u.externalId ASC LIMIT $limit
     RETURN u.id AS userId, u.externalId AS externalId, u.email AS email,
            u.firstname AS firstname, u.lastname AS lastname,
@@ -120,10 +125,7 @@ open class Neo4jUserGroupRepository(
         neo4jClient
             .query(
                 $$"""
-                    MATCH (g:UserGroup {id: $userGroupId})
-                    WHERE NOT COALESCE(g.removed, false)
-                    MATCH (u:User)-[:MEMBER|ADMIN]->(g)
-                    WHERE NOT COALESCE(u.removed, false)
+                    $${membersScope(null)}
                     RETURN count(DISTINCT u) AS memberCount
                 """.trimIndent(),
             ).bind(userGroupId.toString())

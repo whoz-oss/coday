@@ -14,6 +14,8 @@ import { HttpClient, HttpParams, HttpResponse, HttpEvent, HttpContext } from '@a
 import { Observable } from 'rxjs'
 
 // @ts-ignore
+import { CountResponse } from '../model/count-response'
+// @ts-ignore
 import { GetByIdsRequest } from '../model/get-by-ids-request'
 // @ts-ignore
 import { GroupsByExternalIdsRequest } from '../model/groups-by-external-ids-request'
@@ -21,6 +23,8 @@ import { GroupsByExternalIdsRequest } from '../model/groups-by-external-ids-requ
 import { User } from '../model/user'
 // @ts-ignore
 import { UserGroupSummary } from '../model/user-group-summary'
+// @ts-ignore
+import { UsersListFilters } from '../model/users-list-filters'
 // @ts-ignore
 import { UsersListRequest } from '../model/users-list-request'
 // @ts-ignore
@@ -41,6 +45,85 @@ export class UserControllerService extends BaseService {
     @Optional() configuration?: Configuration
   ) {
     super(basePath, configuration)
+  }
+
+  /**
+   * Count the users matching the filters of the users list
+   * Counts exactly the users the list walks for the same filters.
+   * @param usersListFilters
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public countUser(
+    usersListFilters: UsersListFilters,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<CountResponse>
+  public countUser(
+    usersListFilters: UsersListFilters,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<CountResponse>>
+  public countUser(
+    usersListFilters: UsersListFilters,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<CountResponse>>
+  public countUser(
+    usersListFilters: UsersListFilters,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (usersListFilters === null || usersListFilters === undefined) {
+      throw new Error('Required parameter usersListFilters was null or undefined when calling countUser.')
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/users/count`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<CountResponse>('post', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: usersListFilters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
   }
 
   /**

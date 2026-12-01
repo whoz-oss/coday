@@ -3,11 +3,13 @@ import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { Namespace, User } from '@whoz-oss/agentos-api-client'
 import { EntityListComponent, EntityListItem, IconButtonComponent } from '@whoz-oss/design-system'
-import { debounceTime, Subject, tap } from 'rxjs'
+import { combineLatest, debounceTime, startWith, Subject } from 'rxjs'
 import { UserAdminStateService } from '../../services/user-admin-state.service'
 import { ListFooterComponent } from '../list-footer/list-footer.component'
 import { NamespaceSelectComponent } from '../namespace-select/namespace-select.component'
 import { UserItemComponent } from '../user-item/user-item.component'
+
+const SEARCH_DEBOUNCE_MS = 300
 
 /**
  * UserListComponent — admin view for listing and managing all users.
@@ -48,7 +50,6 @@ export class UserListComponent {
   readonly namespaceFilterChange = output<string | null>()
 
   protected readonly search$ = new Subject<string>()
-  private query = ''
 
   /** Mapped to EntityListItem[] for ds-entity-list. */
   protected readonly userItems = computed<EntityListItem[]>(() =>
@@ -71,21 +72,13 @@ export class UserListComponent {
   }
 
   constructor() {
-    // The namespace input's initial emission is the one initial load.
-    toObservable(this.selectedNamespaceId)
+    // Namespace changes load at once, search edits after the debounce; the first emission is the single initial load.
+    combineLatest([
+      toObservable(this.selectedNamespaceId),
+      this.search$.pipe(debounceTime(SEARCH_DEBOUNCE_MS), startWith('')),
+    ])
       .pipe(takeUntilDestroyed())
-      .subscribe(() => this.reload())
-    this.search$
-      .pipe(
-        tap((query) => (this.query = query)),
-        debounceTime(300),
-        takeUntilDestroyed()
-      )
-      .subscribe(() => this.reload())
-  }
-
-  private reload(): void {
-    this.state.reset(this.selectedNamespaceId(), this.query)
+      .subscribe(([namespaceId, fullText]) => this.state.reset(namespaceId, fullText))
   }
 
   protected onNamespaceChange(namespaceId: string | null): void {

@@ -1,18 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { By } from '@angular/platform-browser'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   AgentConfigControllerService,
   NamespaceMembershipControllerService,
   UserGroupControllerService,
 } from '@whoz-oss/agentos-api-client'
-import { of, throwError } from 'rxjs'
+import { of, Subject, throwError } from 'rxjs'
+import { AutocompleteInputComponent } from '@whoz-oss/design-system'
 import { UserGroupFormComponent } from './user-group-form.component'
 
 const member = (externalId: string, role = 'MEMBER') => ({ externalId, userId: `id-${externalId}`, role })
-const page = (data: ReturnType<typeof member>[], next: string | null, totalCount: number) => ({
-  data,
-  metadata: { next, totalCount },
-})
+const page = (data: ReturnType<typeof member>[], next: string | null) => ({ data, metadata: { next } })
 
 describe('UserGroupFormComponent agent sharing', () => {
   let fixture: ComponentFixture<UserGroupFormComponent>
@@ -22,6 +21,7 @@ describe('UserGroupFormComponent agent sharing', () => {
     findByNamespaceIdUserGroup: jest.Mock
     getByIdUserGroup: jest.Mock
     listMembersUserGroup: jest.Mock
+    countMembersUserGroup: jest.Mock
     createUserGroup: jest.Mock
     updateUserGroup: jest.Mock
   }
@@ -43,7 +43,8 @@ describe('UserGroupFormComponent agent sharing', () => {
       getByIdUserGroup: jest
         .fn()
         .mockImplementation(() => of({ userGroupId: groupId, name: 'Presales', agentIds: existingAgentIds })),
-      listMembersUserGroup: jest.fn().mockReturnValue(of(page([], null, 0))),
+      listMembersUserGroup: jest.fn().mockReturnValue(of(page([], null))),
+      countMembersUserGroup: jest.fn().mockReturnValue(of({ totalCount: 0 })),
       createUserGroup: jest.fn().mockReturnValue(of({})),
       updateUserGroup: jest.fn().mockReturnValue(of({})),
     }
@@ -60,7 +61,10 @@ describe('UserGroupFormComponent agent sharing', () => {
             },
           },
         },
-        { provide: Router, useValue: { navigate: jest.fn() } },
+        {
+          provide: Router,
+          useValue: { navigate: jest.fn().mockResolvedValue(true), navigateByUrl: jest.fn().mockResolvedValue(true) },
+        },
         { provide: UserGroupControllerService, useValue: groups },
         {
           provide: AgentConfigControllerService,
@@ -149,13 +153,69 @@ describe('UserGroupFormComponent agent sharing', () => {
     expect(groups.createUserGroup).not.toHaveBeenCalled()
   })
 
+  describe('member count', () => {
+    const status = () => (fixture.nativeElement as HTMLElement).querySelector('[role="status"]')!.textContent!.trim()
+    const errorBanner = () => (fixture.nativeElement as HTMLElement).querySelector('.user-group-form__error')
+
+    beforeEach(() => {
+      groupId = 'presales'
+      groups.listMembersUserGroup.mockReturnValue(of(page([member('alice'), member('bob')], 'cursor-1')))
+    })
+
+    it('shows the server count next to the loaded rows, fetched with the first page', () => {
+      groups.countMembersUserGroup.mockReturnValue(of({ totalCount: 300 }))
+      render()
+
+      expect(groups.countMembersUserGroup).toHaveBeenCalledWith('presales')
+      expect(groups.countMembersUserGroup).toHaveBeenCalledTimes(1)
+      expect(status()).toBe('Showing 2 of 300')
+    })
+
+    it('does not count a group being created', () => {
+      groupId = null
+      render()
+
+      expect(groups.countMembersUserGroup).not.toHaveBeenCalled()
+    })
+
+    it('shows the loaded rows alone, with no error banner, when the count fails', () => {
+      jest.spyOn(console, 'error').mockImplementation()
+      groups.countMembersUserGroup.mockReturnValue(throwError(() => new Error('boom')))
+      render()
+
+      expect(status()).toBe('Showing 2')
+      expect(errorBanner()).toBeNull()
+      expect(groups.updateUserGroup).not.toHaveBeenCalled()
+    })
+
+    it('renders the form without waiting for the count', () => {
+      groups.countMembersUserGroup.mockReturnValue(new Subject())
+      render()
+
+      expect((fixture.nativeElement as HTMLElement).querySelector('form')).not.toBeNull()
+      expect(status()).toBe('Showing 2')
+    })
+
+    it('counts only server rows: a locally added member does not inflate it, and nothing is clamped', () => {
+      groups.countMembersUserGroup.mockReturnValue(of({ totalCount: 1 }))
+      render()
+      ;(fixture.componentInstance as unknown as { onMemberSelected: (item: object) => void }).onMemberSelected({
+        id: 'zed',
+        name: 'zed',
+      })
+      fixture.detectChanges()
+
+      expect(status()).toBe('Showing 2 of 1')
+    })
+  })
+
   it('appends the next page with the cursor, and a failed load-more retries the same cursor', () => {
     groupId = 'presales'
     jest.spyOn(console, 'error').mockImplementation()
     groups.listMembersUserGroup
-      .mockReturnValueOnce(of(page([member('alice')], 'cursor-1', 2)))
+      .mockReturnValueOnce(of(page([member('alice')], 'cursor-1')))
       .mockReturnValueOnce(throwError(() => new Error('boom')))
-      .mockReturnValueOnce(of(page([member('bob')], null, 2)))
+      .mockReturnValueOnce(of(page([member('bob')], null)))
     render()
     const loadMore = () => (fixture.componentInstance as unknown as { loadMoreMembers: () => void }).loadMoreMembers()
 
@@ -168,7 +228,7 @@ describe('UserGroupFormComponent agent sharing', () => {
 
   it('partial roster edit sends a delta, never the full admin set, and no removals for unloaded members', () => {
     groupId = 'presales'
-    groups.listMembersUserGroup.mockReturnValue(of(page([member('alice', 'ADMIN'), member('bob')], 'cursor-1', 300)))
+    groups.listMembersUserGroup.mockReturnValue(of(page([member('alice', 'ADMIN'), member('bob')], 'cursor-1')))
     render()
     const [alice, bob] = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLSelectElement>('.user-group-form__member-role')
@@ -206,11 +266,11 @@ describe('UserGroupFormComponent agent sharing', () => {
 
     beforeEach(() => {
       groupId = 'presales'
-      groups.listMembersUserGroup.mockReturnValue(of(page([member('alice', 'ADMIN')], 'cursor-1', 300)))
+      groups.listMembersUserGroup.mockReturnValue(of(page([member('alice', 'ADMIN')], 'cursor-1')))
       render()
     })
 
-    it('demotes an unloaded server admin added as MEMBER', () => {
+    it('sends no demotion for an unloaded member picked without changing its role', () => {
       pick('zed')
       submit()
 
@@ -219,7 +279,7 @@ describe('UserGroupFormComponent agent sharing', () => {
         expect.objectContaining({
           userExternalIdsToAdd: ['zed'],
           adminExternalIdsToAdd: [],
-          adminExternalIdsToRemove: ['zed'],
+          adminExternalIdsToRemove: [],
         })
       )
     })
@@ -237,21 +297,65 @@ describe('UserGroupFormComponent agent sharing', () => {
       )
     })
 
-    it('keeps the chosen role when the page holding that member loads later', () => {
+    it('shows the server role when the page holding the picked member loads later, and sends no demotion', () => {
       pick('zed')
-      groups.listMembersUserGroup.mockReturnValue(of(page([member('zed', 'ADMIN')], null, 300)))
+      groups.listMembersUserGroup.mockReturnValue(of(page([member('zed', 'ADMIN')], null)))
       loadMore()
       fixture.detectChanges()
       submit()
 
-      expect(selects().map((select) => select.value)).toEqual(['ADMIN', 'MEMBER'])
+      expect(selects().map((select) => select.value)).toEqual(['ADMIN', 'ADMIN'])
       expect(groups.updateUserGroup).toHaveBeenCalledWith(
         'presales',
         expect.objectContaining({
           userExternalIdsToAdd: [],
           adminExternalIdsToAdd: [],
-          adminExternalIdsToRemove: ['zed'],
+          adminExternalIdsToRemove: [],
         })
+      )
+    })
+
+    it('keeps a known admin removed then re-picked as ADMIN, with no role or membership request', () => {
+      const remove = () =>
+        (fixture.componentInstance as unknown as { removeMember: (id: string) => void }).removeMember('alice')
+      remove()
+      pick('alice')
+      submit()
+
+      expect(selects().map((select) => select.value)).toEqual(['ADMIN'])
+      expect(groups.updateUserGroup).toHaveBeenCalledWith(
+        'presales',
+        expect.objectContaining({
+          userExternalIdsToAdd: [],
+          userExternalIdsToRemove: [],
+          adminExternalIdsToAdd: [],
+          adminExternalIdsToRemove: [],
+        })
+      )
+    })
+
+    it('sends no demotion for an explicit MEMBER choice saved before the unloaded page loads (safe direction, intended)', () => {
+      pick('zed')
+      const zed = selects()[1]!
+      zed.value = 'MEMBER'
+      zed.dispatchEvent(new Event('change'))
+      submit()
+
+      expect(groups.updateUserGroup).toHaveBeenCalledWith(
+        'presales',
+        expect.objectContaining({ userExternalIdsToAdd: ['zed'], adminExternalIdsToRemove: [] })
+      )
+    })
+
+    it('demotes a member loaded as ADMIN that is explicitly toggled to MEMBER', () => {
+      const alice = selects()[0]!
+      alice.value = 'MEMBER'
+      alice.dispatchEvent(new Event('change'))
+      submit()
+
+      expect(groups.updateUserGroup).toHaveBeenCalledWith(
+        'presales',
+        expect.objectContaining({ adminExternalIdsToAdd: [], adminExternalIdsToRemove: ['alice'] })
       )
     })
 
@@ -261,8 +365,158 @@ describe('UserGroupFormComponent agent sharing', () => {
 
       expect(groups.updateUserGroup).toHaveBeenCalledWith(
         'presales',
-        expect.objectContaining({ adminExternalIdsToRemove: ['zed'], userExternalIdsToRemove: [] })
+        expect.objectContaining({ adminExternalIdsToRemove: [], userExternalIdsToRemove: [] })
       )
+    })
+  })
+
+  describe('per-request limit', () => {
+    const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i}`)
+    const el = () => fixture.nativeElement as HTMLElement
+    const internals = () =>
+      fixture.componentInstance as unknown as {
+        onMemberSelected: (item: { id: string; name: string }) => void
+        removeMember: (id: string) => void
+        setMemberRole: (id: string, role: string) => void
+        toggleAgent: (agent: { id: string }) => void
+      }
+    const message = () => el().querySelector('[role="status"] .user-group-form__limit')?.textContent?.trim() ?? null
+    const saveDisabled = () => el().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled
+
+    function renderEditing(loaded: string[], role = 'MEMBER'): void {
+      groupId = 'presales'
+      groups.listMembersUserGroup.mockReturnValue(
+        of(
+          page(
+            loaded.map((id) => member(id, role)),
+            null
+          )
+        )
+      )
+      render()
+    }
+
+    function expectBlocked(text: string): void {
+      fixture.detectChanges()
+      expect(message()).toContain(text)
+      expect(saveDisabled()).toBe(true)
+      submit()
+      expect(groups.updateUserGroup).not.toHaveBeenCalled()
+      expect(groups.createUserGroup).not.toHaveBeenCalled()
+    }
+
+    it('lets exactly 200 changes of each kind through, in one request', () => {
+      const loaded = ids('m', 200)
+      renderEditing(loaded, 'ADMIN')
+      loaded.forEach((id) => internals().removeMember(id))
+      ids('n', 200).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      fixture.detectChanges()
+
+      expect(message()).toBeNull()
+      expect(saveDisabled()).toBe(false)
+      submit()
+      expect(groups.updateUserGroup).toHaveBeenCalledTimes(1)
+    })
+
+    it('blocks 201 members to add, at the moment the 201st is picked', () => {
+      renderEditing([])
+      ids('n', 200).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      fixture.detectChanges()
+      expect(message()).toBeNull()
+
+      internals().onMemberSelected({ id: 'n200', name: 'n200' })
+
+      expectBlocked(
+        'Too many members to add: 201, 1 over the limit of 200. Leave out 1, save, then reopen the group to add the rest.'
+      )
+    })
+
+    it('blocks 201 members to remove', () => {
+      const loaded = ids('m', 201)
+      renderEditing(loaded)
+      loaded.forEach((id) => internals().removeMember(id))
+
+      expectBlocked(
+        'Too many members to remove: 201, 1 over the limit of 200. Keep 1 of them in the group, save, then reopen the group to remove the rest.'
+      )
+    })
+
+    it('blocks 201 admin promotions', () => {
+      const loaded = ids('m', 201)
+      renderEditing(loaded)
+      loaded.forEach((id) => internals().setMemberRole(id, 'ADMIN'))
+
+      expectBlocked(
+        'Too many admin promotions: 201, 1 over the limit of 200. Leave out 1, save, then reopen the group to promote the rest.'
+      )
+    })
+
+    it('blocks 201 admin demotions', () => {
+      const loaded = ids('m', 201)
+      renderEditing(loaded, 'ADMIN')
+      loaded.forEach((id) => internals().setMemberRole(id, 'MEMBER'))
+
+      expectBlocked(
+        'Too many admin demotions: 201, 1 over the limit of 200. Keep 1 of them as admins, save, then reopen the group to demote the rest.'
+      )
+    })
+
+    it('blocks 201 agents on update, asking to deselect since they cannot be saved in rounds', () => {
+      groupId = 'presales'
+      existingAgentIds = ids('agent', 201)
+      render()
+
+      expectBlocked('Too many agents: 201, 1 over the limit of 200. Deselect 1.')
+    })
+
+    it('blocks 201 new members and 201 new admins on create, pointing to editing afterwards', () => {
+      render()
+      ids('u', 201).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      ids('u', 201).forEach((id) => internals().setMemberRole(id, 'ADMIN'))
+
+      expectBlocked(
+        'Too many new members: 201, 1 over the limit of 200. Leave out 1, create the group, then add the rest by editing it.'
+      )
+      expect(message()).toContain(
+        'Too many new admins: 201, 1 over the limit of 200. Leave out 1, create the group, then add the rest by editing it.'
+      )
+    })
+
+    it('blocks 201 agents on create', () => {
+      render()
+      ids('agent', 201).forEach((id) => internals().toggleAgent({ id }))
+
+      expectBlocked('Too many agents: 201, 1 over the limit of 200. Deselect 1.')
+    })
+
+    it('creates at exactly 200 members and 200 admins', () => {
+      render()
+      const name = el().querySelector<HTMLInputElement>('#user-group-name')!
+      name.value = 'Presales'
+      name.dispatchEvent(new Event('input'))
+      ids('u', 200).forEach((id) => {
+        internals().onMemberSelected({ id, name: id })
+        internals().setMemberRole(id, 'ADMIN')
+      })
+      fixture.detectChanges()
+
+      expect(message()).toBeNull()
+      expect(saveDisabled()).toBe(false)
+      submit()
+      expect(groups.createUserGroup).toHaveBeenCalledTimes(1)
+    })
+
+    it('clears the message and re-enables Save once the selection drops back to 200', () => {
+      renderEditing([])
+      ids('n', 201).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      fixture.detectChanges()
+      expect(saveDisabled()).toBe(true)
+
+      internals().removeMember('n200')
+      fixture.detectChanges()
+
+      expect(message()).toBeNull()
+      expect(saveDisabled()).toBe(false)
     })
   })
 })

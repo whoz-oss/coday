@@ -1120,12 +1120,28 @@ class UserGroupServiceImplUnitSpec :
             f.verifyRoleBatch(newcomer to PermissionRelation.ADMIN)
         }
 
-        "without delta fields an omitted adminExternalIds still demotes every admin" {
+        "without delta fields an omitted adminExternalIds leaves every role unchanged" {
             val f = DeltaFixture()
 
             f.update(UserGroupUpdateRequest("Team"))
 
-            f.verifyRoleBatch(bob to PermissionRelation.MEMBER, carol to PermissionRelation.MEMBER)
+            verify(exactly = 0) { f.permissions.applyShareBatch(any(), any(), any()) }
+        }
+
+        "without delta fields an explicit empty adminExternalIds leaves every role unchanged" {
+            val f = DeltaFixture()
+
+            f.update(UserGroupUpdateRequest("Team", adminExternalIds = emptySet()))
+
+            verify(exactly = 0) { f.permissions.applyShareBatch(any(), any(), any()) }
+        }
+
+        "without delta fields a non-empty adminExternalIds replaces the admin set, demoting the others" {
+            val f = DeltaFixture()
+
+            f.update(UserGroupUpdateRequest("Team", adminExternalIds = setOf(alice.externalId, bob.externalId)))
+
+            f.verifyRoleBatch(alice to PermissionRelation.ADMIN, carol to PermissionRelation.MEMBER)
         }
 
         "updateFromRequest throws 422 (rule 1) when a non-empty adminExternalIds comes with a delta field" {

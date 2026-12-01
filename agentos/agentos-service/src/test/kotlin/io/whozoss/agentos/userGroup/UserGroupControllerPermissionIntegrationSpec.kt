@@ -63,6 +63,28 @@ class UserGroupControllerPermissionIntegrationSpec : StringSpec() {
     private lateinit var caller: User
     private lateinit var namespace: Namespace
 
+    private fun addMembers(
+        group: UserGroup,
+        vararg externalIds: String,
+    ) {
+        externalIds.forEach {
+            userRepository.save(User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = it, email = it, isAdmin = false))
+        }
+        userGroupRepository.addUsers(group.id, externalIds.toList())
+    }
+
+    private fun updateAdmins(
+        group: UserGroup,
+        admins: String,
+    ) = mockMvc
+        .perform(
+            post("/api/user-groups/${group.id}")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """{ "name": "${group.name}", "userExternalIdsToAdd": [], "userExternalIdsToRemove": [], "adminExternalIds": [$admins], "agentIds": [] }""",
+                ),
+        ).andExpect(status().isOk)
+
     init {
         beforeEach {
             val callerId = UUID.randomUUID()
@@ -135,6 +157,21 @@ class UserGroupControllerPermissionIntegrationSpec : StringSpec() {
             grantNamespace(PermissionRelation.MEMBER)
             mockMvc
                 .perform(post("/api/user-groups/${group.id}/members/list").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk)
+        }
+
+        "GET /{id}/members/count returns 404 for a caller without READ, like the members list" {
+            val group = createGroup("MembersCount-hidden")
+            mockMvc
+                .perform(get("/api/user-groups/${group.id}/members/count"))
+                .andExpect(status().isNotFound)
+        }
+
+        "GET /{id}/members/count returns 200 for a namespace MEMBER (transitive READ)" {
+            val group = createGroup("MembersCount-readable")
+            grantNamespace(PermissionRelation.MEMBER)
+            mockMvc
+                .perform(get("/api/user-groups/${group.id}/members/count"))
                 .andExpect(status().isOk)
         }
 
@@ -235,36 +272,32 @@ class UserGroupControllerPermissionIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$[?(@.externalId=='member@example.com')].role", contains("ADMIN")))
         }
 
-        "POST /{id} demotes an ADMIN dropped from adminExternalIds back to MEMBER" {
+        "POST /{id} demotes an ADMIN dropped from a non-empty adminExternalIds back to MEMBER" {
             val group = createGroup("Update-demote")
-            userRepository.save(
-                User(
-                    metadata = EntityMetadata(id = UUID.randomUUID()),
-                    externalId = "demote-me@example.com",
-                    email = "demote-me@example.com",
-                    isAdmin = false,
-                ),
-            )
-            userGroupRepository.addUsers(group.id, listOf("demote-me@example.com"))
+            addMembers(group, "demote-me@example.com", "keep-me@example.com")
             grantNamespace(PermissionRelation.ADMIN)
 
-            fun updateWithAdmins(admins: String) =
-                mockMvc
-                    .perform(
-                        post("/api/user-groups/${group.id}")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(
-                                """{ "name": "${group.name}", "userExternalIdsToAdd": [], "userExternalIdsToRemove": [], "adminExternalIds": [$admins], "agentIds": [] }""",
-                            ),
-                    ).andExpect(status().isOk)
-
-            updateWithAdmins("\"demote-me@example.com\"")
-            updateWithAdmins("")
+            updateAdmins(group, "\"demote-me@example.com\", \"keep-me@example.com\"")
+            updateAdmins(group, "\"keep-me@example.com\"")
 
             mockMvc
                 .perform(get("/api/user-groups/${group.id}/members"))
-                .andExpect(status().isOk)
                 .andExpect(jsonPath("$[?(@.externalId=='demote-me@example.com')].role", contains("MEMBER")))
+                .andExpect(jsonPath("$[?(@.externalId=='keep-me@example.com')].role", contains("ADMIN")))
+        }
+
+        "POST /{id} with an empty adminExternalIds changes no role" {
+            val group = createGroup("Update-empty-admins")
+            addMembers(group, "still-admin@example.com", "still-member@example.com")
+            grantNamespace(PermissionRelation.ADMIN)
+
+            updateAdmins(group, "\"still-admin@example.com\"")
+            updateAdmins(group, "")
+
+            mockMvc
+                .perform(get("/api/user-groups/${group.id}/members"))
+                .andExpect(jsonPath("$[?(@.externalId=='still-admin@example.com')].role", contains("ADMIN")))
+                .andExpect(jsonPath("$[?(@.externalId=='still-member@example.com')].role", contains("MEMBER")))
         }
 
         // -------------------------------------------------------------------------

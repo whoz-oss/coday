@@ -13,8 +13,4 @@ export interface ListMetadata {
    * Cursor of the next page; null on the last page
    */
   next?: string
-  /**
-   * Number of items matching the request, counted when its first page was read and carried by the cursor
-   */
-  totalCount: number
 }

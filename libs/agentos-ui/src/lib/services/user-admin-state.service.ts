@@ -1,6 +1,7 @@
 import { inject, Injectable, signal } from '@angular/core'
-import { User, UserControllerService } from '@whoz-oss/agentos-api-client'
-import { Observable, tap } from 'rxjs'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { User, UserControllerService, UsersListFilters } from '@whoz-oss/agentos-api-client'
+import { catchError, map, Observable, of, Subject, switchMap, tap } from 'rxjs'
 
 /**
  * UserAdminStateService — reactive state for the admin user management view.
@@ -14,6 +15,9 @@ import { Observable, tap } from 'rxjs'
  *     displayed until it arrives); loadMore() appends the next page (or retries a failed one).
  *   - Every response is checked against a request sequence number: a response of a superseded
  *     request (a reset happened meanwhile) is dropped.
+ * The total comes from a separate count call, started with every page 1 load and after a delete.
+ * It never blocks the list, and a failure leaves the total unknown (null). Only the count of the
+ * latest filter can land: a newer request cancels the previous one.
  * The single-user edit flow (getUser / updateUser) never touches the list state.
  */
 @Injectable({ providedIn: 'root' })
@@ -21,7 +25,8 @@ export class UserAdminStateService {
   private readonly userController = inject(UserControllerService)
 
   readonly users = signal<User[]>([])
-  readonly totalCount = signal(0)
+  /** Server count for the current filter; null while unknown, loading or failed. */
+  readonly totalCount = signal<number | null>(null)
   readonly nextCursor = signal<string | null>(null)
   /** Page 1 is loading (skeleton). */
   readonly isLoading = signal(false)
@@ -31,14 +36,32 @@ export class UserAdminStateService {
   readonly isFiltered = signal(false)
 
   private namespaceId: string | null = null
-  private query = ''
+  private fullText = ''
   private requestSeq = 0
+  private readonly countRequests = new Subject<UsersListFilters>()
 
-  /** Loads page 1 for the given filters (blank query = no filter); no further page can be requested meanwhile. */
-  reset(namespaceId: string | null, query: string): void {
+  constructor() {
+    this.countRequests
+      .pipe(
+        switchMap((filters) =>
+          this.userController.countUser(filters).pipe(
+            map((count): number | null => count.totalCount),
+            catchError((err) => {
+              console.error('[UserAdminState] Failed to count users', err)
+              return of(null)
+            })
+          )
+        ),
+        takeUntilDestroyed()
+      )
+      .subscribe((total) => this.totalCount.set(total))
+  }
+
+  /** Loads page 1 for the given filters (blank text = no filter); no further page can be requested meanwhile. */
+  reset(namespaceId: string | null, fullText: string): void {
     this.namespaceId = namespaceId
-    this.query = query.trim()
-    this.isFiltered.set(namespaceId !== null || this.query !== '')
+    this.fullText = fullText.trim()
+    this.isFiltered.set(namespaceId !== null || this.fullText !== '')
     this.nextCursor.set(null)
     this.fetch(null)
   }
@@ -67,7 +90,7 @@ export class UserAdminStateService {
     return this.userController.deleteUser(id).pipe(
       tap(() => {
         this.users.update((prev) => prev.filter((u) => u.id !== id))
-        this.totalCount.update((total) => Math.max(0, total - 1))
+        this.countRequests.next(this.filters())
       })
     )
   }
@@ -77,12 +100,15 @@ export class UserAdminStateService {
     this.isLoading.set(next === null)
     this.isLoadingMore.set(next !== null)
     this.loadError.set(false)
-    const filters = { namespaceId: this.namespaceId ?? undefined, query: this.query || undefined }
+    const filters = this.filters()
+    if (next === null) {
+      this.totalCount.set(null)
+      this.countRequests.next(filters)
+    }
     this.userController.listUser({ filters, next: next ?? undefined }).subscribe({
       next: (page) => {
         if (seq !== this.requestSeq) return
         this.users.update((prev) => (next === null ? page.data : [...prev, ...page.data]))
-        this.totalCount.set(page.metadata.totalCount)
         this.nextCursor.set(page.metadata.next ?? null)
         this.endLoading()
       },
@@ -91,12 +117,15 @@ export class UserAdminStateService {
         console.error('[UserAdminState] Failed to load users', err)
         if (next === null) {
           this.users.set([])
-          this.totalCount.set(0)
         }
         this.loadError.set(true)
         this.endLoading()
       },
     })
+  }
+
+  private filters(): UsersListFilters {
+    return { namespaceId: this.namespaceId ?? undefined, fullText: this.fullText || undefined }
   }
 
   private endLoading(): void {

@@ -125,16 +125,25 @@
         <p class="user-group-form__error">{{ errorMessage() }}</p>
       }
 
-      <!-- Actions -->
-      <div class="user-group-form__actions">
-        <button
-          class="user-group-form__btn user-group-form__btn--primary"
-          type="submit"
-          [disabled]="nameControl.invalid || isSubmitting()"
-        >
-          {{ isEditMode() ? 'Save changes' : 'Create' }}
-        </button>
-        <button class="user-group-form__btn" type="button" (click)="cancel()">Cancel</button>
+      <!-- Limit message -->
+      <div>
+        <div role="status">
+          @if (limitMessage(); as message) {
+            <p class="user-group-form__error user-group-form__limit">{{ message }}</p>
+          }
+        </div>
+
+        <!-- Actions -->
+        <div class="user-group-form__actions">
+          <button
+            class="user-group-form__btn user-group-form__btn--primary"
+            type="submit"
+            [disabled]="nameControl.invalid || isSubmitting() || !!limitMessage()"
+          >
+            {{ isEditMode() ? 'Save changes' : 'Create' }}
+          </button>
+          <button class="user-group-form__btn" type="button" (click)="cancel()">Cancel</button>
+        </div>
       </div>
     </form>
   }

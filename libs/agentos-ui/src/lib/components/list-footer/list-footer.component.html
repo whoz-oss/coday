@@ -4,8 +4,12 @@
       <span class="agentos-list-footer__error">Loading failed.</span>
     } @else if (loading() && loaded() > 0) {
       Loading…
-    } @else if (total() > 0) {
-      Showing {{ loaded() }} of {{ total() }}
+    } @else if (total() === null) {
+      @if (loaded() > 0) {
+        Showing {{ loaded() }}
+      }
+    } @else if (total(); as count) {
+      Showing {{ loaded() }} of {{ count }}
     }
   </p>
   @if (showButton()) {

@@ -9,7 +9,9 @@ describe('ListFooterComponent', () => {
   const label = () => button()!.textContent!.replace(icon().textContent!, '').trim()
   const status = () => el().querySelector<HTMLElement>('[role="status"]')!
 
-  function render(inputs: Partial<Record<'hasMore' | 'loading' | 'error' | 'loaded' | 'total', boolean | number>>) {
+  function render(
+    inputs: Partial<Record<'hasMore' | 'loading' | 'error' | 'loaded' | 'total', boolean | number | null>>
+  ) {
     fixture = TestBed.createComponent(ListFooterComponent)
     const all = { hasMore: true, loading: false, error: false, loaded: 100, total: 124, ...inputs }
     for (const [name, value] of Object.entries(all)) fixture.componentRef.setInput(name, value)
@@ -30,6 +32,21 @@ describe('ListFooterComponent', () => {
     expect(icon().classList).not.toContain('agentos-list-footer__spin')
     expect(button()!.disabled).toBe(false)
     expect(requested).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['unknown', null, 'Showing 100'],
+    ['known', 124, 'Showing 100 of 124'],
+  ])('shows the status line when the total is %s', (_, total, text) => {
+    render({ total })
+
+    expect(status().textContent!.trim()).toBe(text)
+  })
+
+  it('shows no count without rows and without a total', () => {
+    render({ total: null, loaded: 0, hasMore: false })
+
+    expect(status().textContent!.trim()).toBe('')
   })
 
   it('disables the button while loading', () => {

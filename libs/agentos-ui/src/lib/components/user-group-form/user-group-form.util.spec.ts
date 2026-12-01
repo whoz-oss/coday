@@ -2,6 +2,7 @@ import { UserGroupMemberRoleEnum as Role } from '@whoz-oss/agentos-api-client'
 import {
   computeAdminDelta,
   computeMemberDiff,
+  describeLimitOverflows,
   memberLabel,
   mergeMemberPage,
   SelectedMember,
@@ -82,7 +83,15 @@ describe('mergeMemberPage', () => {
     expect(baseline.has('alice')).toBe(true)
   })
 
-  it('keeps the role a typed-in member was given, and the delta then follows the loaded server role', () => {
+  it('shows the server role of a typed-in member whose page loads later, and sends no demotion', () => {
+    const typedIn = [row('zed', Role.MEMBER)]
+    const { rows, baseline } = mergeMemberPage(typedIn, new Map(), [server('zed', Role.ADMIN)])
+
+    expect(rows[0]!.role).toBe(Role.ADMIN)
+    expect(computeAdminDelta(baseline, rows)).toEqual({ toAdd: [], toRemove: [] })
+  })
+
+  it('keeps an explicit role change on a typed-in member when its page loads later', () => {
     const typedIn = [row('zed', Role.MEMBER, true)]
     const { rows, baseline } = mergeMemberPage(typedIn, new Map(), [server('zed', Role.ADMIN)])
 
@@ -105,7 +114,7 @@ describe('computeAdminDelta', () => {
       row('same', Role.MEMBER),
     ])
 
-    expect(delta).toEqual({ toAdd: ['bob', 'new'], toRemove: ['alice', 'same'] })
+    expect(delta).toEqual({ toAdd: ['bob', 'new'], toRemove: ['alice'] })
   })
 
   it('leaves loaded members untouched when their role did not change', () => {
@@ -115,10 +124,10 @@ describe('computeAdminDelta', () => {
     })
   })
 
-  it('demotes a typed-in member picked as MEMBER, as it may be an admin on a page not loaded yet', () => {
-    expect(computeAdminDelta(baseline, [row('unloaded-admin', Role.MEMBER)])).toEqual({
+  it('never demotes a MEMBER row the form has not loaded as ADMIN', () => {
+    expect(computeAdminDelta(baseline, [row('unloaded', Role.MEMBER), row('bob', Role.MEMBER, true)])).toEqual({
       toAdd: [],
-      toRemove: ['unloaded-admin'],
+      toRemove: [],
     })
   })
 
@@ -129,7 +138,41 @@ describe('computeAdminDelta', () => {
     })
   })
 
-  it('demotes a removed admin that is re-added as MEMBER', () => {
-    expect(computeAdminDelta(baseline, [row('alice', Role.MEMBER)]).toRemove).toEqual(['alice'])
+  it('demotes a loaded admin explicitly set to MEMBER', () => {
+    expect(computeAdminDelta(baseline, [row('alice', Role.MEMBER, true)]).toRemove).toEqual(['alice'])
+  })
+})
+
+describe('describeLimitOverflows', () => {
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => `id${i}`)
+  const leaveOut = (excess: number) => `Leave out ${excess}.`
+
+  it('accepts exactly 200 ids and nothing', () => {
+    expect(describeLimitOverflows([{ label: 'members to add', ids: ids(200), remedy: leaveOut }])).toBeNull()
+    expect(describeLimitOverflows([])).toBeNull()
+  })
+
+  it('names the set, the excess and the set remedy for 201 ids', () => {
+    expect(describeLimitOverflows([{ label: 'members to add', ids: ids(201), remedy: leaveOut }])).toBe(
+      'Too many members to add: 201, 1 over the limit of 200. Leave out 1.'
+    )
+  })
+
+  it('only asks to deselect when the set has no remedy', () => {
+    expect(describeLimitOverflows([{ label: 'agents', ids: ids(250) }])).toBe(
+      'Too many agents: 250, 50 over the limit of 200. Deselect 50.'
+    )
+  })
+
+  it('reports every set over the limit and skips those within it', () => {
+    const message = describeLimitOverflows([
+      { label: 'members to add', ids: ids(201), remedy: leaveOut },
+      { label: 'members to remove', ids: ids(200), remedy: leaveOut },
+      { label: 'admin demotions', ids: ids(203), remedy: leaveOut },
+    ])
+
+    expect(message).toContain('Too many members to add: 201')
+    expect(message).not.toContain('members to remove')
+    expect(message).toContain('Too many admin demotions: 203, 3 over')
   })
 })

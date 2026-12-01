@@ -3,6 +3,7 @@ package io.whozoss.agentos.user
 import io.whozoss.agentos.entity.EntityService
 import io.whozoss.agentos.pagination.KeysetPage
 import io.whozoss.agentos.pagination.KeysetPaging
+import io.whozoss.agentos.sdk.api.common.CursorPaged
 import io.whozoss.agentos.sdk.api.user.UsersListFilters
 
 /**
@@ -38,11 +39,11 @@ interface UserService : EntityService<User, String> {
 
     fun findByExternalIds(externalIds: Set<String>): List<User>
 
-    /**
-     * One page of the non-removed users matching [filters], sorted by external id; [next] is the cursor of the
-     * previous page (see [KeysetPaging]). `totalCount` respects [filters].
-     */
-    fun findPage(filters: UsersListFilters, limit: Int?, next: String?): KeysetPage<User>
+    /** One page of the non-removed users matching [filters], sorted by external id (see [KeysetPaging]). */
+    fun findPage(filters: UsersListFilters, request: CursorPaged): KeysetPage<User>
+
+    /** Number of non-removed users matching [filters]. */
+    fun countMatching(filters: UsersListFilters): Long
 
     /**
      * Resolve the user matching [externalId], auto-creating one on first access.

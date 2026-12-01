@@ -1,12 +1,15 @@
 import { UserGroupMember, UserGroupMemberRoleEnum } from '@whoz-oss/agentos-api-client'
 
+/** Mirrors the server cap per request on each member, admin and agent id set, which the UI cannot import. */
+const MAX_IDS_PER_REQUEST = 200
+
 /** A user currently selected as a member, with a display label and their role in the group. */
 export interface SelectedMember {
   externalId: string
   label: string
   email?: string
   role: UserGroupMemberRoleEnum
-  /** True once the user changed the role locally; a later server page then never overrides it. */
+  /** True once the user explicitly changed the role; a later server page then never overrides it. */
   roleEdited?: boolean
 }
 
@@ -56,23 +59,39 @@ export function mergeMemberPage(
 }
 
 /**
- * Admin changes versus the server roles, for the selected rows only: promote rows now ADMIN that
- * the server does not hold as ADMIN, demote rows now MEMBER that it does (this also covers a
- * removed admin re-added as MEMBER). A row absent from the baseline (typed in, member of a page not
- * loaded yet) is demoted when MEMBER: the server may hold it as ADMIN, and demoting a non-admin is
- * a no-op there, so the chosen role wins. Loaded members that did not change are never touched.
+ * Admin changes versus the server roles loaded so far. Promote rows now ADMIN that are not loaded
+ * as ADMIN (unknown included). Demote rows now MEMBER that are loaded as ADMIN, and only those: a
+ * row the form has not seen as ADMIN is never demoted.
  */
 export function computeAdminDelta(
   baseline: MemberBaseline,
   selected: SelectedMember[]
 ): { toAdd: string[]; toRemove: string[] } {
   const isServerAdmin = (row: SelectedMember) => baseline.get(row.externalId) === UserGroupMemberRoleEnum.ADMIN
-  const mayBeServerAdmin = (row: SelectedMember) => isServerAdmin(row) || !baseline.has(row.externalId)
   const ids = (rows: SelectedMember[]) => rows.map((row) => row.externalId)
   return {
     toAdd: ids(selected.filter((row) => row.role === UserGroupMemberRoleEnum.ADMIN && !isServerAdmin(row))),
-    toRemove: ids(selected.filter((row) => row.role === UserGroupMemberRoleEnum.MEMBER && mayBeServerAdmin(row))),
+    toRemove: ids(selected.filter((row) => row.role === UserGroupMemberRoleEnum.MEMBER && isServerAdmin(row))),
   }
+}
+
+/** An id set a request carries. `remedy` advises on the excess; absent when it can only be deselected. */
+export interface IdSet {
+  label: string
+  ids: readonly string[]
+  remedy?: (excess: number) => string
+}
+
+/** Message naming each set over the per-request cap, by how many, and what to do about it; null when all fit. */
+export function describeLimitOverflows(sets: readonly IdSet[]): string | null {
+  const messages = sets
+    .filter((set) => set.ids.length > MAX_IDS_PER_REQUEST)
+    .map(({ label, ids, remedy = (excess) => `Deselect ${excess}.` }) => {
+      const excess = ids.length - MAX_IDS_PER_REQUEST
+      const summary = `Too many ${label}: ${ids.length}, ${excess} over the limit of ${MAX_IDS_PER_REQUEST}.`
+      return `${summary} ${remedy(excess)}`
+    })
+  return messages.length ? messages.join(' ') : null
 }
 
 /** Best display label for a user: "First Last" when available, else the external id. */

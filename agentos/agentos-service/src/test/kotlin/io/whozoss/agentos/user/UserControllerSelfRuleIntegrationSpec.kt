@@ -298,7 +298,17 @@ class UserControllerSelfRuleIntegrationSpec : StringSpec() {
                 .perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden)
 
-            verify(exactly = 0) { userService.findPage(any(), any(), any()) }
+            verify(exactly = 0) { userService.findPage(any(), any()) }
+        }
+
+        "POST /api/users/count as a non-admin returns 403 and never reads the users" {
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc
+                .perform(post("/api/users/count").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden)
+
+            verify(exactly = 0) { userService.countMatching(any()) }
         }
     }
 }
