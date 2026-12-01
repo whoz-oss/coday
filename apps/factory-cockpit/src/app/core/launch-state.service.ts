@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core'
+import { Injectable, computed, inject, signal } from '@angular/core'
 import { Observable, catchError, finalize, forkJoin, of, tap } from 'rxjs'
 import {
   CreateWorkflowRunRequest,
@@ -11,6 +11,7 @@ import {
   generateCorrelationId,
 } from './factory-api.service'
 import { extractWorkflowDefinitions } from './workflow-definitions-state.service'
+import { groupLaunchWorkflows } from './launch-definitions'
 
 /** Page-scoped state and coordination for launching a Factory run. */
 @Injectable()
@@ -18,6 +19,8 @@ export class LaunchStateService {
   private readonly api = inject(FactoryApiService)
 
   readonly definitions = signal<WorkflowDefinition[]>([])
+  /** Launchable workflows by name, each with its versions newest first (semantic order). */
+  readonly workflows = computed(() => groupLaunchWorkflows(this.definitions()))
   readonly namespaces = signal<NamespaceOption[]>([])
   readonly loading = signal(false)
   readonly definitionsError = signal<FactoryApiError | null>(null)

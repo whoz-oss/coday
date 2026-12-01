@@ -51,6 +51,7 @@ import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowExecution
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowLaunchInputs
 import io.whozoss.factory.workflow.domain.WorkflowPolicyDefinition
 import io.whozoss.factory.workflow.domain.WorkflowPolicyEvidence
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
@@ -311,7 +312,7 @@ class WorkflowService(
             ?.associate { it.key.toString() to it.value }
         if (activeController != null) put("controllerExecution", activeController)
         else if (record.controllerExecution != null) put("controllerExecution", record.controllerExecution)
-        put("projection", record.projection)
+        put("projection", record.displayTitle?.let { record.projection + ("title" to it) } ?: record.projection)
     }
 
     private fun publicInstanceSnapshot(record: WorkflowInstanceRecord): Map<String, Any?> = buildMap {
@@ -433,6 +434,12 @@ class WorkflowService(
                 definitionRecord.definitionHash != existing.instance["definitionHash"])) {
             throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT, "An existing run cannot change its pinned definition.")
         }
+        // Create-run parameters are validated against the PINNED definition (new and replayed runs alike: the pin is
+        // the same, so is the verdict). The normalized values replace the raw ones; `ticket` travels as `command.ticket`.
+        val effectiveCommand = command.launchInputs?.let { raw ->
+            val declared = WorkflowLaunchInputs.declaredInputs(definitionRecord.definition)
+            command.copy(launchInputs = WorkflowLaunchInputs.validate(declared, raw) - WorkflowLaunchInputs.TICKET)
+        } ?: command
         // Resolve the declared execution plugin BEFORE any persistence or external
         // effect: an absent/unknown plugin must refuse the start explicitly.
         val executionPolicy = definitionRecord.executionPolicy ?: executionPolicyOf(definitionRecord.definition)
@@ -448,15 +455,15 @@ class WorkflowService(
             if (existing.status != "active") throw workflowException(WorkflowErrorCodes.WORKFLOW_REMOVED)
             // Historical instances have no explicit-title marker in their stored hash.
             val replayCommand = if (!existing.instance.containsKey("caseTitleExplicit")) {
-                command.copy(caseTitleExplicit = null)
+                effectiveCommand.copy(caseTitleExplicit = null)
             } else {
-                command
+                effectiveCommand
             }
             val hash = CanonicalHash.workflowStartCommandHash(replayCommand, definitionInput)
             if (existing.creationCommandHash != hash) {
                 throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
             }
-            val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+            val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
             return WorkflowHttpResult(
                 200,
                 mapOf(
@@ -469,7 +476,7 @@ class WorkflowService(
                 ) + publicInstanceSnapshot(existing),
             )
         }
-        val created = createWorkflowInstance(command, definitionInput, controllerExecution)
+        val created = createWorkflowInstance(effectiveCommand, definitionInput, controllerExecution)
         val record = WorkflowInstanceRecord(
             namespaceId = namespaceId,
             workflowId = command.workflowId,
@@ -481,7 +488,7 @@ class WorkflowService(
         )
         repository.insertInstance(scope, record)
         publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+        val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
@@ -1691,6 +1698,27 @@ class WorkflowService(
         )
     }
 
+    /**
+     * Renames a run: sets the display title of its projection. Pure display metadata: it never touches the governed
+     * instance (so the sequencer's optimistic locking and the terminal seal are unaffected) and is allowed on a
+     * terminal run. A removed or purged run cannot be renamed.
+     */
+    @Transactional
+    fun renameWorkflow(scope: TenantScope, namespaceId: String, workflowId: String, title: String): WorkflowHttpResult {
+        val normalized = title.trim()
+        if (normalized.isEmpty() || normalized.length > MAX_RUN_TITLE_LENGTH) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "title must contain 1 to $MAX_RUN_TITLE_LENGTH characters.")
+        }
+        val projection = repository.findProjection(scope, namespaceId, workflowId)
+            ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_NOT_FOUND)
+        if (projection.lifecycleState != "active") throw workflowException(WorkflowErrorCodes.INVALID_LIFECYCLE_TRANSITION)
+        if (!repository.setProjectionDisplayTitle(scope, namespaceId, workflowId, normalized)) {
+            throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The projection lifecycle was changed concurrently.")
+        }
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to projection.revision))
+        return WorkflowHttpResult(200, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "title" to normalized))
+    }
+
     @Transactional
     fun remove(scope: TenantScope, namespaceId: String, workflowId: String): WorkflowHttpResult {
         val projection = repository.findProjection(scope, namespaceId, workflowId)
@@ -2389,6 +2417,7 @@ class WorkflowService(
         const val MAX_AGENT_ANSWER_LENGTH = 2_000
         const val MAX_RESEARCH_CONTEXT_LENGTH = 4_000
         const val MAX_RETRY_CONTEXT_LENGTH = 4_000
+        const val MAX_RUN_TITLE_LENGTH = 200
         const val AGENTOS_RUNTIME_ID = "agentos-primary"
 
         /** Upper bound of the read-only `limit` filter of [listProjections] (contract §6.1). */

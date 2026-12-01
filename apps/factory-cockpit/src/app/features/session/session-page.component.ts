@@ -7,11 +7,13 @@ import {
   effect,
   inject,
   input,
+  signal,
 } from '@angular/core'
 import { DatePipe } from '@angular/common'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { MatButtonModule } from '@angular/material/button'
 import { MatExpansionModule } from '@angular/material/expansion'
+import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, RouterLink } from '@angular/router'
 import { combineLatest, distinctUntilChanged, map, tap } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
@@ -40,6 +42,7 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     RouterLink,
     MatButtonModule,
     MatExpansionModule,
+    MatIconModule,
     StatusChipComponent,
     MetricChipComponent,
     ActionBarComponent,
@@ -149,6 +152,15 @@ export class SessionPageComponent implements OnDestroy {
    */
   protected readonly selectedEvents = this.pageState.selectedEvents
 
+  /** Inline rename of the run: edit mode, the name being typed and whether a save is awaiting its answer. */
+  protected readonly renaming = signal(false)
+  protected readonly renameDraft = signal('')
+  private readonly renameSubmitted = signal(false)
+  protected readonly renameError = computed(() => {
+    const feedback = this.store.renameFeedback()
+    return feedback && feedback.workflowId === this.effectiveRunId() ? feedback.message : null
+  })
+
   /** The last refused, unreachable or unconfirmed Stop, when it targets the run shown here. */
   protected readonly sessionStopFeedback = computed(() => {
     const feedback = this.store.stopFeedback()
@@ -156,6 +168,13 @@ export class SessionPageComponent implements OnDestroy {
   })
 
   constructor() {
+    effect(() => {
+      // A save closes the edit mode once it is answered successfully; a failure keeps it open with its message.
+      if (this.renameSubmitted() && !this.store.renamingRunId()) {
+        this.renameSubmitted.set(false)
+        if (!this.renameError()) this.renaming.set(false)
+      }
+    })
     effect(() => {
       // Component input binding may supply the id without a paramMap emission.
       const boundRunId = this.runId()
@@ -189,6 +208,25 @@ export class SessionPageComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.pageState.destroy()
+  }
+
+  protected startRename(currentTitle: string): void {
+    this.renameDraft.set(currentTitle)
+    this.renaming.set(true)
+  }
+
+  protected cancelRename(): void {
+    this.renaming.set(false)
+    this.renameSubmitted.set(false)
+  }
+
+  /** Saves the trimmed name through the store; the edit mode closes once it is accepted. */
+  protected saveRename(currentTitle: string): void {
+    const id = this.effectiveRunId()
+    const name = this.renameDraft().trim()
+    if (!id || !name || name === currentTitle.trim() || this.store.renamingRunId()) return
+    this.renameSubmitted.set(true)
+    this.store.renameRun(id, name, this.currentNamespaceId() || undefined)
   }
 
   protected selectRoutingStep(stepId: string): void {

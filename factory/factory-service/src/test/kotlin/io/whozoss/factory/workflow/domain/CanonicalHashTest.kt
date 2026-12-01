@@ -83,6 +83,19 @@ class CanonicalHashTest {
     }
 
     @Test
+    fun `workflowStartCommandHash is unchanged when launchInputs is null or empty and changes with real inputs`() {
+        val definition = WorkflowDefinitionInput("demo", "1", definitionHash, emptyList())
+        val base = WorkflowStartCommand(workflowId = "wf", workflowType = "demo", title = "Title")
+        val legacy = CanonicalHash.workflowStartCommandHash(base, definition)
+
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = emptyMap()), definition)).isEqualTo(legacy)
+        val area = CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "billing")), definition)
+        assertThat(area).isNotEqualTo(legacy)
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "billing")), definition)).isEqualTo(area)
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "sales")), definition)).isNotEqualTo(area)
+    }
+
+    @Test
     fun `workflowProjectionHash matches the Node vector`() {
         val projection = linkedMapOf<String, Any?>(
             "schemaVersion" to "2",

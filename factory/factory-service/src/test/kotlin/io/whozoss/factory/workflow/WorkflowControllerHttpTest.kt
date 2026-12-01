@@ -49,6 +49,9 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     @Autowired
     private lateinit var workstreamRepository: Neo4jWorkstreamRepository
 
+    @Autowired
+    private lateinit var workflowRepository: io.whozoss.factory.workflow.persistence.WorkflowRepository
+
     private val namespace = "0d4bd471-df37-43d8-a8f7-c989f95e71d7"
     private val secondNamespace = "1e5ce582-ea48-49e9-b9f8-d0a0b6f82e28"
 
@@ -71,10 +74,10 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun registerDefinition(version: String = "1.0.0") {
+    private fun registerDefinition(version: String = "1.0.0", inputs: List<Map<String, Any?>>? = null, type: String = "wf-http") {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
-            "workflowType" to "wf-http",
+            "workflowType" to type,
             "version" to version,
             "title" to "HTTP workflow",
             "steps" to listOf(
@@ -86,11 +89,12 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
                 ),
             ),
         )
+        if (inputs != null) raw["inputs"] = inputs
         val validated = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         service.registerDefinition(
             scope,
             WorkflowDefinitionRecord(
-                workflowType = "wf-http",
+                workflowType = type,
                 version = version,
                 definitionHash = hashWorkflowDefinition(validated.definition),
                 definition = validated.definition,
@@ -322,7 +326,8 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val controllerRequest = data(created.body)["controllerRequest"] as Map<*, *>
         assertThat(controllerRequest["text"]).isEqualTo("Analyse the incident and identify the unresolved questions.")
         assertThat(controllerRequest["source"]).isEqualTo("factory-create-run")
-        assertThat(data(created.body)["title"]).isEqualTo("Wf http")
+        // No explicit title: the generated title is the instruction excerpt.
+        assertThat(data(created.body)["title"]).isEqualTo("Analyse the incident and identify the unresolved questions.")
     }
 
     @Test
@@ -345,6 +350,136 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(attribution["actorId"]).isEqualTo(TEST_USER_ID)
         assertThat(attribution["text"]).isEqualTo("")
         assertThat(data(created.body)["title"]).isEqualTo("Wf http")
+    }
+
+    @Test
+    fun `create run validates parameters against the declared inputs and generates the title from the ticket`() {
+        registerDefinition(
+            inputs = listOf(
+                mapOf("name" to "ticket", "label" to "GitHub issue", "type" to "integer", "required" to true),
+                mapOf("name" to "area", "label" to "Area", "type" to "text"),
+            ),
+        )
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http")
+
+        assertInvalidStart(createRun(base, "inputs-missing"))
+        assertInvalidStart(createRun(base + ("parameters" to mapOf("ticket" to "abc")), "inputs-bad-type"))
+        assertInvalidStart(createRun(base + ("parameters" to mapOf("ticket" to 1912, "other" to "x")), "inputs-unknown"))
+
+        val parameters = mapOf("ticket" to 1912, "area" to "billing")
+        val created = createRun(base + ("parameters" to parameters), "inputs-ok")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(created.body)["title"]).isEqualTo("#1912")
+        val instance = data(created.body)["instance"] as Map<*, *>
+        assertThat(instance["ticket"]).isEqualTo("1912")
+        assertThat(instance["launchInputs"]).isEqualTo(mapOf("area" to "billing"))
+
+        val replay = createRun(base + ("parameters" to parameters), "inputs-ok")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)["idempotent"]).isEqualTo(true)
+        val changed = createRun(base + ("parameters" to mapOf("ticket" to 1912, "area" to "sales")), "inputs-ok")
+        assertThat(changed.statusCode).isEqualTo(HttpStatus.CONFLICT)
+    }
+
+    @Test
+    fun `create run title is the ticket then the instruction excerpt`() {
+        registerDefinition()
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http")
+        val both = createRun(base + mapOf("parameters" to mapOf("ticket" to "WZ-9"), "initialRequest" to "Fix the login redirect"), "title-both")
+        assertThat(data(both.body)["title"]).isEqualTo("WZ-9 Fix the login redirect")
+        val explicit = createRun(base + mapOf("parameters" to mapOf("ticket" to "WZ-9"), "title" to "My title"), "title-explicit")
+        assertThat(data(explicit.body)["title"]).isEqualTo("My title")
+    }
+
+    @Test
+    fun `a definition declaring no input refuses any parameter`() {
+        registerDefinition(inputs = emptyList())
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http")
+        assertInvalidStart(createRun(base + ("parameters" to mapOf("ticket" to "WZ-1")), "no-input-param"))
+        assertThat(createRun(base, "no-input").statusCode).isEqualTo(HttpStatus.CREATED)
+    }
+
+    private fun rename(workflowId: String, body: Map<String, Any?>): ResponseEntity<Map<String, Any?>> =
+        restTemplate.exchange(
+            "/api/factory/workflows/$workflowId/title",
+            HttpMethod.PUT,
+            HttpEntity(body, headers()),
+            jsonType(),
+        )
+
+    @Suppress("UNCHECKED_CAST")
+    private fun projectionTitle(workflowId: String): Any? {
+        val detail = restTemplate.exchange(
+            "/api/factory/workflows/$workflowId?namespaceId=$namespace",
+            HttpMethod.GET,
+            HttpEntity<Void>(headers()),
+            jsonType(),
+        )
+        return ((data(detail.body)["projection"] as Map<String, Any?>)["title"])
+    }
+
+    @Test
+    fun `rename sets the projection title without touching the instance revision and survives a re-publication`() {
+        registerDefinition()
+        registerWorkstream()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "rename-run")
+        val workflowId = data(created.body)["workflowId"] as String
+        val revisionBefore = workflowRepository.findInstance(scope, namespace, workflowId)!!.revision
+
+        val renamed = rename(workflowId, mapOf("namespaceId" to namespace, "title" to "  Fix the login redirect  "))
+        assertThat(renamed.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(renamed.body)).containsEntry("title", "Fix the login redirect").containsEntry("workflowId", workflowId)
+        assertThat(projectionTitle(workflowId)).isEqualTo("Fix the login redirect")
+        assertThat(workflowRepository.findInstance(scope, namespace, workflowId)!!.revision).isEqualTo(revisionBefore)
+
+        // A later projection publication (what the sequencer does at every step) never wipes the rename.
+        val current = workflowRepository.findProjection(scope, namespace, workflowId)!!
+        val republished = current.projection + ("status" to "running")
+        workflowRepository.publishProjection(
+            scope,
+            current.copy(
+                revision = 0,
+                status = "running",
+                projection = republished,
+                projectionHash = io.whozoss.factory.workflow.domain.CanonicalHash.workflowProjectionHash(republished),
+                displayTitle = null,
+            ),
+            null,
+        )
+        assertThat(workflowRepository.findProjection(scope, namespace, workflowId)!!.revision).isGreaterThan(current.revision)
+        assertThat(projectionTitle(workflowId)).isEqualTo("Fix the login redirect")
+    }
+
+    @Test
+    fun `rename rejects an invalid request an unknown run and a removed run`() {
+        registerDefinition()
+        registerWorkstream()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "rename-errors")
+        val workflowId = data(created.body)["workflowId"] as String
+
+        listOf(
+            mapOf("namespaceId" to namespace, "title" to "   "),
+            mapOf("namespaceId" to namespace, "title" to "t".repeat(201)),
+            mapOf("namespaceId" to namespace),
+            mapOf("namespaceId" to namespace, "title" to 12),
+            mapOf("namespaceId" to namespace, "title" to "ok", "extra" to true),
+        ).forEach { body ->
+            val response = rename(workflowId, body)
+            assertThat(response.statusCode).describedAs(body.toString()).isEqualTo(HttpStatus.BAD_REQUEST)
+            assertThat((response.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("INVALID_REQUEST")
+        }
+        val unknown = rename("unknown-run", mapOf("namespaceId" to namespace, "title" to "Name"))
+        assertThat(unknown.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
+        assertThat((unknown.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("WORKFLOW_NOT_FOUND")
+
+        service.remove(scope, namespace, workflowId)
+        val removed = rename(workflowId, mapOf("namespaceId" to namespace, "title" to "Name"))
+        // INVALID_LIFECYCLE_TRANSITION is mapped to 400 by workflowStatusCode, like remove/restore/purge.
+        assertThat(removed.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat((removed.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("INVALID_LIFECYCLE_TRANSITION")
     }
 
     @Test

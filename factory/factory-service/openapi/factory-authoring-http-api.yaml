@@ -138,6 +138,20 @@ components:
           required: [plugin]
           properties:
             plugin: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        inputs:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/WorkflowInput'
+          description: >-
+            Optional launch inputs the cockpit renders and Factory validates on create-run against the pinned
+            definition. Part of the canonical definition and of its hash, hence immutable per version: declare
+            inputs in a new version, never edit a registered one. A definition WITHOUT this key keeps the
+            legacy contract: one optional free-text `ticket` parameter (at most 64 characters). An empty array
+            accepts no parameter. An unknown, missing required or badly typed parameter is refused with
+            INVALID_START_REQUEST (400). The input named `ticket` keeps its special meaning: its value is the run
+            ticket (instance ticket, branch name, agent brief, title prefix); every other input is passed to the
+            agents in the brief under `launchInputs`.
         trustedExecution:
           type: object
           additionalProperties: false
@@ -154,6 +168,26 @@ components:
           maxItems: 500
           items:
             $ref: '#/components/schemas/Step'
+    WorkflowInput:
+      type: object
+      additionalProperties: false
+      required: [name, label, type]
+      description: One launch input of a workflow definition. Names are unique within the definition.
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][A-Za-z0-9_]{0,63}$'
+          description: Key of the create-run `parameters` object. `ticket` is the run ticket.
+        label: { type: string, minLength: 1, maxLength: 128 }
+        type:
+          type: string
+          enum: [text, integer, ticket]
+          description: >-
+            text: a string of 1 to 256 characters (trimmed, blank means absent). integer: a positive integer of at
+            most 12 digits, given as a JSON number or a digit string. ticket: a Jira key (ABC-123) or GitHub issue
+            reference (#123, 123, owner/repo#123).
+        required: { type: boolean, default: false }
+        help: { type: string, minLength: 1, maxLength: 500 }
     Step:
       type: object
       additionalProperties: false

@@ -88,7 +88,7 @@ export class WorkstreamsPageComponent {
   }
 
   protected selectNamespace(namespaceId: string): void {
-    this.store.selectNamespace(namespaceId || null)
+    this.store.selectNamespace(namespaceId || null, { remember: true })
   }
 
   /** Actions are always targeted by the exact run identity, never a display name. */

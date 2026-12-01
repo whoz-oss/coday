@@ -87,7 +87,21 @@ export interface WorkflowDefinition {
   version?: string
   definitionHash?: string
   status?: WorkflowDefinitionStatus
+  /** Full authored definition, carried by the list endpoint; its optional `inputs` drive the launch form. */
+  definition?: FullWorkflowDefinition
   [key: string]: unknown
+}
+
+/** Type of a launch input declared by a workflow definition. */
+export type WorkflowInputType = 'text' | 'integer' | 'ticket'
+
+/** One launch input declared by a workflow definition (optional top-level `inputs`). */
+export interface WorkflowInputDefinition {
+  name: string
+  label: string
+  type: WorkflowInputType
+  required?: boolean
+  help?: string
 }
 
 export interface LegacyContract {
@@ -128,6 +142,11 @@ export interface FullWorkflowDefinition {
   version?: string
   title?: string
   trustedExecution?: boolean
+  /**
+   * Launch inputs of the definition. Absent means the legacy contract (one optional free-text `ticket`); an empty
+   * array means the definition accepts no input.
+   */
+  inputs?: WorkflowInputDefinition[]
   steps?: FullWorkflowStep[]
   /**
    * Read-only registry status attached from the backend wrapper. Never part of an authored payload, so it is
@@ -198,7 +217,7 @@ export interface CreateWorkflowRunRequest {
   definitionHash?: string
   title?: string
   initialRequest?: string
-  parameters?: { ticket?: string }
+  parameters?: Record<string, string | number>
 }
 
 /** Honest durable creation/submission result returned by Factory. */
@@ -623,6 +642,23 @@ export class FactoryApiService {
     return this.delete<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}`, namespaceId)
   }
 
+  /**
+   * PUT `/api/factory/workflows/:id/title` — renames a run (display title only; the governed instance is untouched).
+   * The new name is read back through `projection.title` of every snapshot.
+   */
+  renameWorkflow(
+    workflowId: string,
+    title: string,
+    namespaceId: string
+  ): Observable<{ workflowId: string; namespaceId: string; title: string }> {
+    const namespace = requireNamespaceId(namespaceId)
+    return this.put<{ workflowId: string; namespaceId: string; title: string }>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/title`,
+      { namespaceId: namespace, title },
+      namespace
+    )
+  }
+
   /** POST `/api/factory/workflows/:id/restore` — restores a removed workflow. */
   restoreWorkflow(workflowId: string, namespaceId?: string): Observable<unknown> {
     return this.post<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/restore`, {}, namespaceId)
@@ -829,12 +865,18 @@ export class FactoryApiService {
     )
   }
 
-  /** Issue a PUT request and unwrap the response. Mirrors {@link post} without the namespace scoping. */
-  private put<T>(path: string, body: unknown): Observable<T> {
-    const headers = new HttpHeaders()
+  /** Issue a PUT request and unwrap the response. Mirrors {@link post}; the namespace scoping is optional. */
+  private put<T>(path: string, body: unknown, namespaceId?: string): Observable<T> {
+    let params = new HttpParams()
+    let headers = new HttpHeaders()
       .set('X-Correlation-Id', generateCorrelationId())
       .set('Content-Type', 'application/json')
-    return this.http.put<unknown>(path, body, { headers }).pipe(
+    const namespace = namespaceId?.trim()
+    if (namespace) {
+      headers = headers.set('X-Namespace-Id', namespace)
+      params = params.set('namespaceId', namespace)
+    }
+    return this.http.put<unknown>(path, body, { params, headers }).pipe(
       map((payload) => (isEnvelope(payload) ? (payload.data as T) : (payload as T))),
       catchError((error: unknown) => throwError(() => normalizeError(error)))
     )
@@ -946,7 +988,8 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
     }
     const definition = response.definition
     if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
-    const registryStatus = response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
+    const registryStatus =
+      response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
     return {
       ...definition,
       ...(registryStatus ? { registryStatus } : {}),
