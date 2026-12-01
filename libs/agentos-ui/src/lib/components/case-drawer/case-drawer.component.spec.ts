@@ -1,7 +1,7 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
 import { fakeAsync, flush, TestBed } from '@angular/core/testing'
 import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
-import { CaseDrawerComponent, CaseTreeItem } from './case-drawer.component'
+import { CaseDrawerComponent, CaseTreeItem, compactGlyphStatus, showsActivity } from './case-drawer.component'
 
 const adminNode = (overrides: Partial<CaseTreeItem> = {}): CaseTreeItem => ({
   id: 'x',
@@ -12,6 +12,7 @@ const adminNode = (overrides: Partial<CaseTreeItem> = {}): CaseTreeItem => ({
   canRename: true,
   canCreateSubCase: true,
   status: 'IDLE',
+  hasRunningDescendant: false,
   children: [],
   ...overrides,
 })
@@ -402,6 +403,169 @@ describe('CaseDrawerComponent', () => {
 
       const summary = host(ref).querySelector('.case-tree-node__summary')
       expect(summary?.textContent).toContain('Migration of the invoicing service')
+    })
+  })
+
+  // An ancestor of a running sub-case shows the running spinner, collapsed or not (#1892).
+  describe('activity of a branch', () => {
+    const mk = (id: string, status: string, parentCaseId?: string, extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', title: id, status, parentCaseId, ...extra }) as unknown as Case
+
+    /** R › C › G (running) and a quiet sibling branch S › T. */
+    const family = (grandchildStatus = 'RUNNING'): Case[] => [
+      mk('R', 'IDLE'),
+      mk('C', 'IDLE', 'R'),
+      mk('G', grandchildStatus, 'C'),
+      mk('S', 'IDLE'),
+      mk('T', 'IDLE', 'S'),
+    ]
+
+    const nodeOf = (items: CaseTreeItem[], id: string): CaseTreeItem => {
+      for (const item of items) {
+        if (item.id === id) return item
+        const found = item.children.length ? nodeOf(item.children, id) : undefined
+        if (found) return found
+      }
+      return undefined as unknown as CaseTreeItem
+    }
+
+    const rowOf = (ref: ComponentRef<CaseDrawerComponent>, id: string): HTMLElement =>
+      Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row')).find(
+        (row) => row.querySelector('.case-tree-node__name')?.textContent?.trim() === id
+      )!
+
+    const runningGlyphs = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph.is-running')
+
+    it('flags every ancestor of a running sub-case, at any depth, and nothing else', () => {
+      const roots = makeComponent(family())['rootItems']()
+
+      expect(nodeOf(roots, 'R').hasRunningDescendant).toBe(true)
+      expect(nodeOf(roots, 'C').hasRunningDescendant).toBe(true)
+      expect(nodeOf(roots, 'G').hasRunningDescendant).toBe(false)
+      expect(nodeOf(roots, 'S').hasRunningDescendant).toBe(false)
+      expect(nodeOf(roots, 'T').hasRunningDescendant).toBe(false)
+    })
+
+    it('keeps the flag while one running descendant is left, and drops it when the last one stops', () => {
+      const two = [mk('R', 'IDLE'), mk('A', 'RUNNING', 'R'), mk('B', 'RUNNING', 'R')]
+      const ref = makeComponentRef(two)
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(true)
+
+      ref.setInput('cases', [mk('R', 'IDLE'), mk('A', 'IDLE', 'R'), mk('B', 'RUNNING', 'R')])
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(true)
+
+      ref.setInput('cases', [mk('R', 'IDLE'), mk('A', 'IDLE', 'R'), mk('B', 'IDLE', 'R')])
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(false)
+    })
+
+    it('shows the spinner on the collapsed ancestor only, and removes it when the last sub-case stops', () => {
+      const ref = makeComponentRef(family())
+      render(ref)
+
+      expect(ref.instance['isExpanded']('R')).toBe(false)
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'S'))).toHaveLength(0)
+
+      ref.setInput('cases', family('IDLE'))
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(0)
+    })
+
+    it('keeps the spinner on the ancestor once its branch is expanded, and shows it on every level', () => {
+      const ref = makeComponentRef(family())
+      ref.instance['toggleExpand'](new Event('click'), 'R')
+      ref.instance['toggleExpand'](new Event('click'), 'C')
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'C'))).toHaveLength(1)
+      // The running leaf keeps its own glyph, one and only one.
+      expect(rowOf(ref, 'G').querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'G'))).toHaveLength(1)
+    })
+
+    it('shows the spinner on a parent that runs itself, not on an idle parent with idle children', () => {
+      const ref = makeComponentRef([mk('P', 'RUNNING'), mk('K', 'IDLE', 'P'), mk('Q', 'IDLE'), mk('L', 'IDLE', 'Q')])
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'P'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'Q'))).toHaveLength(0)
+    })
+
+    it('leaves the glyph of the active leaf sub-case unchanged', () => {
+      const ref = makeComponentRef(family(), 'G')
+      render(ref)
+
+      const leaf = rowOf(ref, 'G')
+      expect(leaf.querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      expect(runningGlyphs(leaf)).toHaveLength(1)
+    })
+
+    it('keeps a running sub-case nested under a favorited parent, whose row shows the spinner', () => {
+      const ref = makeComponentRef([mk('F', 'IDLE', undefined, { favorite: true }), mk('K', 'RUNNING', 'F')])
+      render(ref)
+
+      const roots = ref.instance['rootItems']()
+      expect(roots.map((i) => i.id)).toEqual(['F'])
+      expect(roots[0].children.map((i) => i.id)).toEqual(['K'])
+      expect(roots[0].hasRunningDescendant).toBe(true)
+      expect(runningGlyphs(rowOf(ref, 'F'))).toHaveLength(1)
+    })
+
+    describe('compact rail', () => {
+      const glyphOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+        Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+          .find((badge) => badge.getAttribute('aria-label')?.startsWith(id + ' '))!
+          .querySelector('agentos-case-status-glyph')!
+
+      it('shows the running glyph on a root whose family runs', () => {
+        const ref = makeComponentRef(family())
+        ref.setInput('compact', true)
+        render(ref)
+
+        expect(glyphOf(ref, 'R').classList).toContain('is-running')
+        expect(glyphOf(ref, 'S').classList).not.toContain('is-running')
+      })
+
+      it('keeps an ERROR or KILLED root visible even when its family runs', () => {
+        const ref = makeComponentRef([
+          mk('E', 'ERROR'),
+          mk('EK', 'RUNNING', 'E'),
+          mk('X', 'KILLED'),
+          mk('XK', 'RUNNING', 'X'),
+        ])
+        ref.setInput('compact', true)
+        render(ref)
+
+        expect(glyphOf(ref, 'E').classList).toContain('is-error')
+        expect(glyphOf(ref, 'X').classList).toContain('is-killed')
+      })
+    })
+
+    describe('helpers', () => {
+      it.each([
+        ['RUNNING', false, true],
+        ['RUNNING', true, true],
+        ['IDLE', true, true],
+        ['IDLE', false, false],
+        ['PENDING', false, false],
+        ['ERROR', true, true],
+      ])('showsActivity(%s, descendant=%s) is %s', (status, hasRunningDescendant, expected) => {
+        expect(showsActivity({ status, hasRunningDescendant })).toBe(expected)
+      })
+
+      it.each([
+        ['IDLE', true, 'RUNNING'],
+        ['PENDING', true, 'RUNNING'],
+        ['RUNNING', false, 'RUNNING'],
+        ['ERROR', true, 'ERROR'],
+        ['KILLED', true, 'KILLED'],
+        ['IDLE', false, 'IDLE'],
+        ['PENDING', false, 'PENDING'],
+      ])('compactGlyphStatus(%s, descendant=%s) is %s', (status, hasRunningDescendant, expected) => {
+        expect(compactGlyphStatus({ status, hasRunningDescendant })).toBe(expected)
+      })
     })
   })
 

@@ -1174,6 +1174,9 @@ class CaseServiceImpl(
             )
         val savedStatusEvent = caseEventService.create(statusEvent)
 
+        // A sub-case's status is shown in its ancestors' rows of the drawer (#1892): tell the clients to reload their list.
+        if (updated.parentCaseId != null) caseListUpdateBroadcaster.publishCaseUpdated(updated.namespaceId)
+
         // Emit the status event before eviction so SSE clients receive it.
         activeRuntimes[caseId]?.let {
             it.emitEvent(savedStatusEvent)

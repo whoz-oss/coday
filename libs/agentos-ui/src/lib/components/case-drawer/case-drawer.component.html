@@ -28,7 +28,7 @@
         (mouseenter)="onCompactBadgeEnter($event, item)"
         (mouseleave)="onCompactBadgeLeave($event)"
       >
-        <agentos-case-status-glyph [status]="item.status" [size]="16" />
+        <agentos-case-status-glyph [status]="item.glyphStatus" [size]="16" />
       </button>
     }
   </div>
@@ -227,6 +227,9 @@
             />
           </svg>
         </button>
+        @if (showsActivity(node)) {
+          <agentos-case-status-glyph class="case-tree-node__activity" [status]="Status.RUNNING" [size]="15" />
+        }
       } @else {
         <!-- Status glyph -->
         <agentos-case-status-glyph [status]="node.status" [size]="15" />
