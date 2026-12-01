@@ -106,11 +106,11 @@
             icon="folder"
             variant="default"
             inputTrack="CaseChat-openFiles"
-            [title]="'Files (' + exchangeFileCount() + ')'"
+            [title]="filesButtonTitle()"
             (action)="openFilesPanel()"
           />
-          @if (exchangeFileCount() > 0 && !exchangeOpen()) {
-            <span class="case-chat__exchange-badge" aria-hidden="true">{{ exchangeFileCount() }}</span>
+          @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
+            <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
           }
         </div>
 

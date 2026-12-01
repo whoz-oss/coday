@@ -1,5 +1,6 @@
 import { CaseUsageComponent } from '../case-usage/case-usage.component'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
+import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
 import { firstValueFrom, from, Subscription, switchMap } from 'rxjs'
@@ -251,6 +252,7 @@ function hasActiveSelection(): boolean {
     VoiceRecorderService,
     SideQuestionStateService,
     CaseRunCostStateService,
+    CaseGitChangesStateService,
   ],
   templateUrl: './case-chat.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -284,7 +286,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly drawerWidth = inject(ExchangeDrawerWidthService)
   /** Exchange files picked in the drawer: shown as chips, referenced (never uploaded) by the next message. */
   protected readonly referencedFiles = signal<ExchangeFileRef[]>([])
-  protected readonly exchangeFileCount = this.exchangeState.fileCount
+  /** How many files changed in the Git workspace of the case; null (no badge) when there is none or it is unknown. */
+  private readonly gitChanges = inject(CaseGitChangesStateService)
+  protected readonly changedFileCount = this.gitChanges.count
+  protected readonly filesButtonTitle = computed(() => {
+    const count = this.changedFileCount() ?? 0
+    return count > 0 ? `Files · ${count} changed file${count === 1 ? '' : 's'}` : 'Files'
+  })
 
   /** Files staged on the next message (component-scoped instance, see providers). */
   protected readonly attachments = inject(ComposerAttachmentsService)
@@ -860,6 +868,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       const running = this.isRunning() || this.caseStatus() === 'RUNNING'
       this.runCost.bind(this._activeCaseId() || null, this.canAttach(), running)
     })
+
+    // The count of changed files follows the case on display, and is read again when the drawer closes.
+    effect(() => this.gitChanges.bind(this._activeCaseId() || null, this.exchangeOpen()))
 
     // A run reaching its cost threshold is a request to the user: move the focus to its first action, once per pause
     // (rising edge), under the same guards as a pending question.
