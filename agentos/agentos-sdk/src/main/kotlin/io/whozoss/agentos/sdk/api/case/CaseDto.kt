@@ -145,6 +145,7 @@ data class CaseDto(
             "Names of the agents invited into the case as silent observers, who raise their hand when they spot " +
                 "a risk. Empty when nobody is invited. Read-only: ignored on create and update, changed through " +
                 "PUT /api/cases/{caseId}/agents only.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val invitedAgentNames: List<String> = emptyList(),
 )
