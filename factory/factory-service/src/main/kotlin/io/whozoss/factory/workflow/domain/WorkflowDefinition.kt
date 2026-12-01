@@ -39,7 +39,14 @@ private val TRUSTED_EXECUTION_FIELDS = setOf("allowedPaths")
 /** Allowed keys of the optional top-level `execution` block. */
 private val EXECUTION_FIELDS = setOf("plugin")
 private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions")
-private val RESPONSIBILITY_FIELDS = setOf("kind", "name")
+private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model")
+
+/**
+ * Bounded model identifier: an AgentOS alias or API model name (for example `small` or
+ * `anthropic.claude-3-5-sonnet-20240620-v1:0`). URLs and blanks are refused; AgentOS remains the authority on
+ * whether the name exists.
+ */
+internal val MODEL_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 object WorkflowDefinitionValidator {
 
@@ -148,6 +155,19 @@ object WorkflowDefinitionValidator {
             val (responsibilityName, responsibilityNameError) =
                 text(responsibilityRecord["name"], "$base.responsibility.name")
             if (responsibilityNameError != null) return WorkflowDefinitionValidation.Invalid(responsibilityNameError)
+            // Optional model override: agent steps only, validated as a bounded identifier. Absent or null keeps
+            // the legacy shape (no key in the normalized definition, hence an unchanged canonical hash).
+            var responsibilityModel: String? = null
+            if (responsibilityRecord.containsKey("model") && responsibilityRecord["model"] != null) {
+                if (ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT) {
+                    return failure(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY, "$base.responsibility")
+                }
+                val model = responsibilityRecord["model"]
+                if (model !is String || !MODEL_ID.matches(model) || model.contains("://")) {
+                    return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.responsibility.model")
+                }
+                responsibilityModel = model
+            }
             val rawDependencies = step["dependsOn"]
             if (rawDependencies !is List<*>) return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.dependsOn")
             val dependencies = ArrayList<String>()
@@ -201,6 +221,7 @@ object WorkflowDefinitionValidator {
                     responsibility = WorkflowStepResponsibility(
                         kind = ResponsibilityKind.fromWire(responsibilityRecord["kind"] as String)!!,
                         name = responsibilityName,
+                        model = responsibilityModel,
                     ),
                     dependsOn = dependencies,
                     contract = contract,

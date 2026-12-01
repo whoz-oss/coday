@@ -181,7 +181,11 @@
         [attr.aria-label]="state.editing() ? 'Selected step editor' : 'Selected step preview'"
       >
         <h2>{{ step.name }}</h2>
-        <p class="sf-mono">{{ step.id }} · {{ step.responsibility?.kind }} · {{ step.responsibility?.name }}</p>
+        <p class="sf-mono">
+          {{ step.id }} · {{ step.responsibility?.kind }} · {{ step.responsibility?.name }}@if (step.responsibility?.model) {
+            · model: {{ step.responsibility?.model }}
+          }
+        </p>
         <p>Inputs from dependencies: {{ step.dependsOn?.join(', ') || 'None (entry step)' }}</p>
         @if (step.decision; as decision) {
           <p>Decision: {{ decision.mode }} selection.</p>
@@ -254,6 +258,21 @@
               </label>
               <p class="sf-muted">
                 One agent per block; use separate blocks for multiple agents. Load a namespace above to choose an agent.
+              </p>
+              <label
+                >Model (optional)
+                <input
+                  [ngModel]="step.responsibility?.model ?? ''"
+                  (ngModelChange)="state.setModel($event)"
+                  placeholder="agent default"
+                  maxlength="128"
+                  aria-describedby="model-help"
+                  data-block-model
+                />
+              </label>
+              <p class="sf-muted" id="model-help">
+                Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace,
+                otherwise the step fails when it starts.
               </p>
             } @else if (step.responsibility?.kind === 'human') {
               <label

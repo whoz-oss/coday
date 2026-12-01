@@ -609,6 +609,77 @@ describe('workflow block composition', () => {
   })
 })
 
+describe('agent step model override (WZ-36392)', () => {
+  function setup() {
+    const api = {
+      getNamespaces: jest.fn(),
+      getAgents: jest.fn().mockReturnValue(of([{ name: 'Dev' }])),
+      createWorkflowDefinition: jest.fn(),
+    }
+    TestBed.configureTestingModule({
+      providers: [WorkflowStepEditorState, { provide: FactoryApiService, useValue: api }],
+    })
+    const state = TestBed.inject(WorkflowStepEditorState)
+    state.definition.set({
+      workflowType: 'model',
+      title: 'Model',
+      version: '1.0.0',
+      steps: [
+        { id: 'a', name: 'A', responsibility: { kind: 'agent', name: 'Dev' }, dependsOn: [] },
+        { id: 'h', name: 'H', responsibility: { kind: 'human', name: 'Reviewer' }, dependsOn: [] },
+      ],
+    })
+    state.agents.set(['Dev', 'Architect'])
+    state.edit()
+    return state
+  }
+
+  it('sets a trimmed model on an agent step and removes the key when cleared', () => {
+    const state = setup()
+    state.select('a')
+    state.setModel('  small  ')
+    expect(state.selected()?.responsibility).toEqual({ kind: 'agent', name: 'Dev', model: 'small' })
+    state.setModel('   ')
+    expect(state.selected()?.responsibility).toEqual({ kind: 'agent', name: 'Dev' })
+    expect(state.selected()?.responsibility).not.toHaveProperty('model')
+  })
+
+  it('ignores a model on a human step', () => {
+    const state = setup()
+    state.select('h')
+    state.setModel('small')
+    expect(state.selected()?.responsibility).toEqual({ kind: 'human', name: 'Reviewer' })
+  })
+
+  it('keeps the model when the agent of the step changes', () => {
+    const state = setup()
+    state.select('a')
+    state.setModel('small')
+    state.setAgent('Architect')
+    expect(state.selected()?.responsibility).toEqual({ kind: 'agent', name: 'Architect', model: 'small' })
+  })
+
+  it('validates the model format and refuses a model on a non-agent step', () => {
+    const base = {
+      workflowType: 'm',
+      title: 'M',
+      steps: [
+        {
+          id: 'a',
+          name: 'A',
+          responsibility: { kind: 'agent', name: 'Dev', model: 'https://example.invalid/m' },
+          dependsOn: [],
+        },
+      ],
+    }
+    expect(validateStructure(base)).toContain('model must be')
+    base.steps[0].responsibility = { kind: 'agent', name: 'Dev', model: 'small' }
+    expect(validateStructure(base)).toBeNull()
+    base.steps[0].responsibility = { kind: 'human', name: 'R', model: 'small' }
+    expect(validateStructure(base)).toContain('only be set on an agent step')
+  })
+})
+
 describe('step instruction editing', () => {
   it('retains ordered multiline action values without flattening them into lines', () => {
     const step = { id: 'x', name: 'X', entry: ['First\ncontinued', 'Second'], mission: 'Do work', exit: [] }

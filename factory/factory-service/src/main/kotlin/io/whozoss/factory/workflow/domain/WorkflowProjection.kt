@@ -99,10 +99,20 @@ object WorkflowProjectionValidator {
                     return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
                 }
                 val responsibilityRecord = responsibility.entries.associate { it.key.toString() to it.value }
-                if (responsibilityRecord.keys.any { it !in setOf("kind", "name") } ||
+                if (responsibilityRecord.keys.any { it !in setOf("kind", "name", "model") } ||
                     ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) == null
                 ) {
                     return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
+                }
+                // Optional AgentOS model override: agent steps only, same bounded identifier rule as the definition.
+                val responsibilityModel = responsibilityRecord["model"]
+                if (responsibilityModel != null) {
+                    if (ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT) {
+                        return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
+                    }
+                    if (responsibilityModel !is String || !MODEL_ID.matches(responsibilityModel) || responsibilityModel.contains("://")) {
+                        return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility.model")
+                    }
                 }
                 val responsibilityName = responsibilityRecord["name"]
                 if (responsibilityName != null && (responsibilityName !is String || responsibilityName.isBlank() ||
@@ -149,6 +159,7 @@ object WorkflowProjectionValidator {
                 normalizedStep["responsibility"] = linkedMapOf<String, Any?>(
                     "kind" to (responsibilityRecord["kind"] as String),
                     "name" to responsibilityRecord["name"],
+                    "model" to responsibilityRecord["model"],
                 ).filterValues { it != null }
             }
             // Optional multi-lane timeline attributes: explicit `lane` wins,

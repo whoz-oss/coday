@@ -470,6 +470,10 @@ class BridgeRecoveryWorker(
             environmentRevision = attempt.expectedEnvironmentRevision,
             externalUserId = externalUserId,
             scope = candidate.scope,
+            // The model is read from the projection step so a redriven creation keeps the declared override.
+            modelName = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+                ?.firstOrNull { it["id"] == attempt.stepId }
+                ?.let { (it["responsibility"] as? Map<*, *>)?.get("model") as? String },
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,

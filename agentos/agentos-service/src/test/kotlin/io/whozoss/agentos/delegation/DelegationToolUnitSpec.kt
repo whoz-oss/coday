@@ -400,6 +400,31 @@ class DelegationToolUnitSpec :
         // Resume path
         // -------------------------------------------------------------------------
 
+        "routes a delegation with a model to the model-aware sub-case overload, and without one to the historical call" {
+            val launcher = mockk<SubCaseManager>()
+            every { launcher.isCostPaused(any()) } returns false
+            val runtime = idleRuntime()
+            val tool = makeTool(launcher, listOf(agentMessage("done")))
+
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } returns runtime
+            val withModel = DelegationTool.Args(
+                delegations = listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small")),
+            )
+            tool.execute(withModel, toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") }
+
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) } returns runtime
+            tool.execute(singleDelegation(), toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) }
+        }
+
+        "keeps the model optional in the delegation input schema" {
+            val schema = jacksonObjectMapper().readTree(makeTool(mockk()).inputSchema)
+            val item = schema["properties"]["delegations"]["items"]
+            item["properties"].has("model") shouldBe true
+            item["required"].map { it.asText() } shouldBe listOf("agentName", "task")
+        }
+
         "routes to resumeSubCase when subCaseId is provided" {
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false

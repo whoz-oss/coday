@@ -89,11 +89,14 @@ class DelegationTool(
      * @param task       Full, self-contained task description for the sub-agent.
      * @param subCaseId  Optional UUID of an existing IDLE sub-case to resume instead of
      *                   creating a new one.
+     * @param model      Optional AI model (alias or API model name) for a NEW sub-case. Ignored when resuming:
+     *                   a sub-case keeps the model it was created with.
      */
     data class Delegation(
         val agentName: String,
         val task: String,
         val subCaseId: UUID? = null,
+        val model: String? = null,
     )
 
     data class Args(
@@ -163,6 +166,14 @@ class DelegationTool(
                                         "description",
                                         "Optional UUID of an existing IDLE sub-case to resume. " +
                                             "When provided, the task is injected as a new message instead of creating a new sub-case.",
+                                    )
+                                }
+                                putObject("model").apply {
+                                    put("type", "string")
+                                    put(
+                                        "description",
+                                        "Optional AI model (alias or API model name) for a NEW sub-case. " +
+                                            "Leave empty to use the agent's own model. Ignored when resuming a sub-case.",
                                     )
                                 }
                             }
@@ -267,7 +278,7 @@ class DelegationTool(
         val subRuntime = runCatching {
             delegation.subCaseId?.let { subCaseId ->
                 subCaseManager.resumeSubCase(subCaseId, parentCaseId, agentName, delegation.task, userId, allowedAgents)
-            } ?: subCaseManager.startSubCase(parentCaseId, namespaceId, agentName, delegation.task, userId)
+            } ?: startNewSubCase(delegation, userId)
         }.getOrElse { error ->
             logger.warn(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
             return DelegationResult(agentName, delegation.subCaseId, delegationId, toolRequestId, false,
@@ -337,6 +348,19 @@ class DelegationTool(
                     toolRequestId = toolRequestId, subCaseId = subCaseId, agentName = agentName,
                     outcome = outcome, errorType = finishErrorType),
             )
+        }
+    }
+
+    /**
+     * Creates a new sub-case. Without a model the historical 5-argument call is kept byte-for-byte; a non-blank
+     * [Delegation.model] goes through the model-aware overload.
+     */
+    private fun startNewSubCase(delegation: Delegation, userId: UUID): CaseRuntime {
+        val model = delegation.model?.trim()?.takeIf { it.isNotEmpty() }
+        return if (model == null) {
+            subCaseManager.startSubCase(parentCaseId, namespaceId, delegation.agentName, delegation.task, userId)
+        } else {
+            subCaseManager.startSubCase(parentCaseId, namespaceId, delegation.agentName, delegation.task, userId, model)
         }
     }
 

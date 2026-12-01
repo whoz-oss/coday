@@ -98,14 +98,21 @@ object WorkflowStatuses {
     fun isTerminal(status: String?): Boolean = status != null && status in TERMINAL
 }
 
-/** Responsibility of a workflow step (`kind` + optional display `name`). */
+/**
+ * Responsibility of a workflow step (`kind` + optional display `name`).
+ *
+ * [model] is an optional AgentOS model override, meaningful on `agent` steps only. It is serialized only when
+ * declared, so a definition without it keeps its historical canonical hash.
+ */
 data class WorkflowStepResponsibility(
     val kind: ResponsibilityKind,
     val name: String? = null,
+    val model: String? = null,
 ) {
     fun toJson(): Map<String, Any?> = buildMap {
         put("kind", kind.wire)
         if (name != null) put("name", name)
+        if (model != null) put("model", model)
     }
 }
 

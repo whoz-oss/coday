@@ -195,4 +195,65 @@ class WorkflowDefinitionValidatorTest {
         assertThat(errorCode(definitionWithExecution(mapOf("plugin" to "a".repeat(129)))))
             .isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
     }
+
+    // ------------------------------------------------------------------
+    // Optional AgentOS model override on an agent step (WZ-36392)
+    // ------------------------------------------------------------------
+
+    private fun stepWithModel(kind: String, model: Any?): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "id" to "one",
+        "name" to "Step one",
+        "responsibility" to linkedMapOf<String, Any?>("kind" to kind, "name" to "dev", "model" to model),
+        "dependsOn" to emptyList<String>(),
+    )
+
+    @Test
+    fun `accepts and normalizes a model override on an agent step`() {
+        val result = WorkflowDefinitionValidator.validate(definition(stepWithModel("agent", "claude-sonnet-4-5")))
+        assertThat(result).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+        val steps = (result as WorkflowDefinitionValidation.Valid).steps
+        assertThat(steps.single().responsibility.model).isEqualTo("claude-sonnet-4-5")
+        @Suppress("UNCHECKED_CAST")
+        val normalizedResponsibility = ((result.definition["steps"] as List<Map<String, Any?>>).single()["responsibility"] as Map<String, Any?>)
+        assertThat(normalizedResponsibility).containsEntry("model", "claude-sonnet-4-5")
+    }
+
+    @Test
+    fun `accepts an API model name with a version separator`() {
+        val result = WorkflowDefinitionValidator.validate(
+            definition(stepWithModel("agent", "anthropic.claude-3-5-sonnet-20240620-v1:0")),
+        )
+        assertThat(result).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+    }
+
+    @Test
+    fun `refuses a model override on a human or code step`() {
+        assertThat(errorCode(definition(stepWithModel("human", "small"))))
+            .isEqualTo(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY)
+        assertThat(errorPath(definition(stepWithModel("human", "small")))).isEqualTo("steps[0].responsibility")
+        assertThat(errorCode(definition(stepWithModel("code", "small"))))
+            .isEqualTo(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY)
+    }
+
+    @Test
+    fun `refuses a model that is blank, unsafe, too long, a URL or not a string`() {
+        for (bad in listOf("  ", "has space", "a".repeat(129), "https://example.invalid/model", 42)) {
+            assertThat(errorCode(definition(stepWithModel("agent", bad))))
+                .describedAs("model=$bad")
+                .isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
+            assertThat(errorPath(definition(stepWithModel("agent", bad))))
+                .describedAs("model=$bad")
+                .isEqualTo("steps[0].responsibility.model")
+        }
+    }
+
+    @Test
+    fun `a definition without a model keeps the legacy normalized responsibility`() {
+        val result = WorkflowDefinitionValidator.validate(definition(step("one", name = "dev")))
+        val steps = (result as WorkflowDefinitionValidation.Valid).steps
+        assertThat(steps.single().responsibility.model).isNull()
+        @Suppress("UNCHECKED_CAST")
+        val normalizedResponsibility = ((result.definition["steps"] as List<Map<String, Any?>>).single()["responsibility"] as Map<String, Any?>)
+        assertThat(normalizedResponsibility.keys).containsExactly("kind", "name")
+    }
 }

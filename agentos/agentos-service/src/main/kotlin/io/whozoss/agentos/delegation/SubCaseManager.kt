@@ -31,6 +31,20 @@ interface SubCaseManager {
     ): CaseRuntime
 
     /**
+     * Same as [startSubCase], with a per-sub-case AI model override ([modelName], an alias or an API model name
+     * validated like [io.whozoss.agentos.caseFlow.Case.modelName]). The default throws, so an implementation that
+     * does not support the override fails explicitly instead of silently dropping it.
+     */
+    fun startSubCase(
+        parentCaseId: UUID,
+        namespaceId: UUID,
+        agentName: String,
+        task: String,
+        userId: UUID,
+        modelName: String,
+    ): CaseRuntime =
+        throw UnsupportedOperationException("Model override on sub-cases is not supported by this implementation")
+    /**
      * Resume an existing IDLE sub-case by injecting [task] as a new user message.
      *
      * Preconditions (checked in order — confinement before state):

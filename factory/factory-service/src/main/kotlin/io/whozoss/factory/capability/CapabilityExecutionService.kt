@@ -244,7 +244,8 @@ class CapabilityExecutionService(
         val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance))
+            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
     fun resolveAndRecord(
@@ -642,7 +643,7 @@ class CapabilityExecutionService(
                     val name = s["name"] as? String ?: id
                     val respName = respMap?.get("name") as? String
                     id to WorkflowStepDefinition(
-                        id, name, WorkflowStepResponsibility(kind, respName), deps,
+                        id, name, WorkflowStepResponsibility(kind, respName, respMap?.get("model") as? String), deps,
                         WorkflowStepContract.fromJson(s),
                         WorkflowDecision.parse(s["decision"]),
                         s["join"] as? String,
@@ -1857,7 +1858,7 @@ class CapabilityExecutionService(
             val name = raw["name"] as? String ?: id
             val respName = respMap?.get("name") as? String
             WorkflowStepDefinition(
-                id, name, WorkflowStepResponsibility(kind, respName), deps,
+                id, name, WorkflowStepResponsibility(kind, respName, respMap?.get("model") as? String), deps,
                 WorkflowStepContract.fromJson(raw),
                 WorkflowDecision.parse(raw["decision"]),
                 raw["join"] as? String,
@@ -2149,6 +2150,7 @@ class CapabilityExecutionService(
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
             externalUserId = externalUserId,
             scope = scope,
+            modelName = step.responsibility.model,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an

@@ -72,7 +72,7 @@ class HttpAgentOsProxyClient(
         null
     }
 
-    override fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String) {
+    override fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String, modelName: String?) {
         require(externalUserId.isNotBlank()) { "Authenticated provisioning identity is required" }
         fun read(): Map<String, Any?>? = try {
             relay("/api/cases/$caseId", externalUserId, object : ParameterizedTypeReference<Map<String, Any?>>() {})
@@ -85,10 +85,17 @@ class HttpAgentOsProxyClient(
         }
         read()?.let { validate(it); return }
         try {
+            val body = LinkedHashMap<String, Any?>()
+            body["id"] = caseId
+            body["namespaceId"] = namespaceId
+            body["title"] = title
+            body["worktree"] = true
+            // Optional model override: only when declared, so a root case without one keeps the historical body.
+            if (!modelName.isNullOrBlank()) body["modelName"] = modelName
             val remote = client.post().uri("/api/cases")
                 .header("X-External-User-Id", externalUserId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(mapOf("id" to caseId, "namespaceId" to namespaceId, "title" to title, "worktree" to true))
+                .body(body)
                 .retrieve().body(object : ParameterizedTypeReference<Map<String, Any?>>() {})
                 ?: error("AgentOS returned no root case")
             validate(remote)

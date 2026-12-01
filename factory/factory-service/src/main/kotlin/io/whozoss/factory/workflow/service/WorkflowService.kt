@@ -2382,7 +2382,11 @@ fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
         WorkflowStepDefinition(
             id = step["id"] as String,
             name = step["name"] as String,
-            responsibility = WorkflowStepResponsibility(kind, responsibility?.get("name") as? String),
+            responsibility = WorkflowStepResponsibility(
+                kind,
+                responsibility?.get("name") as? String,
+                responsibility?.get("model") as? String,
+            ),
             dependsOn = (step["dependsOn"] as? List<*>)?.map { it as String } ?: emptyList(),
             contract = WorkflowStepContract.fromJson(step),
             decision = WorkflowDecision.parse(step["decision"]),

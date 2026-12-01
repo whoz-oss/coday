@@ -44,6 +44,11 @@ data class TrustedCaseBinding(
     /** Optional title used only when this binding creates a new AgentOS case. */
     val title: String? = null,
     /**
+     * Optional case-level model override (AgentOS `modelName`). Sent only when this binding creates a new AgentOS
+     * case; recovery never updates an existing case, so the model of a case is fixed at its creation.
+     */
+    val modelName: String? = null,
+    /**
      * Tenant of the durable attempt. Required to read or write execution-bound metadata (observed model):
      * attempt and case ids derive from workflow/step ids only, so they are NOT unique across tenants.
      * `null` (legacy entry points) disables that metadata rather than guessing a tenant.

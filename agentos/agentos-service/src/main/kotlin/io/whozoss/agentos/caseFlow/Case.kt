@@ -74,7 +74,8 @@ data class Case(
      * **`null` means "use the model of each agent"** ([io.whozoss.agentos.agentConfig.AgentConfig.modelName], else the
      * namespace default). Read at the start of each agent run, never during one. Replaces the model of every agent
      * that runs in the case; a name that no longer resolves falls back to the agent's own model. The reasoning effort
-     * of the case, when set, still applies on top of the chosen model. Sub-cases do not inherit it.
+     * of the case, when set, still applies on top of the chosen model. Sub-cases do not inherit it: a sub-case gets a
+     * model only when the delegating agent passes one explicitly.
      */
     val modelName: String? = null,
     /**

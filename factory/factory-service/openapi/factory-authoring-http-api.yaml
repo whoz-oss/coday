@@ -164,6 +164,12 @@ components:
           properties:
             kind: { type: string, enum: [agent, human, code] }
             name: { type: string, minLength: 1, maxLength: 256 }
+            model:
+              type: string
+              pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+              description: >-
+                Agent steps only. Alias or API model name of the AgentOS model the step case runs on. Omitted means
+                the agent default. Validated by AgentOS when the step case is created; an unknown name fails the step.
         decision:
           type: object
           additionalProperties: false
