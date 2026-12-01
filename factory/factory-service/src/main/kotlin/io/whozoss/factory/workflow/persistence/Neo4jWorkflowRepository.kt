@@ -404,6 +404,9 @@ class Neo4jWorkflowRepository(
             return ProjectionPublishResult.Idempotent(current)
         }
         val nextRevision = current.revision + 1
+        // Known, accepted window: `existing.displayTitle` is read above and the whole node is saved below, so a
+        // rename landing in between can be overwritten. A rename is a retryable display action; a Cypher-level
+        // merge of the title is a follow-up.
         projections.save(
             WorkflowProjectionNode.fromDomain(
                 scope = scope,
@@ -412,9 +415,11 @@ class Neo4jWorkflowRepository(
                 lifecycleState = current.lifecycleState,
                 objectMapper = objectMapper,
                 createdAt = existing.createdAt,
+                // A re-publication (sequencer, transition) never wipes a rename.
+                displayTitle = existing.displayTitle,
             ),
         )
-        return ProjectionPublishResult.Changed(record.copy(revision = nextRevision))
+        return ProjectionPublishResult.Changed(record.copy(revision = nextRevision, displayTitle = existing.displayTitle))
     }
 
     override fun setProjectionLifecycle(
@@ -428,6 +433,18 @@ class Neo4jWorkflowRepository(
             id = projectionId(scope, namespaceId, workflowId),
             fromStates = from,
             toState = to,
+            updatedAt = Instant.now(),
+        ) > 0
+
+    override fun setProjectionDisplayTitle(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        title: String,
+    ): Boolean =
+        projections.casUpdateDisplayTitle(
+            id = projectionId(scope, namespaceId, workflowId),
+            title = title,
             updatedAt = Instant.now(),
         ) > 0
 

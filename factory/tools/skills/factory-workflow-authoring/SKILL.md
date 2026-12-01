@@ -117,6 +117,16 @@ Two ways to wait: the deterministic code step `responsibility: {"kind":"code","n
 
 Place `github-pr-checks` after the step that marks the pull request ready for review: a draft PR is refused (`CI_PR_IS_DRAFT`) because `validate.yml` skips every job on drafts. The verdict is bound to the PR head SHA, so a stale green CI of an older commit never passes the step. `github-pr-checks` is the only code step that may declare `outcomeTransitions.fail.return` (example target: the design step); it is taken only for a real red CI verdict (failed checks and log excerpts are handed over in `correctionContext`). Timeout, missing token, draft or missing PR and authentication errors block and consume no budget.
 
+## Launch inputs
+
+A definition may declare what a launch needs with an optional top-level `inputs` array (at most 20 items): `{"name", "label", "type", "required", "help"}`. `name` matches `^[a-z][A-Za-z0-9_]{0,63}$` and is unique; `label` is 1–128 characters; `type` is `text` (1–256 characters), `integer` (positive, at most 12 digits) or `ticket` (`ABC-123`, `#123`, `123`, `owner/repo#123`); `required` defaults to `false`; `help` (1–500 characters) is shown under the field. The Cockpit launch form renders exactly these inputs and Factory validates the create-run `parameters` against the pinned definition (400 `INVALID_START_REQUEST` on an unknown, missing required or badly typed parameter).
+
+The input named `ticket` keeps its special meaning: its value is the run ticket (branch name, agent brief, title prefix). Any other input reaches the agents in their brief under `launchInputs`. A definition without `inputs` keeps the legacy contract (one optional free-text `ticket`); `"inputs": []` accepts no parameter. Inputs are part of the canonical hash: declare or change them in a NEW version, never edit a registered one.
+
+```json
+"inputs": [{"name": "ticket", "label": "GitHub issue", "type": "integer", "required": true, "help": "Issue number, e.g. 1912."}]
+```
+
 ## Validation, registration and launch
 
 Before registration, show the agreed human-readable flow with roles, key pre/post-actions, dependencies and any remaining assumptions. For a design-only or ambiguous request, provide the draft and ask whether to register; never interpret “design” as permission to save. When registration is already explicitly authorized and the summary reflects the agreed choices, complete it without another redundant confirmation. Material changes still need user validation. Tool confirmation gates remain separate and must be respected.

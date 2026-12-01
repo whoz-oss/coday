@@ -1,3 +1,4 @@
+import { signal } from '@angular/core'
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing'
 import { FormGroup } from '@angular/forms'
 import { provideRouter, Router } from '@angular/router'
@@ -15,7 +16,7 @@ interface ApiStub {
 const NS1 = '0d4bd471-df37-43d8-a8f7-c989f95e71d7'
 const NS2 = '1e5ce582-ea48-49e9-b9f8-d0a0b6f82e28'
 const HASH = 'a'.repeat(64)
-const KEY = JSON.stringify(['delivery', '1.0.0', HASH])
+const HASH_B = 'b'.repeat(64)
 
 function api(overrides: Partial<ApiStub> = {}): ApiStub {
   return {
@@ -45,16 +46,22 @@ function api(overrides: Partial<ApiStub> = {}): ApiStub {
   }
 }
 
-describe('LaunchPageComponent namespace launch', () => {
-  let fixture: ComponentFixture<LaunchPageComponent>
+function definitionsOf(...items: unknown[]): jest.Mock {
+  return jest.fn().mockReturnValue(of({ items }))
+}
 
-  async function setup(service: ApiStub): Promise<HTMLElement> {
+describe('LaunchPageComponent', () => {
+  let fixture: ComponentFixture<LaunchPageComponent>
+  let selectedNamespaceId: ReturnType<typeof signal<string | null>>
+
+  async function setup(service: ApiStub, selected: string | null = null): Promise<HTMLElement> {
+    selectedNamespaceId = signal<string | null>(selected)
     await TestBed.configureTestingModule({
       imports: [LaunchPageComponent],
       providers: [
         provideRouter([]),
         { provide: FactoryApiService, useValue: service },
-        { provide: FactoryStore, useValue: { refresh: jest.fn(), selectNamespace: jest.fn() } },
+        { provide: FactoryStore, useValue: { refresh: jest.fn(), selectNamespace: jest.fn(), selectedNamespaceId } },
       ],
     }).compileComponents()
     fixture = TestBed.createComponent(LaunchPageComponent)
@@ -66,32 +73,135 @@ describe('LaunchPageComponent namespace launch', () => {
     return (fixture.componentInstance as unknown as { form: FormGroup }).form
   }
 
-  it('uses the explicit namespace contract without workstream input', async () => {
+  function inputs(): FormGroup {
+    return (fixture.componentInstance as unknown as { inputsGroup: () => FormGroup }).inputsGroup()
+  }
+
+  function submit(): void {
+    const page = fixture.componentInstance as unknown as { onSubmit(): void }
+    page.onSubmit()
+    fixture.detectChanges()
+  }
+
+  function selectWorkflow(workflowType: string): void {
+    form().controls['workflowType'].setValue(workflowType)
+    fixture.detectChanges()
+  }
+
+  function inputField(host: HTMLElement, name: string): HTMLInputElement | null {
+    return host.querySelector(`[data-launch-input="${name}"]`)
+  }
+
+  it('exposes the short form: workflow, optional version, workstream and objective, with no title or ticket', async () => {
     await setup(api())
-    expect(Object.keys(form().controls)).toEqual(['definitionKey', 'namespaceId', 'title', 'ticket', 'initialRequest'])
+    expect(Object.keys(form().controls)).toEqual(['workflowType', 'version', 'namespaceId', 'initialRequest'])
+    expect(form().controls['title']).toBeUndefined()
+  })
+
+  it('preselects a single workflow and shows its latest version without any hash', async () => {
+    const host = await setup(api())
+    expect(form().controls['workflowType'].value).toBe('delivery')
+    const summary = host.querySelector('[data-launch-version-summary]')?.textContent ?? ''
+    expect(summary).toContain('Latest version 1.0.0')
+    expect(host.textContent).not.toContain(HASH.slice(0, 12))
+  })
+
+  it('preselects the latest semantic version among several and submits its version and hash', async () => {
+    const service = api({
+      getWorkflowDefinitions: definitionsOf(
+        { workflowType: 'delivery', version: '1.9.0', definitionHash: HASH },
+        { workflowType: 'delivery', version: '1.10.0', definitionHash: HASH_B }
+      ),
+    })
+    const host = await setup(service, NS1)
+    expect(host.querySelector('[data-launch-version-summary]')?.textContent).toContain('Latest version 1.10.0')
+    jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+    submit()
+    expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
+      namespaceId: NS1,
+      workflowType: 'delivery',
+      definitionVersion: '1.10.0',
+      definitionHash: HASH_B,
+    })
+  })
+
+  it('keeps the version control hidden until asked, then submits the chosen older version', async () => {
+    const service = api({
+      getWorkflowDefinitions: definitionsOf(
+        { workflowType: 'delivery', version: '1.0.0', definitionHash: HASH },
+        { workflowType: 'delivery', version: '2.0.0', definitionHash: HASH_B }
+      ),
+    })
+    const host = await setup(service, NS1)
+    expect(host.querySelector('[data-launch-version]')).toBeNull()
+    const change = host.querySelector('[data-launch-change-version]') as HTMLButtonElement
+    change.click()
+    fixture.detectChanges()
+    expect(host.querySelector('[data-launch-version]')).not.toBeNull()
+
+    form().controls['version'].setValue('1.0.0')
+    fixture.detectChanges()
+    expect(host.querySelector('[data-launch-version-summary]')?.textContent).toContain('Version 1.0.0')
+    jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+    submit()
+    expect(service.createWorkflowRun.mock.calls[0][0]).toMatchObject({
+      definitionVersion: '1.0.0',
+      definitionHash: HASH,
+    })
+  })
+
+  it('does not offer a version control for a workflow with a single version', async () => {
+    const host = await setup(api())
+    expect(host.querySelector('[data-launch-change-version]')).toBeNull()
+  })
+
+  it('does not offer archived definitions even if the server returns them', async () => {
+    const service = api({
+      getWorkflowDefinitions: definitionsOf(
+        { workflowType: 'delivery', version: '1.0.0', definitionHash: HASH, status: 'ACTIVE' },
+        { workflowType: 'delivery', version: '2.0.0', definitionHash: HASH_B, status: 'DEPRECATED' }
+      ),
+    })
+    await setup(service)
+    const definitions = (
+      fixture.componentInstance as unknown as { definitions: () => Array<{ version: string }> }
+    ).definitions()
+    expect(definitions.map((definition) => definition.version)).toEqual(['1.0.0'])
+  })
+
+  it('takes the workstream from the Workstreams selector and hides the field', async () => {
+    const host = await setup(api(), NS2)
+    expect(form().controls['namespaceId'].value).toBe(NS2)
+    expect(host.querySelector('[data-launch-namespace]')).toBeNull()
+    expect(host.textContent).not.toContain('Namespace id')
+  })
+
+  it('shows an editable workstream field, without its id, only when there is no usable context', async () => {
+    const host = await setup(api(), null)
     expect(form().controls['namespaceId'].value).toBe('')
+    expect(host.querySelector('[data-launch-namespace]')).not.toBeNull()
+    expect(host.textContent).not.toContain(NS1)
+    expect((host.querySelector('[data-launch-submit]') as HTMLButtonElement).disabled).toBe(true)
     form().controls['namespaceId'].setValue(NS1)
+    fixture.detectChanges()
     expect(form().valid).toBe(true)
   })
 
-  it('keeps a namespace visible and selectable without any Factory workstream lookup', async () => {
-    const service = api({
-      getNamespaces: jest.fn().mockReturnValue(of([{ namespaceId: NS1, name: 'Never launched' }])),
-    })
-    const host = await setup(service)
+  it('uses the only workstream without asking', async () => {
+    const host = await setup(
+      api({ getNamespaces: jest.fn().mockReturnValue(of([{ namespaceId: NS1, name: 'Never launched' }])) })
+    )
     expect(form().controls['namespaceId'].value).toBe(NS1)
-    // Material options render in the overlay only when the select is opened;
-    // assert the loaded option through component state and the selected id hint.
-    const loaded = (
-      fixture.componentInstance as unknown as { namespaces: () => Array<{ id: string; name: string }> }
-    ).namespaces()
-    expect(loaded).toEqual([{ id: NS1, name: 'Never launched' }])
-    const namespaceField = host.querySelector('[data-launch-namespace="true"]')?.closest('mat-form-field')
-    expect(namespaceField?.querySelector('mat-hint')?.textContent).toContain(`Namespace id: ${NS1}`)
-    expect((service as unknown as { getWorkstreams?: jest.Mock }).getWorkstreams).toBeUndefined()
+    expect(host.querySelector('[data-launch-namespace]')).toBeNull()
   })
 
-  it('shows loading, error and empty namespace states', fakeAsync(async () => {
+  it('ignores a remembered workstream the user can no longer access', async () => {
+    const host = await setup(api(), '00000000-0000-4000-8000-000000000000')
+    expect(form().controls['namespaceId'].value).toBe('')
+    expect(host.querySelector('[data-launch-namespace]')).not.toBeNull()
+  })
+
+  it('shows loading, error and empty workstream states', fakeAsync(async () => {
     const namespaces = new Subject<unknown[]>()
     const host = await setup(api({ getNamespaces: jest.fn().mockReturnValue(namespaces.asObservable()) }))
     expect(host.querySelector('[data-launch-targets-loading]')).not.toBeNull()
@@ -107,139 +217,200 @@ describe('LaunchPageComponent namespace launch', () => {
     expect((host.querySelector('[data-launch-submit]') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('refuses a namespace not present in the loaded list', async () => {
+  it('refuses a workstream not present in the loaded list', async () => {
     const service = api()
     const host = await setup(service)
-    form().patchValue({ definitionKey: KEY, namespaceId: '00000000-0000-4000-8000-000000000000' })
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-    fixture.detectChanges()
+    form().controls['namespaceId'].setValue('00000000-0000-4000-8000-000000000000')
+    submit()
     expect(service.createWorkflowRun).not.toHaveBeenCalled()
     expect(host.querySelector('[data-launch-error]')?.textContent).toContain('Select an available namespace')
   })
 
-  it('submits namespace explicitly and navigates using the returned workflow id', async () => {
-    const service = api()
-    await setup(service)
-    form().patchValue({
-      definitionKey: KEY,
-      namespaceId: NS2,
-      title: 'Readable',
-      ticket: 'ABC-1',
-      initialRequest: ' Build ',
-    })
-    const navigate = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-    expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
-      namespaceId: NS2,
+  describe('declared inputs', () => {
+    const declared = (inputsList: unknown[]): unknown => ({
       workflowType: 'delivery',
-      definitionVersion: '1.0.0',
+      version: '1.0.0',
       definitionHash: HASH,
-      title: 'Readable',
-      initialRequest: 'Build',
-      parameters: { ticket: 'ABC-1' },
+      definition: { inputs: inputsList },
     })
-    expect(navigate).toHaveBeenCalledWith(['/sessions', 'generated-id'], { queryParams: { namespaceId: NS2 } })
+
+    it('renders exactly the declared inputs, with label, optional marker and help', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          declared([
+            { name: 'ticket', label: 'GitHub issue', type: 'integer', required: true, help: 'Issue number.' },
+            { name: 'area', label: 'Area', type: 'text' },
+          ])
+        ),
+      })
+      const host = await setup(service, NS1)
+      expect(inputField(host, 'ticket')).not.toBeNull()
+      expect(inputField(host, 'area')).not.toBeNull()
+      expect(inputField(host, 'ticket')?.getAttribute('inputmode')).toBe('numeric')
+      const labels = Array.from(host.querySelectorAll('mat-label')).map((label) => label.textContent?.trim())
+      expect(labels).toContain('Area (optional)')
+      expect(labels.some((label) => label?.startsWith('GitHub issue') && !label.includes('optional'))).toBe(true)
+      expect(host.textContent).toContain('Issue number.')
+    })
+
+    it('blocks the launch until a required input is filled', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          declared([{ name: 'ticket', label: 'GitHub issue', type: 'integer', required: true }])
+        ),
+      })
+      const host = await setup(service, NS1)
+      expect((host.querySelector('[data-launch-submit]') as HTMLButtonElement).disabled).toBe(true)
+      submit()
+      expect(service.createWorkflowRun).not.toHaveBeenCalled()
+      inputs().controls['ticket'].setValue('   ')
+      expect(inputs().invalid).toBe(true)
+      inputs().controls['ticket'].setValue('1912')
+      fixture.detectChanges()
+      expect((host.querySelector('[data-launch-submit]') as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('sends an integer input as a number and no title', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          declared([{ name: 'ticket', label: 'GitHub issue', type: 'integer', required: true }])
+        ),
+      })
+      await setup(service, NS1)
+      inputs().controls['ticket'].setValue(' 1912 ')
+      form().patchValue({ initialRequest: ' Build ' })
+      const navigate = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
+        namespaceId: NS1,
+        workflowType: 'delivery',
+        definitionVersion: '1.0.0',
+        definitionHash: HASH,
+        initialRequest: 'Build',
+        parameters: { ticket: 1912 },
+      })
+      expect('title' in service.createWorkflowRun.mock.calls[0][0]).toBe(false)
+      expect(navigate).toHaveBeenCalledWith(['/sessions', 'generated-id'], { queryParams: { namespaceId: NS1 } })
+    })
+
+    it('prevents formatting mistakes on integer and ticket inputs', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          declared([
+            { name: 'issue', label: 'Issue', type: 'integer' },
+            { name: 'ref', label: 'Reference', type: 'ticket' },
+          ])
+        ),
+      })
+      await setup(service, NS1)
+      inputs().controls['issue'].setValue('12a')
+      inputs().controls['ref'].setValue('free text')
+      expect(inputs().controls['issue'].hasError('pattern')).toBe(true)
+      expect(inputs().controls['ref'].hasError('pattern')).toBe(true)
+      submit()
+      expect(service.createWorkflowRun).not.toHaveBeenCalled()
+      inputs().controls['issue'].setValue('12')
+      inputs().controls['ref'].setValue('owner/repo#12')
+      expect(inputs().valid).toBe(true)
+    })
+
+    it('sends text and ticket inputs as trimmed strings and leaves blank optional ones out', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          declared([
+            { name: 'ref', label: 'Reference', type: 'ticket' },
+            { name: 'area', label: 'Area', type: 'text' },
+            { name: 'note', label: 'Note', type: 'text' },
+          ])
+        ),
+      })
+      await setup(service, NS1)
+      inputs().controls['ref'].setValue(' ABC-1 ')
+      inputs().controls['area'].setValue(' billing ')
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect(service.createWorkflowRun.mock.calls[0][0].parameters).toEqual({ ref: 'ABC-1', area: 'billing' })
+    })
+
+    it('shows an optional free-text ticket for a definition without declared inputs', async () => {
+      const service = api()
+      const host = await setup(service, NS1)
+      expect(inputField(host, 'ticket')).not.toBeNull()
+      expect(inputs().controls['ticket'].hasError('required')).toBe(false)
+      // The legacy contract has no format check, only a 64 character cap.
+      inputs().controls['ticket'].setValue('legacy slug')
+      expect(inputs().valid).toBe(true)
+      inputs().controls['ticket'].setValue('x'.repeat(65))
+      expect(inputs().invalid).toBe(true)
+      inputs().controls['ticket'].setValue(' #12 ')
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect(service.createWorkflowRun.mock.calls[0][0].parameters).toEqual({ ticket: '#12' })
+    })
+
+    it('launches without any parameter when the optional legacy ticket is left empty', async () => {
+      const service = api()
+      await setup(service, NS1)
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect('parameters' in service.createWorkflowRun.mock.calls[0][0]).toBe(false)
+    })
+
+    it('shows no input for a definition that explicitly declares none', async () => {
+      const service = api({ getWorkflowDefinitions: definitionsOf(declared([])) })
+      const host = await setup(service, NS1)
+      expect(host.querySelector('[data-launch-input]')).toBeNull()
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect('parameters' in service.createWorkflowRun.mock.calls[0][0]).toBe(false)
+    })
+
+    it('rebuilds the inputs when another workflow is selected', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          {
+            ...(declared([{ name: 'issue', label: 'Issue', type: 'integer', required: true }]) as object),
+            workflowType: 'alpha',
+          },
+          { ...(declared([{ name: 'area', label: 'Area', type: 'text' }]) as object), workflowType: 'beta' }
+        ),
+      })
+      const host = await setup(service, NS1)
+      expect(form().controls['workflowType'].value).toBe('')
+      selectWorkflow('alpha')
+      expect(inputField(host, 'issue')).not.toBeNull()
+      expect(inputField(host, 'area')).toBeNull()
+      selectWorkflow('beta')
+      expect(inputField(host, 'issue')).toBeNull()
+      expect(inputField(host, 'area')).not.toBeNull()
+    })
   })
 
-  it.each([
-    [{ ticket: 'ABC-1' }, { parameters: { ticket: 'ABC-1' } }],
-    [{ ticket: '#12' }, { parameters: { ticket: '#12' } }],
-    [{ ticket: 'owner/repo#12' }, { parameters: { ticket: 'owner/repo#12' } }],
-    [{ title: 'A title' }, { title: 'A title' }],
-    [{ initialRequest: 'First line\nSecond line' }, { initialRequest: 'First line\nSecond line' }],
-    [{ title: '  ', ticket: '  ', initialRequest: '  ' }, {}],
-    [
-      { ticket: 'ABC-1', initialRequest: 'Request' },
-      { parameters: { ticket: 'ABC-1' }, initialRequest: 'Request' },
-    ],
-    [
-      { title: 'A title', ticket: 'ABC-1' },
-      { title: 'A title', parameters: { ticket: 'ABC-1' } },
-    ],
-    [
-      { title: 'A title', initialRequest: 'Request' },
-      { title: 'A title', initialRequest: 'Request' },
-    ],
-  ])('submits optional inputs independently: %j', async (inputs, expected) => {
-    const service = api()
-    await setup(service)
-    form().patchValue({ definitionKey: KEY, namespaceId: NS1, ...inputs })
-    jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-
-    expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
-      namespaceId: NS1,
-      workflowType: 'delivery',
-      definitionVersion: '1.0.0',
-      definitionHash: HASH,
-      ...expected,
-    })
-  })
-
-  it('does not offer archived definitions even if the server returns them', async () => {
+  it('refuses to launch while no workflow is selected', async () => {
     const service = api({
-      getWorkflowDefinitions: jest.fn().mockReturnValue(of({
-        items: [
-          { workflowType: 'delivery', version: '1.0.0', definitionHash: HASH, status: 'ACTIVE' },
-          { workflowType: 'delivery', version: '2.0.0', definitionHash: 'b'.repeat(64), status: 'DEPRECATED' },
-        ],
-      })),
-    })
-    await setup(service)
-    const definitions = (fixture.componentInstance as unknown as { definitions: () => Array<{ version: string }> }).definitions()
-    expect(definitions.map((definition) => definition.version)).toEqual(['1.0.0'])
-    expect(form().controls['definitionKey'].value).toBe(KEY)
-  })
-
-  it('requires an explicit choice when versions coexist and submits the chosen version and hash', async () => {
-    const service = api({
-      getWorkflowDefinitions: jest.fn().mockReturnValue(
-        of({
-          items: [
-            { workflowType: 'delivery', version: '1.0.0', definitionHash: HASH },
-            { workflowType: 'delivery', version: '2.0.0', definitionHash: 'b'.repeat(64) },
-          ],
-        })
+      getWorkflowDefinitions: definitionsOf(
+        { workflowType: 'alpha', version: '1.0.0', definitionHash: HASH },
+        { workflowType: 'beta', version: '1.0.0', definitionHash: HASH_B }
       ),
     })
-    await setup(service)
-    expect(form().controls['definitionKey'].value).toBe('')
+    await setup(service, NS1)
     expect(form().invalid).toBe(true)
-    form().patchValue({ definitionKey: JSON.stringify(['delivery', '2.0.0', 'b'.repeat(64)]), namespaceId: NS1 })
-    jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-    expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
-      namespaceId: NS1,
-      workflowType: 'delivery',
-      definitionVersion: '2.0.0',
-      definitionHash: 'b'.repeat(64),
-    })
-  })
-
-  it('refuses a definition not present in loaded options instead of falling back to a type', async () => {
-    const service = api()
-    const host = await setup(service)
-    form().patchValue({ definitionKey: 'delivery', namespaceId: NS1 })
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-    fixture.detectChanges()
+    submit()
     expect(service.createWorkflowRun).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-launch-error]')?.textContent).toContain('Select an available workflow version')
   })
 
   it('surfaces Factory rejection and does not navigate', async () => {
     const error: FactoryApiError = {
-      code: 'INVALID_NAMESPACE_ID',
-      message: 'invalid namespace',
+      code: 'INVALID_START_REQUEST',
+      message: "Input 'ticket' is required.",
       status: 400,
       raw: null,
     }
     const service = api({ createWorkflowRun: jest.fn().mockReturnValue(throwError(() => error)) })
-    const host = await setup(service)
-    form().patchValue({ definitionKey: KEY, namespaceId: NS1 })
+    const host = await setup(service, NS1)
     const navigate = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
-    ;(fixture.componentInstance as unknown as { onSubmit(): void }).onSubmit()
-    fixture.detectChanges()
+    submit()
     expect(navigate).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-launch-error]')?.textContent).toContain('invalid namespace')
+    expect(host.querySelector('[data-launch-error]')?.textContent).toContain("Input 'ticket' is required.")
   })
 })

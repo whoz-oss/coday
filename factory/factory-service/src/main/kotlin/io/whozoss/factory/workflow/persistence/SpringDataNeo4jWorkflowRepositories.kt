@@ -180,6 +180,24 @@ interface SpringDataNeo4jWorkflowProjectionRepository : Neo4jRepository<Workflow
         @Param("toState") toState: String,
         @Param("updatedAt") updatedAt: Instant,
     ): Long
+
+    /**
+     * Sets the human-chosen display title of an `active` projection (rename). Never touches the revision or the
+     * projection document, so the sequencer's optimistic locking is unaffected. Returns the nodes updated (0 or 1).
+     */
+    @Query(
+        """
+        MATCH (p:WorkflowProjection {id: ${'$'}id})
+        WHERE p.lifecycleState = 'active'
+        SET p.displayTitle = ${'$'}title, p.updatedAt = ${'$'}updatedAt
+        RETURN count(p) AS updated
+        """,
+    )
+    fun casUpdateDisplayTitle(
+        @Param("id") id: String,
+        @Param("title") title: String,
+        @Param("updatedAt") updatedAt: Instant,
+    ): Long
 }
 
 interface SpringDataNeo4jWorkflowStepStateRepository : Neo4jRepository<WorkflowStepStateNode, String> {

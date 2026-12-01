@@ -79,6 +79,31 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
+  /api/factory/workflows/{workflowId}/title:
+    put:
+      tags:
+      - workflows
+      summary: Rename a run (display title only).
+      operationId: renameRunWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
   /api/factory/workflows/{workflowId}/projection:
     get:
       tags:

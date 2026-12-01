@@ -223,3 +223,81 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     expect(store.clearSessionSelection).toHaveBeenCalledWith('wf-b')
   })
 })
+
+describe('SessionPageComponent — rename', () => {
+  function makeRenameComponent(namespaceId = 'ns-1'): {
+    component: SessionPageComponent
+    store: {
+      renameRun: jest.Mock
+      renamingRunId: ReturnType<typeof signal<string | null>>
+      renameFeedback: ReturnType<typeof signal<{ workflowId: string; message: string } | null>>
+    }
+  } {
+    const run = { id: 'wf-1', namespaceId, title: 'Old name', status: 'working' } as FactoryRun
+    const store = {
+      session: jest.fn().mockReturnValue(undefined),
+      runs: signal([run]),
+      namespaces: signal(new Map()),
+      answeringQuestionId: signal(null),
+      questionFeedback: signal(null),
+      selectSession: jest.fn(),
+      clearSessionSelection: jest.fn(),
+      renameRun: jest.fn(),
+      renamingRunId: signal<string | null>(null),
+      renameFeedback: signal<{ workflowId: string; message: string } | null>(null),
+    }
+    TestBed.configureTestingModule({
+      providers: [
+        SessionPageState,
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map<string, string>()) },
+        },
+        { provide: ShellState, useValue: { crumbs: signal([]) } },
+      ],
+    })
+    return { component: TestBed.runInInjectionContext(() => new SessionPageComponent()), store }
+  }
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('opens the edit mode on the current title and cancels without saving', () => {
+    const { component, store } = makeRenameComponent()
+    component['startRename']('Old name')
+    expect(component['renaming']()).toBe(true)
+    expect(component['renameDraft']()).toBe('Old name')
+
+    component['cancelRename']()
+    expect(component['renaming']()).toBe(false)
+    expect(store.renameRun).not.toHaveBeenCalled()
+  })
+
+  it('saves the trimmed name for the run and its namespace', () => {
+    const { component, store } = makeRenameComponent('ns-9')
+    component['startRename']('Old name')
+    component['renameDraft'].set('  New name  ')
+    component['saveRename']('Old name')
+    expect(store.renameRun).toHaveBeenCalledWith('wf-1', 'New name', 'ns-9')
+  })
+
+  it('sends nothing for a blank or unchanged name, or while a rename is in flight', () => {
+    const { component, store } = makeRenameComponent()
+    component['startRename']('Old name')
+    component['saveRename']('Old name')
+    component['renameDraft'].set('   ')
+    component['saveRename']('Old name')
+    component['renameDraft'].set('Other')
+    store.renamingRunId.set('wf-1')
+    component['saveRename']('Old name')
+    expect(store.renameRun).not.toHaveBeenCalled()
+  })
+
+  it('shows only the failure of the run it displays', () => {
+    const { component, store } = makeRenameComponent()
+    store.renameFeedback.set({ workflowId: 'other', message: 'not mine' })
+    expect(component['renameError']()).toBeNull()
+    store.renameFeedback.set({ workflowId: 'wf-1', message: 'The run was removed.' })
+    expect(component['renameError']()).toBe('The run was removed.')
+  })
+})

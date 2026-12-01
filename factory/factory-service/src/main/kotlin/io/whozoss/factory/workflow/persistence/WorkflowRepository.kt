@@ -203,6 +203,13 @@ interface WorkflowRepository {
     ): Boolean
 
     fun deleteProjectionLifecycle(scope: TenantScope, namespaceId: String, workflowId: String): Boolean
+
+    /**
+     * Sets the display title (rename) of an `active` projection without touching its revision, its projection
+     * document or the governed instance. `false` when no active projection matches. The title survives every later
+     * [publishProjection].
+     */
+    fun setProjectionDisplayTitle(scope: TenantScope, namespaceId: String, workflowId: String, title: String): Boolean
 }
 
 /** Port of the append-only evidence log (`workflow_evidence`). */

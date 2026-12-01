@@ -33,11 +33,14 @@ sealed interface WorkflowDefinitionValidation {
 
 private val SAFE_ID = Regex("^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})$")
 private val SEMVER = Regex("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$")
-private val DEFINITION_FIELDS = setOf("schemaVersion", "workflowType", "version", "title", "trustedExecution", "execution", "steps")
+private val DEFINITION_FIELDS = setOf("schemaVersion", "workflowType", "version", "title", "trustedExecution", "execution", "inputs", "steps")
 private val TRUSTED_EXECUTION_FIELDS = setOf("allowedPaths")
 
 /** Allowed keys of the optional top-level `execution` block. */
 private val EXECUTION_FIELDS = setOf("plugin")
+/** Allowed keys of one declared launch input. */
+private val INPUT_FIELDS = setOf("name", "label", "type", "required", "help")
+private const val MAX_INPUTS = 20
 private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions")
 private val RESPONSIBILITY_FIELDS = setOf("kind", "name")
 
@@ -51,6 +54,37 @@ object WorkflowDefinitionValidator {
             return null to WorkflowDefinitionError(WorkflowDefinitionErrorCodes.INVALID_VALUE, path)
         }
         return value to null
+    }
+
+    /** Validates + normalizes the optional `inputs` array; returns the normalized items or the first error. */
+    private fun parseInputs(raw: Any?): Pair<List<Map<String, Any?>>?, WorkflowDefinitionError?> {
+        fun error(path: String, details: Map<String, Any?> = emptyMap()) =
+            null to WorkflowDefinitionError(WorkflowDefinitionErrorCodes.INVALID_VALUE, path, details)
+        if (raw !is List<*> || raw.size > MAX_INPUTS) return error("inputs")
+        val names = LinkedHashSet<String>()
+        val normalized = ArrayList<Map<String, Any?>>()
+        raw.forEachIndexed { index, entry ->
+            val base = "inputs[$index]"
+            if (entry !is Map<*, *>) return error(base)
+            val item = entry.entries.associate { it.key.toString() to it.value }
+            if (item.keys.any { it !in INPUT_FIELDS }) return error(base)
+            val name = item["name"]
+            if (name !is String || !WorkflowLaunchInputs.NAME_PATTERN.matches(name)) return error("$base.name")
+            if (!names.add(name)) return error("$base.name", mapOf("reason" to "duplicate_input", "name" to name))
+            val (label, labelError) = text(item["label"], "$base.label", maximum = 128)
+            if (labelError != null) return null to labelError
+            val type = WorkflowInputType.fromWire(item["type"]) ?: return error("$base.type")
+            val required = item["required"] ?: false
+            if (required !is Boolean) return error("$base.required")
+            var help: String? = null
+            if (item.containsKey("help") && item["help"] != null) {
+                val (value, helpError) = text(item["help"], "$base.help", maximum = 500)
+                if (helpError != null) return null to helpError
+                help = value
+            }
+            normalized.add(WorkflowInputDefinition(name, label!!, type, required, help).toJson())
+        }
+        return normalized to null
     }
 
     /** Validates + normalizes an unknown definition payload. */
@@ -115,6 +149,15 @@ object WorkflowDefinitionValidator {
             val (plugin, pluginError) = text(executionRecord["plugin"], "execution.plugin", safe = true, maximum = 128)
             if (pluginError != null) return WorkflowDefinitionValidation.Invalid(pluginError)
             execution = mapOf("plugin" to plugin!!)
+        }
+
+        // Optional launch inputs. Backward compatible: a definition without an `inputs` key never carries it and
+        // keeps its historical canonical hash.
+        var inputs: List<Map<String, Any?>>? = null
+        if (record.containsKey("inputs") && record["inputs"] != null) {
+            val (parsed, inputsError) = parseInputs(record["inputs"])
+            if (inputsError != null) return WorkflowDefinitionValidation.Invalid(inputsError)
+            inputs = parsed
         }
 
         val rawSteps = record["steps"]
@@ -239,6 +282,7 @@ object WorkflowDefinitionValidator {
         )
         if (trustedExecution != null) normalized["trustedExecution"] = trustedExecution
         if (execution != null) normalized["execution"] = execution
+        if (inputs != null) normalized["inputs"] = inputs
         normalized["steps"] = normalizedStepJsons
 
         return WorkflowDefinitionValidation.Valid(normalized, steps)

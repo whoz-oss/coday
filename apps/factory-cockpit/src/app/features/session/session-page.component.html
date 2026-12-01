@@ -3,7 +3,58 @@
     <!-- Run header -->
     <section class="run-head sf-panel">
       <div class="title-row">
-        <h1>{{ s.goal }}</h1>
+        @if (renaming()) {
+          <form
+            class="rename"
+            (submit)="$event.preventDefault(); saveRename(s.goal)"
+            (keydown.escape)="cancelRename()"
+            data-rename-form="true"
+          >
+            <input
+              id="rename-run"
+              class="rename-input"
+              type="text"
+              maxlength="200"
+              aria-label="Run name"
+              [value]="renameDraft()"
+              (input)="renameDraft.set($any($event.target).value)"
+              data-rename-input="true"
+            />
+            <button
+              mat-flat-button
+              class="sf-primary"
+              type="submit"
+              [disabled]="!renameDraft().trim() || renameDraft().trim() === s.goal.trim() || !!store.renamingRunId()"
+              data-rename-save="true"
+            >
+              Save
+            </button>
+            <button
+              mat-stroked-button
+              class="sf-secondary"
+              type="button"
+              (click)="cancelRename()"
+              data-rename-cancel="true"
+            >
+              Cancel
+            </button>
+            @if (renameError(); as message) {
+              <p class="rename-error" role="alert" data-rename-error="true">{{ message }}</p>
+            }
+          </form>
+        } @else {
+          <h1>{{ s.goal }}</h1>
+          <button
+            mat-icon-button
+            type="button"
+            aria-label="Rename run"
+            title="Rename run"
+            (click)="startRename(s.goal)"
+            data-rename-start="true"
+          >
+            <mat-icon aria-hidden="true">edit</mat-icon>
+          </button>
+        }
         @if (s.controllerCaseId) {
           <a
             mat-stroked-button
