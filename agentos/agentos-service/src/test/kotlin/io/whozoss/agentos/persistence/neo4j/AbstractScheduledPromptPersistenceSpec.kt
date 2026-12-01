@@ -7,11 +7,17 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
+import io.whozoss.agentos.scheduledPrompt.Planning
+import io.whozoss.agentos.scheduledPrompt.Recurrence
+import io.whozoss.agentos.scheduledPrompt.ScheduledPrompt
 import io.whozoss.agentos.scheduledPrompt.ScheduledPromptRepository
+import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.util.UUID
 
 /**
@@ -86,6 +92,35 @@ abstract class AbstractScheduledPromptPersistenceSpec : StringSpec() {
 
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
+
+        // -------------------------------------------------------------------------
+        // worktree opt-in (#1862)
+        // -------------------------------------------------------------------------
+
+        "a ScheduledPrompt saved with worktree = true is read back with worktree = true" {
+            val ns = namespaceRepo.save(namespace())
+            val saved = scheduledPromptRepo.save(
+                ScheduledPrompt(
+                    namespaceId = ns.id,
+                    agentConfigId = UUID.randomUUID(),
+                    promptTemplateId = UUID.randomUUID(),
+                    name = "with-worktree-${UUID.randomUUID()}",
+                    recurrence = Recurrence(unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(9, 0)),
+                    planning = Planning(startDate = LocalDate.of(2025, 1, 1)),
+                    worktree = true,
+                    nextRunAt = Instant.parse("2025-01-06T09:00:00Z"),
+                ),
+            )
+
+            scheduledPromptRepo.findByIds(listOf(saved.id)).single().worktree shouldBe true
+        }
+
+        "a ScheduledPrompt stored before the option existed (no worktree property) is read back with worktree = false" {
+            val ns = namespaceRepo.save(namespace())
+            val id = insertScheduledPromptNode(ns.id, UUID.randomUUID())
+
+            scheduledPromptRepo.findByIds(listOf(id)).single().worktree shouldBe false
+        }
 
         // -------------------------------------------------------------------------
         // softDeleteWithPromptsByAgentConfigId — delta-sync invariant

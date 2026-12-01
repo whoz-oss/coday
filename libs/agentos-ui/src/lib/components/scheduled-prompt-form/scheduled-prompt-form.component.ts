@@ -98,6 +98,7 @@ export class ScheduledPromptFormComponent implements OnInit {
 
       // State
       enabled: new FormControl<boolean>(true, { nonNullable: true }),
+      worktree: new FormControl<boolean>(false, { nonNullable: true }),
 
       // External metadata
       externalMetadataJson: new FormControl<string>('', {
@@ -143,6 +144,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   }
   protected get enabledControl() {
     return this.form.controls.enabled
+  }
+  protected get worktreeControl() {
+    return this.form.controls.worktree
   }
   protected get externalMetadataJsonControl() {
     return this.form.controls.externalMetadataJson
@@ -260,6 +264,7 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.endDateControl.setValue(def.planning.endDate ?? null)
     this.occurrenceCountControl.setValue(def.planning.maxOccurrenceCount ?? null)
     this.enabledControl.setValue(def.enabled)
+    this.worktreeControl.setValue(def.worktree ?? false)
     this.externalMetadataJsonControl.setValue(def.externalMetadata ? JSON.stringify(def.externalMetadata, null, 2) : '')
   }
 
@@ -313,6 +318,8 @@ export class ScheduledPromptFormComponent implements OnInit {
           endType === SchedulerEndType.OCCURRENCES ? (this.occurrenceCountControl.value ?? undefined) : undefined,
       },
       enabled: this.enabledControl.value,
+      // Platform-scope prompts never run per user: the option means nothing there.
+      worktree: this.isPlatformMode ? false : this.worktreeControl.value,
       removed: this.existingPrompt?.removed ?? false,
       externalMetadata: (() => {
         const raw = this.externalMetadataJsonControl.value.trim()

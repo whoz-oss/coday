@@ -78,6 +78,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         planning: Planning = Planning(startDate = today),
         nextRunAt: Instant = fixedNextRun,
         lastRunAt: Instant? = null,
+        worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = id),
@@ -89,6 +90,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        worktree = worktree,
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         externalMetadata = externalMetadata,
@@ -103,6 +105,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence: RecurrenceDto = recurrenceDto(),
         planning: PlanningDto = planningDto(),
         content: String = promptContent,
+        worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
     ) = ScheduledPromptDto(
         id = id,
@@ -114,6 +117,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        worktree = worktree,
         externalMetadata = externalMetadata,
     )
 
@@ -575,5 +579,64 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
         val result = controller.update(id, dto(id = id, externalMetadata = incomingMetadata))
         result.externalMetadata shouldBe incomingMetadata
+    }
+
+    // -------------------------------------------------------------------------
+    // worktree opt-in (#1862) — create, update, toDto, DTO default
+    // -------------------------------------------------------------------------
+
+    "a DTO built without the worktree option defaults to false" {
+        dto().worktree shouldBe false
+    }
+
+    "create passes worktree = true from the DTO to the domain entity" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        val result = controller.create(dto(worktree = true))
+        capturedEntity?.worktree shouldBe true
+        result.worktree shouldBe true
+    }
+
+    "create without the worktree option stores false" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        controller.create(dto())
+        capturedEntity?.worktree shouldBe false
+    }
+
+    "update replaces the worktree option with the one sent" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, worktree = false)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id, worktree = true)).worktree shouldBe true
+    }
+
+    "update without the worktree option switches it off, like any other field of the full-replace DTO" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, worktree = true)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id)).worktree shouldBe false
+    }
+
+    "toDto exposes the worktree option of the domain entity" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id, worktree = true)
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).worktree shouldBe true
+    }
+
+    "toDto exposes worktree = false for a schedule without the option" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id)
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).worktree shouldBe false
     }
 })

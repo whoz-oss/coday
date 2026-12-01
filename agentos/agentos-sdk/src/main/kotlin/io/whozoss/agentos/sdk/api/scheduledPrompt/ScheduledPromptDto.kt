@@ -130,6 +130,11 @@ data class ScheduledPromptDto(
     @field:Valid
     val planning: PlanningDto,
     val enabled: Boolean = true,
+    /**
+     * Whether each run's case gets a Git worktree. False (default) creates an ordinary case whatever the
+     * namespace's automation is. True requires one: the run fails when none can be created.
+     */
+    val worktree: Boolean = false,
     /** Next scheduled run time (UTC). Read-only: calculated by the backend, ignored on POST/PUT. */
     val nextRunAt: Instant? = null,
     /** Last time this scheduled prompt was triggered. Read-only. Null until first run. */

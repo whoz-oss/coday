@@ -29,4 +29,5 @@ export interface ScheduledPrompt {
   updatedBy?: string
   updatedOn?: string
   userId?: string | null
+  worktree: boolean
 }
