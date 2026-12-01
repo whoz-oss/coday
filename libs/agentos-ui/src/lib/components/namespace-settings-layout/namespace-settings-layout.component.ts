@@ -26,7 +26,13 @@ export class NamespaceSettingsLayoutComponent {
   protected readonly gitAvailable = signal(false)
 
   protected readonly groups: readonly SettingsNavigationGroup[] = [
-    { label: 'General', items: [{ label: 'Edit namespace', commands: ['edit'] }] },
+    {
+      label: 'General',
+      items: [
+        { label: 'Edit namespace', commands: ['edit'] },
+        { label: 'Files', commands: ['files'] },
+      ],
+    },
     {
       label: 'Access',
       items: [

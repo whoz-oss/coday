@@ -1,5 +1,29 @@
-<div class="exchange-drawer" (dragover)="onStrayDragOver($event)" (drop)="onStrayDrop($event)">
-  @if (activeFile(); as ref) {
+<div
+  class="exchange-drawer"
+  [class.exchange-drawer--page]="pageMode()"
+  (dragover)="onStrayDragOver($event)"
+  (drop)="onStrayDrop($event)"
+>
+  @if (pageMode()) {
+    <div class="exchange-drawer__split">
+      <div class="exchange-drawer__pane exchange-drawer__pane--list">
+        <ng-container [ngTemplateOutlet]="listsTpl" />
+      </div>
+      <div class="exchange-drawer__pane exchange-drawer__pane--viewer">
+        @if (activeFile(); as ref) {
+          <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
+        } @else {
+          <ds-empty-state icon="description" title="Select a file to preview it" />
+        }
+      </div>
+    </div>
+  } @else if (activeFile(); as ref) {
+    <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
+  } @else {
+    <ng-container [ngTemplateOutlet]="listsTpl" />
+  }
+
+  <ng-template #viewerTpl let-ref>
     <agentos-exchange-content-viewer
       [file]="ref"
       [content]="selectedContent()"
@@ -12,6 +36,7 @@
       [saveError]="saveError()"
       [namespaceId]="namespaceId()"
       [request]="request()"
+      [selectionActions]="!pageMode()"
       (closeRequested)="onViewerClose()"
       (downloadRequested)="downloadRequested.emit($event)"
       (saveRequested)="saveRequested.emit($event)"
@@ -20,17 +45,21 @@
       (requestCleared)="requestCleared.emit($event)"
       (dirtyChanged)="dirtyChanged.emit($event)"
     />
-  } @else {
-    <header class="exchange-drawer__header">
-      <span class="exchange-drawer__title">
-        <span class="material-icons" aria-hidden="true">folder_open</span>
-        Files
-      </span>
-      <ds-icon-button icon="close" variant="default" title="Close files panel" (action)="closeRequested.emit()" />
-    </header>
+  </ng-template>
+
+  <ng-template #listsTpl>
+    @if (!pageMode()) {
+      <header class="exchange-drawer__header">
+        <span class="exchange-drawer__title">
+          <span class="material-icons" aria-hidden="true">folder_open</span>
+          Files
+        </span>
+        <ds-icon-button icon="close" variant="default" title="Close files panel" (action)="closeRequested.emit()" />
+      </header>
+    }
 
     <div class="exchange-drawer__sections">
-      @if (caseSectionVisible()) {
+      @if (caseSectionVisible() && !pageMode()) {
         <section class="exchange-drawer__section" data-track="ExchangeDrawer-caseSection">
           <div class="exchange-drawer__section-header">
             <h3 class="exchange-drawer__section-title" tabindex="-1">Case files</h3>
@@ -406,7 +435,7 @@
         </section>
       }
 
-      @if (!caseSectionVisible() && !namespaceSectionVisible()) {
+      @if (!namespaceSectionVisible() && (pageMode() || !caseSectionVisible())) {
         <p class="exchange-drawer__no-access">No files available.</p>
       }
     </div>
@@ -416,7 +445,7 @@
         <button type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
       </div>
     }
-  }
+  </ng-template>
 
   <ng-template #nameFormTpl>
     @if (nameForm(); as form) {
