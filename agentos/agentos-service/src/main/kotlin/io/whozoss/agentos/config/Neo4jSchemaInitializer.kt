@@ -52,15 +52,15 @@ class Neo4jSchemaInitializer(
 
         neo4jClient
             .query(
-                "CREATE TEXT INDEX user_email_text IF NOT EXISTS FOR (u:User) ON (u.email)",
+                "CREATE TEXT INDEX user_email_text_index IF NOT EXISTS FOR (u:User) ON (u.email)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_email_text created" }
+        logger.info { "[Neo4jSchemaInitializer] Index user_email_text_index created" }
 
         neo4jClient
             .query(
-                "CREATE TEXT INDEX user_externalId_text IF NOT EXISTS FOR (u:User) ON (u.externalId)",
+                "CREATE TEXT INDEX user_externalId_text_index IF NOT EXISTS FOR (u:User) ON (u.externalId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_externalId_text created" }
+        logger.info { "[Neo4jSchemaInitializer] Index user_externalId_text_index created" }
 
         // Index on MessageEvent.caseId
         // queries to sort conversations by last-message date without scanning all events.

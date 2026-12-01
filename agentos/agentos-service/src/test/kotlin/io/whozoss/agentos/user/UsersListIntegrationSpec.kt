@@ -245,7 +245,7 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             count(fullText = "m-$t") shouldBe 3
         }
 
-        listOf("user_email_text", "user_externalId_text").forEach { index ->
+        listOf("user_email_text_index", "user_externalId_text_index").forEach { index ->
             "the TEXT index $index exists" {
                 driver.session().use {
                     it.run("SHOW INDEXES YIELD name, type WHERE name = '$index' RETURN type").single()["type"].asString() shouldBe "TEXT"

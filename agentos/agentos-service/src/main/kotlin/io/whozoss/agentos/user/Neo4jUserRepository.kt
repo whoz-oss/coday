@@ -101,7 +101,7 @@ private fun usersCountCypher(filters: UsersListFilters): Pair<String, Map<String
 /**
  * The MATCH/WHERE selecting the listed users. Every caller-supplied value is a bound parameter and the text matches
  * are literal, so the filter text cannot change the statement. The CONTAINS matches are case-sensitive and not wrapped
- * in a function, so the TEXT indexes `user_externalId_text` and `user_email_text` can serve them; the range index
+ * in a function, so the TEXT indexes `user_externalId_text_index` and `user_email_text_index` can serve them; the range index
  * `user_externalId` serves the sort and the cursor. "Active" is the `removed` property, like every other user and
  * namespace read.
  * On the namespace path, `WITH DISTINCT u` is a deliberate planner barrier that reads the namespace's links first
