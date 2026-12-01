@@ -150,6 +150,39 @@ describe('NotificationBellComponent', () => {
       expect(document.activeElement).toBe(button())
     })
 
+    it('with several bells mounted, Escape closes the open one and focuses its own button', () => {
+      // The case shell mounts a hidden bell (mobile topbar) before the visible one (sidebar).
+      const hidden = fixture
+      const visible = TestBed.createComponent(NotificationBellComponent)
+      hidden.detectChanges()
+      visible.detectChanges()
+      const visibleElement = visible.nativeElement as HTMLElement
+      const visibleButton = visibleElement.querySelector('.notification-bell__button') as HTMLButtonElement
+
+      visibleButton.click()
+      visible.detectChanges()
+      hidden.detectChanges()
+      expect(visibleElement.querySelector('[role="dialog"]')).not.toBeNull()
+      expect((hidden.nativeElement as HTMLElement).querySelector('[role="dialog"]')).toBeNull()
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      visible.detectChanges()
+      hidden.detectChanges()
+
+      expect(visibleElement.querySelector('[role="dialog"]')).toBeNull()
+      expect(inbox.setOpen).toHaveBeenCalledTimes(2)
+      expect(inbox.setOpen).toHaveBeenLastCalledWith(false)
+      expect(document.activeElement).toBe(visibleButton)
+    })
+
+    it('releases the shared open flag when an open bell is destroyed', () => {
+      openPanel()
+
+      fixture.destroy()
+
+      expect(inbox.setOpen).toHaveBeenLastCalledWith(false)
+    })
+
     it('closes on a click outside', () => {
       openPanel()
       ;(element().querySelector('.notification-bell__backdrop') as HTMLElement).click()

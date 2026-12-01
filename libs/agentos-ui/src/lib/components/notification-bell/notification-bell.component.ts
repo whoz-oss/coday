@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
   HostListener,
   inject,
@@ -38,6 +39,11 @@ interface NotificationView {
  *
  * An entry is a button: clicking it marks it read and, when it names a case the user can still read, opens it.
  * The panel is a dialog: Escape and a click outside close it, and focus returns to the bell.
+ *
+ * The bell is mounted several times at once (the case shell renders the mobile topbar, hidden by CSS on wide screens,
+ * and the sidebar). Whether this instance's panel is open is therefore its own state; the shared inbox state only
+ * knows that some panel is open, which is what drives the polling. Escape acts on the open instance alone, so the focus
+ * returns to the button the user can actually see.
  */
 @Component({
   selector: 'agentos-notification-bell',
@@ -49,11 +55,13 @@ interface NotificationView {
 export class NotificationBellComponent {
   private readonly inbox = inject(NotificationInboxStateService)
   private readonly companionNavigation = inject(CompanionNavigationService)
+  private readonly destroyRef = inject(DestroyRef)
 
   readonly variant = input<NotificationBellVariant>('sidebar')
 
   protected readonly unreadCount = this.inbox.unreadCount
-  protected readonly open = this.inbox.open
+  /** Whether the panel of this very instance is open. */
+  protected readonly isOpen = signal(false)
   protected readonly loading = this.inbox.loading
   protected readonly hasMore = this.inbox.hasMore
 
@@ -77,23 +85,30 @@ export class NotificationBellComponent {
 
   constructor() {
     this.inbox.start()
+    // A shell switch must not leave the poll running behind a panel that no longer exists.
+    this.destroyRef.onDestroy(() => {
+      if (this.isOpen()) this.inbox.setOpen(false)
+    })
   }
 
   protected toggle(event: MouseEvent): void {
-    if (this.open()) {
+    if (this.isOpen()) {
       this.close()
-      return
+    } else {
+      this.place((event.currentTarget as HTMLElement).getBoundingClientRect())
+      this.isOpen.set(true)
+      this.inbox.setOpen(true)
+      // The panel exists once the change detection ran: focus it for keyboard and screen reader users.
+      setTimeout(() => this.panel()?.nativeElement.focus(), 0)
     }
-    this.place((event.currentTarget as HTMLElement).getBoundingClientRect())
-    this.inbox.setOpen(true)
-    // The panel exists once the change detection ran: focus it for keyboard and screen reader users.
-    setTimeout(() => this.panel()?.nativeElement.focus(), 0)
   }
 
   protected close(returnFocus = true): void {
-    if (!this.open()) return
-    this.inbox.setOpen(false)
-    if (returnFocus) this.button()?.nativeElement.focus()
+    if (this.isOpen()) {
+      this.isOpen.set(false)
+      this.inbox.setOpen(false)
+      if (returnFocus) this.button()?.nativeElement.focus()
+    }
   }
 
   @HostListener('document:keydown.escape')
@@ -103,9 +118,10 @@ export class NotificationBellComponent {
 
   protected select(view: NotificationView): void {
     if (view.unread) this.inbox.markRead(view.item.id)
-    if (!view.target) return
-    this.close(false)
-    this.companionNavigation.navigateTo(view.target.namespaceId, view.target.caseId)
+    if (view.target) {
+      this.close(false)
+      this.companionNavigation.navigateTo(view.target.namespaceId, view.target.caseId)
+    }
   }
 
   protected markAllRead(): void {

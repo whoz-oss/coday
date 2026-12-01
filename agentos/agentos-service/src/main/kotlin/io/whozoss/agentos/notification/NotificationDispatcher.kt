@@ -52,8 +52,17 @@ class NotificationDispatcher(
                 // A concurrent publication of the same key won the unique constraint: it is the original.
                 recorder.findDuplicate(event) ?: throw e
             }
-        if (recorded.duplicate) return NotificationPublishReceipt(recorded.notification.id, duplicate = true)
+        return when {
+            recorded.duplicate -> NotificationPublishReceipt(recorded.notification.id, duplicate = true)
+            else -> deliver(event, recorded)
+        }
+    }
 
+    /** Attempts the pending channels of a new notification, then wakes the recipient's stream if the inbox got it. */
+    private fun deliver(
+        event: NotificationEvent,
+        recorded: RecordedNotification,
+    ): NotificationPublishReceipt {
         val deliveries = recorded.deliveries.map { attempt(event, recorded, it) }
         val inAppAccepted =
             deliveries.any { it.channelId == NotificationIds.IN_APP && it.state == NotificationDeliveryState.ACCEPTED }

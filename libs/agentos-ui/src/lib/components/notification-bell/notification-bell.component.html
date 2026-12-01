@@ -2,11 +2,11 @@
   #bellButton
   type="button"
   class="notification-bell__button"
-  [class.notification-bell__button--open]="open()"
+  [class.notification-bell__button--open]="isOpen()"
   [class.notification-bell__button--topbar]="variant() === 'topbar'"
   [attr.aria-label]="ariaLabel()"
   aria-haspopup="dialog"
-  [attr.aria-expanded]="open()"
+  [attr.aria-expanded]="isOpen()"
   title="Notifications"
   (click)="toggle($event)"
 >
@@ -16,7 +16,7 @@
   }
 </button>
 
-@if (open()) {
+@if (isOpen()) {
   <div class="notification-bell__backdrop" role="presentation" (click)="close()"></div>
   <div
     #panel

@@ -35,9 +35,10 @@ class NotificationRecorder(
         }
 
     @Transactional
-    fun record(event: NotificationEvent): RecordedNotification {
-        findDuplicate(event)?.let { return it }
+    fun record(event: NotificationEvent): RecordedNotification = findDuplicate(event) ?: recordNew(event)
 
+    /** Runs inside the transaction of [record], which is the only caller. */
+    private fun recordNew(event: NotificationEvent): RecordedNotification {
         val type =
             requireNotNull(catalog.type(event.typeId)) { "Unknown notification type '${event.typeId.value}'" }
         val category =
