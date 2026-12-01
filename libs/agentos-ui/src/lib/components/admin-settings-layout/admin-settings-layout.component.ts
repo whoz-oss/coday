@@ -42,6 +42,7 @@ export class AdminSettingsLayoutComponent {
     {
       label: 'System',
       items: [
+        { label: 'Notifications', commands: ['notifications'] },
         { label: 'Configuration', commands: ['configuration'] },
         { label: 'Caches', commands: ['caches'] },
       ],

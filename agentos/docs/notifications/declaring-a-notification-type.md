@@ -46,6 +46,9 @@ class ReportsCatalogProvider : NotificationCatalogProvider {
 - **`visibility`** (optional) hides the type from the catalog view. Only `requiredRole = "SUPER_ADMIN"` is evaluated; any other role hides
   the type. `requiredEntityPermission` cannot be evaluated without an entity: it applies at delivery time only.
 - A **duplicate** category or type id, or a type of an unknown category, stops the startup with a message naming the id and both providers.
+- **An administrator may turn the type off, or override its default per channel**, for the whole instance (see
+  [administering-notifications.md](administering-notifications.md)). Those settings are stored against the type id too, so the id must stay
+  stable for them as well. You write nothing for it: a disabled type is simply not sent and not shown to users.
 
 ## 2. Publish it
 
