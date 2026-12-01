@@ -114,6 +114,17 @@ data class WorkflowStepResponsibility(
         if (name != null) put("name", name)
         if (model != null) put("model", model)
     }
+
+    companion object {
+        /** Reads trusted, already validated persisted data. */
+        fun fromJson(raw: Map<*, *>?): WorkflowStepResponsibility? = raw?.let {
+            WorkflowStepResponsibility(
+                ResponsibilityKind.fromWire(it["kind"] as? String) ?: ResponsibilityKind.AGENT,
+                it["name"] as? String,
+                it["model"] as? String,
+            )
+        }
+    }
 }
 
 /** One step of a workflow definition. */
@@ -127,7 +138,25 @@ data class WorkflowStepDefinition(
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
     val outcomeTransitions: OutcomeTransitions? = null,
-)
+) {
+    companion object {
+        /** Rebuilds a step from an already validated projection. */
+        fun fromProjection(raw: Map<*, *>): WorkflowStepDefinition? {
+            val id = raw["id"] as? String ?: return null
+            return WorkflowStepDefinition(
+                id = id,
+                name = raw["name"] as? String ?: id,
+                responsibility = WorkflowStepResponsibility.fromJson(raw["responsibility"] as? Map<*, *>)
+                    ?: WorkflowStepResponsibility(ResponsibilityKind.AGENT),
+                dependsOn = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                contract = WorkflowStepContract.fromJson(raw),
+                decision = WorkflowDecision.parse(raw["decision"]),
+                join = raw["join"] as? String,
+                outcomeTransitions = OutcomeTransitions.parse(raw["outcomeTransitions"]),
+            )
+        }
+    }
+}
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
 data class WorkflowStepContract(

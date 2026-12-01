@@ -29,6 +29,7 @@ import java.util.UUID
 import java.nio.file.Path
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
 import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
@@ -452,14 +453,15 @@ class BridgeRecoveryWorker(
         acquireRecoveryOccupancy(candidate)
         val boundAttempt = attempts.find(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
             ?: error("Recovery attempt disappeared after occupancy binding")
+        val projectionStep = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.firstOrNull { it["id"] == attempt.stepId }
         val binding = TrustedCaseBinding(
             caseId = attempt.caseId,
             attemptId = attempt.attemptId,
             namespaceId = attempt.namespaceId,
             parentCaseId = attempt.parentCaseId,
             title = if (attempt.parentCaseId != null) {
-                val steps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
-                val label = steps.firstOrNull { it["id"] == attempt.stepId }?.get("name") as? String
+                val label = projectionStep?.get("name") as? String
                 stepCaseTitle(stepLabel = label?.takeIf { it.isNotBlank() } ?: attempt.stepId, attemptNumber = attempt.attemptNumber)
             } else {
                 rootCaseTitle(instance.instance)
@@ -471,9 +473,7 @@ class BridgeRecoveryWorker(
             externalUserId = externalUserId,
             scope = candidate.scope,
             // The model is read from the projection step so a redriven creation keeps the declared override.
-            modelName = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
-                ?.firstOrNull { it["id"] == attempt.stepId }
-                ?.let { (it["responsibility"] as? Map<*, *>)?.get("model") as? String },
+            modelName = WorkflowStepResponsibility.fromJson(projectionStep?.get("responsibility") as? Map<*, *>)?.model,
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,

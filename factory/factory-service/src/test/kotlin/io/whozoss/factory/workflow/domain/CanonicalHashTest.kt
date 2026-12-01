@@ -167,8 +167,10 @@ class CanonicalHashTest {
         // No model: the normalized definition carries no `model` key, so the digest is the historical one.
         assertThat(canonicalizeWorkflowDefinition(plain.definition)).doesNotContain("\"model\"")
         assertThat(hashWorkflowDefinition(plain.definition))
-            .isEqualTo(hashWorkflowDefinition(WorkflowDefinitionValidator.validate(legacy).let { (it as WorkflowDefinitionValidation.Valid).definition }))
+            .isEqualTo("d0bd249bb7c097e64e3bbfc3f03d19cd8977409e3b9cdf318184f080286321a4")
             .isNotEqualTo(hashWorkflowDefinition(overridden.definition))
+        assertThat(hashWorkflowDefinition(overridden.definition))
+            .isEqualTo(hashWorkflowDefinition((WorkflowDefinitionValidator.validate(withModel) as WorkflowDefinitionValidation.Valid).definition))
         assertThat(canonicalizeWorkflowDefinition(overridden.definition)).contains("\"model\":\"small\"")
     }
 
