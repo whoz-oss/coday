@@ -1180,8 +1180,11 @@ paths:
         \ and that is currently active. It also carries a 'namespace-case-list-updated'\
         \ event, payload '{\"namespaceId\":\"...\"}', for every namespace the user\
         \ can read: reload GET /api/cases/by-parentId/{namespaceId}/mine when it arrives,\
-        \ instead of opening a stream per namespace. Use the browser EventSource API\
-        \ to consume this endpoint, not a regular HTTP client."
+        \ instead of opening a stream per namespace. It also carries a 'notification-created'\
+        \ event, payload '{\"id\":\"...\"}', each time a notification is added to\
+        \ the inbox of the current user: refetch GET /api/notifications/inbox/unread-count.\
+        \ The frame is a wake-up hint only, the inbox is the record. Use the browser\
+        \ EventSource API to consume this endpoint, not a regular HTTP client."
       operationId: streamMyEventsGlobalCaseEventSse
       responses:
         "200":
@@ -3375,6 +3378,124 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/notifications/catalog:
+    get:
+      operationId: getNotificationCatalog
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationCatalog"
+          description: OK
+      summary: "Categories and types the caller can configure, with the available\
+        \ channels"
+      tags:
+      - notifications
+  /api/notifications/inbox:
+    get:
+      operationId: getNotificationInbox
+      parameters:
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+          description: OK
+      summary: "The caller's inbox: unread first, then newest first"
+      tags:
+      - notifications
+  /api/notifications/inbox/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationMarkAllRead"
+          description: OK
+      summary: Marks every notification of the caller read
+      tags:
+      - notifications
+  /api/notifications/inbox/unread-count:
+    get:
+      operationId: getNotificationUnreadCount
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationUnreadCount"
+          description: OK
+      summary: "Number of unread, unexpired notifications of the caller"
+      tags:
+      - notifications
+  /api/notifications/inbox/{id}/read:
+    patch:
+      operationId: markNotificationRead
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Marks one of the caller's notifications read; 404 for anyone else's
+      tags:
+      - notifications
+  /api/notifications/preferences:
+    get:
+      operationId: getNotificationPreferences
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NotificationPreference"
+          description: OK
+      summary: The explicit choices of the caller
+      tags:
+      - notifications
+    put:
+      description: A change with enabled=null returns the pair to its default. 400
+        on an unknown type or a channel the type does not allow; nothing is written
+        then. Returns the catalog as it is after the update.
+      operationId: updateNotificationPreferences
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationPreferencesUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationCatalog"
+          description: OK
+      summary: Sets or resets choices of the caller
+      tags:
+      - notifications
   /api/oauth/callback:
     post:
       description: "Called by the frontend popup after the OAuth provider redirects\
@@ -6862,6 +6983,213 @@ components:
       required:
       - namespaceExternalId
       - role
+    NotificationCatalog:
+      type: object
+      description: "What the caller can configure: only the visible types and the\
+        \ channels that are available."
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationCategory"
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationChannel"
+      required:
+      - categories
+      - channels
+    NotificationCategory:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        policy:
+          type: string
+          description: "OPT_OUT: received by default. OPT_IN: off until turned on.\
+            \ MIXED: differs by channel."
+          enum:
+          - OPT_IN
+          - OPT_OUT
+          - MIXED
+        subgroup:
+          type: string
+        title:
+          type: string
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationType"
+      required:
+      - description
+      - id
+      - policy
+      - title
+      - types
+    NotificationChannel:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - description
+      - id
+      - title
+    NotificationEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+      required:
+      - id
+      - type
+    NotificationItem:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        entity:
+          $ref: "#/components/schemas/NotificationEntity"
+          description: Null when the caller can no longer read the entity.
+        expiresAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        readAt:
+          type: string
+          format: date-time
+        title:
+          type: string
+          description: Label of the type; the type id when the type is no longer registered.
+        typeId:
+          type: string
+        variables:
+          $ref: "#/components/schemas/JsonNode"
+          description: Semantic values of the type. Empty when the caller can no longer
+            read the entity.
+      required:
+      - createdAt
+      - expiresAt
+      - id
+      - title
+      - typeId
+      - variables
+    NotificationMarkAllRead:
+      type: object
+      properties:
+        updated:
+          type: integer
+          format: int32
+      required:
+      - updated
+    NotificationPage:
+      type: object
+      properties:
+        hasMore:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationItem"
+        unreadCount:
+          type: integer
+          format: int32
+      required:
+      - hasMore
+      - items
+      - unreadCount
+    NotificationPreference:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+        typeId:
+          type: string
+      required:
+      - channelId
+      - enabled
+      - typeId
+    NotificationPreferenceChange:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+          description: The choice; null returns to the default and stores nothing.
+        typeId:
+          type: string
+      required:
+      - channelId
+      - typeId
+    NotificationPreferencesUpdateRequest:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationPreferenceChange"
+      required:
+      - changes
+    NotificationType:
+      type: object
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationTypeChannel"
+        description:
+          type: string
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - channels
+      - description
+      - id
+      - title
+    NotificationTypeChannel:
+      type: object
+      properties:
+        channelId:
+          type: string
+        defaultEnabled:
+          type: boolean
+          description: What applies when the caller makes no choice.
+        enabled:
+          type: boolean
+          description: "What applies to the caller now: their choice, else the default."
+        overridden:
+          type: boolean
+          description: True when the caller made an explicit choice for this channel.
+      required:
+      - channelId
+      - defaultEnabled
+      - enabled
+      - overridden
+    NotificationUnreadCount:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int32
+      required:
+      - count
     OAuthCallbackRequest:
       type: object
       properties:
