@@ -1153,14 +1153,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
         ref.changeDetectorRef.detectChanges()
         return { ref, host: ref.location.nativeElement as HTMLElement }
       }
-      const chip = (host: HTMLElement, kind: 'model' | 'effort'): HTMLButtonElement =>
-        host.querySelector<HTMLButtonElement>(`.case-settings__chip--${kind}`)!
+      const chip = (host: HTMLElement): HTMLButtonElement =>
+        host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
 
-      it('shows the agent defaults, and no select', () => {
+      it('shows one chip, with the agent defaults, and no select', () => {
         const { ref, host } = render()
 
-        expect(chip(host, 'model').textContent?.trim()).toBe('model: agent default')
-        expect(chip(host, 'effort').textContent?.trim()).toBe('effort: default')
+        expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
+        expect(chip(host).textContent?.trim()).toBe('default · agent default')
         expect(host.querySelector('select')).toBeNull()
         ref.destroy()
       })
@@ -1171,56 +1171,74 @@ describe('CaseHomeComponent — first message with attachments', () => {
         await submitText(ref, '/effort xhigh')
         ref.changeDetectorRef.detectChanges()
 
-        expect(chip(host, 'model').textContent?.trim()).toBe('model: BIG')
-        expect(chip(host, 'effort').textContent?.trim()).toBe('effort: xhigh')
+        expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
         ref.destroy()
       })
 
-      it('opens the same pickers as the commands, with the way back to the defaults', () => {
+      it('opens the popover, with the same models as the command, the way back to the default first', () => {
         const { ref, host } = render()
 
-        chip(host, 'model').click()
+        chip(host).click()
         ref.changeDetectorRef.detectChanges()
-        expect(
-          autocomplete(ref)
-            .modelSuggestions()
-            .map((c) => c.model)
-        ).toEqual(MODELS)
-        expect(host.querySelector('agentos-model-autocomplete')).not.toBeNull()
+        expect(host.querySelector('agentos-model-effort-popover')).not.toBeNull()
+        expect(chip(host).getAttribute('aria-expanded')).toBe('true')
 
-        chip(host, 'effort').click()
+        host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
         ref.changeDetectorRef.detectChanges()
-        expect(autocomplete(ref).effortSuggestions()[0]?.effort).toBeNull()
-        expect(host.querySelector('agentos-effort-autocomplete')).not.toBeNull()
-        expect(host.querySelector('agentos-model-autocomplete')).toBeNull()
+        const labels = Array.from(host.querySelectorAll('agentos-model-effort-popover [role="option"]')).map((o) =>
+          o.querySelector('.ds-option-list__label')?.textContent?.trim()
+        )
+        expect(labels).toEqual(['Default', 'BIG', 'SMALL', 'claude-haiku', 'claude-opus'])
         ref.destroy()
       })
 
-      it('holds the entry picked from a chip picker, the way back included', () => {
+      it('holds the entry picked from the popover list, the way back included', () => {
         const { ref, host } = render()
-        chip(host, 'model').click()
-        ref.changeDetectorRef.detectChanges()
-        host.querySelectorAll<HTMLLIElement>('agentos-model-autocomplete li')[1]!.click()
-        ref.changeDetectorRef.detectChanges()
+        const pick = (index: number): void => {
+          chip(host).click()
+          ref.changeDetectorRef.detectChanges()
+          host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
+          ref.changeDetectorRef.detectChanges()
+          host.querySelectorAll<HTMLElement>('agentos-model-effort-popover [role="option"]')[index]!.click()
+          ref.changeDetectorRef.detectChanges()
+          // Done with the popover: the next pick opens it again from the chip.
+          chip(host).click()
+          ref.changeDetectorRef.detectChanges()
+        }
+
+        pick(1)
         expect(ref.instance['modelName']()).toBe('BIG')
-
-        chip(host, 'model').click()
-        ref.changeDetectorRef.detectChanges()
-        host.querySelectorAll<HTMLLIElement>('agentos-model-autocomplete li')[0]!.click()
-        ref.changeDetectorRef.detectChanges()
+        pick(0)
         expect(ref.instance['modelName']()).toBeNull()
         ref.destroy()
       })
 
-      it('leaves the chips inert once the case exists', async () => {
+      it('holds the level moved to on the slider, once it has rested', fakeAsync(() => {
+        const { ref, host } = render()
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+
+        host
+          .querySelector('[role="slider"]')!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
+        ref.changeDetectorRef.detectChanges()
+        tick(300)
+
+        expect(ref.instance['reasoningEffort']()).toBe(ReasoningEffort.MAX)
+        ref.destroy()
+      }))
+
+      it('leaves the chip inert once the case exists', async () => {
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
         const { ref, host } = render()
         api.addMessageCase.mockReturnValueOnce(throwError(() => new Error('Message not accepted')))
         await submitText(ref, 'hello')
         ref.changeDetectorRef.detectChanges()
 
-        expect(chip(host, 'model').disabled).toBe(true)
-        expect(chip(host, 'effort').disabled).toBe(true)
+        expect(chip(host).disabled).toBe(true)
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+        expect(host.querySelector('agentos-model-effort-popover')).toBeNull()
         errorSpy.mockRestore()
         ref.destroy()
       })

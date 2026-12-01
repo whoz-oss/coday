@@ -27,6 +27,14 @@
   display: none;
 }
 
+// The popover of the chip: anchored on the left above the composer, as wide as its content (the inline pickers of
+// the typed commands span the composer). The list of models scrolls inside it.
+.case-settings__picker--popover {
+  right: auto;
+  width: min(20rem, 100%);
+  --ds-option-list-max-height: min(320px, 50dvh);
+}
+
 .case-settings__chip {
   flex-shrink: 0;
   max-width: 16rem;
@@ -67,13 +75,7 @@
   }
 }
 
-// The chip is a flex container, which cannot ellipsize its own text: the value does. The key keeps its trailing
-// space, which a flex item would otherwise trim.
-.case-settings__chip-key {
-  flex: none;
-  white-space: pre;
-}
-
+// The chip is a flex container, which cannot ellipsize its own text: the value does.
 .case-settings__chip-value {
   min-width: 0;
   overflow: hidden;
@@ -112,17 +114,20 @@
     animation-name: case-settings-sheet-in;
   }
 
-  // Only the value: the key is in the title and the aria-label. Comfortable to tap (WCAG 2.5.5 level, beyond the
-  // 24px minimum of 2.5.8).
+  // The popover is the sheet: full width, its list as tall as the sheet allows (minus the header and the safe area).
+  .case-settings__picker--popover {
+    width: auto;
+    --ds-option-list-max-height: calc(70dvh - 4rem - env(safe-area-inset-bottom));
+    --ds-option-list-item-min-height: 44px;
+  }
+
+  // Comfortable to tap (WCAG 2.5.5 level, beyond the 24px minimum of 2.5.8). One chip: it can be wider than the two
+  // short ones were, so that `medium · BIG` still fits.
   .case-settings__chip {
-    max-width: 7rem;
+    max-width: 10rem;
     min-width: 44px;
     min-height: 44px;
     justify-content: center;
-  }
-
-  .case-settings__chip-key {
-    display: none;
   }
 }
 
