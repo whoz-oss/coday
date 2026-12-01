@@ -477,6 +477,21 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `an active orphan blocks archiving even after many terminal orphans`() {
+        val type = "many-orphans"
+        postJson(REGISTER_PATH, adminToken, validDefinition(type))
+        val org = organizationOf(type)
+        repeat(51) { seedOrphanInstance(org, type, "completed") }
+        seedOrphanInstance(org, type, "running")
+        pinMigration.migrate()
+
+        val response = delete("$REGISTER_PATH/$type/1.0.0", adminToken)
+        assertThat(response.statusCode.value()).isEqualTo(409)
+        assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
+        assertThat(data(get("$REGISTER_PATH/$type/1.0.0", adminToken))["status"]).isEqualTo("ACTIVE")
+    }
+
+    @Test
     fun `finished, failed, cancelled, removed and purged runs never block archiving`() {
         val type = "free-runs"
         registerTwoVersions(type)

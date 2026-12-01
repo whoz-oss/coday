@@ -454,6 +454,11 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
             pluginManager = pluginManager,
         )
 
+        // The parent catalog seeder must preserve an archived bundled latest version.
+        val archived = catalog.load().first { it.workflowType == "accessibility-ticket" && it.version == "1.3.0" }
+        workflowRepository.saveDefinition(scope, archived)
+        assertThat(workflowRepository.deleteDefinition(scope, archived.workflowType, archived.version)).isTrue()
+
         // 1. Start the parent Run (and verify startRun idempotency on replay)
         val started = runService.startRun(
             actorId = "test-user",
@@ -482,6 +487,8 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(replayedStart.fragments).hasSize(1)
         assertThat(started.rootCaseId).isEqualTo(expectedRootCaseId)
         assertThat(started.domainRevision).isEqualTo(1L)
+        assertThat(started.flowVersions["accessibility-ticket"]).isEqualTo("1.2.0")
+        assertThat(workflowRepository.findDefinition(scope, archived.workflowType, archived.version)!!.status).isEqualTo("DEPRECATED")
 
         val fragment1Id = started.fragments.single().fragmentId
         assertThat(fragment1Id).isEqualTo("${runId}__f1")

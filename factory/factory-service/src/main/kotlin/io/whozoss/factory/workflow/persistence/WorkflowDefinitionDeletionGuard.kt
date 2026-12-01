@@ -106,7 +106,6 @@ class WorkflowDefinitionDeletionGuard(
             OPTIONAL MATCH (p:WorkflowProjection {id: i.id})
             WITH i, p WHERE p IS NULL
             RETURN i.instance AS instance
-            LIMIT 50
             """.trimIndent(),
         ).bindAll(mapOf("organizationId" to organizationId, "pinKey" to pinKey)).fetch().all()
         return rows.any { row ->

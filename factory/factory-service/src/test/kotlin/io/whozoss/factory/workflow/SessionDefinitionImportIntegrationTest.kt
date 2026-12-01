@@ -265,6 +265,15 @@ class SessionDefinitionImportIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `seeding leaves an archived bundled definition archived`() {
+        val record = catalogue.load().first()
+        seeder.seed(scope)
+        assertThat(workflowService.deleteDefinition(scope, record.workflowType, record.version)).isTrue()
+        assertThat(seeder.seed(scope)).isEmpty()
+        assertThat(workflowRepository.findDefinition(scope, record.workflowType, record.version)!!.status).isEqualTo("DEPRECATED")
+    }
+
+    @Test
     fun `a cyclic session definition is rejected before persistence`() {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
