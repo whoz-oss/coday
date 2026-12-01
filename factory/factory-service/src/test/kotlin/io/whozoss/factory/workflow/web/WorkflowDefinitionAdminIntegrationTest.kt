@@ -432,7 +432,11 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
         val json = postJson(REGISTER_PATH, adminToken, definition)
         val upload = postMultipart(UPLOAD_PATH, adminToken, "same.json", objectMapperJson(definition))
-        listOf(json, upload).forEach { response ->
+        val createOnly = restTemplate.exchange(
+            REGISTER_PATH, HttpMethod.POST,
+            HttpEntity(definition, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }), mapType(),
+        )
+        listOf(json, upload, createOnly).forEach { response ->
             assertThat(response.statusCode.value()).isEqualTo(409)
             assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
         }
@@ -481,9 +485,16 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         val type = "many-orphans"
         postJson(REGISTER_PATH, adminToken, validDefinition(type))
         val org = organizationOf(type)
-        repeat(51) { seedOrphanInstance(org, type, "completed") }
+        repeat(151) { seedOrphanInstance(org, type, "completed") }
         seedOrphanInstance(org, type, "running")
         pinMigration.migrate()
+        // Sort the active instance after all terminal rows, so the second page must be inspected.
+        neo4jDriver.session().use { session ->
+            session.run(
+                "MATCH (i:WorkflowInstance {organizationId: ${'$'}org, pinnedDefinition: ${'$'}pin}) WHERE i.instance CONTAINS 'running' SET i.id = 'zzzz-active-orphan'",
+                mapOf("org" to org, "pin" to "$type@1.0.0"),
+            ).consume()
+        }
 
         val response = delete("$REGISTER_PATH/$type/1.0.0", adminToken)
         assertThat(response.statusCode.value()).isEqualTo(409)

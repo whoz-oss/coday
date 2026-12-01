@@ -125,8 +125,9 @@ p {
   padding: 2px 10px;
   font-size: 12px;
   color: var(--sf-text-muted);
-  border: 1px solid var(--sf-outline);
-  border-radius: 999px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-pill, 0);
+  background: var(--color-surface-muted);
 }
 
 .page {

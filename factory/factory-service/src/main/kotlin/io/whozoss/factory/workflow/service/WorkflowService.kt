@@ -170,7 +170,7 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Deletes a definition; `false` when no definition matches the given identity. */
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
     fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
         repository.deleteDefinition(scope, workflowType, version)
@@ -188,6 +188,7 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
     fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
         repository.deleteDefinition(scope, workflowType, version)

@@ -30,7 +30,7 @@ paths:
         Submit the canonical definition object. Identical canonical content at the same type/version
         is idempotent and returns the same identity/hash. Different content at that identity is rejected
         with 409; choose a new version. Archived versions cannot be registered again, even with identical content.
-        No overwrite, hard delete, active-run mutation or implicit execution.
+        No overwrite, delete, active-run mutation or implicit execution.
       requestBody:
         $ref: '#/components/requestBodies/Definition'
       responses:
@@ -68,23 +68,6 @@ paths:
         '200': { description: 'data contains workflowType, version, definitionHash, definition and status; archived versions remain readable.' }
         '401': { description: Operator authentication required. }
         '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in this organization. }
-    delete:
-      operationId: archive_definition
-      summary: Archive a registered version; the operation is idempotent.
-      parameters:
-        - name: workflowType
-          in: path
-          required: true
-          schema: { type: string, maxLength: 128 }
-        - name: version
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        '200': { description: 'data contains deleted=true, status=DEPRECATED, workflowType and version.' }
-        '401': { description: Operator authentication required. }
-        '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in this organization. }
-        '409': { description: WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN when an active run pins this version. }
 components:
   requestBodies:
     Definition:

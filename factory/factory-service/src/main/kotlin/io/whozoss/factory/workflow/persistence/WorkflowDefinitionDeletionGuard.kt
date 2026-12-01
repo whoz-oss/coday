@@ -60,9 +60,9 @@ class WorkflowDefinitionDeletionGuard(
     }
 
     /**
-     * Refuses archiving while a non-terminal run uses the exact `type@version`. Three sources are checked: the scalar
-     * projection (lifecycle active and non-terminal status), the parent Run pins, and the instance-without-projection
-     * fallback whose run status lives only in the instance JSON.
+     * Refuses archiving while an active workflow uses the exact `type@version`, or a non-terminal parent Run
+     * has it in its frozen catalog. The latter protects future fragments, even if the flow is not yet in use.
+     * Also checks legacy instances without projections, whose run status lives only in the instance JSON.
      */
     fun assertNoActiveRuns(organizationId: String, type: String, version: String) {
         val pinKey = "$type@$version"
@@ -88,8 +88,8 @@ class WorkflowDefinitionDeletionGuard(
         if (activeProjection || activeParentRun || hasActiveInstanceWithoutProjection(organizationId, pinKey)) {
             throw workflowException(
                 WorkflowErrorCodes.WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN,
-                "Cannot archive '$pinKey': at least one active run uses this definition. Wait until it finishes or stop it, then retry. " +
-                    "Finished, failed, cancelled and destroyed runs do not block archiving.",
+                "Cannot archive '$pinKey': an active workflow uses this definition or an active parent Run has it in its frozen catalog and may use it later. " +
+                    "Wait until the run finishes or stop it, then retry. Finished, failed, cancelled and destroyed runs do not block archiving.",
             )
         }
     }
@@ -99,19 +99,25 @@ class WorkflowDefinitionDeletionGuard(
      * only in the instance JSON, so a non-terminal or unreadable status blocks archiving.
      */
     private fun hasActiveInstanceWithoutProjection(organizationId: String, pinKey: String): Boolean {
-        val rows = client.query(
-            """
-            MATCH (i:WorkflowInstance {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey})
-            WHERE i.status = 'active'
-            OPTIONAL MATCH (p:WorkflowProjection {id: i.id})
-            WITH i, p WHERE p IS NULL
-            RETURN i.instance AS instance
-            """.trimIndent(),
-        ).bindAll(mapOf("organizationId" to organizationId, "pinKey" to pinKey)).fetch().all()
-        return rows.any { row ->
-            val raw = row["instance"] as? String ?: return@any true
-            val status = runCatching { objectMapper.readValue(raw, Map::class.java)["status"] as? String }.getOrNull()
-            status == null || !WorkflowStatuses.isTerminal(status)
+        // Keyset pagination bounds memory without overlooking a blocking instance beyond the first page.
+        var after = ""
+        while (true) {
+            val rows = client.query(
+                """
+                MATCH (i:WorkflowInstance {organizationId: ${'$'}organizationId, pinnedDefinition: ${'$'}pinKey})
+                WHERE i.status = 'active' AND i.id > ${'$'}after
+                OPTIONAL MATCH (p:WorkflowProjection {id: i.id})
+                WITH i, p WHERE p IS NULL
+                RETURN i.id AS id, i.instance AS instance ORDER BY id LIMIT 100
+                """.trimIndent(),
+            ).bindAll(mapOf("organizationId" to organizationId, "pinKey" to pinKey, "after" to after)).fetch().all()
+            for (row in rows) {
+                val raw = row["instance"] as? String ?: return true
+                val status = runCatching { objectMapper.readValue(raw, Map::class.java)["status"] as? String }.getOrNull()
+                if (status == null || !WorkflowStatuses.isTerminal(status)) return true
+                after = row["id"] as? String ?: return true
+            }
+            if (rows.size < 100) return false
         }
     }
 

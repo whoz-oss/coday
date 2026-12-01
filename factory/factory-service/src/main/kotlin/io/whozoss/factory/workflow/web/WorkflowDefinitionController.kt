@@ -131,7 +131,7 @@ class WorkflowDefinitionController(
     }
 
     @DeleteMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Archive (soft-delete) a workflow definition by type and version. Refused while an active run uses it.")
+    @Operation(summary = "Archive a workflow definition. Refused while an active workflow uses it or an active parent Run has it in its frozen catalog.")
     fun deleteDefinition(
         @PathVariable workflowType: String,
         @PathVariable version: String,
@@ -147,6 +147,7 @@ class WorkflowDefinitionController(
         }
         return WorkflowDataEnvelope(
             mapOf(
+                // Kept for compatibility with existing DELETE clients; the node is archived, not removed.
                 "deleted" to true,
                 "status" to WorkflowDefinitionStatuses.DEPRECATED,
                 "workflowType" to workflowType,
@@ -168,19 +169,18 @@ class WorkflowDefinitionController(
         createOnly: Boolean = false,
     ): ResponseEntity<WorkflowDataEnvelope<Map<String, Any?>>> {
         val record = validatedRecord(body)
-        if (createOnly) {
-            if (!definitionCreator.createIfAbsent(caller.scope, record)) {
-                throw workflowException(
-                    "WORKFLOW_DEFINITION_ALREADY_EXISTS",
-                    "This workflow type and version already exist. Choose a new identity; nothing was overwritten.",
-                )
-            }
-        } else if (!definitionCreator.createIfAbsent(caller.scope, record)) {
+        if (!definitionCreator.createIfAbsent(caller.scope, record)) {
             val stored = service.getDefinition(caller.scope, record.workflowType, record.version)
             if (stored?.get("status") == WorkflowDefinitionStatuses.DEPRECATED) {
                 throw workflowException(
                     WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
                     "This version is archived. Register a new version; an archived version is never reactivated.",
+                )
+            }
+            if (createOnly) {
+                throw workflowException(
+                    "WORKFLOW_DEFINITION_ALREADY_EXISTS",
+                    "This workflow type and version already exist. Choose a new identity; nothing was overwritten.",
                 )
             }
             if (stored?.get("definitionHash") != record.definitionHash) {

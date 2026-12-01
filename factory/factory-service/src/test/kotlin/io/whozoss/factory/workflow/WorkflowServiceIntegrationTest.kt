@@ -108,6 +108,41 @@ class WorkflowServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun data(result: io.whozoss.factory.workflow.service.WorkflowHttpResult): Map<String, Any?> =
         result.data as Map<String, Any?>
 
+    @Test
+    fun `type-only start selects the active version and refuses an entirely archived type`() {
+        registerDefinition("wf-version-choice", "1.0.0")
+        registerDefinition("wf-version-choice", "2.0.0")
+        assertThat(service.deleteDefinition(organizationScope, "wf-version-choice", "1.0.0")).isTrue()
+        val started = startWorkflow("wf-version-run", "wf-version-choice")
+        assertThat(data(started)["definitionVersion"]).isEqualTo("2.0.0")
+
+        registerDefinition("wf-all-archived")
+        assertThat(service.deleteDefinition(organizationScope, "wf-all-archived", "1.0.0")).isTrue()
+        assertThatThrownBy { startWorkflow("wf-no-active-version", "wf-all-archived") }
+            .isInstanceOf(WorkflowException::class.java)
+            .extracting("errorCode")
+            .isEqualTo(WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED)
+    }
+
+    @Test
+    fun `completed run remains readable and its start can be replayed after archiving`() {
+        registerDefinition("wf-archive-replay")
+        startWorkflow("wf-archive-replay-run", "wf-archive-replay")
+        val opened = service.openInteraction(
+            organizationScope, namespace, "wf-archive-replay-run", "gate", 1, "Approve?",
+            listOf(mapOf("id" to "approve", "label" to "Approve")), "open-archive-replay",
+        )
+        @Suppress("UNCHECKED_CAST")
+        val interactionId = (data(opened)["interaction"] as Map<String, Any?>)["interactionId"] as String
+        service.replyInteraction(organizationScope, namespace, "wf-archive-replay-run", interactionId, 2, "approve", null, "alice")
+        assertThat(service.deleteDefinition(organizationScope, "wf-archive-replay", "1.0.0")).isTrue()
+        assertThat(service.getProjection(organizationScope, namespace, "wf-archive-replay-run")["state"]).isEqualTo("existing")
+        assertThat(service.workflowActions(organizationScope, namespace, "wf-archive-replay-run", true, "alice")).isNotNull
+        val replay = startWorkflow("wf-archive-replay-run", "wf-archive-replay")
+        assertThat(replay.status).isEqualTo(200)
+        assertThat(data(replay)["idempotent"]).isEqualTo(true)
+    }
+
     // ------------------------------------------------------------------
     // Optimistic locking
     // ------------------------------------------------------------------

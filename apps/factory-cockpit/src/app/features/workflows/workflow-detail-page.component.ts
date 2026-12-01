@@ -69,7 +69,7 @@ export class WorkflowDetailPageComponent {
       title: 'Delete workflow',
       detail: `${definition.title || workflowType} · ${workflowType}@${version}`,
       message:
-        'Archive this registered version? It will be hidden from the Workflows list by default and can no longer be selected for new runs. Existing runs, including completed, failed, cancelled and destroyed ones, are not deleted or changed and stay readable. Archiving is refused only while an active run uses this version. To use it again, edit it and save a new version.',
+        'Archive this registered version? It will be hidden from the Workflows list by default and can no longer be selected for new runs. Existing runs, including completed, failed, cancelled and destroyed ones, are not deleted or changed and stay readable. Archiving is refused while an active workflow uses this version or an active parent Run may use it from its frozen catalog. To use it again, edit it and save a new version.',
       confirmLabel: 'Archive workflow',
       destructive: true,
     }
@@ -113,6 +113,12 @@ export class WorkflowDetailPageComponent {
   }
   protected readonly backLink = ['/workflows']
   protected readonly formatJson = formatJson
+  protected readonly authoredDefinition = computed(() => {
+    const definition = this.state.definition()
+    if (!definition) return null
+    const { registryStatus: _registryStatus, ...authored } = definition
+    return { ...authored, steps: authored.steps?.map(({ legacyContract: _legacyContract, ...step }) => step) }
+  })
   protected readonly legacyAdoption = legacyAdoption
   protected readonly codeVerificationPreset = codeVerificationPreset
   protected readonly workflowType: string
