@@ -13,7 +13,7 @@
  */
 export interface UsersListFilters {
   /**
-   * Case-insensitive literal substring match on email, externalId, firstname, lastname and the full name (\'firstname lastname\' or \'lastname firstname\'). Blank means no filter.
+   * externalId contains match (case-sensitive); email contains match (case-sensitive, accent-literal); no first/last name matching. Blank means no filter.
    */
   fullText?: string
   /**

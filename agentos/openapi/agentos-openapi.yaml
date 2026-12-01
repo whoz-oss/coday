@@ -7033,7 +7033,7 @@ components:
       properties:
         fullText:
           type: string
-          description: "externalId exact or prefix match (case-sensitive); email contains\
+          description: "externalId contains match (case-sensitive); email contains\
             \ match (case-sensitive, accent-literal); no first/last name matching.\
             \ Blank means no filter."
         namespaceId:

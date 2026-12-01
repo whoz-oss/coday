@@ -29,7 +29,7 @@ data class UsersListFilters(
     @field:Schema(description = "Only users with a direct ADMIN or MEMBER relation on this (non-removed) namespace", nullable = true)
     val namespaceId: UUID? = null,
     @field:Schema(
-        description = "externalId exact or prefix match (case-sensitive); email contains match (case-sensitive, accent-literal); " +
+        description = "externalId contains match (case-sensitive); email contains match (case-sensitive, accent-literal); " +
             "no first/last name matching. Blank means no filter.",
         nullable = true,
     )

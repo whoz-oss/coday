@@ -215,7 +215,7 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             count(fullText = "ZQ$t@") shouldBe 0
         }
 
-        "fullText matches an externalId prefix or the whole externalId, case-sensitively, but not an infix" {
+        "fullText matches an externalId substring, prefix or the whole externalId, case-sensitively" {
             val t = token()
             val a = user("Ab-$t-1")
             val b = user("Ab-$t-2")
@@ -223,7 +223,7 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             list(body(fullText = "Ab-$t")).externalIds() shouldContainExactly listOf(a, b).map { it.externalId }
             list(body(fullText = a.externalId)).externalIds() shouldContainExactly listOf(a.externalId)
             list(body(fullText = a.externalId.lowercase())).externalIds() shouldContainExactly emptyList()
-            list(body(fullText = "b-$t")).externalIds() shouldContainExactly emptyList()
+            list(body(fullText = "b-$t-")).externalIds() shouldContainExactly listOf(a, b).map { it.externalId }
             count(fullText = "Ab-$t") shouldBe 2
         }
 
@@ -238,16 +238,18 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
         "a user matching both externalId and email is listed once, and results stay in externalId order" {
             val t = token()
             val both = user("m-$t-b", email = "m-$t@mail.io")
-            val prefixOnly = user("m-$t-a")
+            val idOnly = user("m-$t-a")
             val emailOnly = user("a-$t", email = "who-m-$t@mail.io")
 
-            list(body(fullText = "m-$t")).externalIds() shouldContainExactly listOf(emailOnly, prefixOnly, both).map { it.externalId }
+            list(body(fullText = "m-$t")).externalIds() shouldContainExactly listOf(emailOnly, idOnly, both).map { it.externalId }
             count(fullText = "m-$t") shouldBe 3
         }
 
-        "the TEXT index on the user email exists" {
-            driver.session().use {
-                it.run("SHOW INDEXES YIELD name, type WHERE name = 'user_email_text' RETURN type").single()["type"].asString() shouldBe "TEXT"
+        listOf("user_email_text", "user_externalId_text").forEach { index ->
+            "the TEXT index $index exists" {
+                driver.session().use {
+                    it.run("SHOW INDEXES YIELD name, type WHERE name = '$index' RETURN type").single()["type"].asString() shouldBe "TEXT"
+                }
             }
         }
 
@@ -282,6 +284,20 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             both.externalIds() shouldContainExactly listOf(hit.externalId)
             count(ns, "ab-$t") shouldBe 1
             count(ns, "  ") shouldBe 2
+        }
+
+        "a namespace walk with fullText lists each matching member once in externalId order, a dual-link user included" {
+            val t = token()
+            val ns = namespace()
+            val matching = listOf("fx-$t-a", "fx-$t-b", "fx-$t-c", "fx-$t-d").map { user(it) }
+            matching.forEach { link(it, ns, PermissionRelation.MEMBER) }
+            link(matching[1], ns, PermissionRelation.ADMIN)
+            link(user("zz-$t"), ns, PermissionRelation.MEMBER)
+            link(user("fx-$t-e"), namespace(), PermissionRelation.MEMBER)
+
+            count(ns, "fx-$t") shouldBe 4
+            list(body(ns, "fx-$t")).externalIds() shouldContainExactly matching.map { it.externalId }
+            walk(ns, "fx-$t", limit = 2) shouldContainExactly matching.map { it.externalId }
         }
 
         listOf("""{ "limit": 0 }""", """{ "limit": 501 }""", """{ "next": "not-a-cursor!" }""", """{ "next": "${oldFormatCursor()}" }""").forEach { request ->

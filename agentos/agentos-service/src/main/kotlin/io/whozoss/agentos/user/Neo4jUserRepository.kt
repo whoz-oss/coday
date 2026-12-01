@@ -92,20 +92,21 @@ private fun usersPageCypher(
     limit: Int,
 ): Pair<String, Map<String, Any>> =
     usersScope(filters, afterExternalId).let { (scope, params) ->
-        // A user holding both ADMIN and MEMBER links is reached twice on the namespace path, hence DISTINCT.
-        val distinct = if (filters.namespaceId != null) "DISTINCT " else ""
-        $$"$$scope RETURN $${distinct}u ORDER BY u.externalId ASC LIMIT $limit" to params + ("limit" to limit)
+        $$"$$scope RETURN u ORDER BY u.externalId ASC LIMIT $limit" to params + ("limit" to limit)
     }
 
 private fun usersCountCypher(filters: UsersListFilters): Pair<String, Map<String, Any>> =
-    usersScope(filters, null).let { (scope, params) -> "$scope RETURN count(DISTINCT u)" to params }
+    usersScope(filters, null).let { (scope, params) -> "$scope RETURN count(u)" to params }
 
 /**
  * The MATCH/WHERE selecting the listed users. Every caller-supplied value is a bound parameter and the text matches
- * are literal, so the filter text cannot change the statement. The matches are case-sensitive and not wrapped in a
- * function, so `:User(externalId)` (STARTS WITH) and `user_email_text` (CONTAINS) can serve them. "Active" is the
- * `removed` property, like every other user and namespace read. `externalId IS NOT NULL` is meant to let the planner
- * read the `:User(externalId)` index in order; a namespace filter starts from the namespace's links.
+ * are literal, so the filter text cannot change the statement. The CONTAINS matches are case-sensitive and not wrapped
+ * in a function, so the TEXT indexes `user_externalId_text` and `user_email_text` can serve them; the range index
+ * `user_externalId` serves the sort and the cursor. "Active" is the `removed` property, like every other user and
+ * namespace read.
+ * On the namespace path, `WITH DISTINCT u` is a deliberate planner barrier that reads the namespace's links first
+ * (otherwise the planner cross-joins the namespace with the text-index scans) and dedupes users holding both ADMIN and
+ * MEMBER links: do not simplify it away.
  */
 private fun usersScope(
     filters: UsersListFilters,
@@ -116,7 +117,7 @@ private fun usersScope(
         filters.namespaceId
             ?.let {
                 params["namespaceId"] = it.toString()
-                $$"MATCH (n:Namespace {id: $namespaceId}) WHERE NOT COALESCE(n.removed, false) MATCH (u:User)-[:ADMIN|MEMBER]->(n)"
+                $$"MATCH (n:Namespace {id: $namespaceId}) WHERE NOT COALESCE(n.removed, false) MATCH (u:User)-[:ADMIN|MEMBER]->(n) WITH DISTINCT u"
             } ?: "MATCH (u:User)"
     val predicates = mutableListOf("u.externalId IS NOT NULL", "NOT COALESCE(u.removed, false)")
     afterExternalId?.let {
@@ -124,7 +125,7 @@ private fun usersScope(
         params["afterExternalId"] = it
     }
     filters.fullText?.takeIf { it.isNotBlank() }?.let {
-        predicates += $$"(u.externalId STARTS WITH $fullText OR u.email CONTAINS $fullText)"
+        predicates += $$"(u.externalId CONTAINS $fullText OR u.email CONTAINS $fullText)"
         params["fullText"] = it
     }
     return "$match WHERE ${predicates.joinToString(" AND ")}" to params
