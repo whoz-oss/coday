@@ -753,6 +753,33 @@ describe('FactoryApiService', () => {
   })
 
   describe('workflow definitions', () => {
+    it('requests archived definitions only when explicitly enabled', () => {
+      service.getWorkflowDefinitions().subscribe()
+      const defaultRequest = http.expectOne('/api/factory/workflow-definitions')
+      expect(defaultRequest.request.params.has('includeDeprecated')).toBe(false)
+      defaultRequest.flush({ data: { items: [] } })
+
+      service.getWorkflowDefinitions(undefined, true).subscribe()
+      const archivedRequest = http.expectOne('/api/factory/workflow-definitions?includeDeprecated=true')
+      expect(archivedRequest.request.params.get('includeDeprecated')).toBe('true')
+      archivedRequest.flush({ data: { items: [] } })
+    })
+
+    it('exposes registry status only when returned by the registry', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let archived: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (archived = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({
+        data: { definition, status: 'DEPRECATED' },
+      })
+      expect(archived?.registryStatus).toBe('DEPRECATED')
+
+      let legacy: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (legacy = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition } })
+      expect(legacy?.registryStatus).toBeUndefined()
+    })
+
     it('attaches backend legacy metadata without changing the canonical definition', () => {
       const definition = { workflowType: 'legacy', version: '1.0.0', steps: [{ id: 'plan', name: 'Plan' }] }
       const contract = {
