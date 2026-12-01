@@ -152,6 +152,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         /** caseId → optional title carried by the trusted binding. */
         val createdCaseTitles = CopyOnWriteArrayList<Pair<String, String?>>()
         val bindings = CopyOnWriteArrayList<TrustedCaseBinding>()
+        val newCases = CopyOnWriteArrayList<String>()
         private val knownCases = ConcurrentHashMap.newKeySet<String>()
 
         override fun createOrRecoverExecution(binding: TrustedCaseBinding, workflowId: String, stepId: String): CaseHandle {
@@ -159,6 +160,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             bindings.add(binding)
             createdCaseTitles.add(binding.caseId to binding.title)
             val recovered = !knownCases.add(binding.caseId)
+            if (!recovered) newCases.add(binding.caseId)
             return CaseHandle(caseId = binding.caseId, namespaceId = binding.namespaceId, recovered = recovered)
         }
 
@@ -328,6 +330,34 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         // The child sub-case reaches the AgentOS boundary with the root as parent.
         assertThat(adapter.createdCaseParents.firstOrNull { it.first == b.caseId }?.second).isEqualTo(root)
         assertThat(adapter.createdCaseTitles.firstOrNull { it.first == b.caseId }?.second).isEqualTo("Step B #1")
+    }
+
+    @Test
+    fun `step model is passed on initial creation and retry recovers the same case`() {
+        val workflowId = isolatedWorkflowId("wf-model")
+        val bJson = stepJson("B", "agent", "architect", listOf("A")) +
+            ("responsibility" to mapOf("kind" to "agent", "name" to "architect", "model" to "small"))
+        startSession("case-model", workflowId, listOf(stepJson("A", "agent", "architect", emptyList()), bJson))
+        val childCase = CapabilityExecutionService.stableCaseId(workflowId, "B")
+        val adapter = CaseFamilyAdapter { AgentOsExecutionVerdict.Failed("TEST_FAILURE", "failed") }
+        val service = service(adapter)
+        val firstStep = agentStep("A")
+        val secondStep = agentStep("B", listOf("A")).copy(
+            responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect", "small"),
+        )
+        service.resolveAndRecord(scope, namespace, workflowId, firstStep, repoRoot)
+        service.resolveAndRecord(scope, namespace, workflowId, secondStep, repoRoot)
+        assertThat(adapter.bindings.first { it.caseId == rootCaseOf(workflowId) }.modelName).isNull()
+        assertThat(adapter.bindings.first { it.caseId == childCase }.modelName).isEqualTo("small")
+        val first = attempt(workflowId, "B", CapabilityExecutionService.stableAttemptId(workflowId, "B"))!!
+        durableAgentAttemptService.registerRetry(scope, first.copy(
+            attemptId = CapabilityExecutionService.retryAttemptId(workflowId, "B", 2),
+            attemptNumber = 2, status = AgentAttemptStatus.PENDING,
+            ownerToken = null, leaseExpiresAt = null, revision = 1,
+        ))
+        service.resolveAndRecord(scope, namespace, workflowId, secondStep, repoRoot)
+        assertThat(adapter.bindings.count { it.caseId == childCase }).isEqualTo(2)
+        assertThat(adapter.newCases.count { it == childCase }).isEqualTo(1)
     }
 
     // ----- 4. Retry of a failed step ⇒ new sub-case, same worktree --------

@@ -266,6 +266,7 @@ class CaseServiceImplSpec :
                 },
             coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
             namespaceRunCostThreshold: Double? = null,
+            aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
         ): CaseServiceImpl {
             val namespace =
                 Namespace(
@@ -297,6 +298,7 @@ class CaseServiceImplSpec :
                 caseLaunchGate = caseLaunchGate,
                 caseWorkspaceProvisioning = caseWorkspaceProvisioning,
                 runCostService = runCostService,
+                aiModelService = aiModelService,
                 coroutineContext = coroutineContext,
             )
         }
@@ -2813,6 +2815,37 @@ class CaseServiceImplSpec :
             val subCase = service.getById(subCaseId)
             subCase.namespaceId shouldBe namespaceId
             subCase.parentCaseId shouldBe parentCase.id
+        }
+
+        "startSubCase persists the trimmed model and clears a blank model" {
+            val service = buildService(coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                for ((input, expected) in listOf("x" to "x", "  x  " to "x", "  " to null)) {
+                    val child = service.startSubCase(parent.id, namespaceId, agentName, "work", userId, input)
+                    service.getById(child.id).modelName shouldBe expected
+                }
+            } finally { service.shutdown() }
+        }
+
+        "startSubCase rejects an unknown model before persistence permissions or runtime" {
+            val repository = spyk(InMemoryCaseRepository())
+            val models = mockk<io.whozoss.agentos.aiModel.AiModelService>()
+            every { models.findAiModel(namespaceId, "missing") } returns null
+            val agentService = mockk<AgentService>(relaxed = true)
+            val service = buildService(caseRepository = repository, aiModelService = models,
+                agentService = agentService, coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                clearMocks(repository, permissionService, agentService, answers = false)
+                shouldThrow<BadRequestException> {
+                    service.startSubCase(parent.id, namespaceId, agentName, "work", userId, "missing")
+                }.message shouldContain "Unknown AI model"
+                verify(exactly = 0) { repository.save(any()) }
+                verify(exactly = 0) { repository.linkParentToChild(any(), any()) }
+                verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
+                coVerify(exactly = 0) { agentService.findAgentByName(any(), any(), any()) }
+            } finally { service.shutdown() }
         }
 
         "a root case takes the namespace run cost threshold at creation" {

@@ -439,6 +439,18 @@ class DelegationToolUnitSpec :
             verify(exactly = 0) { launcher.startSubCase(any(), any(), any(), any(), any(), any()) }
         }
 
+        "reports an allowed but unknown model as a start failure" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher, allowedModels = listOf("small"))
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } throws
+                IllegalArgumentException("Unknown AI model: small")
+            val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
+            result.success shouldBe false
+            val item = jacksonObjectMapper().readTree(result.output)[0]
+            item["errorType"].asText() shouldBe "START_FAILED"
+            item["error"].asText() shouldContain "Unknown AI model: small"
+        }
+
         "refuses the entire batch for an unauthorized model" {
             val launcher = mockk<SubCaseManager>()
             val tool = makeTool(launcher, allowedModels = listOf("small", "Large"))
