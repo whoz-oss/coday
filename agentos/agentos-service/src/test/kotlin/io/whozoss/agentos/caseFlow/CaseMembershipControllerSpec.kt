@@ -37,7 +37,8 @@ class CaseMembershipControllerSpec :
         val caseService = mockk<CaseService>()
         val userService = mockk<UserService>()
         val permissionService = mockk<PermissionService>()
-        val controller = CaseMembershipController(caseService, userService, permissionService)
+        val caseAddedNotifier = mockk<CaseAddedNotifier>(relaxed = true)
+        val controller = CaseMembershipController(caseService, userService, permissionService, caseAddedNotifier)
 
         val caseId = UUID.randomUUID()
         val callerId = UUID.randomUUID()
@@ -445,6 +446,123 @@ class CaseMembershipControllerSpec :
 
             verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
             result.map { it.role } shouldBe listOf("ADMIN")
+        }
+
+        // -------------------------------------------------------------------------
+        // Notifications of the users newly added
+        // -------------------------------------------------------------------------
+
+        "updateMembers notifies exactly the user newly added, with the role granted" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "MEMBER")))
+
+            verify(exactly = 1) {
+                caseAddedNotifier.notifyAdded(caseEntity, caller, mapOf(targetUserId to PermissionRelation.MEMBER), any())
+            }
+        }
+
+        "updateMembers does not notify a role change of a user already on the case" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(
+                onCase = mapOf(targetUserId.toString() to PermissionRelation.MEMBER),
+                onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER),
+            )
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers(adminIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "ADMIN")))
+
+            verify(exactly = 0) { caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "updateMembers does not notify a revocation" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers()
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, null)))
+
+            verify(exactly = 0) { caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "updateMembers never notifies the caller, whose own entry is filtered out" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubCurrentMembers()
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(callerId, "ADMIN")))
+
+            verify(exactly = 0) { caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "updateMembers does not notify a user the share did not apply to" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns emptyList()
+            stubCurrentMembers()
+
+            controller.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "MEMBER")))
+
+            verify(exactly = 0) { caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "updateMembers still succeeds and returns the members when the notification fails" {
+            val failing =
+                CaseMembershipController(
+                    caseService,
+                    userService,
+                    permissionService,
+                    CaseAddedNotifier({ error("inbox down") }, com.fasterxml.jackson.databind.ObjectMapper()),
+                )
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onNamespace = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            val result = failing.updateMembers(caseId, listOf(UserMembershipRole(targetUserId, "MEMBER")))
+
+            result.map { it.id } shouldBe listOf(targetUserId)
+        }
+
+        "inviteGuest notifies the guest once, as MEMBER" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId(targetUser.externalId) } returns targetUser
+            every { userService.getCurrentUser() } returns caller
+            stubRelations()
+            every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(targetUserId.toString())
+            stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            invite()
+
+            verify(exactly = 1) {
+                caseAddedNotifier.notifyAdded(caseEntity, caller, mapOf(targetUserId to PermissionRelation.MEMBER), any())
+            }
+        }
+
+        "inviteGuest does not notify a user already on the case" {
+            every { caseService.getById(caseId) } returns caseEntity
+            every { userService.findByExternalId(targetUser.externalId) } returns targetUser
+            every { userService.getCurrentUser() } returns caller
+            stubRelations(onCase = mapOf(targetUserId.toString() to PermissionRelation.MEMBER))
+            stubCurrentMembers(memberIds = listOf(targetUserId.toString()))
+            every { userService.findByIds(listOf(targetUserId)) } returns listOf(targetUser)
+
+            invite()
+
+            verify(exactly = 0) { caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------
