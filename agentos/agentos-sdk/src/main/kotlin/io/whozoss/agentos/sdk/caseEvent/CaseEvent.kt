@@ -262,6 +262,11 @@ data class MessageEvent(
  * phases. Null when the tool has no enrichment phases (the common case), so that
  * existing [ToolRequestEvent] construction sites that do not pass this parameter
  * continue to work without change.
+ *
+ * [roundId], [roundText] and [providerCallId] record which model response requested the call, so that a later
+ * turn replays the conversation exactly as the model saw it, and the provider finds the prefix it cached. They are
+ * null on events recorded before they existed, and for runtimes that do not record them: those calls are replayed
+ * as before.
  */
 data class ToolRequestEvent(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -273,6 +278,15 @@ data class ToolRequestEvent(
     val args: String?,
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val enrichmentPhases: List<EnrichmentPhaseTrace>? = null,
+    /** Identifies the model response that requested this call: the calls sharing it were requested together. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val roundId: String? = null,
+    /** The text of that response, before its tool calls. Set on the first call of the response only, when not empty. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val roundText: String? = null,
+    /** The id the model gave this call, which differs from [toolRequestId]. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val providerCallId: String? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_REQUEST
 }

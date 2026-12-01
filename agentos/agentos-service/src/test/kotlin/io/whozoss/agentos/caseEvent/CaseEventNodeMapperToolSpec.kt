@@ -112,6 +112,50 @@ class CaseEventNodeMapperToolSpec :
             roundTripped.enrichmentPhases shouldBe null
         }
 
+        "ToolRequestEvent with the model response that requested it survives the round-trip and a soft delete" {
+            val original =
+                ToolRequestEvent(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    timestamp = Instant.parse("2026-05-19T15:04:00Z"),
+                    toolRequestId = "req-5",
+                    toolName = "shell__run",
+                    args = """{"parameters":"ls"}""",
+                    roundId = "round-1",
+                    roundText = "Let me look.",
+                    providerCallId = "toolu_01",
+                )
+
+            val node = nodeMapper.fromDomain(original)
+            val roundTripped = nodeMapper.toDomain(node) as ToolRequestEvent
+            val removed = nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as ToolRequestEvent
+
+            listOf(roundTripped, removed).forEach { event ->
+                event.roundId shouldBe "round-1"
+                event.roundText shouldBe "Let me look."
+                event.providerCallId shouldBe "toolu_01"
+            }
+            removed.metadata.removed shouldBe true
+        }
+
+        "ToolRequestEvent recorded without its model response reads back without one" {
+            val original =
+                ToolRequestEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    toolRequestId = "req-6",
+                    toolName = "shell__run",
+                    args = null,
+                )
+
+            val roundTripped = nodeMapper.toDomain(nodeMapper.fromDomain(original)) as ToolRequestEvent
+
+            roundTripped.roundId shouldBe null
+            roundTripped.roundText shouldBe null
+            roundTripped.providerCallId shouldBe null
+        }
+
         // ─── ToolResponseEvent ───────────────────────────────────────────────────────
 
         "ToolResponseEvent with success=true survives the round-trip" {

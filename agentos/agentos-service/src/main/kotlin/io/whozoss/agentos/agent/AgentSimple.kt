@@ -53,6 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
+import org.springframework.ai.chat.model.ToolContext as SpringToolContext
 
 /**
  * Control-flow signal thrown by an [AgentSimple] tool callback right after a tool that produced images
@@ -189,6 +190,9 @@ class AgentSimple(
                 // How many times a tool with images already restarted the call in this run.
                 val imageContinuations = AtomicInteger()
 
+                // Which model response requested each tool call of this run.
+                val rounds = ToolCallRounds()
+
                 // Convert StandardTool to ToolCallback with event emission
                 val toolCallbacks =
                     tools.map { tool ->
@@ -202,6 +206,7 @@ class AgentSimple(
                             logContext,
                             imageContinuations,
                             shouldContinue,
+                            rounds,
                         )
                     }
 
@@ -246,13 +251,25 @@ class AgentSimple(
                     }
 
                     // A tool produced images: the call was cut short so that the next one is built with them.
-                    // What the model said before calling the tool becomes a message of its own, placed before
-                    // the tool exchange in the rebuilt history so that it does not end on an assistant message.
+                    // What the model said before calling the tool becomes a message of its own. When the tool
+                    // requests carry exactly that text ([ToolCallRounds]), the message follows the tool exchange, as
+                    // in the case log, and the replay leaves it out (see convertEventsToMessages). Otherwise it is
+                    // placed before the exchange, so that the rebuilt history does not end on an assistant message.
                     val partialText = outcome.content.stripConversationTags()
                     val partialMessage =
                         partialText.takeIf { it.isNotEmpty() }?.let { agentMessage(namespaceId, caseId, it) }
                     partialMessage?.let { emit(it) }
-                    runEvents += listOfNotNull(partialMessage) + iterationEvents
+                    val requests = iterationEvents.filterIsInstance<ToolRequestEvent>()
+                    val replayLeavesPartialOut =
+                        requests.isNotEmpty() &&
+                            requests.all { it.roundId != null } &&
+                            requests.mapNotNull { it.roundText }.joinToString("") == partialText
+                    runEvents +=
+                        if (replayLeavesPartialOut) {
+                            iterationEvents + listOfNotNull(partialMessage)
+                        } else {
+                            listOfNotNull(partialMessage) + iterationEvents
+                        }
 
                     emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
                     if (!shouldContinue()) break
@@ -379,10 +396,11 @@ class AgentSimple(
         try {
             val prompt = chatClient.prompt(Prompt(messages))
 
-            // Add tool callbacks if available
+            // Add tool callbacks if available. The tool context makes Spring AI hand each callback the model
+            // response that requested it (see ToolCallRounds); no tool reads it.
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
-                    prompt.toolCallbacks(toolCallbacks)
+                    prompt.toolCallbacks(toolCallbacks).toolContext(mapOf(ToolCallRounds.TOOL_CONTEXT_KEY to name))
                 } else {
                     prompt
                 }
@@ -492,17 +510,40 @@ class AgentSimple(
      * Only the events since the last context reset (ClearContext or CompactContext tool of the CASE integration)
      * are converted, see [sinceContextReset]; the case log itself is untouched. A reset made during a run takes
      * effect from the next run at the latest: Spring AI keeps its own message list for the streamed call in progress.
+     *
+     * Tool calls are replayed as the model sent them, so that a turn repeats the prefix the provider cached during
+     * the previous one: one assistant message per model response ([ToolRequestEvent.roundId]), with the text the
+     * model wrote before its calls ([ToolRequestEvent.roundText]) and the ids it gave them
+     * ([ToolRequestEvent.providerCallId]). The agent's message stored at the end of the run repeats those texts at
+     * its start (the stream is stored whole), so that start is left out of it, see [ownMessage]. Calls recorded
+     * without their response (older events) are grouped up to the next message, as before.
      */
     internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
         val events = allEvents.sinceContextReset()
         val messages = mutableListOf<Message>()
-        val toolCallsForCurrentMessage = mutableListOf<AssistantMessage.ToolCall>()
+        val pendingRequests = mutableListOf<ToolRequestEvent>()
+        // Texts of the model responses replayed since the agent last spoke, which its next message repeats.
+        val roundTexts = StringBuilder()
         val toolResponses = mutableMapOf<String, ToolResponseEvent>()
 
         // First pass: collect tool responses by ID
         events.filterIsInstance<ToolResponseEvent>().forEach { toolResponse ->
             toolResponses[toolResponse.toolRequestId] = toolResponse
         }
+
+        // A provider id seen on two calls (a provider that numbers its calls per response) would be ambiguous once
+        // the responses are replayed together: those calls keep their own id.
+        val ambiguousProviderIds =
+            events
+                .filterIsInstance<ToolRequestEvent>()
+                .mapNotNull { it.providerCallId }
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+
+        fun ToolRequestEvent.replayCallId(): String =
+            providerCallId?.takeIf { it !in ambiguousProviderIds } ?: toolRequestId
 
         // Determine which tool responses get image Media attachments (newest-first budget walk).
         // maxDetailedChars = Int.MAX_VALUE disables text compression — AgentSimple has no history
@@ -514,6 +555,9 @@ class AgentSimple(
                 maxAttachedImages = maxAttachedImages,
                 imageCharCost = 0,
             ).plan(events)
+
+        fun flush() =
+            flushPendingToolCalls(messages, pendingRequests, toolResponses, plan, roundTexts) { it.replayCallId() }
 
         val lastUserMessageIndex =
             events.indexOfLast {
@@ -528,24 +572,18 @@ class AgentSimple(
                     if (index == lastUserMessageIndex) {
                         event.sessionContextPromptText()?.let { messages.add(UserMessage(it)) }
                     }
-                    flushPendingToolCalls(messages, toolCallsForCurrentMessage, toolResponses, plan)
-                    messages.add(event.toSpringAiMessage(id.toString()))
+                    flush()
+                    when (val message = event.toSpringAiMessage(id.toString())) {
+                        is AssistantMessage -> ownMessage(message, roundTexts)?.let { messages.add(it) }
+                        else -> messages.add(message)
+                    }
+                    roundTexts.clear()
                 }
 
                 is ToolRequestEvent -> {
-                    // Accumulate tool calls to attach to next AssistantMessage.
-                    // Spring AI's AnthropicChatModel calls ModelOptionsUtils.jsonToMap() on
-                    // the args string when rebuilding history — it crashes on blank/empty input.
-                    // Normalise null or blank args to "{}" (valid JSON, safe empty object).
-                    val safeArgs = event.args?.takeIf { it.isNotBlank() } ?: "{}"
-                    toolCallsForCurrentMessage.add(
-                        AssistantMessage.ToolCall(
-                            event.toolRequestId,
-                            "function",
-                            event.toolName,
-                            safeArgs,
-                        ),
-                    )
+                    // The calls of one model response are replayed together, in one assistant message.
+                    if (pendingRequests.isNotEmpty() && pendingRequests.first().roundId != event.roundId) flush()
+                    pendingRequests.add(event)
                 }
 
                 // QuestionEvent: the agent asked the user a question and terminated its run.
@@ -553,16 +591,18 @@ class AgentSimple(
                 // calls are flushed first so the message list stays well-formed (every
                 // AssistantMessage with tool_calls must be followed by a ToolResponseMessage).
                 is QuestionEvent -> {
-                    flushPendingToolCalls(messages, toolCallsForCurrentMessage, toolResponses, plan)
+                    flush()
                     messages.add(AssistantMessage(event.toPromptText()))
+                    roundTexts.clear()
                 }
 
                 // AnswerEvent: the user's reply to a QuestionEvent.
                 // Rendered as UserMessage, consistent with MessageEvent USER rendering.
                 // Tool calls are flushed first for the same well-formedness reason.
                 is AnswerEvent -> {
-                    flushPendingToolCalls(messages, toolCallsForCurrentMessage, toolResponses, plan)
+                    flush()
                     messages.add(UserMessage(event.answer))
+                    roundTexts.clear()
                 }
 
                 else -> {
@@ -573,14 +613,30 @@ class AgentSimple(
 
         // Flush any tool calls that trail the end of the event list without a following
         // conversational message (e.g. the last thing the agent did was call a tool, then
-        // the run was interrupted). Args are already normalised in the accumulation loop above.
-        flushPendingToolCalls(messages, toolCallsForCurrentMessage, toolResponses, plan)
+        // the run was interrupted).
+        flush()
 
         return messages
     }
 
     /**
-     * Flush accumulated tool calls into [messages] as a well-formed
+     * The agent's own [message] as replayed: without the texts of the model responses replayed before it
+     * ([roundTexts]), which it repeats at its start, and not at all when it is made only of them (the message
+     * stored when a tool with images cut a call short). A message that does not start with them (a conversation
+     * tag stripped from the stored message) is replayed whole.
+     */
+    private fun ownMessage(
+        message: AssistantMessage,
+        roundTexts: CharSequence,
+    ): AssistantMessage? {
+        val text = message.text.orEmpty()
+        val repeated = roundTexts.toString()
+        if (repeated.isEmpty() || !text.startsWith(repeated)) return message
+        return text.substring(repeated.length).takeIf { it.isNotEmpty() }?.let { AssistantMessage(it) }
+    }
+
+    /**
+     * Flush the accumulated tool requests into [messages] as a well-formed
      * `AssistantMessage(tool_calls) + ToolResponseMessage` pair, then clear the accumulator.
      *
      * ## Why this invariant exists
@@ -588,11 +644,14 @@ class AgentSimple(
      * OpenAI (and Anthropic) require that every `AssistantMessage` carrying `tool_calls`
      * is immediately followed by a `ToolResponseMessage` that covers **each** `tool_call_id`
      * referenced in that assistant turn. Violating this constraint causes a hard HTTP 400
-     * from the provider. Because `convertEventsToMessages` accumulates tool calls across
-     * `ToolRequestEvent` entries and only materialises the `AssistantMessage` when a
-     * conversational boundary is reached (a `MessageEvent`, `QuestionEvent`, `AnswerEvent`,
-     * or the end of the list), this flush must be called at every such boundary — and only
-     * at those boundaries.
+     * from the provider. Because `convertEventsToMessages` accumulates tool requests
+     * and only materialises the `AssistantMessage` when a model response or a conversational
+     * boundary ends (a `MessageEvent`, `QuestionEvent`, `AnswerEvent`, or the end of the list),
+     * this flush must be called at every such boundary — and only at those boundaries.
+     *
+     * The requests of one model response ([ToolRequestEvent.roundId]) get that response's text
+     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts]; calls are
+     * replayed under [replayCallId]. Requests recorded without their response get no text, as before.
      *
      * The accumulated calls come from recorded [ToolRequestEvent]s only: the calls of an assistant round
      * that a [ToolImagesProduced] cut short before they ran have no event, so they are simply absent.
@@ -601,38 +660,54 @@ class AgentSimple(
      * `[No response recorded]` placeholder is inserted so the message list remains
      * syntactically valid even for incomplete histories.
      *
-     * This function is a no-op when [pendingToolCalls] is empty.
+     * This function is a no-op when [pendingRequests] is empty.
      */
     private fun flushPendingToolCalls(
         messages: MutableList<Message>,
-        pendingToolCalls: MutableList<AssistantMessage.ToolCall>,
+        pendingRequests: MutableList<ToolRequestEvent>,
         toolResponses: Map<String, ToolResponseEvent>,
         plan: ToolReplayPlan,
+        roundTexts: StringBuilder,
+        replayCallId: (ToolRequestEvent) -> String,
     ) {
-        if (pendingToolCalls.isEmpty()) return
+        if (pendingRequests.isEmpty()) return
+        val requests = pendingRequests.toList()
+        pendingRequests.clear()
 
-        messages.add(
-            AssistantMessage
-                .builder()
-                .toolCalls(pendingToolCalls.toList())
-                .build(),
-        )
+        // Spring AI's AnthropicChatModel calls ModelOptionsUtils.jsonToMap() on the args string when
+        // rebuilding history — it crashes on blank/empty input. Normalise null or blank args to "{}".
+        val toolCalls =
+            requests.map { request ->
+                AssistantMessage.ToolCall(
+                    replayCallId(request),
+                    "function",
+                    request.toolName,
+                    request.args?.takeIf { it.isNotBlank() } ?: "{}",
+                )
+            }
+        val assistant = AssistantMessage.builder().toolCalls(toolCalls)
+        if (requests.first().roundId != null) {
+            val text = requests.first().roundText.orEmpty()
+            assistant.content(text)
+            roundTexts.append(text)
+        }
+        messages.add(assistant.build())
+
         val toolResponseMessages =
-            pendingToolCalls.map { toolCall ->
-                val response = toolResponses[toolCall.id()]
+            requests.map { request ->
+                val response = toolResponses[request.toolRequestId]
                 val output = response?.let { toolResponseText(it, plan) } ?: "[No response recorded]"
-                ToolResponseMessage.ToolResponse(toolCall.id(), toolCall.name(), output)
+                ToolResponseMessage.ToolResponse(replayCallId(request), request.toolName, output)
             }
         messages.add(ToolResponseMessage.builder().responses(toolResponseMessages).build())
 
         // Inject image Media messages for tool calls within the image budget
-        pendingToolCalls.forEach { toolCall ->
-            val response = toolResponses[toolCall.id()]
-            if (response != null && plan.hasAttachedMedia(toolCall.id())) {
-                messages.add(toolImagesUserMessage(toolCall.name(), response.images))
+        requests.forEach { request ->
+            val response = toolResponses[request.toolRequestId]
+            if (response != null && plan.hasAttachedMedia(request.toolRequestId)) {
+                messages.add(toolImagesUserMessage(request.toolName, response.images))
             }
         }
-        pendingToolCalls.clear()
     }
 
     /**
@@ -667,6 +742,7 @@ class AgentSimple(
         logContext: Map<String, String>?,
         imageContinuations: AtomicInteger,
         shouldContinue: () -> Boolean,
+        rounds: ToolCallRounds,
     ): ToolCallback =
         object : ToolCallback {
             // Expose the tool's own schema verbatim — no reflection-based generation.
@@ -684,9 +760,21 @@ class AgentSimple(
                 eventChannel.trySend(event)
             }
 
-            override fun call(toolInput: String): String = withMdc(logContext) { callWithLogContext(toolInput) }
+            override fun call(toolInput: String): String = withMdc(logContext) { callWithLogContext(toolInput, null) }
 
-            private fun callWithLogContext(toolInput: String): String {
+            /** Spring AI's entry point: its tool context carries the model response that requested the call. */
+            override fun call(
+                toolInput: String,
+                toolContext: SpringToolContext?,
+            ): String =
+                withMdc(logContext) {
+                    callWithLogContext(toolInput, rounds.roundOf(toolContext, tool.name, toolInput))
+                }
+
+            private fun callWithLogContext(
+                toolInput: String,
+                round: ToolCallRounds.Round?,
+            ): String {
                 val toolRequestId = UUID.randomUUID().toString()
 
                 // The LLM decided to call this tool: in DEBUG, log how long it thought
@@ -707,6 +795,9 @@ class AgentSimple(
                         toolRequestId = toolRequestId,
                         toolName = tool.name,
                         args = toolInput,
+                        roundId = round?.id,
+                        roundText = round?.text,
+                        providerCallId = round?.providerCallId,
                     ),
                 )
 

@@ -7798,6 +7798,12 @@ components:
             type: array
             items:
               $ref: "#/components/schemas/EnrichmentPhaseTrace"
+          providerCallId:
+            type: string
+          roundId:
+            type: string
+          roundText:
+            type: string
           toolName:
             type: string
           toolRequestId:

@@ -19,6 +19,9 @@ export interface ToolRequestEvent {
   type: 'ToolRequestEvent'
   args?: string
   enrichmentPhases?: Array<EnrichmentPhaseTrace>
+  providerCallId?: string
+  roundId?: string
+  roundText?: string
   toolName: string
   toolRequestId: string
 }
