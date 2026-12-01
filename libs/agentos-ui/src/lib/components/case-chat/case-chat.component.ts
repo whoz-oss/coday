@@ -775,11 +775,22 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly yieldingFloorAgent = signal<string | null>(null)
 
   /**
-   * Whether the current user can manage the room: give the floor to an agent that raised its hand, or dismiss the hand.
-   * The server requires Case WRITE for both (`canAttach`, the same gate as the exchange upload), and refuses a guest
-   * outright. A plain member can read the case and see the hands, but not act on them.
+   * Whether the current user holds Case WRITE on this case (a case admin, a namespace admin, or a super-admin): only
+   * then may they give the floor to a raised hand or dismiss it.
+   *
+   * Derived from the case's `role`, the loaded member directory, or the user's super-admin flag — with `canAttach()`
+   * as an additional positive signal — rather than `canAttach()` alone, because `canAttach()` stays false until the
+   * file-exchange drawer initializes for the case.
    */
-  protected readonly canManageRoom = computed(() => this.canAttach() && !this.isGuest())
+  protected readonly canManageRoom = computed(() => {
+    if (this.isGuest()) return false
+    if (this.canAttach()) return true
+    if (this.userState.currentUser()?.isAdmin === true) return true
+    if (this.activeCase()?.role === 'ADMIN') return true
+    const myId = this.currentUserId()?.toLowerCase()
+    if (!myId) return false
+    return this.memberDirectory().some((member) => member.id.toLowerCase() === myId && member.role === 'ADMIN')
+  })
 
   /** Giving the floor starts an agent turn under the caller's budget: not while a turn runs, nor to who cannot manage. */
   protected readonly canYieldFloor = computed(
