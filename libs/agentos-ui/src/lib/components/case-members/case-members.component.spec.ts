@@ -162,16 +162,15 @@ describe('CaseMembersComponent', () => {
       expect(agentState.listEffective).toHaveBeenCalledWith(NS_ID)
     })
 
-    it('lists the invited agents with their description, removable, and explains what they do', () => {
+    it('lists the invited agents by name only, removable, and explains what they do', () => {
       agentRoom.listAgents.mockReturnValue(of([architect, { name: 'Dev', description: null }]))
       const fixture = render(false)
 
       const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
       expect(rows).toHaveLength(2)
       expect(rows[0]!.querySelector('.case-members__member-name')?.textContent).toBe('@Architect')
-      expect(rows[0]!.querySelector('.case-members__member-email')?.textContent).toBe('Reviews the design')
-      // No description: no empty line.
-      expect(rows[1]!.querySelector('.case-members__member-email')).toBeNull()
+      expect(rows[0]!.querySelector('.case-members__member-name')?.getAttribute('title')).toBe('@Architect')
+      expect(rows[0]!.querySelector('.case-members__member-email')).toBeNull()
       expect(rows[0]!.querySelector('.case-members__member-remove')).not.toBeNull()
       expect(agentsSection(fixture).textContent).toContain('listen silently and raise their hand')
       expect(agentsSection(fixture).textContent).not.toContain('No agents invited.')

@@ -134,10 +134,7 @@
             @for (agent of selectedAgents(); track agent.name) {
               <li class="case-members__member">
                 <div class="case-members__member-info">
-                  <span class="case-members__member-name">&#64;{{ agent.name }}</span>
-                  @if (agent.description) {
-                    <span class="case-members__member-email">{{ agent.description }}</span>
-                  }
+                  <span class="case-members__member-name" [title]="'@' + agent.name">&#64;{{ agent.name }}</span>
                 </div>
                 <button
                   class="case-members__member-remove"
