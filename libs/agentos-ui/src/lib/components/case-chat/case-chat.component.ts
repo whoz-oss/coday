@@ -21,6 +21,7 @@ import {
   output,
   signal,
   Signal,
+  untracked,
   viewChild,
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
@@ -34,6 +35,7 @@ import {
   AgentFinishedEvent,
   AgentRunningEvent,
   AgentSelectedEvent,
+  Annotation,
   AnswerEvent,
   Audio as AudioContent,
   Case,
@@ -155,6 +157,14 @@ import { ExecutionNotice, TechnicalItem, TimelineItem, ToolCall } from './case-c
 import { ComposerAttachmentsComponent } from '../composer-attachments/composer-attachments.component'
 import { VoiceRecorderComponent } from '../voice-recorder/voice-recorder.component'
 import { CostPauseCardComponent } from '../cost-pause-card/cost-pause-card.component'
+import { AnnotationChipComponent } from '../annotation-chip/annotation-chip.component'
+import { MessageAnnotatorComponent } from '../message-annotator/message-annotator.component'
+import {
+  annotationsOf,
+  DraftAnnotation,
+  MAX_ANNOTATIONS_PER_MESSAGE,
+  toAnnotationRequests,
+} from '../message-annotator/message-annotations'
 
 /** Rendered size of a presence avatar in the header, in CSS pixels (see .case-chat__presence-person). */
 const PRESENCE_AVATAR_SIZE = 32
@@ -245,6 +255,8 @@ function hasActiveSelection(): boolean {
     CaseSettingsComponent,
     VoiceRecorderComponent,
     CostPauseCardComponent,
+    AnnotationChipComponent,
+    MessageAnnotatorComponent,
   ],
   providers: [
     ComposerAttachmentsService,
@@ -293,6 +305,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const count = this.changedFileCount() ?? 0
     return count > 0 ? `Files · ${count} changed file${count === 1 ? '' : 's'}` : 'Files'
   })
+  /** Comments written on passages of the messages, shown as chips: they go with the next message. */
+  protected readonly annotations = signal<DraftAnnotation[]>([])
 
   /** Files staged on the next message (component-scoped instance, see providers). */
   protected readonly attachments = inject(ComposerAttachmentsService)
@@ -374,6 +388,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private readonly composerInput = viewChild<ElementRef<HTMLTextAreaElement>>('composerInput')
   private readonly messagesContainer = viewChild<ElementRef<HTMLDivElement>>('messagesContainer')
+  /** The list of the messages, where passages are selected to be commented. */
+  protected readonly messagesElement = computed(() => this.messagesContainer()?.nativeElement ?? null)
+  private readonly annotator = viewChild(MessageAnnotatorComponent)
   private readonly promptAutocompleteRef = viewChild(PromptAutocompleteComponent)
   private readonly settings = viewChild(CaseSettingsComponent)
   // The pickers live in the shared settings component: the autocomplete service drives them from here.
@@ -540,6 +557,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         .join(', ')}`
   )
   protected readonly sendError = signal('')
+  /** A message is on its way: its comments are already taken, removing one now would not take it out of it. */
+  protected readonly sending = signal(false)
   private readonly selectedTeamAgent = signal<string | null>(null)
 
   /**
@@ -598,6 +617,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * case that would refuse it.
    */
   protected readonly composerClosed = computed(() => this.isTerminal() || this.caseGone())
+  /** Passages of the agents' answers can be commented while the case takes messages. */
+  protected readonly canAnnotate = computed(() => !this.composerClosed())
 
   /** Handle for the debounced terminal-close timer. See TERMINAL_CLOSE_DEBOUNCE_MS. */
   private terminalCloseTimer: ReturnType<typeof setTimeout> | null = null
@@ -839,6 +860,21 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // A reply is kept as the case's draft (#1812): leaving loses nothing, so it is not an unsent draft to ask about (#1788).
     // The reply typed and not sent is the draft of its case, until it is sent.
     effect(() => this.drafts.save(this._activeCaseId(), this.inputValue()))
+    // A re-run cuts what followed the message it replaces out of the conversation: a comment waiting on one of those
+    // answers has nothing left to be about (the server refuses it), so it leaves the composer. A comment on a message
+    // not loaded yet stays: the stream may still be replaying the case.
+    effect(() => {
+      const events = this.events()
+      const conversation = new Set(this.effectiveEvents().map((event) => event.id))
+      untracked(() => {
+        const loaded = new Set(events.map((event) => event.id))
+        const current = this.annotations()
+        const left = current.filter(
+          (annotation) => !loaded.has(annotation.eventId) || conversation.has(annotation.eventId)
+        )
+        if (left.length !== current.length) this.annotations.set(left)
+      })
+    })
     this.autocomplete.init(this.namespaceId)
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
@@ -864,6 +900,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // A message being edited keeps the focus the editor took.
         if (this.activeEditId() !== null) return
         if (hasActiveSelection()) return
+        // Nor is a comment on a passage being written.
+        if (this.annotator()?.isWriting()) return
         // A pending question takes the focus instead (see the effect below).
         if (this.pendingQuestionId()) return
         this.composerInput()?.nativeElement.focus()
@@ -1064,6 +1102,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           event: msg,
           html: isPending ? this.pendingHtml() : (this.messageHtmlCache.get(e.id) ?? ''),
           files: role === 'USER' ? splitAttachmentMentions(this.extractText(msg)).files : [],
+          annotations: role === 'USER' ? annotationsOf(msg) : [],
           isFirstInGroup,
           isLastInGroup: false,
           pending: isPending,
@@ -1325,7 +1364,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   protected get canSend(): boolean {
     return (
-      (!!this.inputValue().trim() || this.attachments.hasAttachments() || this.referencedFiles().length > 0) &&
+      (!!this.inputValue().trim() ||
+        this.attachments.hasAttachments() ||
+        this.referencedFiles().length > 0 ||
+        this.annotations().length > 0) &&
       (!this.isRunning() || (this.teamChat() && !this.addressedAgent())) &&
       // Only a confirmed deletion closes the composer: a dead stream alone may just be a backend
       // restarting, and a message posted then still reaches a healthy case.
@@ -1894,6 +1936,57 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.referencedFiles.update((current) => withoutFileReferences(current, [ref]))
   }
 
+  // ---------------------------------------------------------------------------
+  // Comments on passages of the messages
+  // ---------------------------------------------------------------------------
+
+  private annotationCounter = 0
+
+  private newDraft(annotation: Omit<DraftAnnotation, 'id'>): DraftAnnotation {
+    return { ...annotation, id: `annotation-${this.annotationCounter++}` }
+  }
+
+  /** A comment was written on a passage: it waits in the composer, with the others, for the next message. */
+  protected onAnnotationAdded(annotation: Omit<DraftAnnotation, 'id'>): void {
+    if (this.annotations().length >= MAX_ANNOTATIONS_PER_MESSAGE) return
+    this.annotations.update((current) => [...current, this.newDraft(annotation)])
+    queueMicrotask(() => this.composerInput()?.nativeElement.focus({ preventScroll: true }))
+  }
+
+  protected removeAnnotation(id: string): void {
+    this.annotations.update((current) => current.filter((annotation) => annotation.id !== id))
+  }
+
+  /** Shows in the conversation the passage of a comment waiting in the composer. */
+  protected revealAnnotation(annotation: DraftAnnotation): void {
+    this.annotator()?.reveal(annotation.eventId, annotation.quote, annotation.from, annotation.to)
+  }
+
+  /** Shows in the conversation the passage of a comment that a sent message carries. */
+  protected revealSentAnnotation(annotation: Annotation): void {
+    this.annotator()?.reveal(annotation.eventId, annotation.quote)
+  }
+
+  /** [removed] leave the composer (the comments that went with a message); the ones added meanwhile stay. */
+  private removeAnnotations(removed: DraftAnnotation[]): void {
+    if (!removed.length) return
+    const ids = new Set(removed.map((annotation) => annotation.id))
+    this.annotations.update((current) => current.filter((annotation) => !ids.has(annotation.id)))
+  }
+
+  /**
+   * The comments of [annotations] about a message that is loaded but no longer part of the conversation (cut out by a
+   * re-run): the rule of the effect that prunes the composer, checked again right before a post. A comment on a
+   * message not loaded is kept: the stream may still be replaying the case (after a rewind, for one), and the server
+   * says why if it refuses it.
+   */
+  private staleAnnotations(annotations: DraftAnnotation[]): DraftAnnotation[] {
+    if (!annotations.length) return []
+    const loaded = new Set(this.events().map((event) => event.id))
+    const conversation = new Set(this.effectiveEvents().map((event) => event.id))
+    return annotations.filter((annotation) => loaded.has(annotation.eventId) && !conversation.has(annotation.eventId))
+  }
+
   protected closeSlashAutocomplete(): void {
     this.autocomplete.slashSuggestions.set([])
   }
@@ -1999,6 +2092,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.sideQuestions.dismiss()
     this.attachments.reset()
     this.referencedFiles.set([])
+    this.annotations.set([])
+    // A comment being written is about a message of the case left behind.
+    this.annotator()?.close()
     this.voice.reset()
     this.connectSse()
   }
@@ -2054,8 +2150,24 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
     // Referenced files are sent like uploaded ones (awaited, kept on a failed send), but have nothing to upload.
     const references = this.referencedFiles()
+    // The comments on passages go with the message; only the ones sent leave the composer. One about a message that
+    // the conversation no longer holds would be refused, and every send with it: it leaves, the user is told, and the
+    // message waits to be sent again.
+    const annotations = this.annotations()
+    const stale = this.staleAnnotations(annotations)
+    if (stale.length > 0) {
+      this.removeAnnotations(stale)
+      this.sendError.set(
+        stale.length === 1
+          ? 'A comment was about a message no longer in the conversation: it was removed. Send the message again.'
+          : `${stale.length} comments were about messages no longer in the conversation: they were removed. ` +
+              'Send the message again.'
+      )
+      return
+    }
     if (this.attachments.hasAttachments() || references.length > 0) {
       this.submitting = true
+      this.sending.set(true)
       try {
         const caseIdAtSubmit = this.caseId
         const mentions: string[] = []
@@ -2071,31 +2183,36 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // An upload failure or a mid-flight case switch blocks the send: failed chips carry
         // the mapped errors (or the switch reset the batch), the input stays intact.
         if (this.caseId !== caseIdAtSubmit) return
-        const sent = await this.postMessage(joinAttachmentMentions(content, mentionBlock))
+        const sent = await this.postMessage(joinAttachmentMentions(content, mentionBlock), false, annotations)
         // Only a confirmed send clears the composer: on failure the text and the uploaded
         // chips stay, and a retry rebuilds the mention without re-uploading anything.
         if (sent && this.caseId === caseIdAtSubmit) {
           this.inputValue.set('')
           this.attachments.reset()
           this.referencedFiles.update((current) => withoutFileReferences(current, references))
+          this.removeAnnotations(annotations)
         } else if (sent) {
           // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
           this.drafts.clear(caseIdAtSubmit)
         }
       } finally {
         this.submitting = false
+        this.sending.set(false)
       }
       return
     }
     this.submitting = true
+    this.sending.set(true)
     const caseIdAtSubmit = this.caseId
     try {
-      const sent = await this.postMessage(content)
+      const sent = await this.postMessage(content, false, annotations)
+      if (sent && this.caseId === caseIdAtSubmit) this.removeAnnotations(annotations)
       if (sent && this.caseId === caseIdAtSubmit && this.inputValue().trim() === content) this.inputValue.set('')
       // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
       else if (sent && this.caseId !== caseIdAtSubmit) this.drafts.clear(caseIdAtSubmit)
     } finally {
       this.submitting = false
+      this.sending.set(false)
     }
   }
 
@@ -2195,7 +2312,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.selectionRequests.failWaiting(error)
   }
 
-  private postMessage(content: string, resumeAgent = false): Promise<boolean> {
+  private postMessage(content: string, resumeAgent = false, annotations: DraftAnnotation[] = []): Promise<boolean> {
     this.sendError.set('')
     // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
     const collaborative = (this.teamChat() || this.isGuest()) && !resumeAgent
@@ -2210,6 +2327,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.http.post(`${this.config.basePath}/api/cases/${this.caseId}/messages`, {
         content,
         userId: 'default-user',
+        ...(annotations.length ? { annotations: toAnnotationRequests(annotations) } : {}),
         ...(collaborative
           ? agentName
             ? { mode: AddMessageRequestModeEnum.AGENT, agentName }
@@ -2219,7 +2337,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     ).then(
       () => true,
       (err) => {
-        this.sendError.set('The message was not sent. Please try again.')
+        // A comment the server refuses would be refused again on every retry: say which rule it breaks.
+        const reason =
+          annotations.length > 0 && err instanceof HttpErrorResponse && err.status === 400
+            ? (err.error as { message?: string } | null)?.message
+            : undefined
+        this.sendError.set(
+          reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
+        )
         console.error('[CaseChat] Failed to send message', err)
         if (!humanOnly) this.isRunning.set(false)
         return false
@@ -2295,9 +2420,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected async rerunMessage(message: CaseMessageEvent, text: string): Promise<void> {
     const { mentions } = splitAttachmentMentions(textOfMessage(message))
-    // A message of files only has nothing to say: it is still a message to run again.
+    // A message of files only has nothing to say: it is still a message to run again. So is a message of comments
+    // only, whose comments the server keeps.
     const content = joinAttachmentMentions(text.trim(), mentions)
-    if (!content || this.isRunning() || this.composerClosed() || this.pendingRerun() !== null) return
+    const hasContent = !!content || annotationsOf(message).length > 0
+    if (!hasContent || this.isRunning() || this.composerClosed() || this.pendingRerun() !== null) return
     const caseIdAtSend = this.caseId
     this.rerunError.set(null)
     this.editingId.set(null)
@@ -2405,6 +2532,27 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (!target || !this.canRewind()) return
     const caseIdAtRewind = this.caseId
     const text = this.extractText(target)
+    // What stays of the conversation: the comments waiting on it are kept, and the ones the rewound message carried
+    // come back in the composer with its text.
+    const conversation = this.conversationEvents()
+    const kept = new Set(
+      conversation
+        .slice(
+          0,
+          Math.max(
+            0,
+            conversation.findIndex((event) => event.id === target.id)
+          )
+        )
+        .map((e) => e.id)
+    )
+    // Never more than a message carries: the waiting ones first, then those of the rewound message.
+    const annotations = [
+      ...this.annotations().filter((annotation) => kept.has(annotation.eventId)),
+      ...annotationsOf(target)
+        .filter((annotation) => kept.has(annotation.eventId))
+        .map(({ eventId, quote, comment }) => this.newDraft({ eventId, quote, comment, from: -1, to: -1 })),
+    ].slice(0, MAX_ANNOTATIONS_PER_MESSAGE)
     this.rewinding = true
     this.http
       .post(`${this.config.basePath}/api/cases/${caseIdAtRewind}/rewind`, { eventId: target.id })
@@ -2417,6 +2565,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           this.caseState.updateCaseStatus(caseIdAtRewind, 'IDLE')
           this.reinitialise()
           this.inputValue.set(text)
+          this.annotations.set(annotations)
           afterNextRender(() => this.composerInput()?.nativeElement.focus(), { injector: this.injector })
         },
         error: (err) => {

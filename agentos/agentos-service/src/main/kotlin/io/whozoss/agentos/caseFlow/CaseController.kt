@@ -20,7 +20,6 @@ import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
-import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
@@ -377,7 +376,7 @@ class CaseController(
             agentName = request.agentName,
             answerToEventId = request.answerToEventId,
             caseId = caseId,
-            content = listOf(MessageContent.Text(request.content)),
+            content = request.toMessageContent(),
             mode = request.mode,
             rerunOf = request.rerunOf,
             sessionContext = request.sessionContext,

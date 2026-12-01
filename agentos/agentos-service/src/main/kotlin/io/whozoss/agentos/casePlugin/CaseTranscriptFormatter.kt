@@ -1,5 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
@@ -114,5 +115,6 @@ object CaseTranscriptFormatter {
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image]"
             is MessageContent.Audio -> "[audio]"
+            is MessageContent.Annotation -> content.promptText()
         }
 }

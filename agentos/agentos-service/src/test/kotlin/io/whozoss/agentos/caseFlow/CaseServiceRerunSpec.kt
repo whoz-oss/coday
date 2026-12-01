@@ -247,7 +247,7 @@ class CaseServiceRerunSpec :
  * Real [CaseServiceImpl] on in-memory stores. The agent answers "reply to <last user text>" and records what it
  * is handed (the events of the run, and what the provider of the case events returns when it finishes).
  */
-private class RerunFixture {
+internal class RerunFixture {
     private val namespaceId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
     private val agentName = "rerun-agent"

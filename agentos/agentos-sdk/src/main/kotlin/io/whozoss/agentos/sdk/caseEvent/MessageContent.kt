@@ -3,16 +3,18 @@ package io.whozoss.agentos.sdk.caseEvent
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import io.swagger.v3.oas.annotations.media.Schema
+import java.util.UUID
 
 /**
  * Structured content for messages.
- * Can represent text, image or audio content in a message.
+ * Can represent text, image or audio content in a message, or a comment of the user on a passage of an earlier one.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes(
     JsonSubTypes.Type(value = MessageContent.Text::class, name = "Text"),
     JsonSubTypes.Type(value = MessageContent.Image::class, name = "Image"),
     JsonSubTypes.Type(value = MessageContent.Audio::class, name = "Audio"),
+    JsonSubTypes.Type(value = MessageContent.Annotation::class, name = "Annotation"),
 )
 sealed interface MessageContent {
     /**
@@ -48,5 +50,20 @@ sealed interface MessageContent {
         val path: String,
         val mimeType: String,
         val durationMs: Long? = null,
+    ) : MessageContent
+
+    /**
+     * A comment of the user on a passage of an earlier message of the same case (an annotation).
+     *
+     * The user selects a passage of a message, most often a long answer of an agent, writes a comment on it, and
+     * sends it with their next message: the agent reads each passage with its comment right before the text of that
+     * message. [quote] is the text the user selected, as it was displayed (rendered, not the markdown source), so it
+     * is not always a substring of the text of [eventId].
+     */
+    data class Annotation(
+        /** Id of the annotated [MessageEvent]. */
+        val eventId: UUID,
+        val quote: String,
+        val comment: String,
     ) : MessageContent
 }

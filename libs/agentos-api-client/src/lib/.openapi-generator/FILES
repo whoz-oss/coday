@@ -59,6 +59,7 @@ model/agent-running-event.ts
 model/agent-selected-event.ts
 model/ai-model.ts
 model/ai-provider.ts
+model/annotation.ts
 model/answer-event.ts
 model/api-key-auth-setting.ts
 model/audio.ts
@@ -122,6 +123,7 @@ model/list-auth-setting200-response-inner.ts
 model/list-by-user-in-namespace-request.ts
 model/llm-usage.ts
 model/member-item.ts
+model/message-annotation-request.ts
 model/message-content.ts
 model/message-event-all-of-content.ts
 model/message-event.ts

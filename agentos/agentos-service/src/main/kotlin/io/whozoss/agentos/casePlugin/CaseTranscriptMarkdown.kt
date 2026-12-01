@@ -1,5 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
@@ -186,6 +187,8 @@ object CaseTranscriptMarkdown {
                 is MessageContent.Text -> it.content
                 is MessageContent.Image -> "[image]"
                 is MessageContent.Audio -> "[audio]"
+                // A comment on a passage reads as the agent reads it: the passage quoted, then the comment.
+                is MessageContent.Annotation -> it.promptText()
             }
         }
 }

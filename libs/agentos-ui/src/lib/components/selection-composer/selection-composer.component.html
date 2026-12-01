@@ -16,19 +16,25 @@
     #textarea
     class="selection-composer__input"
     rows="1"
-    aria-label="Ask an agent about the selection"
-    placeholder="Ask an agent… (@ to pick one)"
+    [attr.aria-label]="label()"
+    [placeholder]="placeholder()"
     [value]="value()"
     (input)="onInput($event)"
     (keydown)="onKeydown($event)"
   ></textarea>
   <div class="selection-composer__actions">
     <ds-icon-button
-      icon="send"
+      class="selection-composer__send"
+      [icon]="sendIcon()"
       variant="primary"
-      title="Send to the agent"
-      [disabled]="!value().trim()"
+      [title]="sendTitle()"
+      [disabled]="!value().trim() || tooLong()"
       (action)="send()"
     />
   </div>
+  @if (tooLong()) {
+    <p class="selection-composer__limit" role="alert">
+      {{ value().trim().length }} / {{ maxLength() }} characters: shorten it to send it.
+    </p>
+  }
 </div>

@@ -57,6 +57,27 @@ class SideQuestionTranscriptUnitSpec :
             transcript shouldBe "User Alice: Fix the login bug\n\nAgent Dev: On it, looking at AuthService"
         }
 
+        "renders the comments of a user on passages before the text of the message" {
+            val commented =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = user,
+                    content =
+                        listOf(
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = "AuthService",
+                                comment = "not there",
+                            ),
+                            MessageContent.Text("look again"),
+                        ),
+                )
+
+            render(commented) shouldBe
+                "User Alice: [Comment on a passage of an earlier message]\n> AuthService\n\nnot there\n\nlook again"
+        }
+
         "speaks of a bare User or Agent when the actor has no display name" {
             val nameless = Actor(id = "x", displayName = "", role = ActorRole.USER)
 

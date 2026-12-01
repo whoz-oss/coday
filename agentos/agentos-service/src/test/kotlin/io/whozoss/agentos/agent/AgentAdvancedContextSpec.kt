@@ -118,6 +118,18 @@ class AgentAdvancedContextSpec :
             (messages[1] as AssistantMessage).text shouldBe "hi there"
         }
 
+        "the comments of the user on passages are read before the text of the message, inside the user tag" {
+            val answer = agentMessage(agentId, "Agent", "1. a\n2. b")
+            val comment = MessageContent.Annotation(eventId = answer.id, quote = "2. b", comment = "why b?")
+            val commented = userMessage("fix it").copy(content = listOf(comment, MessageContent.Text("fix it")))
+            val events = listOf(answer, commented)
+
+            val messages = context.convertEventsToMessages(events)
+
+            (messages[1] as UserMessage).text shouldBe
+                "<user name=\"User\">[Comment on a passage of an earlier message]\n> 2. b\n\nwhy b?\n\nfix it</user>"
+        }
+
         "other agent messages are converted to UserMessage with display name prefix" {
             val otherId = UUID.randomUUID()
             val events = listOf(agentMessage(otherId, "OtherBot", "hello"))

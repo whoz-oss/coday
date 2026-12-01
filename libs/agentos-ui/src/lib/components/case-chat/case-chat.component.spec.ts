@@ -2882,6 +2882,430 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('comments on passages of the answers', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const draft = (id: string, comment = 'why?') => ({
+      id,
+      eventId: 'm-agent',
+      quote: 'step two',
+      comment,
+      from: 10,
+      to: 18,
+    })
+    const agentAnswer = {
+      ...base,
+      id: 'm-agent',
+      type: 'MessageEvent',
+      actor: { id: 'agent-1', displayName: 'Dev', role: ActorRoleEnum.AGENT },
+      content: [{ type: 'Text', content: 'Step one, step two.' }],
+    }
+    const commentedReply = {
+      ...base,
+      id: 'm-user',
+      type: 'MessageEvent',
+      actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+      content: [
+        { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'Too vague.' },
+        { type: 'Text', content: 'Please fix it.' },
+      ],
+    }
+
+    it('posts the comments with the message, then takes them out of the composer', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'and this?')])
+      ref.instance['inputValue'].set('fix both')
+
+      await ref.instance['submit']()
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        content: 'fix both',
+        annotations: [
+          { eventId: 'm-agent', quote: 'step two', comment: 'why?' },
+          { eventId: 'm-agent', quote: 'step two', comment: 'and this?' },
+        ],
+      })
+      expect(ref.instance['annotations']()).toEqual([])
+    })
+
+    it('sends a message of comments only, and posts no comments field without any', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1')])
+
+      expect(ref.instance['canSend']).toBe(true)
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[0]![1]).toMatchObject({ content: '', annotations: [expect.anything()] })
+
+      // The first send started a turn: once it is over, a plain message carries no comments field.
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[1]![1]).not.toHaveProperty('annotations')
+    })
+
+    it('keeps the comments when the send fails', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['annotations']()).toEqual([draft('a-1')])
+    })
+
+    const userMessageWith = (id: string, content: object[], extra: object = {}) => ({
+      ...base,
+      id,
+      type: 'MessageEvent',
+      actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+      content,
+      ...extra,
+    })
+
+    it('posts the comments with a message that uploads files, then takes them out of the composer', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('see the file')
+      attachments(ref).addFiles([new File(['x'], 'plan.pdf')])
+
+      await ref.instance['submit']()
+
+      const body = http.post.mock.calls[0]![1] as { content: string; annotations: unknown[] }
+      expect(body.content).toContain('plan.pdf')
+      expect(body.annotations).toEqual([{ eventId: 'm-agent', quote: 'step two', comment: 'why?' }])
+      expect(ref.instance['annotations']()).toEqual([])
+    })
+
+    it('keeps a comment added while the message is on its way', async () => {
+      const ref = makeComponent()
+      const response = new Subject<object>()
+      http.post.mockReturnValueOnce(response)
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      const sending = ref.instance['submit']()
+      ref.instance['onAnnotationAdded']({
+        eventId: 'm-agent',
+        quote: 'later',
+        comment: 'added meanwhile',
+        from: -1,
+        to: -1,
+      })
+      response.next({})
+      response.complete()
+      await sending
+
+      expect(ref.instance['annotations']().map((annotation) => annotation.comment)).toEqual(['added meanwhile'])
+    })
+
+    it('takes no more than 50 comments for one message', () => {
+      const ref = makeComponent()
+      for (let i = 0; i < 51; i++) {
+        ref.instance['onAnnotationAdded']({ eventId: 'm-agent', quote: `q${i}`, comment: 'c', from: -1, to: -1 })
+      }
+
+      expect(ref.instance['annotations']()).toHaveLength(50)
+    })
+
+    it('runs again a message of comments only, with no text', async () => {
+      const ref = makeComponent()
+      const commentsOnly = userMessageWith('m-comments', [
+        { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'why?' },
+      ]) as unknown as CaseMessageEvent
+
+      await ref.instance['rerunMessage'](commentsOnly, '')
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: '', rerunOf: 'm-comments' })
+    })
+
+    it('keeps on a rewind the comments on what stays, and puts back those of the rewound message', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        const first = userMessageWith('m-first', [{ type: 'Text', content: 'plan it' }])
+        const rewound = userMessageWith('m-user', [
+          { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'too vague' },
+          { type: 'Text', content: 'fix it' },
+        ])
+        const later = { ...agentAnswer, id: 'm-later', content: [{ type: 'Text', content: 'Fixed.' }] }
+        ref.instance['events'].set([first, agentAnswer, rewound, later] as never)
+        ref.instance['annotations'].set([draft('on-answer'), { ...draft('on-later'), eventId: 'm-later' }])
+
+        ref.instance['rewindTarget'].set(rewound as unknown as CaseMessageEvent)
+        ref.instance['rewind']()
+
+        expect(ref.instance['inputValue']()).toBe('fix it')
+        expect(ref.instance['annotations']().map((annotation) => [annotation.eventId, annotation.comment])).toEqual([
+          ['m-agent', 'why?'],
+          ['m-agent', 'too vague'],
+        ])
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    it('never puts back more than 50 comments on a rewind', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        const note = { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'from the message' }
+        const notes = Array.from({ length: 30 }, () => note)
+        const rewound = userMessageWith('m-user', [...notes, { type: 'Text', content: 'x' }])
+        ref.instance['events'].set([agentAnswer, rewound] as never)
+        ref.instance['annotations'].set(Array.from({ length: 30 }, (_, index) => draft(`waiting-${index}`)))
+
+        ref.instance['rewindTarget'].set(rewound as unknown as CaseMessageEvent)
+        ref.instance['rewind']()
+
+        const annotations = ref.instance['annotations']()
+        expect(annotations).toHaveLength(50)
+        expect(annotations.filter((annotation) => annotation.comment === 'from the message')).toHaveLength(20)
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    it('takes out, before posting, a comment on an answer a re-run cut out, and says so', async () => {
+      const ref = makeComponent()
+      const ask = userMessageWith('m-ask', [{ type: 'Text', content: 'plan it' }])
+      // The answer is loaded, then cut out by the re-run of the question it answers.
+      ref.instance['events'].set([ask, agentAnswer, { ...ask, id: 'm-ask-2', rerunOf: 'm-ask' }] as never)
+      ref.instance['annotations'].set([draft('on-cut')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(http.post).not.toHaveBeenCalled()
+      expect(ref.instance['annotations']()).toEqual([])
+      expect(ref.instance['sendError']()).toContain('no longer in the conversation')
+      expect(ref.instance['inputValue']()).toBe('fix it')
+    })
+
+    it('keeps and posts a comment on a message the stream has not replayed yet (right after a rewind)', async () => {
+      const ref = makeComponent()
+      // Only the start of the case is back: the commented answer is not loaded yet.
+      ref.instance['events'].set([userMessageWith('m-first', [{ type: 'Text', content: 'plan it' }])] as never)
+      ref.instance['annotations'].set([draft('not-replayed-yet')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        annotations: [{ eventId: 'm-agent', quote: 'step two', comment: 'why?' }],
+      })
+      expect(ref.instance['sendError']()).toBe('')
+    })
+
+    it('lets the comments be removed again once a message is sent, with or without files', async () => {
+      const ref = makeComponent()
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('with a file')
+      attachments(ref).addFiles([new File(['x'], 'plan.pdf')])
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
+    })
+
+    it('says why the server refused a message that carried comments', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(
+        throwError(
+          () => new HttpErrorResponse({ status: 400, error: { message: 'A comment on a passage cannot be empty' } })
+        )
+      )
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['sendError']()).toBe('The message was not sent: A comment on a passage cannot be empty')
+    })
+
+    it('forgets the comments of a case when the chat moves to another one', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        ref.instance['annotations'].set([draft('a-1')])
+
+        ref.instance['reinitialise']()
+
+        expect(ref.instance['annotations']()).toEqual([])
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    describe('as rendered', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+      })
+
+      function render(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        const ref = makeComponent()
+        ref.instance['events'].set(events as never)
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        return { ref, host: ref.location.nativeElement as HTMLElement }
+      }
+
+      it('marks the answers of the agents as commentable, and shows the comments a message carries', () => {
+        const { host } = render([agentAnswer, commentedReply])
+
+        const answer = host.querySelector('[data-message-id="m-agent"]')!
+        expect(answer.hasAttribute('data-annotatable')).toBe(true)
+        expect(host.querySelector('.case-chat__bubble-annotation-quote')?.textContent?.trim()).toBe('step two')
+        expect(host.querySelector('.case-chat__bubble-annotation-comment')?.textContent).toBe('Too vague.')
+        expect(host.querySelector('.case-chat__turn--user .case-chat__message-text--markdown')).not.toBeNull()
+      })
+
+      it('drops the comments on answers a re-run cuts out, and keeps those on messages not loaded yet', () => {
+        const ask = {
+          ...base,
+          id: 'm-ask',
+          type: 'MessageEvent',
+          actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+          content: [{ type: 'Text', content: 'plan it' }],
+        }
+        const { ref } = render([ask, agentAnswer])
+        ref.instance['annotations'].set([draft('on-cut'), { ...draft('elsewhere'), eventId: 'm-not-loaded' }])
+        ref.changeDetectorRef.detectChanges()
+        expect(ref.instance['annotations']()).toHaveLength(2)
+
+        ref.instance['events'].set([ask, agentAnswer, { ...ask, id: 'm-ask-2', rerunOf: 'm-ask' }] as never)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['annotations']().map((annotation) => annotation.id)).toEqual(['elsewhere'])
+      })
+
+      it('offers no comment on the answers of a case that takes no more messages', () => {
+        const { ref, host } = render([agentAnswer])
+        expect(host.querySelector('[data-message-id="m-agent"]')!.hasAttribute('data-annotatable')).toBe(true)
+
+        ref.instance['caseGone'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('[data-message-id="m-agent"]')!.hasAttribute('data-annotatable')).toBe(false)
+      })
+
+      it('shows the passage of a sent comment in its answer when its quote is clicked', () => {
+        const scrolled = jest.fn()
+        const prototype = Element.prototype as { scrollIntoView?: unknown }
+        const originalScroll = prototype.scrollIntoView
+        prototype.scrollIntoView = scrolled
+        try {
+          const { host } = render([agentAnswer, commentedReply])
+
+          ;(host.querySelector('.case-chat__bubble-annotation-quote') as HTMLButtonElement).click()
+
+          expect(scrolled).toHaveBeenCalledTimes(1)
+          expect(
+            (scrolled.mock.contexts[0] as Element).closest('[data-message-id]')?.getAttribute('data-message-id')
+          ).toBe('m-agent')
+        } finally {
+          prototype.scrollIntoView = originalScroll
+        }
+      })
+
+      it('closes a comment being written when the chat moves to another case', () => {
+        const { ref, host } = render([agentAnswer])
+        const annotator = ref.instance['annotator']()!
+        const range = document.createRange()
+        range.selectNodeContents(host)
+        annotator['passage'].set({ eventId: 'm-agent', quote: 'step two', from: 0, to: 8, range, element: host })
+        annotator['writing'].set(true)
+        expect(annotator.isWriting()).toBe(true)
+
+        ref.instance['reinitialise']()
+
+        expect(annotator.isWriting()).toBe(false)
+        expect(annotator['passage']()).toBeNull()
+      })
+
+      it('disables the cross of the comments while their message is on its way', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1')])
+        ref.instance['sending'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(true)
+      })
+
+      it('enables the cross of a comment added after a plain message was sent', async () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['inputValue'].set('plain')
+        await ref.instance['submit']()
+        ref.instance['isRunning'].set(false)
+
+        ref.instance['annotations'].set([draft('added-after')])
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(false)
+      })
+
+      it('lists the comments waiting for the next message, and removes one with its cross', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'second')])
+        ref.changeDetectorRef.detectChanges()
+
+        const chips = () => host.querySelectorAll('.case-chat__annotations agentos-annotation-chip')
+        expect(chips()).toHaveLength(2)
+        ;(chips()[0]!.querySelector('ds-icon-button button') as HTMLButtonElement).click()
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['annotations']().map((annotation) => annotation.comment)).toEqual(['second'])
+        expect(chips()).toHaveLength(1)
+      })
+    })
+  })
+
   describe('Open buttons of the exchange files an agent wrote', () => {
     const metadata = { id: '', created: '', modified: '', removed: false }
     const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
