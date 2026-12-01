@@ -1,0 +1,51 @@
+<div class="model-effort" role="dialog" aria-label="Model and reasoning effort" [id]="dialogId()">
+  @if (view() === 'effort') {
+    <div class="model-effort__head">
+      <div class="model-effort__titles">
+        <span class="model-effort__title">{{ title() }}</span>
+        <button
+          #subtitle
+          type="button"
+          class="model-effort__model"
+          [attr.aria-label]="'AI model: ' + modelName() + '. Change the model'"
+          (click)="showModels()"
+        >
+          <span class="model-effort__model-name">{{ modelName() }}</span>
+          <span class="material-icons model-effort__chevron" aria-hidden="true">chevron_right</span>
+        </button>
+      </div>
+      <ds-icon-button
+        icon="restart_alt"
+        title="Reset effort to default"
+        [disabled]="effort() === null"
+        (action)="effortChange.emit(null)"
+      />
+    </div>
+    <ds-slider
+      class="model-effort__slider"
+      label="Reasoning effort"
+      unsetText="default"
+      [steps]="steps"
+      [value]="effort()"
+      (valueChange)="effortChange.emit($event)"
+    />
+    <div class="model-effort__scale" aria-hidden="true">
+      <span>{{ steps[0]?.label }}</span>
+      <span>{{ steps[steps.length - 1]?.label }}</span>
+    </div>
+    <p class="model-effort__note">Not applied to Anthropic and Gemini models.</p>
+  } @else {
+    <div class="model-effort__models-head">
+      <ds-icon-button icon="arrow_back" title="Back" (action)="back()" />
+      <span class="model-effort__models-title">Select a model</span>
+    </div>
+    <ds-option-list
+      label="AI model"
+      [idPrefix]="idPrefix() + '-models'"
+      [options]="listItems()"
+      [selected]="model()"
+      [compareWith]="sameModel"
+      (optionSelected)="onModelPicked($event)"
+    />
+  }
+</div>

@@ -1,5 +1,13 @@
 import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
-import { EFFORT_OPTIONS, effortLabel, effortOptionsFor, messageEffortLabel, parseEffortCommand } from './effort-command'
+import {
+  EFFORT_LEVELS,
+  EFFORT_OPTIONS,
+  effortLabel,
+  effortOption,
+  effortOptionsFor,
+  messageEffortLabel,
+  parseEffortCommand,
+} from './effort-command'
 
 describe('effort command', () => {
   describe('effortOptionsFor()', () => {
@@ -44,6 +52,20 @@ describe('effort command', () => {
       expect(parseEffortCommand('What is /effort?')).toBeUndefined()
       expect(parseEffortCommand('/effortless')).toBeUndefined()
       expect(parseEffortCommand('/review high')).toBeUndefined()
+    })
+  })
+
+  describe('EFFORT_LEVELS and effortOption()', () => {
+    it('lists the six levels of the slider in order, without the default entry', () => {
+      expect(EFFORT_LEVELS.map((o) => o.label)).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
+      expect(EFFORT_LEVELS.every((o) => o.effort !== null)).toBe(true)
+    })
+
+    it('gives the option of a level, and the default entry for none', () => {
+      expect(effortOption(ReasoningEffort.HIGH).label).toBe('high')
+      expect(effortOption(null)).toEqual(EFFORT_OPTIONS[0])
+      expect(effortOption(null).label).toBe('default')
+      expect(effortOption(undefined).effort).toBeNull()
     })
   })
 
