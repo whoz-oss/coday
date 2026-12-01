@@ -174,7 +174,7 @@ class CaseRuntime(
     /** Backs [activityCount]. */
     private val activity = AtomicLong(0)
 
-    /** Backs [isToolRunning]: ids of the tool requests emitted by the current turn and not answered yet. */
+    /** Backs [isToolRunning]: ids of the tool requests emitted by the current agent run and not answered yet. */
     private val toolsInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
@@ -431,10 +431,11 @@ class CaseRuntime(
     }
 
     /**
-     * True while a tool call of the current turn has started and not answered yet. A delegation waiting on
+     * True while a tool call of the current agent run has started and not answered yet. A delegation waiting on
      * this case does not count that time against its inactivity budget: the tool's own timeout bounds it
      * (a bash command, an MCP or an HTTP call), and a build or a test run legitimately stays silent for minutes.
-     * Turns are serial, so whatever is left when a turn ends (a cancelled tool never answers) is dropped then.
+     * Agent runs are serial, so whatever is left when a run ends (a cancelled tool, a tool whose cancellation
+     * escaped, never answers) is dropped then, see [runAgentOnConversation].
      */
     val isToolRunning: Boolean get() = toolsInFlight.isNotEmpty()
 
@@ -785,6 +786,21 @@ class CaseRuntime(
     }
 
     /**
+     * Run [agentName] on the current conversation. Its flow has completed when this returns, so a tool call it left
+     * unanswered (a tool whose cancellation escaped the agent) never will be: it no longer counts as running.
+     */
+    private suspend fun runAgentOnConversation(
+        agentName: String,
+        userId: UUID?,
+    ) {
+        try {
+            runAgent(agentName, conversation(), { conversation() }, userId) { agentMayContinue() }
+        } finally {
+            toolsInFlight.clear()
+        }
+    }
+
+    /**
      * Inspects the event history and executes the next logical step.
      *
      * Scans backward from the most recent event, skipping orchestration events that
@@ -822,12 +838,7 @@ class CaseRuntime(
                 is AgentRunningEvent -> {
                     // Rehydration: agent was running when the case crashed.
                     logger.info { "[CaseRuntime $id] Rehydrating from AgentRunningEvent for agent: ${event.agentName}" }
-                    runAgent(
-                        event.agentName,
-                        conversation(),
-                        { conversation() },
-                        resolveUserId(events),
-                    ) { agentMayContinue() }
+                    runAgentOnConversation(event.agentName, resolveUserId(events))
                     return StepResult.CONTINUE
                 }
 
@@ -885,12 +896,7 @@ class CaseRuntime(
                         )
                         return StepResult.STOP
                     }
-                    runAgent(
-                        event.agentName,
-                        conversation(),
-                        { conversation() },
-                        userId,
-                    ) { agentMayContinue() }
+                    runAgentOnConversation(event.agentName, userId)
                     return if (isKillRequested()) StepResult.STOP else StepResult.CONTINUE
                 }
 

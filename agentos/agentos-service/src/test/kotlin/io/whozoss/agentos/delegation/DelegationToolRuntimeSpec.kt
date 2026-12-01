@@ -44,15 +44,21 @@ class DelegationToolRuntimeSpec :
         fun finished(caseId: UUID) =
             AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = agentName)
 
-        /** A sub-case whose agent works for [workMs] in one silent step, inside a tool call when [inTool]. */
+        /**
+         * A sub-case whose agent works for [workMs] in one silent step, inside a tool call when [inTool]. With
+         * [strandedToolFirst], a first run requests a tool that never answers (its cancellation escaped the agent)
+         * and ends, and a queued command then starts the run that works.
+         */
         class SubCase(
             scope: CoroutineScope,
             workMs: Long,
             inTool: Boolean,
+            private val strandedToolFirst: Boolean = false,
         ) : SubCaseManager {
             val id: UUID = UUID.randomUUID()
             val stored = CopyOnWriteArrayList<CaseEvent>()
             var interrupted = 0
+            private var runs = 0
             private val launcher = scope
 
             val runtime: CaseRuntime =
@@ -64,8 +70,25 @@ class DelegationToolRuntimeSpec :
                     storeEvent = { event -> event.also { stored += it } },
                     selectAgent = { _, _ -> listOf(selected(id)) },
                     isAgentAuthorized = { _, _ -> true },
-                    runAgent = { _, _, _, _, _ -> work(workMs, inTool) },
+                    runAgent = { _, _, _, _, _ ->
+                        runs++
+                        if (strandedToolFirst && runs == 1) strandTool() else work(workMs, inTool)
+                    },
                 )
+
+            private fun strandTool() {
+                runtime.pushEvents(listOf(running(id)))
+                emit(
+                    ToolRequestEvent(
+                        namespaceId = namespaceId,
+                        caseId = id,
+                        toolRequestId = "stranded",
+                        toolName = "plugin__slow",
+                        args = "{}",
+                    ),
+                )
+                runtime.pushEvents(listOf(finished(id)))
+            }
 
             private suspend fun work(
                 workMs: Long,
@@ -122,6 +145,7 @@ class DelegationToolRuntimeSpec :
             ): CaseRuntime {
                 val user = Actor("user", "User", ActorRole.USER)
                 runtime.addUserMessage(user, listOf(MessageContent.Text("@$agentName $task")))
+                if (strandedToolFirst) runtime.enqueueCommand(listOf(MessageContent.Text("@$agentName go on")))
                 launcher.launch { runtime.run() }
                 return runtime
             }
@@ -177,6 +201,18 @@ class DelegationToolRuntimeSpec :
         "a sub-case silent outside any tool call is still stopped once its budget runs out" {
             runTest {
                 val subCase = SubCase(backgroundScope, workMs = 30_000, inTool = false)
+
+                val result = delegate(subCase).execute(build, context)
+
+                result.success shouldBe false
+                jacksonObjectMapper().readTree(result.output)[0].get("errorType").asText() shouldBe "TIMEOUT"
+                subCase.interrupted shouldBe 1
+            }
+        }
+
+        "a tool call an earlier run left unanswered does not pause the budget of the next run" {
+            runTest {
+                val subCase = SubCase(backgroundScope, workMs = 30_000, inTool = false, strandedToolFirst = true)
 
                 val result = delegate(subCase).execute(build, context)
 

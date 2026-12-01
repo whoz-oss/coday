@@ -2392,5 +2392,55 @@ class CaseRuntimeSpec : StringSpec() {
 
             fixture.runtime.isToolRunning shouldBe false
         }
+
+        "a tool call its agent run left unanswered is no longer in progress in the next run of the turn" {
+            val runtimeId = UUID.randomUUID()
+            var runs = 0
+            val toolRunningPerRun = mutableListOf<Boolean>()
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = runtimeId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(runtimeId, "agent")) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runs++
+                        if (runs == 1) {
+                            // A tool whose cancellation escaped the agent: requested, never answered.
+                            runtime.emitEvent(
+                                ToolRequestEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = runtimeId,
+                                    toolRequestId = "call-1",
+                                    toolName = "plugin__slow",
+                                    args = "{}",
+                                ),
+                            )
+                        }
+                        toolRunningPerRun += runtime.isToolRunning
+                        runtime.pushEvents(
+                            listOf(
+                                AgentFinishedEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = runtimeId,
+                                    agentId = UUID.randomUUID(),
+                                    agentName = name,
+                                ),
+                            ),
+                        )
+                    },
+                )
+            runtime.addUserMessage(userActor, listOf(MessageContent.Text("command-1")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")))
+
+            runtime.run()
+
+            // In progress during the run that requested it, no longer once that run has ended.
+            toolRunningPerRun shouldBe listOf(true, false)
+        }
     }
 }
