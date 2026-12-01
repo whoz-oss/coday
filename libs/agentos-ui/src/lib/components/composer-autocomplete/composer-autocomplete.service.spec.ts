@@ -449,6 +449,48 @@ describe('ComposerAutocompleteService', () => {
     }))
   })
 
+  describe('accessors for the chip', () => {
+    it('say nothing can be changed, and list no model, until the host enables the commands', () => {
+      const { service } = setup()
+
+      expect(service.canChangeEffort()).toBe(false)
+      expect(service.canChangeModel()).toBe(false)
+      expect(service.modelChoiceList()).toEqual([])
+    })
+
+    it('follow the availability of the host, read at call time', () => {
+      const { service } = setup()
+      let effort = true
+      let model = false
+      service.enableEffortCommand(() => effort)
+      service.enableModelCommand(
+        () => model,
+        () => modelChoices([])
+      )
+
+      expect(service.canChangeEffort()).toBe(true)
+      expect(service.canChangeModel()).toBe(false)
+      effort = false
+      model = true
+      expect(service.canChangeEffort()).toBe(false)
+      expect(service.canChangeModel()).toBe(true)
+    })
+
+    it('list the models of the host as they are when asked', () => {
+      const { service } = setup()
+      let loaded = modelChoices([])
+      service.enableModelCommand(
+        () => true,
+        () => loaded
+      )
+      expect(service.modelChoiceList().map((c) => c.label)).toEqual(['agent'])
+
+      loaded = modelChoices([{ value: 'BIG', label: 'BIG (claude-opus)' }])
+
+      expect(service.modelChoiceList().map((c) => c.model)).toEqual([null, 'BIG'])
+    })
+  })
+
   describe('showModelChoices()', () => {
     it('lists every model when the command is available, and nothing otherwise', () => {
       const { service } = setup()

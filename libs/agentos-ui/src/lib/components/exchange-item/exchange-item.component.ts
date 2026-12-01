@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { ExchangeDirectoryEntry } from '@whoz-oss/agentos-api-client'
-import { EntityCardBadge, IconButtonComponent } from '@whoz-oss/design-system'
+import { EntityCardBadge, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { GitFileStatus } from '../../services/exchange-environment.service'
 import { GIT_FILE_LABELS } from '../../services/exchange-git-tree.utils'
 import { formatDate, formatSize, getFileIcon } from '../../services/exchange-content.utils'
@@ -23,16 +23,17 @@ export interface ExchangeFileRow {
 /**
  * ExchangeItemComponent — presentational dense row for one exchange file.
  *
- * Selecting the row (click / Enter / Space) requests a preview. Download and "copy relative path" are
- * always offered; delete is only rendered when `canWrite` is true (per the scope's server-computed
- * capability). The copied value is `row.path`, which is already relative to the scope root.
+ * Selecting the row (click / Enter / Space) requests a preview. Every other action sits in one kebab menu:
+ * "copy relative path" and download are always offered; rename, move and delete only for a writable scope
+ * (per the scope's server-computed capability). A deleted (missing) row has no menu. The copied value is
+ * `row.path`, which is already relative to the scope root.
  *
  * I/O in signals (decision #8), aligned on `ai-provider-item`.
  */
 @Component({
   selector: 'agentos-exchange-item',
   standalone: true,
-  imports: [IconButtonComponent, ExchangeDraggableDirective],
+  imports: [KebabMenuComponent, ExchangeDraggableDirective],
   templateUrl: './exchange-item.component.html',
   styleUrl: './exchange-item.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -69,6 +70,57 @@ export class ExchangeItemComponent {
 
   private readonly copyFeedback = injectCopyFeedback()
   protected readonly copyState = this.copyFeedback.state
+  protected readonly copyFeedbackLabel = computed(() => {
+    switch (this.copyState()) {
+      case 'copied':
+        return 'Path copied'
+      case 'failed':
+        return 'Copy failed'
+      default:
+        return ''
+    }
+  })
+
+  protected readonly menuItems = computed<KebabMenuItem[]>(() => {
+    const track = (action: string) => `ExchangeItem-${action}_${this.scope()}:${this.row().path}`
+    const items: KebabMenuItem[] = [
+      { key: 'copy', label: 'Copy relative path', icon: 'content_copy', track: track('copyPath') },
+      { key: 'download', label: 'Download', icon: 'download', track: track('download') },
+    ]
+    if (this.canWrite() && this.canRename()) {
+      items.push({ key: 'rename', label: 'Rename', icon: 'drive_file_rename_outline', track: track('rename') })
+    }
+    if (this.canMove()) {
+      items.push({ key: 'move', label: 'Move to folder…', icon: 'drive_file_move', track: track('move') })
+    }
+    if (this.canWrite()) {
+      items.push(
+        { key: 'sep', label: '', variant: 'separator' },
+        { key: 'delete', label: 'Delete', icon: 'delete', variant: 'danger', track: track('delete') }
+      )
+    }
+    return items
+  })
+
+  protected onMenuAction(key: string): void {
+    switch (key) {
+      case 'copy':
+        this.copyPath()
+        break
+      case 'download':
+        this.downloadRequested.emit()
+        break
+      case 'rename':
+        this.renameRequested.emit()
+        break
+      case 'move':
+        this.moveRequested.emit()
+        break
+      case 'delete':
+        this.deleteRequested.emit()
+        break
+    }
+  }
 
   protected copyPath(): void {
     void this.copyFeedback.copy(this.row().path)

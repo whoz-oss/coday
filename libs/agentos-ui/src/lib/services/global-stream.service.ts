@@ -68,6 +68,18 @@ export class GlobalStreamService {
     map((message) => message.mention)
   )
 
+  /**
+   * Fires, with the notification id, each time a notification reaches the user's inbox. A wake-up hint: the inbox is
+   * refetched, nothing is rendered from the id.
+   */
+  readonly notificationSignals$: Observable<string> = this.messages.pipe(
+    filter(
+      (message): message is Extract<GlobalStreamMessage, { kind: 'notification-created' }> =>
+        message.kind === 'notification-created'
+    ),
+    map((message) => message.notificationId)
+  )
+
   /** Ids of the namespaces whose case list went stale and should be reloaded. */
   readonly caseListInvalidations$: Observable<string> = this.messages.pipe(
     filter(

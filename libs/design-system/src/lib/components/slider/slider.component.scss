@@ -1,0 +1,94 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+// The focusable element is the whole hit area (tall enough to grab); the track is drawn in its middle, inset by half
+// a thumb so that the first and the last step stay inside.
+.ds-slider {
+  position: relative;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent, #5980a6);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm, 0);
+  }
+}
+
+.ds-slider--disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.ds-slider__track {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--color-divider, rgba(29, 31, 32, 0.16));
+}
+
+.ds-slider__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--color-accent, #5980a6);
+}
+
+.ds-slider__dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--color-surface, #fff);
+  border: 2px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+  box-sizing: border-box;
+}
+
+.ds-slider__dot--passed {
+  border-color: var(--color-accent, #5980a6);
+}
+
+.ds-slider__thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: var(--color-accent, #5980a6);
+  border: 2px solid var(--color-surface, #fff);
+  box-sizing: border-box;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: left 0.12s ease;
+}
+
+.ds-slider__fill {
+  transition: width 0.12s ease;
+}
+
+@media (max-width: 760px) {
+  .ds-slider {
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-slider__thumb,
+  .ds-slider__fill {
+    transition: none;
+  }
+}

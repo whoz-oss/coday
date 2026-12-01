@@ -26,6 +26,7 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
     /** Builds a minimal [ScheduledPrompt] with all required fields populated. */
     fun minimalPrompt(
         externalMetadata: Map<String, Any?>? = null,
+        worktree: Boolean = false,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         agentConfigId = UUID.randomUUID(),
@@ -41,6 +42,7 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
         ),
         nextRunAt = Instant.parse("2026-01-01T08:00:00Z"),
         externalMetadata = externalMetadata,
+        worktree = worktree,
     )
 
     // -------------------------------------------------------------------------
@@ -122,5 +124,30 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
     "toDomain with null externalMetadataJson produces null externalMetadata" {
         val restored = ScheduledPromptNode.fromDomain(minimalPrompt(externalMetadata = null)).toDomain()
         restored.externalMetadata shouldBe null
+    }
+
+    // -------------------------------------------------------------------------
+    // worktree opt-in (#1862) — fromDomain / toDomain round-trip and legacy nodes
+    // -------------------------------------------------------------------------
+
+    "worktree = true round-trips through the node" {
+        val node = ScheduledPromptNode.fromDomain(minimalPrompt(worktree = true))
+        node.worktree shouldBe true
+        node.toDomain().worktree shouldBe true
+    }
+
+    "worktree = false round-trips through the node" {
+        val node = ScheduledPromptNode.fromDomain(minimalPrompt(worktree = false))
+        node.worktree shouldBe false
+        node.toDomain().worktree shouldBe false
+    }
+
+    "a legacy node written before the option existed (worktree = null) reads as no worktree" {
+        val legacy = ScheduledPromptNode.fromDomain(minimalPrompt(worktree = true)).copy(worktree = null)
+        legacy.toDomain().worktree shouldBe false
+    }
+
+    "a ScheduledPrompt built without the option has no worktree" {
+        minimalPrompt().worktree shouldBe false
     }
 })

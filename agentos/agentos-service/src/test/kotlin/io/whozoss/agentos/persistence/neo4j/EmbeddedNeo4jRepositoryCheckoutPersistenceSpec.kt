@@ -15,10 +15,16 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import java.util.UUID
 
+/**
+ * The Git worker is off here: its scheduled sweep picks up the PREPARING checkouts this spec creates and
+ * rewrites them concurrently, which made the spec's own writes fail with an optimistic locking conflict.
+ */
 @SpringBootTest
 @ActiveProfiles("test", "embedded-neo4j")
+@TestPropertySource(properties = ["agentos.git.worker.enabled=false"])
 @Import(EmbeddedNeo4jTestConfiguration::class)
 class EmbeddedNeo4jRepositoryCheckoutPersistenceSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)

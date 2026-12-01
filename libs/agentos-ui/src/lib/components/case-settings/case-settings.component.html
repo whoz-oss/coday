@@ -1,10 +1,24 @@
-@if (anyOpen()) {
-  <!-- Mobile only (hidden on desktop): dims the page behind the bottom sheet; a tap on it closes the picker. Not
-       focusable, hidden from assistive technologies: the sheet is a combobox popup, not a modal dialog. -->
+@if (sheetOpen()) {
+  <!-- Mobile only (hidden on desktop): dims the page behind the bottom sheet; a tap on it closes the popover or the
+       picker. Not focusable, hidden from assistive technologies. -->
   <div class="case-settings__backdrop" aria-hidden="true" (click)="closePickers()"></div>
 }
+@if (popoverOpen()) {
+  <!-- A mousedown on the sheet (padding, border) must not move the focus away; on its controls it must. -->
+  <div class="case-settings__picker case-settings__picker--popover" (mousedown)="onPopoverMousedown($event)">
+    <agentos-model-effort-popover
+      [idPrefix]="popoverIdPrefix"
+      [model]="model()"
+      [effort]="shownEffort()"
+      [models]="popoverModels()"
+      [(view)]="popoverView"
+      (effortChange)="onPopoverEffort($event)"
+      (modelChange)="onPopoverModel($event)"
+    />
+  </div>
+}
 @if (effortOpen()) {
-  <!-- A mousedown on the sheet (padding, border) must not move the focus away from the chip either. -->
+  <!-- A mousedown on the sheet (padding, border) must not move the focus away from the textarea either. -->
   <div class="case-settings__picker" (mousedown)="$event.preventDefault()">
     <agentos-effort-autocomplete
       [idPrefix]="effortIdPrefix"
@@ -26,41 +40,21 @@
     />
   </div>
 }
-<!-- Select-only combobox (ARIA APG): the focus stays on the chip, the active option is named by
-     aria-activedescendant. The accessible name contains the visible text (WCAG 2.5.3). -->
+<!-- One chip for the effort and the model; it opens the popover (a dialog holding a slider and a list), hence a button
+     with aria-haspopup="dialog" rather than a combobox. The accessible name contains the visible text (WCAG 2.5.3). -->
 <button
-  #modelChip
+  #chip
   type="button"
-  role="combobox"
-  class="case-settings__chip case-settings__chip--model"
-  title="AI model of this case. Click, or type /model, to change it; the agent entry goes back to each agent's own model."
-  aria-haspopup="listbox"
-  [attr.aria-expanded]="modelOpen()"
-  [attr.aria-controls]="modelListboxId()"
-  [attr.aria-activedescendant]="modelActiveOptionId()"
-  [attr.aria-label]="'AI model: ' + modelText()"
+  class="case-settings__chip case-settings__chip--settings"
+  title="Reasoning effort and AI model of this case. Click to change them, or type /effort or /model. The effort is not applied to Anthropic and Gemini models."
+  aria-haspopup="dialog"
+  [attr.aria-expanded]="popoverOpen()"
+  [attr.aria-controls]="popoverOpen() ? popoverDialogId : null"
+  [attr.aria-label]="'Model and reasoning effort: ' + chipText()"
   [disabled]="disabled()"
-  (click)="toggleModelPicker()"
-  (keydown)="onChipKeydown($event, 'model')"
+  (click)="togglePopover()"
+  (keydown)="onChipKeydown($event)"
   (keyup)="onChipKeyup($event)"
 >
-  <span class="case-settings__chip-key">model: </span><span class="case-settings__chip-value">{{ modelText() }}</span>
-</button>
-<button
-  #effortChip
-  type="button"
-  role="combobox"
-  class="case-settings__chip case-settings__chip--effort"
-  title="Reasoning effort of this case. Click, or type /effort, to change it; the default entry goes back to the effort of each model. Not applied to Anthropic and Gemini providers."
-  aria-haspopup="listbox"
-  [attr.aria-expanded]="effortOpen()"
-  [attr.aria-controls]="effortListboxId()"
-  [attr.aria-activedescendant]="effortActiveOptionId()"
-  [attr.aria-label]="'Reasoning effort: ' + effortText()"
-  [disabled]="disabled()"
-  (click)="toggleEffortPicker()"
-  (keydown)="onChipKeydown($event, 'effort')"
-  (keyup)="onChipKeyup($event)"
->
-  <span class="case-settings__chip-key">effort: </span><span class="case-settings__chip-value">{{ effortText() }}</span>
+  <span class="case-settings__chip-value">{{ chipText() }}</span>
 </button>

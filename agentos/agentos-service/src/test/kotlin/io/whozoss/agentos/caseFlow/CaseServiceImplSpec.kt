@@ -3109,6 +3109,42 @@ class CaseServiceImplSpec :
             }
         }
 
+        "a status change of a sub-case tells the clients to reload the case list of its namespace" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                val child =
+                    caseRepository.save(
+                        Case(namespaceId = namespaceId, parentCaseId = parent.id, status = CaseStatus.KILLED),
+                    )
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(child.id)
+
+                service.getById(child.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseUpdated(namespaceId) }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "a status change of a root case does not tell the clients to reload the case list" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val root = caseRepository.save(Case(namespaceId = namespaceId, status = CaseStatus.KILLED))
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(root.id)
+
+                service.getById(root.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 0) { caseListUpdateBroadcaster.publishCaseUpdated(any()) }
+            } finally {
+                service.shutdown()
+            }
+        }
+
         "reopenCase of a non-terminal case throws ConflictException" {
             val service = buildService()
             val case = service.create(Case(namespaceId = namespaceId))

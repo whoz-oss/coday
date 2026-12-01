@@ -28,6 +28,7 @@ api/namespace-default-agent-controller.service.ts
 api/namespace-git-controller.service.ts
 api/namespace-membership-controller.service.ts
 api/namespace-permission-endpoints.service.ts
+api/notifications.service.ts
 api/o-auth-callback-controller.service.ts
 api/plugin-controller.service.ts
 api/prompt-controller.service.ts
@@ -135,6 +136,19 @@ model/namespace-git.ts
 model/namespace-list-item.ts
 model/namespace-role-entry.ts
 model/namespace.ts
+model/notification-catalog.ts
+model/notification-category.ts
+model/notification-channel.ts
+model/notification-entity.ts
+model/notification-item.ts
+model/notification-mark-all-read.ts
+model/notification-page.ts
+model/notification-preference-change.ts
+model/notification-preference.ts
+model/notification-preferences-update-request.ts
+model/notification-type-channel.ts
+model/notification-type.ts
+model/notification-unread-count.ts
 model/o-auth-callback-request.ts
 model/o-auth-custom-auth-setting.ts
 model/o-auth-discoverable-auth-setting.ts

@@ -12,6 +12,11 @@ export type GlobalStreamMessage =
   /** A teammate mentioned the user with `@handle` in a message of a shared case. */
   | { kind: 'case-mention'; mention: CaseMention }
   /**
+   * A notification reached the user's inbox. A wake-up hint only: the inbox is the record, so a consumer refetches it
+   * rather than render anything from this.
+   */
+  | { kind: 'notification-created'; notificationId: string }
+  /**
    * The stream opened, which EventSource reports on the first connection and on every one of
    * its own reconnections. Nothing is replayed on this stream, so whatever was published while
    * it was down is gone: a consumer reloads its state on this rather than wait for the next
@@ -38,6 +43,9 @@ export interface CaseMention {
 
 /** The SSE event name of a mention, as `GlobalCaseEventSseController.CASE_MENTION_CHANNEL` sends it. */
 export const CASE_MENTION_EVENT = 'case-mention'
+
+/** The SSE event name of a new inbox notification, as `GlobalCaseEventSseController.NOTIFICATION_CREATED_CHANNEL` sends it. */
+export const NOTIFICATION_CREATED_EVENT = 'notification-created'
 
 /**
  * Fan-in SSE client for GET /api/cases/events/mine — the global, cross-case event stream.
@@ -104,10 +112,20 @@ export class GlobalCaseEventSseService {
         }
       }
 
+      const onNotificationCreated = (msg: globalThis.MessageEvent<string>) => {
+        try {
+          const { id } = JSON.parse(msg.data) as { id?: string }
+          if (id) this.zone.run(() => subscriber.next({ kind: 'notification-created', notificationId: id }))
+        } catch (err) {
+          console.warn('[GlobalStream] failed to parse notification signal', err)
+        }
+      }
+
       for (const name of GlobalCaseEventSseService.EVENT_NAMES) {
         eventSource.addEventListener(name, onCaseEvent)
       }
       eventSource.addEventListener(CASE_MENTION_EVENT, onCaseMention)
+      eventSource.addEventListener(NOTIFICATION_CREATED_EVENT, onNotificationCreated)
       // The per-namespace stream's frame, the namespace now in its payload (GlobalCaseEventSseController).
       eventSource.addEventListener(NAMESPACE_CASE_LIST_UPDATED_EVENT, onCaseListUpdated)
 

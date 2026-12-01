@@ -1,0 +1,110 @@
+@use 'libs/design-system/src/styles/scale' as t;
+
+:host {
+  display: block;
+}
+
+.model-effort {
+  box-sizing: border-box;
+  width: min(20rem, 100%);
+  max-width: 100%;
+  padding: 0.75rem 0.75rem 0.5rem;
+  color: var(--color-text);
+  font-family: var(--font-body);
+}
+
+.model-effort__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.model-effort__titles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+// The effort, large, in the accent colour: it is what the slider sets.
+.model-effort__title {
+  font-size: t.$text-title;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-accent);
+}
+
+// The model, under it, is a button: it opens the list.
+.model-effort__model {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  max-width: 100%;
+  min-height: 24px;
+  margin: 0;
+  padding: 0 0.25rem 0 0;
+  border: 0;
+  border-radius: var(--radius-sm, 0);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: t.$text-body;
+
+  &:hover {
+    color: var(--color-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.model-effort__model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-effort__chevron {
+  flex: none;
+  font-size: 18px;
+}
+
+.model-effort__slider {
+  margin-top: 0.5rem;
+}
+
+.model-effort__scale {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0.25rem;
+  color: var(--color-text-secondary);
+  font-size: t.$text-micro;
+}
+
+.model-effort__note {
+  margin: 0.5rem 0 0;
+  color: var(--color-text-secondary);
+  font-size: t.$text-small;
+}
+
+.model-effort__models-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: -0.25rem 0 0.25rem -0.25rem;
+}
+
+.model-effort__models-title {
+  font-size: t.$text-heading;
+  font-weight: 600;
+}
+
+// The list owns its scrolling: its height follows the host (a bottom sheet is taller than a popover).
+ds-option-list {
+  margin: 0 -0.75rem -0.5rem;
+}

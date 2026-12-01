@@ -9,6 +9,13 @@
 # The default repository is set with GH_REPO, so no git worktree is needed for gh to know
 # which repository to use. The -R owner/repo flag still overrides it.
 #
+# Cases with and without a worktree (#1880): the integration is rooted at the case exchange
+# itself, which always exists in a run, and not at {{CASE_EXCHANGE}}/repo, which only exists when
+# the case has a Git worktree. The command enters repo/ when it is there, so operations that need
+# the local checkout (pr create from the current branch, pr checkout, pr status) keep it, while
+# issue and API operations run from the exchange root when there is no checkout. Rooting the
+# integration at repo/ instead makes every command fail before gh starts in a case without one.
+#
 # {{NAMESPACE_CONFIG_PATH}} is resolved automatically at load time for files placed in
 # {configPath}/integrations/.
 name: "GITHUB"
@@ -16,7 +23,7 @@ integrationType: "BASH"
 description: "GitHub access to whoz-oss/coday through the gh CLI (no Docker / MCP server needed)."
 authSettingName: "GITHUB_TOKEN"
 parameters:
-  workingDirectory: "{{CASE_EXCHANGE}}/repo"
+  workingDirectory: "{{CASE_EXCHANGE}}"
   defaultTimeoutSeconds: 60
   tools:
     - name: "gh"
@@ -36,7 +43,8 @@ parameters:
         to create and edit commands.
       # GH_TOKEN wins over GITHUB_TOKEN in gh: setting it from the injected value keeps the Auth Setting
       # authoritative even if the server environment has a GH_TOKEN.
-      command: "GH_REPO=whoz-oss/coday GH_PROMPT_DISABLED=1 GH_PAGER=cat GH_TOKEN=\"$GITHUB_TOKEN\" gh PARAMETERS"
+      # `cd repo` only when the worktree exists: see the header note on cases without a worktree.
+      command: "if [ -d repo ]; then cd repo; fi; GH_REPO=whoz-oss/coday GH_PROMPT_DISABLED=1 GH_PAGER=cat GH_TOKEN=\"$GITHUB_TOKEN\" gh PARAMETERS"
       parametersDescription: |
         The arguments to pass to gh, without the leading 'gh'. Examples:
         - pr view 123 --json title,body,state,reviews

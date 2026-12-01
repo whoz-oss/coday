@@ -258,6 +258,21 @@ export class ComposerAutocompleteService {
     this.fileScopes = scopes
   }
 
+  /** True when the host enabled /effort and the effort can be changed now (the gate of the command, for the chip). */
+  canChangeEffort(): boolean {
+    return this.effortCommandAvailable?.() ?? false
+  }
+
+  /** True when the host enabled /model and the model can be changed now (the gate of the command, for the chip). */
+  canChangeModel(): boolean {
+    return this.modelCommand?.available() ?? false
+  }
+
+  /** Every model choice of the host, the way back to each agent's own model first; read at call time. */
+  modelChoiceList(): ModelChoice[] {
+    return this.modelCommand?.choices() ?? []
+  }
+
   /** Open the /effort picker on every level, e.g. after a level the command does not know. */
   showEffortLevels(): void {
     if (!this.effortCommandAvailable?.()) return

@@ -1,0 +1,114 @@
+package io.whozoss.agentos.notification
+
+import java.time.Instant
+import java.util.UUID
+
+/** In-memory [NotificationRepository] with the visibility rules of the Neo4j one, for specs without a database. */
+class InMemoryNotificationRepository : NotificationRepository {
+    val notifications = linkedMapOf<UUID, Notification>()
+    val deliveries = linkedMapOf<UUID, NotificationDelivery>()
+    var failUpdateDelivery = false
+
+    private fun visible(
+        userId: UUID,
+        now: Instant,
+    ) = notifications.values.filter { n ->
+        n.recipientUserId == userId &&
+            n.expiresAt.isAfter(now) &&
+            deliveries.values.any {
+                it.notificationId == n.id &&
+                    it.channelId == NotificationIds.IN_APP &&
+                    it.state == NotificationDeliveryState.ACCEPTED
+            }
+    }
+
+    override fun findByIdempotencyKey(
+        recipientUserId: UUID,
+        idempotencyKey: String,
+    ) = notifications.values.firstOrNull { it.recipientUserId == recipientUserId && it.idempotencyKey == idempotencyKey }
+
+    override fun save(notification: Notification): Notification = notification.also { notifications[it.id] = it }
+
+    override fun saveDelivery(delivery: NotificationDelivery): NotificationDelivery = delivery.also { deliveries[it.id] = it }
+
+    override fun updateDelivery(delivery: NotificationDelivery): NotificationDelivery {
+        check(!failUpdateDelivery) { "store down" }
+        return delivery.also { deliveries[it.id] = it }
+    }
+
+    override fun findDeliveries(notificationId: UUID) = deliveries.values.filter { it.notificationId == notificationId }
+
+    override fun findInbox(
+        userId: UUID,
+        now: Instant,
+        offset: Int,
+        limit: Int,
+    ) = visible(userId, now)
+        .sortedWith(compareBy<Notification> { it.readAt != null }.thenByDescending { it.createdAt })
+        .drop(offset)
+        .take(limit)
+
+    override fun countInbox(
+        userId: UUID,
+        now: Instant,
+    ) = visible(userId, now).size
+
+    override fun countUnread(
+        userId: UUID,
+        now: Instant,
+    ) = visible(userId, now).count { it.readAt == null }
+
+    override fun markRead(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ): Boolean {
+        val target = visible(userId, now).firstOrNull { it.id == id } ?: return false
+        notifications[id] = target.copy(readAt = target.readAt ?: now)
+        return true
+    }
+
+    override fun markAllRead(
+        userId: UUID,
+        now: Instant,
+    ): Int {
+        val unread = visible(userId, now).filter { it.readAt == null }
+        unread.forEach { notifications[it.id] = it.copy(readAt = now) }
+        return unread.size
+    }
+
+    override fun deleteExpired(
+        now: Instant,
+        batch: Int,
+    ): Int {
+        val expired = notifications.values.filter { !it.expiresAt.isAfter(now) }.take(batch)
+        expired.forEach { n ->
+            notifications.remove(n.id)
+            deliveries.values.removeIf { it.notificationId == n.id }
+        }
+        return expired.size
+    }
+}
+
+/** In-memory [NotificationPreferenceRepository]. */
+class InMemoryNotificationPreferenceRepository : NotificationPreferenceRepository {
+    val rows = mutableListOf<NotificationPreference>()
+
+    override fun findByUser(userId: UUID) = rows.filter { it.userId == userId }
+
+    override fun upsert(
+        preference: NotificationPreference,
+        now: Instant,
+    ) {
+        rows.removeIf { it.userId == preference.userId && it.typeId == preference.typeId && it.channelId == preference.channelId }
+        rows += preference
+    }
+
+    override fun delete(
+        userId: UUID,
+        typeId: String,
+        channelId: String,
+    ) {
+        rows.removeIf { it.userId == userId && it.typeId.value == typeId && it.channelId.value == channelId }
+    }
+}

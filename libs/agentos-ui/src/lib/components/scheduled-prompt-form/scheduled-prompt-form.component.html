@@ -182,6 +182,19 @@
         <p class="ds-hint ds-indent">When disabled, the scheduled prompt is saved but will not run on schedule.</p>
       </div>
 
+      @if (!isPlatformMode) {
+        <div class="ds-stack ds-stack--sm">
+          <label dsCheck>
+            <input type="checkbox" [formControl]="worktreeControl" />
+            Create a Git worktree
+          </label>
+          <p class="ds-hint ds-indent">
+            Each run gets its own Git worktree. Requires a namespace that creates worktrees: the run fails otherwise.
+            Leave unchecked for tasks that only need agents and namespace files.
+          </p>
+        </div>
+      }
+
       <ds-form-field
         label="External Metadata"
         controlId="sp-external-metadata"

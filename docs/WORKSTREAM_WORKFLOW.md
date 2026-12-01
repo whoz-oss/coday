@@ -272,11 +272,23 @@ token in this repository — do not introduce a `NODE_AUTH_TOKEN` / `NPM_TOKEN` 
 | npm packages (`client`, `factory-cockpit`, `server`, `web`) | public npm, dist-tag `workstream-<slug>` |
 | AgentOS JARs + `checksums.sha256` | GitHub **prerelease**, tag `workstream-<slug>-<n>` |
 | JVM artifacts | GitHub Packages |
-| Desktop installers | **not built** — `desktop` / `desktop-twin` already have no-op `nx-release-publish` |
+| Desktop installers | macOS `.pkg` of Coday Desktop (`Coday-<version>.pkg`), attached to the GitHub prerelease `workstream-<slug>-<n>` by the `attach-desktop` job, after `publish-npm` (built by `build-desktop`, in parallel with the JAR builds); Windows NSIS installer (`Coday-Setup-<version>.exe`, x64, unsigned), attached the same way by `attach-desktop-windows` (built by `build-desktop-windows`) |
 
 The GitHub prerelease mirrors the asset layout of a normal release, so an external consumer
 downloads workstream artifacts exactly as it downloads release artifacts. Prereleases are
 marked `prerelease: true` so they never appear as "latest release".
+
+The macOS installer follows the same rules as the rest of the set: `build-desktop` stamps
+`apps/desktop/package.json` with the workstream version **in the working tree only** (never
+committed), which is what `app.getVersion()` returns in the packaged app, so the installed app runs
+`pnpm dlx @whoz-oss/coday-web@<that exact version>`. `attach-desktop` waits for `publish-npm` so the
+pinned npm version exists when the installer appears, and a desktop failure (signing, notarization,
+runner) never blocks or delays the npm packages and the JARs.
+
+The Windows installer follows the same rules through its own pair of jobs, `build-desktop-windows` and
+`attach-desktop-windows`, kept separate from the macOS pair so that a failure of one platform never
+prevents the other installer from being attached. It is not code-signed (no Windows certificate in the
+repository secrets).
 
 ---
 

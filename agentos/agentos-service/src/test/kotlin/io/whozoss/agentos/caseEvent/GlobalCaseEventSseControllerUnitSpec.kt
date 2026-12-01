@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseEvent
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -10,6 +11,8 @@ import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
+import io.whozoss.agentos.notification.NotificationBroadcaster
+import io.whozoss.agentos.notification.NotificationSignal
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -30,10 +33,14 @@ import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
@@ -296,6 +303,98 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
         "the mention channel is the stable case-mention frame" {
             GlobalCaseEventSseController.CASE_MENTION_CHANNEL shouldBe "case-mention"
             CaseEventSseController.CASE_PRESENCE_CHANNEL shouldBe "case-presence"
+        }
+
+        // -------------------------------------------------------------------------
+        // Notification wake-up hints
+        // -------------------------------------------------------------------------
+
+        fun controllerWith(
+            userId: UUID,
+            notifications: NotificationBroadcaster,
+        ): GlobalCaseEventSseController {
+            val user = User(metadata = EntityMetadata(id = userId), externalId = "u1")
+            return GlobalCaseEventSseController(
+                caseService =
+                    mockk {
+                        every { findConcerningUser(userId) } returns emptyList()
+                        every { getAllActiveCases() } returns emptyList()
+                    },
+                userService = mockk { every { getCurrentUser() } returns user },
+                caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
+                activeCompanionSessionRegistry = ActiveCompanionSessionRegistry(),
+                permissionService = permissionServiceGrantingNothing(),
+                caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
+                notificationBroadcaster = notifications,
+            )
+        }
+
+        /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
+        fun SseEmitter.written(): String {
+            val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
+            return (field.get(this) as Collection<*>)
+                .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
+        }
+
+        /** Waits until what the emitter holds contains [marker]; fails after two seconds. */
+        suspend fun SseEmitter.writtenWith(marker: String): String =
+            withTimeout(2000) {
+                var text = written()
+                while (marker !in text) {
+                    delay(10)
+                    text = written()
+                }
+                text
+            }
+
+        "the notification channel is the stable notification-created frame" {
+            GlobalCaseEventSseController.NOTIFICATION_CREATED_CHANNEL shouldBe "notification-created"
+        }
+
+        "a notification signal for the user produces a notification-created frame carrying only the id" {
+            val userId = UUID.randomUUID()
+            val notificationId = UUID.randomUUID()
+            val notifications = NotificationBroadcaster()
+            val emitter = controllerWith(userId, notifications).streamMyEvents()
+
+            notifications.publish(NotificationSignal(userId, notificationId))
+
+            val written = emitter.writtenWith("notification-created")
+            written shouldContain "event:notification-created"
+            written shouldContain "id:$notificationId"
+            written shouldContain """{id=$notificationId}"""
+            emitter.complete()
+        }
+
+        "a notification signal for another user produces no frame" {
+            val userId = UUID.randomUUID()
+            val notifications = NotificationBroadcaster()
+            val emitter = controllerWith(userId, notifications).streamMyEvents()
+
+            notifications.publish(NotificationSignal(UUID.randomUUID(), UUID.randomUUID()))
+            notifications.publish(NotificationSignal(userId, UUID.randomUUID()))
+
+            // The second signal, the user's, proves the first one was processed before it, and ignored.
+            val written = emitter.writtenWith("notification-created")
+            written.split("event:notification-created").size shouldBe 2
+            emitter.complete()
+        }
+
+        "the notification subscription is taken before the handler returns, so that no signal falls between connecting and listening" {
+            val userId = UUID.randomUUID()
+            val subscribedOn = AtomicReference<Thread?>(null)
+            val notifications =
+                mockk<NotificationBroadcaster> {
+                    every { events() } answers {
+                        subscribedOn.set(Thread.currentThread())
+                        MutableSharedFlow<NotificationSignal>()
+                    }
+                }
+
+            val emitter = controllerWith(userId, notifications).streamMyEvents()
+
+            subscribedOn.get() shouldBe Thread.currentThread()
+            emitter.complete()
         }
 
         // -------------------------------------------------------------------------

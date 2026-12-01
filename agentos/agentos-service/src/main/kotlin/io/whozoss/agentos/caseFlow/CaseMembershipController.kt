@@ -62,6 +62,10 @@ import java.util.UUID
  * Delta semantics: only listed users are affected; users absent from the list are
  * untouched. A null role means revoke. Non-existent userIds are silently skipped
  * (the Cypher MATCH on User filters them at the persistence layer).
+ *
+ * Notifications: once a grant is applied, each user who was **newly added** (no relation on the case before, not the
+ * caller) is notified through [CaseAddedNotifier]. A role change and a revocation are not additions. The notification
+ * is best-effort and comes after the write: it never changes the outcome of the grant.
  */
 @RestController
 @RequestMapping("/api/cases", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -69,6 +73,7 @@ class CaseMembershipController(
     private val caseService: CaseService,
     private val userService: UserService,
     private val permissionService: PermissionService,
+    private val caseAddedNotifier: CaseAddedNotifier,
 ) : MembershipApi {
 
     @GetMapping("/{entityId}/members")
@@ -98,7 +103,8 @@ class CaseMembershipController(
     ): List<MemberItem> {
         requireNoDuplicateUserIds(members)
         val case = caseService.getById(entityId)
-        val currentUserId = userService.getCurrentUser().id
+        val caller = userService.getCurrentUser()
+        val currentUserId = caller.id
         val caseIdStr = entityId.toString()
 
         val filtered = members.filter { it.userId != currentUserId }
@@ -114,10 +120,14 @@ class CaseMembershipController(
         requireNoGuestAdmin(case, entries)
 
         if (entries.isNotEmpty()) {
-            permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries)
+            // Read before the write: after it, nobody can tell who was already on the case.
+            val onCaseBefore = relationsOnCase(caseIdStr, entries)
+            val applied = permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries).toSet()
             logger.info { "Case $entityId members updated by $currentUserId — ${entries.size} entry(ies) applied" }
+            newlyAdded(entries, onCaseBefore, applied)
+                .takeIf { it.isNotEmpty() }
+                ?.let { caseAddedNotifier.notifyAdded(case, caller, it) }
         }
-
         return resolveMembers(entityId, EntityType.CASE, permissionService, userService, case.namespaceId)
     }
 
@@ -157,6 +167,7 @@ class CaseMembershipController(
         if (!alreadyOnCase) {
             permissionService.applyShareBatch(EntityType.CASE, caseIdStr, listOf(targetIdStr to PermissionRelation.MEMBER))
             logger.info { "Case $entityId: user $targetIdStr invited by ${caller.id} as MEMBER (guest invitation)" }
+            caseAddedNotifier.notifyAdded(case, caller, mapOf(target.id to PermissionRelation.MEMBER))
         }
         return resolveMembers(entityId, EntityType.CASE, permissionService, userService, case.namespaceId)
     }
@@ -208,6 +219,28 @@ class CaseMembershipController(
             }
         }
     }
+
+    /** The users of the grants among [entries] who already hold a relation on the case; none looked up without a grant. */
+    private fun relationsOnCase(
+        caseIdStr: String,
+        entries: List<Pair<String, PermissionRelation?>>,
+    ): Set<String> =
+        entries
+            .filter { it.second != null }
+            .map { it.first }
+            .takeIf { it.isNotEmpty() }
+            ?.let { ids -> permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, ids).keys }
+            .orEmpty()
+
+    /** The grants of [entries] that really added a user: applied, and nobody on the case before. */
+    private fun newlyAdded(
+        entries: List<Pair<String, PermissionRelation?>>,
+        onCaseBefore: Set<String>,
+        applied: Set<String>,
+    ): Map<UUID, PermissionRelation> =
+        entries
+            .mapNotNull { (userId, role) -> role?.takeIf { userId !in onCaseBefore && userId in applied }?.let { userId to it } }
+            .associate { (userId, role) -> UUID.fromString(userId) to role }
 
     /** Rejects (422) any entry giving ADMIN to a guest of the case: a guest can only be MEMBER. */
     private fun requireNoGuestAdmin(

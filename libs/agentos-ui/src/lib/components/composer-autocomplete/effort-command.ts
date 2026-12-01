@@ -19,6 +19,14 @@ export const EFFORT_OPTIONS: readonly EffortOption[] = [
   { effort: ReasoningEffort.MAX, label: 'max', description: 'Maximum reasoning, slowest and most costly' },
 ]
 
+/** The levels of the effort slider, in order, without the `default` entry. */
+export const EFFORT_LEVELS: readonly EffortOption[] = EFFORT_OPTIONS.filter((option) => option.effort !== null)
+
+/** The option of [effort]: the `default` entry for null. */
+export function effortOption(effort: ReasoningEffort | null | undefined): EffortOption {
+  return EFFORT_OPTIONS.find((option) => option.effort === (effort ?? null)) ?? EFFORT_OPTIONS[0]!
+}
+
 /**
  * The /effort options to suggest for a composer value, or null when the value is not an /effort command.
  *

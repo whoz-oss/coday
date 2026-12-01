@@ -44,6 +44,13 @@ import io.whozoss.agentos.integrationConfig.Neo4jIntegrationConfigRepository
 import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.namespace.Neo4jNamespaceRepository
+import io.whozoss.agentos.notification.Neo4jNotificationPreferenceRepository
+import io.whozoss.agentos.notification.Neo4jNotificationRepository
+import io.whozoss.agentos.notification.NotificationDeliveryNodeNeo4jRepository
+import io.whozoss.agentos.notification.NotificationNodeNeo4jRepository
+import io.whozoss.agentos.notification.NotificationPreferenceNodeNeo4jRepository
+import io.whozoss.agentos.notification.NotificationPreferenceRepository
+import io.whozoss.agentos.notification.NotificationRepository
 import io.whozoss.agentos.permissions.FavoriteRepository
 import io.whozoss.agentos.permissions.Neo4jFavoriteRepository
 import io.whozoss.agentos.permissions.Neo4jPermissionRepository
@@ -134,6 +141,7 @@ import java.time.ZoneOffset
         "io.whozoss.agentos.credential",
         "io.whozoss.agentos.scheduledPrompt",
         "io.whozoss.agentos.usage",
+        "io.whozoss.agentos.notification",
     ],
 )
 class Neo4jPersistenceConfiguration {
@@ -411,6 +419,30 @@ class Neo4jPersistenceConfiguration {
     ): UsageRecordRepository {
         logger.info { "[Persistence] Neo4jUsageRecordRepository active" }
         return Neo4jUsageRecordRepository(usageRecordNodeNeo4jRepository, childLinkService)
+    }
+
+    @Bean
+    fun neo4jNotificationRepository(
+        notificationNodeNeo4jRepository: NotificationNodeNeo4jRepository,
+        notificationDeliveryNodeNeo4jRepository: NotificationDeliveryNodeNeo4jRepository,
+        childLinkService: Neo4jChildLinkService,
+        objectMapper: ObjectMapper,
+    ): NotificationRepository {
+        logger.info { "[Persistence] Neo4jNotificationRepository active" }
+        return Neo4jNotificationRepository(
+            notificationNodeNeo4jRepository,
+            notificationDeliveryNodeNeo4jRepository,
+            childLinkService,
+            objectMapper,
+        )
+    }
+
+    @Bean
+    fun neo4jNotificationPreferenceRepository(
+        notificationPreferenceNodeNeo4jRepository: NotificationPreferenceNodeNeo4jRepository,
+    ): NotificationPreferenceRepository {
+        logger.info { "[Persistence] Neo4jNotificationPreferenceRepository active" }
+        return Neo4jNotificationPreferenceRepository(notificationPreferenceNodeNeo4jRepository)
     }
 
     @Bean

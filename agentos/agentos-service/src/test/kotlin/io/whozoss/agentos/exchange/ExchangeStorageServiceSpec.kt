@@ -318,6 +318,134 @@ class ExchangeStorageServiceSpec :
             service.readContent(root, "small.txt").content shouldBe "abc"
         }
 
+        // -------------------------------------------------------------------------
+        // listFilesForCopy / copyFile — copying files to another exchange
+        // -------------------------------------------------------------------------
+
+        "listFilesForCopy returns the nested files with their relative paths and sizes, in path order" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(root, "b.txt", "bb".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(root, "docs/a.md", "aaa".toByteArray(), ExchangeScope.CASE)
+
+            val files = service.listFilesForCopy(root, setOf("repo"))
+
+            files.map { it.path } shouldBe listOf("b.txt", "docs/a.md")
+            files.map { it.size } shouldBe listOf(2L, 3L)
+        }
+
+        "listFilesForCopy skips the excluded top-level folder without walking it, whatever its case, but keeps a nested one" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(root, "repo/src/main.kt", "x".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(root, "Repo/other.kt", "x".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(root, "docs/repo/x.md", "x".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(root, "keep.txt", "x".toByteArray(), ExchangeScope.CASE)
+
+            service.listFilesForCopy(root, setOf("repo")).map { it.path } shouldBe listOf("docs/repo/x.md", "keep.txt")
+        }
+
+        "listFilesForCopy skips a top-level file with an excluded name, and .git at any depth" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            Files.createDirectories(root.resolve("docs/.git"))
+            Files.writeString(root.resolve("repo"), "a file named repo")
+            Files.writeString(root.resolve("docs/.git/config"), "secret")
+            Files.writeString(root.resolve("docs/.git2"), "not reserved")
+            Files.writeString(root.resolve("ok.txt"), "ok")
+
+            service.listFilesForCopy(root, setOf("repo")).map { it.path } shouldBe listOf("docs/.git2", "ok.txt")
+        }
+
+        "listFilesForCopy skips links, file and folder, without following them" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val outside = Files.createTempDirectory("outside")
+            Files.writeString(outside.resolve("secret.txt"), "secret")
+            Files.createDirectories(root)
+            Files.writeString(root.resolve("real.txt"), "real")
+            Files.createSymbolicLink(root.resolve("file-link"), outside.resolve("secret.txt"))
+            Files.createSymbolicLink(root.resolve("dir-link"), outside)
+
+            service.listFilesForCopy(root, setOf("repo")).map { it.path } shouldBe listOf("real.txt")
+        }
+
+        "listFilesForCopy of a root that does not exist is empty" {
+            val service = newService()
+
+            service.listFilesForCopy(service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt), setOf("repo")) shouldBe
+                emptyList()
+        }
+
+        "copyFile copies the bytes, creating the folders, and leaves the source in place" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val bytes = ByteArray(2048) { it.toByte() }
+            service.writeNew(source, "docs/deep/data.bin", bytes, ExchangeScope.CASE)
+
+            val entry = service.copyFile(source, "docs/deep/data.bin", target, "docs/deep/data.bin")
+
+            entry.path shouldBe "docs/deep/data.bin"
+            entry.size shouldBe 2048L
+            Files.readAllBytes(target.resolve("docs/deep/data.bin")).contentEquals(bytes) shouldBe true
+            Files.readAllBytes(source.resolve("docs/deep/data.bin")).contentEquals(bytes) shouldBe true
+        }
+
+        "copyFile stores the file under another name when asked" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(source, "transcript.md", "old".toByteArray(), ExchangeScope.CASE)
+
+            service.copyFile(source, "transcript.md", target, "previous-transcript.md").path shouldBe "previous-transcript.md"
+
+            service.readContent(target, "previous-transcript.md").content shouldBe "old"
+        }
+
+        "copyFile never replaces an existing target" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(source, "a.txt", "new".toByteArray(), ExchangeScope.CASE)
+            service.writeNew(target, "a.txt", "kept".toByteArray(), ExchangeScope.CASE)
+
+            shouldThrow<FileExistsException> { service.copyFile(source, "a.txt", target, "a.txt") }
+
+            service.readContent(target, "a.txt").content shouldBe "kept"
+        }
+
+        "copyFile refuses a link as a source, and a missing file or a folder" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val outside = Files.createTempDirectory("outside")
+            Files.writeString(outside.resolve("secret.txt"), "secret")
+            service.writeNew(source, "real.txt", "real".toByteArray(), ExchangeScope.CASE)
+            Files.createSymbolicLink(source.resolve("link.txt"), outside.resolve("secret.txt"))
+            Files.createSymbolicLink(source.resolve("inner-link.txt"), source.resolve("real.txt"))
+            Files.createDirectories(source.resolve("folder"))
+
+            // A link out of the root is a traversal; a link inside it is not a regular file. Neither is copied.
+            shouldThrow<InvalidExchangePathException> { service.copyFile(source, "link.txt", target, "link.txt") }
+            shouldThrow<NoSuchFileException> { service.copyFile(source, "inner-link.txt", target, "inner-link.txt") }
+            shouldThrow<NoSuchFileException> { service.copyFile(source, "missing.txt", target, "missing.txt") }
+            shouldThrow<NoSuchFileException> { service.copyFile(source, "folder", target, "folder") }
+            Files.exists(target.resolve("link.txt")) shouldBe false
+            Files.exists(target.resolve("inner-link.txt")) shouldBe false
+        }
+
+        "copyFile refuses a path that escapes its root, on either side, and a reserved entry" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(source, "ok.txt", "ok".toByteArray(), ExchangeScope.CASE)
+
+            shouldThrow<InvalidExchangePathException> { service.copyFile(source, "../escape.txt", target, "x.txt") }
+            shouldThrow<InvalidExchangePathException> { service.copyFile(source, "ok.txt", target, "../escape.txt") }
+            shouldThrow<InvalidExchangePathException> { service.copyFile(source, ".git/config", target, "x.txt") }
+        }
+
         "writeNew stores the file directly with no leftover staging artifact" {
             val service = newService()
             val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)

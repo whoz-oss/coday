@@ -315,6 +315,14 @@ export const AGENTOS_ROUTES: Route[] = [
           },
           // --- User profile ---
           {
+            path: 'notifications',
+            canActivate: [agentosReadyGuard],
+            loadComponent: () =>
+              import('./components/notification-preferences/notification-preferences.component').then(
+                (m) => m.NotificationPreferencesComponent
+              ),
+          },
+          {
             path: 'me',
             canActivate: [agentosReadyGuard],
             loadComponent: () =>

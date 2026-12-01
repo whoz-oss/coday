@@ -1,5 +1,6 @@
 import { CaseUsageComponent } from '../case-usage/case-usage.component'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
+import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
 import { firstValueFrom, from, Subscription, switchMap } from 'rxjs'
@@ -263,6 +264,7 @@ function hasActiveSelection(): boolean {
     VoiceRecorderService,
     SideQuestionStateService,
     CaseRunCostStateService,
+    CaseGitChangesStateService,
   ],
   templateUrl: './case-chat.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -296,9 +298,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly drawerWidth = inject(ExchangeDrawerWidthService)
   /** Exchange files picked in the drawer: shown as chips, referenced (never uploaded) by the next message. */
   protected readonly referencedFiles = signal<ExchangeFileRef[]>([])
+  /** How many files changed in the Git workspace of the case; null (no badge) when there is none or it is unknown. */
+  private readonly gitChanges = inject(CaseGitChangesStateService)
+  protected readonly changedFileCount = this.gitChanges.count
+  protected readonly filesButtonTitle = computed(() => {
+    const count = this.changedFileCount() ?? 0
+    return count > 0 ? `Files · ${count} changed file${count === 1 ? '' : 's'}` : 'Files'
+  })
   /** Comments written on passages of the messages, shown as chips: they go with the next message. */
   protected readonly annotations = signal<DraftAnnotation[]>([])
-  protected readonly exchangeFileCount = this.exchangeState.fileCount
 
   /** Files staged on the next message (component-scoped instance, see providers). */
   protected readonly attachments = inject(ComposerAttachmentsService)
@@ -645,16 +653,22 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private rewinding = false
 
   /**
-   * Overflow menu of the case header: the destructive actions, kept out of the always-visible icons. Both open a
-   * confirmation (dialog for stop, inline for delete) rather than acting directly. Stop is disabled once the case ended.
+   * Overflow menu of the case header. "Continue in…" comes first, when the shell offers it (see [canContinue]); the
+   * destructive actions follow, kept out of the always-visible icons. Stop and delete open a confirmation (dialog for
+   * stop, inline for delete) rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled
+   * once the case ended. A guest has no menu at all.
    */
   protected readonly caseMenuItems = computed<KebabMenuItem[]>(() => [
+    ...(this.canContinue() && !this.isGuest()
+      ? [{ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' } satisfies KebabMenuItem]
+      : []),
     { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', disabled: this.isTerminal() },
     { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger' },
   ])
 
   protected onCaseMenuAction(key: string): void {
-    if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
+    if (key === 'continue') this.continueRequested.emit(this.caseId)
+    else if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
     else if (key === 'delete') this.confirmingDelete.set(true)
   }
 
@@ -745,6 +759,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly deleteRequested = output<string>()
   readonly updateRequested = output<{ id: string; title?: string; runCostThreshold?: number | null }>()
+
+  /**
+   * Whether "Continue in…" is offered in the case menu: the shell knows what the user may do on the case and whether
+   * there is another namespace to continue in. Off by default, so that a chat hosted elsewhere shows no dead entry.
+   */
+  readonly canContinue = input(false)
+
+  /** The user asked to continue this case in another namespace; the shell opens the dialog. Carries the case id. */
+  readonly continueRequested = output<string>()
 
   // ---------------------------------------------------------------------------
   // Inline header edit (title + runCostThreshold)
@@ -898,6 +921,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       const running = this.isRunning() || this.caseStatus() === 'RUNNING'
       this.runCost.bind(this._activeCaseId() || null, this.canAttach(), running)
     })
+
+    // The count of changed files follows the case on display, and is read again when the drawer closes.
+    effect(() => this.gitChanges.bind(this._activeCaseId() || null, this.exchangeOpen()))
 
     // A run reaching its cost threshold is a request to the user: move the focus to its first action, once per pause
     // (rising edge), under the same guards as a pending question.
@@ -1441,6 +1467,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // Re-initialise when the ?case query param changes (case-shell navigates with queryParams).
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const newCaseId = params['case'] as string
+      // Another namespace: the shell re-creates the chat for it (this instance reads its namespace once), so this
+      // one must never open a stream nor load members of a case it has the wrong namespace for.
+      const paramNamespace = params['ns'] as string | undefined
+      if (paramNamespace && paramNamespace !== this.namespaceId) return
       if (newCaseId && newCaseId !== this.caseId) {
         // The last keystrokes belong to the case they were typed in, even if the draft effect has not flushed yet.
         this.drafts.save(this.caseId, this.inputValue())

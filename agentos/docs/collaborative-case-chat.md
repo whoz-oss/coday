@@ -10,7 +10,7 @@ The existing message endpoint supports explicit, opt-in team discussion without 
 {"content":"Let's agree on the proposal first.","mode":"HUMAN"}
 ```
 
-HUMAN persists the authenticated user's MessageEvent and broadcasts it on the case event stream. It does not resolve prompts, select an agent, launch a run, generate an AI title, answer a pending agent question, or interrupt an active agent. Mentions are ordinary text.
+HUMAN persists the authenticated user's MessageEvent and broadcasts it on the case event stream. It does not resolve prompts, select an agent, launch a run, generate an AI title, answer a pending agent question, or interrupt an active agent. A recognized person mention in the message still emits the existing best-effort live mention signal; it does not turn the message into an agent invocation.
 
 ```json
 {"content":"@researcher Summarize our discussion.","mode":"AGENT","agentName":"researcher"}
