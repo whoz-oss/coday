@@ -11,6 +11,7 @@ docs:
 
 integrations:
   FILES:
+  FILES_NAMESPACE:
   MEMORY:
   FETCH:
   NX:
