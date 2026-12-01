@@ -576,6 +576,10 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
   describe('as a member without Case WRITE', () => {
     beforeEach(() => {
       canWriteCase.set(false)
+      members = [
+        ({ id: ME, email: `${ME}@example.com`, role: 'MEMBER', guest: false }) as MemberItem,
+        member('u-1'),
+      ]
     })
 
     it('sees the hands but has neither Give the floor nor Dismiss: the server would answer 403', async () => {
