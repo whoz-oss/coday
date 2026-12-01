@@ -1,0 +1,71 @@
+@if (open()) {
+  <div
+    class="continue-case-dialog__backdrop"
+    (click)="onBackdropClick($event)"
+    (keydown.escape)="onCancel()"
+    tabindex="-1"
+  >
+    <div
+      class="continue-case-dialog"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-labelledby]="titleId"
+      [attr.aria-describedby]="selected() ? noticeId : null"
+      tabindex="-1"
+    >
+      <h2 [id]="titleId" class="continue-case-dialog__title">Continue in another namespace</h2>
+
+      @if (selected(); as target) {
+        <label class="continue-case-dialog__field">
+          <span class="continue-case-dialog__label">Namespace</span>
+          <select
+            #targetSelect
+            class="continue-case-dialog__select"
+            [disabled]="submitting()"
+            [value]="target.id"
+            (change)="onTargetChanged($event)"
+          >
+            @for (option of targets(); track option.id) {
+              <option [value]="option.id" [selected]="option.id === target.id">
+                {{ option.name }}{{ option.personal ? ' (personal)' : '' }}
+              </option>
+            }
+          </select>
+        </label>
+
+        <p [id]="noticeId" class="continue-case-dialog__notice">
+          A new case will be created in {{ target.name }} with the text of this conversation. Tool calls and tool
+          outputs are not copied. People with admin rights on that namespace can see the new case.
+        </p>
+      } @else {
+        <p class="continue-case-dialog__notice">There is no other namespace to continue in.</p>
+      }
+
+      @if (submitting()) {
+        <p class="continue-case-dialog__status" role="status">Creating your case in {{ selected()?.name }}...</p>
+      }
+      @if (error(); as message) {
+        <p class="continue-case-dialog__error" role="alert">{{ message }}</p>
+      }
+
+      <div class="continue-case-dialog__actions">
+        <button
+          class="continue-case-dialog__button continue-case-dialog__button--cancel"
+          type="button"
+          [disabled]="submitting()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        <button
+          class="continue-case-dialog__button continue-case-dialog__button--confirm"
+          type="button"
+          [disabled]="submitting() || !selected()"
+          (click)="onContinue()"
+        >
+          Continue
+        </button>
+      </div>
+    </div>
+  </div>
+}

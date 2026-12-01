@@ -2569,6 +2569,50 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(items.every((i: { variant?: string }) => i.variant === 'danger')).toBe(true)
     })
 
+    it('offers Continue in… first, and not as a danger item, when the shell allows it', () => {
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+
+      const items = ref.instance['caseMenuItems']()
+
+      expect(items.map((i: { key: string }) => i.key)).toEqual(['continue', 'stop', 'delete'])
+      expect(items[0]).toEqual({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+    })
+
+    it('does not offer it by default, nor when the shell does not allow it', () => {
+      const ref = makeComponent()
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+
+      ref.setInput('canContinue', false)
+
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+    })
+
+    it('does not offer it to a guest, who has no menu', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+      expect(ref.instance['isGuest']()).toBe(true)
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+    })
+
+    it('asks the shell to continue the case, and opens no confirmation nor sends anything', () => {
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+      const requested: string[] = []
+      ref.instance.continueRequested.subscribe((id) => requested.push(id))
+
+      ref.instance['onCaseMenuAction']('continue')
+
+      expect(requested).toEqual(['c-1'])
+      expect(ref.instance['confirmingKill']()).toBe(false)
+      expect(ref.instance['confirmingDelete']()).toBe(false)
+      expect(http.post).not.toHaveBeenCalled()
+    })
+
     it('opens the confirmations, never acting directly', () => {
       const ref = makeComponent()
       ref.instance['onCaseMenuAction']('stop')

@@ -2191,6 +2191,39 @@ paths:
           description: OK
       tags:
       - case-controller
+  /api/cases/{id}/continue:
+    post:
+      description: "POST /api/cases/{id}/continue: creates a new case in the target\
+        \ namespace that holds the conversation of this one as transcript.md and starts\
+        \ with a handoff message answered by the default agent of that namespace.\
+        \ The source case is not modified. 400 when the target is the namespace of\
+        \ the case, 403 without write access to the case, as a guest of it or without\
+        \ read access to the target, 404 for an unknown target namespace, 409 when\
+        \ caseId designates another case."
+      operationId: continueCaseCaseContinuation
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContinueCaseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Continue a case in another namespace
+      tags:
+      - case-continuation-controller
   /api/cases/{id}/model:
     put:
       description: "PUT /api/cases/{id}/model — set the case-level override of the\
@@ -5875,6 +5908,22 @@ components:
       - resultText
       - timestamp
       - type
+    ContinueCaseRequest:
+      type: object
+      properties:
+        caseId:
+          type: string
+          format: uuid
+          description: "Optional id of the case to create, chosen by the client. Sending\
+            \ the same value again returns the case already created by this continuation\
+            \ instead of creating another one."
+        targetNamespaceId:
+          type: string
+          format: uuid
+          description: The namespace the conversation is continued in. The caller
+            must be able to read it.
+      required:
+      - targetNamespaceId
     ContinueCostRequest:
       type: object
       properties:

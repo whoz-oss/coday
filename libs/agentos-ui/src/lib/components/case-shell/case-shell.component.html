@@ -116,12 +116,22 @@
       <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
       <agentos-case-chat
         [showToolCallsOverride]="showToolCalls()"
+        [canContinue]="canContinueActiveCase()"
         (starToggled)="onStarToggled($event)"
         (deleteRequested)="onDeleteRequested($event)"
+        (continueRequested)="continueSourceId.set($event)"
         (updateRequested)="onCaseUpdateRequested($event)"
       />
     } @else {
       <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
     }
   </main>
+
+  <agentos-continue-case-dialog
+    [open]="continueSourceId() !== null"
+    [caseId]="continueSourceId()"
+    [targets]="continueTargets()"
+    (continued)="onCaseContinued($event)"
+    (cancelled)="continueSourceId.set(null)"
+  />
 </div>

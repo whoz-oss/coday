@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing'
 import { Case, CaseControllerService, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
+import { CaseContinuationApiService } from './case-continuation-api.service'
 import { CaseStateService } from './case-state.service'
 
 describe('CaseStateService', () => {
@@ -15,8 +16,10 @@ describe('CaseStateService', () => {
     setReasoningEffortCase: jest.Mock
     setModelCase: jest.Mock
   }
+  let continuationMock: { continueCase: jest.Mock }
 
   function makeService(listMineMock?: jest.Mock): CaseStateService {
+    continuationMock = { continueCase: jest.fn() }
     controllerMock = {
       listMineByParentCase: listMineMock ?? jest.fn().mockReturnValue(of([])),
       listByParentCase: jest.fn().mockReturnValue(of([])),
@@ -36,7 +39,11 @@ describe('CaseStateService', () => {
         ),
     }
     TestBed.configureTestingModule({
-      providers: [CaseStateService, { provide: CaseControllerService, useValue: controllerMock }],
+      providers: [
+        CaseStateService,
+        { provide: CaseControllerService, useValue: controllerMock },
+        { provide: CaseContinuationApiService, useValue: continuationMock },
+      ],
     })
     return TestBed.inject(CaseStateService)
   }
@@ -269,6 +276,33 @@ describe('CaseStateService', () => {
       svc.deleteCase('a').subscribe()
 
       expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('continueIn', () => {
+    it('asks the server to continue the case in the target namespace, with the id of the case to create', () => {
+      const created = { id: 'new-1', namespaceId: 'other' } as unknown as Case
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('a')])))
+      continuationMock.continueCase.mockReturnValue(of(created))
+      svc.loadCases('ns-1')
+      let result: Case | undefined
+
+      svc.continueIn('a', 'other', 'new-1').subscribe((c) => (result = c))
+
+      expect(continuationMock.continueCase).toHaveBeenCalledWith('a', { targetNamespaceId: 'other', caseId: 'new-1' })
+      expect(result).toBe(created)
+      // The new case belongs to another namespace: the list held here is left as it is.
+      expect(svc.cases()).toEqual([caseWith('a')])
+    })
+
+    it('passes the failure of the server on', () => {
+      const svc = makeService()
+      continuationMock.continueCase.mockReturnValue(throwError(() => new Error('boom')))
+      let failed = false
+
+      svc.continueIn('a', 'other', 'new-1').subscribe({ error: () => (failed = true) })
+
+      expect(failed).toBe(true)
     })
   })
 

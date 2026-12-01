@@ -419,6 +419,73 @@ describe('CaseShellComponent', () => {
     })
   })
 
+  describe('Continue in…', () => {
+    const R = NamespaceListItemRoleEnum
+    const two = [
+      { id: NS_ID, name: 'Source', role: R.ADMIN },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+    ]
+    const adminOfCase = [{ ...caseWith('c-1'), role: CaseRoleEnum.ADMIN } as Case]
+
+    it('is offered to who can write the case when another namespace exists, with the personal one first', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [
+          ...two,
+          { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+          { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+        ],
+      })
+
+      expect(component['canContinueActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual(['ns-me', 'ns-a', 'ns-z'])
+    })
+
+    it('is not offered when the case cannot be written', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, [{ ...caseWith('c-1'), role: CaseRoleEnum.MEMBER }], {
+        namespaces: [
+          { id: NS_ID, name: 'Source', role: R.MEMBER },
+          { id: 'ns-me', name: 'Me', role: R.MEMBER, personal: true },
+        ],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(false)
+      expect(component['canContinueActiveCase']()).toBe(false)
+    })
+
+    it('is not offered when the namespace of the case is the only one', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']()).toEqual([])
+      expect(component['canContinueActiveCase']()).toBe(false)
+    })
+
+    it('opens the dialog on the case the chat asks for, and closes it on cancel', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+      expect(component['continueSourceId']()).toBeNull()
+
+      component['continueSourceId'].set('c-1')
+      expect(component['continueSourceId']()).toBe('c-1')
+
+      component['continueSourceId'].set(null)
+      expect(component['continueSourceId']()).toBeNull()
+    })
+
+    it('opens the new case in its namespace, and closes the dialog, once the case is created', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+      component['continueSourceId'].set('c-1')
+
+      component['onCaseContinued']({ id: 'new-1', namespaceId: 'ns-me' } as unknown as Case)
+
+      expect(component['continueSourceId']()).toBeNull()
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me', case: 'new-1' },
+      })
+    })
+  })
+
   describe('new case button state', () => {
     it('is on the new case composer on the home of a namespace (no case, no parent case)', () => {
       const component = makeComponent({ ns: NS_ID })

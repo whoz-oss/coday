@@ -1,0 +1,163 @@
+import { expect, type Page, test } from '@playwright/test'
+
+// "Continue in…" (#1887): from the case menu, a case ADMIN continues the conversation in another namespace. Browser test
+// with synthetic API responses, not a real backend authorization test: every request that is not one of the expected
+// ones is refused, so a stray mutation could never reach a real service. The server rules (authorization, transcript,
+// idempotence) are covered by the AgentOS specs.
+
+const SOURCE_NS = '11111111-1111-4111-8111-111111111111'
+const PERSONAL_NS = '22222222-2222-4222-8222-222222222222'
+const OTHER_NS = '33333333-3333-4333-8333-333333333333'
+const SOURCE_CASE = '44444444-4444-4444-8444-444444444444'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+const CASE = { id: SOURCE_CASE, namespaceId: SOURCE_NS, title: 'Billing migration', status: 'IDLE', role: 'ADMIN' }
+
+/** The namespaces of the user: the source (listed first and not personal), another one, and the personal one. */
+const NAMESPACES = [
+  { id: SOURCE_NS, name: 'Finance', role: 'ADMIN', personal: false },
+  { id: OTHER_NS, name: 'Alpha', role: 'MEMBER', personal: false },
+  { id: PERSONAL_NS, name: 'Me', role: 'ADMIN', personal: true },
+]
+
+interface ContinueCall {
+  path: string
+  body: { targetNamespaceId: string; caseId: string }
+}
+
+/**
+ * Mocks the AgentOS API. `continueAnswer` decides what the continue endpoint answers; the calls it received are
+ * returned, so that the test can check what the dialog sent.
+ */
+async function mockApi(
+  page: Page,
+  continueAnswer: (call: ContinueCall, attempt: number) => { status: number; body: unknown }
+): Promise<{ calls: ContinueCall[] }> {
+  const calls: ContinueCall[] = []
+  await page.addInitScript(() => {
+    class FakeEventSource extends EventTarget {
+      readonly readyState = 1
+      close(): void {
+        // Nothing to close.
+      }
+    }
+    Object.defineProperty(window, 'EventSource', { value: FakeEventSource })
+  })
+  await page.route('**/api/setup/status', (route) =>
+    route.fulfill({
+      json: { mode: 'managed', setupEnabled: false, setupDone: true, steps: { agentos: { state: 'done' } } },
+    })
+  )
+  await page.route('**/api/agentos/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.replace('/api/agentos', '')
+    const method = request.method()
+    const json = (status: number, body: unknown) => route.fulfill({ status, json: body })
+
+    if (method === 'POST' && path === `/api/cases/${SOURCE_CASE}/continue`) {
+      const call = { path, body: request.postDataJSON() as ContinueCall['body'] }
+      calls.push(call)
+      const answer = continueAnswer(call, calls.length)
+      return json(answer.status, answer.body)
+    }
+    if (method !== 'GET') return json(405, { message: `Unexpected ${method} ${path}` })
+
+    if (path.endsWith('/users/me')) {
+      return json(200, {
+        id: 'user-1',
+        externalId: 'user-1',
+        email: 'e2e@example.test',
+        firstname: 'Test',
+        lastname: 'U',
+      })
+    }
+    if (path.endsWith('/namespaces')) return json(200, NAMESPACES)
+    if (path.endsWith(`/cases/by-parentId/${SOURCE_NS}/mine`)) return json(200, [CASE])
+    if (path.endsWith('/mine')) return json(200, [])
+    if (path.endsWith(`/cases/${SOURCE_CASE}`)) return json(200, CASE)
+    if (path.endsWith('/directory')) {
+      return json(200, { path: '', entries: [], totalEntries: 0, hasMore: false, page: 0, capability: 'READ_WRITE' })
+    }
+    if (path.endsWith('/voice-messages/capability')) return json(200, { available: false })
+    if (path.endsWith('/usage-configuration') || path.endsWith('/git-workspaces-configuration')) {
+      return json(200, { enabled: false })
+    }
+    if (path.endsWith('/workspaces') || path.endsWith('/integration-types') || path.endsWith('/members')) {
+      return json(200, [])
+    }
+    return json(404, {})
+  })
+  return { calls }
+}
+
+/** The overflow menu of the case header: the one of the sidebar rows is not the one of the open case. */
+async function openCaseMenu(page: Page): Promise<void> {
+  await page.locator('.case-chat__header ds-kebab-menu button').click()
+}
+
+async function openDialog(page: Page): Promise<void> {
+  await page.goto(`/home?ns=${SOURCE_NS}&case=${SOURCE_CASE}`)
+  await openCaseMenu(page)
+  await page.getByRole('menuitem', { name: 'Continue in…' }).click()
+}
+
+test('continue in: the dialog lists the other namespaces, personal first, and opens the new case', async ({ page }) => {
+  const { calls } = await mockApi(page, (call) => ({
+    status: 200,
+    body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId, title: 'Continued: Billing migration' },
+  }))
+  await openDialog(page)
+
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  await expect(dialog).toBeVisible()
+  // The namespace of the case is not offered, the personal one comes first.
+  const options = await dialog.locator('select option').allTextContents()
+  expect(options.map((option) => option.trim())).toEqual(['Me (personal)', 'Alpha'])
+  await expect(dialog).toContainText('A new case will be created in Me with the text of this conversation.')
+  await expect(dialog).toContainText('Tool calls and tool outputs are not copied.')
+
+  await dialog.locator('select').selectOption(OTHER_NS)
+  await expect(dialog).toContainText('A new case will be created in Alpha')
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  // The request names the chosen namespace and carries the id of the case to create: the URL follows it.
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.body.targetNamespaceId).toBe(OTHER_NS)
+  expect(calls[0]!.body.caseId).toMatch(UUID)
+  await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
+  await expect(dialog).toHaveCount(0)
+})
+
+test('continue in: a failure shows an error, keeps the URL, and the retry asks for the same case', async ({ page }) => {
+  const { calls } = await mockApi(page, (call, attempt) =>
+    attempt === 1
+      ? { status: 500, body: { message: 'Namespace not found: nope' } }
+      : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
+  )
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect(dialog.getByRole('alert')).toContainText('The case could not be created')
+  await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
+  await expect(dialog).toBeVisible()
+
+  // Retry: the same id, so the server returns the case it may already have created instead of a second one.
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect(calls[1]!.body.caseId).toBe(calls[0]!.body.caseId)
+  await expect(page).toHaveURL(new RegExp(`ns=${PERSONAL_NS}&case=${calls[0]!.body.caseId}`))
+})
+
+test('continue in: cancelling creates nothing', async ({ page }) => {
+  const { calls } = await mockApi(page, () => ({ status: 500, body: {} }))
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toHaveLength(0)
+  await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
+})

@@ -12,10 +12,12 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AdminCaseListing, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
+import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
+import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames } from './namespace-menu/namespace-menu'
 import {
   isThemeVariant,
@@ -56,6 +58,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseWorkspaceComponent,
     CaseChatComponent,
     CaseHomeComponent,
+    ContinueCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -228,6 +231,17 @@ export class CaseShellComponent {
     const caseRole = this.cases().find((item) => item.id === this.activeCaseId())?.role
     return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
+
+  /** The namespaces the open case can be continued in: personal first, the namespace of the case left out. */
+  protected readonly continueTargets = computed(() => continueTargets(this.namespaces(), this.namespaceId()))
+
+  /** "Continue in…" is offered to who can write the case, when there is another namespace to go to. */
+  protected readonly canContinueActiveCase = computed(
+    () => this.canWriteActiveCase() && this.continueTargets().length > 0
+  )
+
+  /** The case the "Continue in…" dialog is open on, or null when it is closed. */
+  protected readonly continueSourceId = signal<string | null>(null)
 
   constructor() {
     this.namespaceController
@@ -413,6 +427,15 @@ export class CaseShellComponent {
           console.error(`[CaseShell] Failed to delete case ${caseId}:`, err)
         },
       })
+  }
+
+  /**
+   * The "Continue in…" dialog created the new case: close it and open that case, in its namespace. The list of the
+   * target namespace is loaded by the shell on the navigation, like for any other namespace switch.
+   */
+  protected onCaseContinued(created: Case): void {
+    this.continueSourceId.set(null)
+    void this.router.navigate(['/agentos/home'], { queryParams: { ns: created.namespaceId, case: created.id } })
   }
 
   /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */
