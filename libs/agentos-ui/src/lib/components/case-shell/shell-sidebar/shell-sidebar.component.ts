@@ -16,6 +16,7 @@ import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOptio
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 
 /**
  * ShellSidebarComponent — desktop sidebar.
@@ -42,6 +43,7 @@ import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.compone
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NotificationBellComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',

@@ -46,6 +46,8 @@ export * from './namespace-membership-controller.service'
 import { NamespaceMembershipControllerService } from './namespace-membership-controller.service'
 export * from './namespace-permission-endpoints.service'
 import { NamespacePermissionEndpointsService } from './namespace-permission-endpoints.service'
+export * from './notifications.service'
+import { NotificationsService } from './notifications.service'
 export * from './o-auth-callback-controller.service'
 import { OAuthCallbackControllerService } from './o-auth-callback-controller.service'
 export * from './plugin-controller.service'
@@ -97,6 +99,7 @@ export const APIS = [
   NamespaceGitControllerService,
   NamespaceMembershipControllerService,
   NamespacePermissionEndpointsService,
+  NotificationsService,
   OAuthCallbackControllerService,
   PluginControllerService,
   PromptControllerService,

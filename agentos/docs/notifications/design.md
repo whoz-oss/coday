@@ -1,6 +1,6 @@
 # Multi-channel notifications: design and SDK contracts
 
-Status: Lot 0 proposal for human review. This document and the SDK declarations define contracts only. They do not implement a channel, persistence, an HTTP API, or a user interface.
+Status: Lot 0 (design and SDK contracts) accepted; Lot 1+2 implemented (#1884): catalog-backed persisted in-app inbox, user preferences, and "added to a case" as the first producer. Lots 3 and 4 are not implemented. How to declare a type: [declaring-a-notification-type.md](declaring-a-notification-type.md). Where the implementation departs from the first proposal below, the section says so and the decision log has the reason.
 
 ## Invariants
 
@@ -76,10 +76,10 @@ The channel's JSON Schema supplies the admin form. A secret property is marked `
 
 ## Dispatcher semantics (Question 4)
 
-1. A producer supplies an idempotency key stable across retries of the same source event and recipient. The publisher validates the type and recipient, then persists one notification/outbox record per recipient. Reusing the key returns the existing result.
+1. A producer supplies an idempotency key stable across retries of the same source event and recipient. The publisher validates the type and recipient, then persists one notification record per recipient. Reusing the key returns the existing result. (Lot 1+2 has no outbox table: the notification record itself is the idempotency record, see the decision log.)
 2. Resolve the enabled type, allowed channels, instance policy, category default and user override. The administrator's disabled state is final. A channel that is disabled or not configured is not exposed as an option and is recorded as suppressed/not-configured rather than treated as a delivery failure.
 3. Create one delivery record per eligible channel. The in-app delivery is durable before an SSE invalidation is emitted; only accepted in-app deliveries appear in the inbox. A channel attempt is independently claimed and retried; the first accepted channel does not wait for another channel.
-4. Persist `ACCEPTED`, `RETRYABLE_FAILURE`, or `PERMANENT_FAILURE` per channel, together with attempt count and a safe error code. Use bounded exponential backoff with jitter for retryable failures and a maximum attempt/dead-letter outcome. Do not persist raw exception messages that may contain credentials or notification content.
+4. Persist `ACCEPTED`, `RETRYABLE_FAILURE`, or `PERMANENT_FAILURE` per channel, together with attempt count and a safe error code, plus the service's own `SUPPRESSED` status (reason `USER_DISABLED` or `CHANNEL_UNAVAILABLE`) for a channel that was not attempted. A delivery that is eligible but not yet attempted is stored as `RETRYABLE_FAILURE` with zero attempts. Use bounded exponential backoff with jitter for retryable failures and a maximum attempt/dead-letter outcome (not implemented yet: no retrying channel exists in Lot 1+2, the first one brings the worker). Do not persist raw exception messages that may contain credentials or notification content.
 5. Channel ordering is not guaranteed. If a channel is turned off while an attempt is pending, mark that delivery suppressed and do not replay it automatically after re-enabling; this avoids sending old alerts unexpectedly. A temporarily unavailable but still enabled channel may retry while the notification is unexpired.
 6. The inbox remains available if e-mail, browser delivery, or an external channel fails. Mark-read affects the inbox item only; it does not rewrite the outcome of other channel deliveries.
 
@@ -89,7 +89,7 @@ The durable notification/outbox write should share a transaction with the busine
 
 `CaseMentionBroadcaster`, `NamespaceCaseListUpdateBroadcaster`, and the active case event flow are in-process `MutableSharedFlow`s with no replay. They are useful for local live UI updates, but they are neither a durable queue nor a cross-instance bus.
 
-For the first inbox release, Neo4j is authoritative. Fetch the inbox when the app opens and when SSE reconnects; an SSE frame only tells a connected client to refetch. Add bounded periodic refresh while an inbox view is open so a client connected to another instance still sees a newly persisted item. This gives eventual visibility without claiming instant cross-node delivery. A missed frame cannot lose the notification.
+For the first inbox release, Neo4j is authoritative. Fetch the inbox when the app opens and when SSE reconnects; an SSE frame only tells a connected client to refetch. The frame is named `notification-created` and carries only `{"id": "<notificationId>"}` on the global stream (`GET /api/cases/events/mine`). Add bounded periodic refresh while an inbox view is open (every 60 seconds, only while the panel is open) so a client connected to another instance still sees a newly persisted item. This gives eventual visibility without claiming instant cross-node delivery. A missed frame cannot lose the notification.
 
 If prompt cross-instance delivery becomes a requirement, add a transactional outbox relay and a shared broker (or another explicitly chosen shared event transport). Publish only a notification ID/user ID invalidation; the recipient then fetches its authorized inbox. Use leases/claims for worker ownership and the same per-channel idempotency key to tolerate duplicate broker messages. Do not try to make a local `SharedFlow` reliable by increasing its buffer.
 
@@ -104,9 +104,10 @@ All user routes derive the recipient from authentication; they do not accept a c
 | `GET /api/notifications/catalog` | Visible categories/types, allowed and available channels, effective defaults and the current user's overrides. Omit admin-disabled or unconfigured channels. |
 | `GET /api/notifications/preferences` | Read this user's explicit overrides. |
 | `PUT /api/notifications/preferences` | Upsert or delete `(typeId, channelId)` overrides in a batch; reject unknown or disallowed catalog/channel pairs. |
-| `GET /api/notifications/inbox?cursor=…&limit=…` | Page the authenticated user's unexpired items, newest first. Validate linked entity permissions before returning detail/navigation fields. |
+| `GET /api/notifications/inbox?offset=…&limit=…` | Page the authenticated user's unexpired items, unread first and then newest first (offset pagination, `limit` clamped to 1..100, default 20). Item entity and variables are dropped when the caller can no longer read the linked entity. |
 | `GET /api/notifications/inbox/unread-count` | Count unexpired items with no `readAt`. |
-| `PATCH /api/notifications/inbox/{id}/read` | Mark an owned item read; return not-found for another user's ID. A future route may mark all read. |
+| `PATCH /api/notifications/inbox/{id}/read` | Mark an owned item read; return not-found for another user's ID. |
+| `POST /api/notifications/inbox/read-all` | Mark every unread item of the caller read; returns how many. |
 | `GET /api/admin/notifications/configuration` | Admin-only channel/type status and schemas, with safe secret-present flags only. |
 | `PUT /api/admin/notifications/channels/{channelId}` | Admin-only enablement and configuration update. Omitted secrets preserve stored values; explicit clear is a distinct operation. |
 | `PUT /api/admin/notifications/types/{typeId}` | Admin-only type enablement and default overrides. |
@@ -123,7 +124,7 @@ Admin writes may submit a new secret, but reads return only `configured: true/fa
 
 `PermissionService.applyShareBatch` delegates to the permission repository, clears its cache and returns the affected user IDs. It publishes no domain event. Both `CaseMembershipController` guest/member sharing and `CaseSharingService` need an explicit notification producer call at the case-sharing boundary, using only users whose permission grant actually applied. Keep this behavior out of the generic permission service, which does not know that a case share is an invitation.
 
-Emit after the permission change commits, or record an outbox event in the same transaction. A failed notification must not falsely announce a failed permission grant; the durable outbox makes the alert retryable. Do not use the namespace case-list signal as the invitation event: sharing does not publish it, and its global SSE handler checks namespace READ permission. A guest has case access without namespace access, so that signal would not reach them even if emitted.
+Emit after the permission change commits, or record an outbox event in the same transaction. A failed notification must not falsely announce a failed permission grant; the durable outbox makes the alert retryable. (Lot 1+2 emits after the grant, best-effort, with no outbox: a failed publication is logged, with ids only, and lost.) Do not use the namespace case-list signal as the invitation event: sharing does not publish it, and its global SSE handler checks namespace READ permission. A guest has case access without namespace access, so that signal would not reach them even if emitted.
 
 The existing guest endpoint requires an already-known user and grants only case MEMBER. Therefore V1 can address that user by AgentOS ID. Unknown email addresses remain outside the notification model until a separate pending-invitation flow exists.
 
@@ -141,7 +142,7 @@ Keep case events as the conversation/runtime history. The catalog migration adds
 
 | Existing event/signal | Notification treatment |
 |---|---|
-| Case shared/invited | Add a `case.shared` type in Lot 1+2. Direct recipient is the newly granted case member; do not notify every existing member. E-mail is opt-out/default-on for this type when the channel is configured, as already decided. |
+| Case shared/invited | The `case.added` type (the name of #1884, not `case.shared`), implemented in Lot 1+2. Direct recipient is the newly granted case member; do not notify every existing member, nor a user who already held a relation (a role change is not an addition), nor the initiator. E-mail is opt-out/default-on for this type when the channel is configured, as already decided; it is declared but no e-mail channel is registered yet, so it is hidden. |
 | `case-mention` | Add a direct `case.mention` type in Lot 4 for the resolved mentioned member(s). Retain the existing message snippet only as bounded semantic context. |
 | `QuestionEvent` | Notify the run initiator that an answer is needed; it remains a live case event too. |
 | `PendingConfirmationEvent` | Notify the run initiator that an explicit confirmation is needed. |
@@ -163,10 +164,10 @@ The current `NOTIFIABLE_EVENT_TYPES` set is an SSE filter, not a product notific
 The design keeps the planned sequence:
 
 0. This document, SDK contracts and producer/channel boundary test; no channel implementation.
-1+2. Catalog-backed persisted in-app inbox/preferences, with case sharing as the first producer.
+1+2. Catalog-backed persisted in-app inbox/preferences, with case sharing as the first producer. **Implemented (#1884).**
 3. Instance admin controls for channels/types and secret-safe configuration.
 4. Migrate mentions and selected actionable agent events; leave UI synchronization events alone.
-Later. Optional SMTP, real Web Push, host channel and other channels. E-mail for `case.shared` defaults on for the user only when configured and permitted by the instance.
+Later. Optional SMTP, real Web Push, host channel and other channels. E-mail for `case.added` defaults on for the user only when configured and permitted by the instance.
 
 Before each later lot: verify the previous implementation against this document, update this document and its decision log for any accepted deviation, and pass the repository's tests/CI. A run must receive this file as required context; an issue link alone is not enough for a factory run.
 
@@ -195,3 +196,13 @@ Human review is required for the V1 polling interval and whether the 30-day rete
 | 2026-12-01 | Persisted inbox plus reconnect fetch and bounded polling is the V1 cross-instance fallback; shared broker remains a later requirement for low-latency fan-out. | Local flows are process-bound; persistence prevents lost notifications. | Answer to Question 2 in #1883 |
 | 2026-12-01 | Invite notification is limited to an existing AgentOS user. | The guest invite endpoint does not create users and currently returns 422 for an unknown identity. | Answer to Question 7 in #1883 |
 | 2026-12-01 | Notifications are a projection of selected actionable events; UI refresh and event-history signals remain unchanged. | Avoid inbox noise and preserve the case event stream's existing responsibilities. | Answer to Question 8 in #1883 |
+| 2026-12-01 | The first notification type is `case.added`, not `case.shared`. | The name of issue #1884 and of the user's mental model ("added to a case"); ids are stable, so it is fixed before any data exists. | #1884 |
+| 2026-12-01 | A route `POST /api/notifications/inbox/read-all` marks the whole inbox read. | Required by #1884; the design had listed it as a future route. | #1884 |
+| 2026-12-01 | The inbox is ordered unread first, then newest first, with offset pagination (`offset`, `limit` of at most 100) instead of a cursor. | An unread-first order makes a stable cursor costly; volumes are bounded by the 30-day retention. | #1884 |
+| 2026-12-01 | Delivery records carry a service-side `SUPPRESSED` status (reason `USER_DISABLED` or `CHANNEL_UNAVAILABLE`) besides the three SDK results. The notification record is kept for idempotency even when in-app is suppressed. | A channel that was not attempted is neither a failure nor an acceptance, and the design already allowed keeping the record. | #1884 |
+| 2026-12-01 | No transactional outbox in Lot 1+2: the producer publishes after `applyShareBatch` returned, a failed publication is logged and lost, and the grant is never affected. The idempotency key carries a per-operation id, so the idempotency record lives as long as the inbox retention. | The permission service shares no transaction with Neo4j notification writes, and the only channel (in-app) is the persisted record itself. An outbox is a later lot, with the first channel that retries. | #1884 |
+| 2026-12-01 | The SSE hint is the `notification-created` frame with payload `{id}` on the global stream; the client refetches on it, on (re)connection, and every 60 s while the inbox panel is open. | A hint carries no content, so the inbox stays the record and nothing can leak through the stream. Bounded polling covers a client connected to another instance. | #1884 |
+| 2026-12-01 | The built-in channel id is `in-app`. `email` is declared by `case.added` (default on) but not registered, hence hidden until the e-mail lot. | A channel that is not registered or not available is invisible, so the screen and the delivery follow what the instance can actually do. | #1884 |
+| 2026-12-01 | Catalog visibility evaluates only `requiredRole = "SUPER_ADMIN"`; any other role hides the type. `requiredEntityPermission` applies at delivery time only and no type uses it yet. | Fail closed: a condition the service cannot evaluate must not expose a type. An entity permission has no entity in a catalog view. | #1884 |
+| 2026-12-01 | An inbox read drops the `entity` and the `variables` of an item whose case the user can no longer read, and the item keeps its place and its label. | The case title and the name of who added the user are restricted data once access is gone, while the entry itself is the user's own history. | #1884 |
+| 2026-12-01 | Lot 1+2 is implemented. | Catalog and channel registries, inbox, preferences, the `case.added` producer on the three sharing paths, the bell and the preferences screen. Instance administration (lot 3) and the migration of mentions and agent events (lot 4) are not. | #1884 |
