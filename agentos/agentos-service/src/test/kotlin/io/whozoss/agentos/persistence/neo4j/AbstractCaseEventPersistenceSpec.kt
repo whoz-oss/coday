@@ -8,6 +8,8 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.mockk
+import io.whozoss.agentos.agent.AgentSimple
 import io.whozoss.agentos.caseEvent.CaseEventRepository
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
@@ -15,6 +17,7 @@ import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -23,7 +26,9 @@ import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.neo4j.driver.Driver
+import org.springframework.ai.chat.client.ChatClient
 import org.springframework.beans.factory.annotation.Autowired
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -249,6 +254,86 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             deleted shouldBe 2
             repo.findByParent(case1.id).shouldBeEmpty()
             repo.findByParent(case2.id) shouldHaveSize 1
+        }
+
+        "a recorded turn reads back in its order and replays as it was recorded" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val agentId = UUID.randomUUID()
+            val start = Instant.parse("2026-12-01T10:00:00Z")
+            var tick = 0L
+
+            fun at() = start.plusMillis(tick++)
+
+            fun request(
+                id: String,
+                round: String,
+                text: String? = null,
+            ) = ToolRequestEvent(
+                namespaceId = ns.id,
+                caseId = case.id,
+                timestamp = at(),
+                toolRequestId = id,
+                toolName = "repo__readFile",
+                args = """{"filePath":"$id"}""",
+                roundId = round,
+                roundText = text,
+                providerCallId = "toolu_$id",
+            )
+
+            fun response(id: String) =
+                ToolResponseEvent(
+                    namespaceId = ns.id,
+                    caseId = case.id,
+                    timestamp = at(),
+                    toolRequestId = id,
+                    toolName = "repo__readFile",
+                    output = MessageContent.Text("content of $id"),
+                )
+
+            fun message(
+                actor: Actor,
+                text: String,
+            ) = MessageEvent(
+                namespaceId = ns.id,
+                caseId = case.id,
+                timestamp = at(),
+                actor = actor,
+                content = listOf(MessageContent.Text(text)),
+            )
+            val user = Actor("u1", "User", ActorRole.USER)
+            // The calls of one response run one after the other: request, response, request, response.
+            val recorded =
+                listOf(
+                    message(user, "Read a, b and c"),
+                    request("a", "round-1", "Let me look."),
+                    response("a"),
+                    request("b", "round-1"),
+                    response("b"),
+                    request("c", "round-2"),
+                    response("c"),
+                    message(Actor(agentId.toString(), "dev", ActorRole.AGENT), "Let me look.Done."),
+                    message(user, "And now?"),
+                )
+            recorded.forEach { repo.save(it) }
+
+            val readBack = repo.findByParent(case.id)
+
+            readBack.map { it.id } shouldBe recorded.map { it.id }
+            fun rounds(events: List<CaseEvent>) =
+                events.filterIsInstance<ToolRequestEvent>().map { Triple(it.roundId, it.roundText, it.providerCallId) }
+            rounds(readBack) shouldBe rounds(recorded)
+            val agent =
+                AgentSimple(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "dev",
+                    chatClient = mockk<ChatClient>(relaxed = true),
+                    tools = emptyList(),
+                    llmProvider = "test",
+                    llmModel = "test",
+                )
+            fun replay(events: List<CaseEvent>) = agent.convertEventsToMessages(events).map { it.toString() }
+            replay(readBack) shouldBe replay(recorded)
         }
     }
 }

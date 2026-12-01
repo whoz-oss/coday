@@ -4,12 +4,14 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Minimal stub of the Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`) APIs: records
  * the raw body and the headers of each POST per path and answers a valid completion, as plain JSON or, when
- * [streaming] is set, as a server-sent event stream.
+ * [streaming] is set, as a server-sent event stream. A test that needs other answers (tool calls) queues them with
+ * [enqueueSse]: each POST on the path takes the next one, then the default completion once they are used up.
  *
  * Shared by the wire specs ([ProviderOptionsWireSpec], [RequestyPromptCacheWireSpec]).
  */
@@ -17,6 +19,7 @@ internal class ProviderStubServer {
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val bodies = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
     private val headers = ConcurrentHashMap<String, CopyOnWriteArrayList<Map<String, String>>>()
+    private val scripted = ConcurrentHashMap<String, ConcurrentLinkedQueue<String>>()
 
     @Volatile
     var streaming = false
@@ -35,7 +38,16 @@ internal class ProviderStubServer {
     fun reset() {
         bodies.clear()
         headers.clear()
+        scripted.clear()
         streaming = false
+    }
+
+    /** Queues [sse], a whole server-sent event stream, as the answer to the next POST on [path]. */
+    fun enqueueSse(
+        path: String,
+        sse: String,
+    ) {
+        scripted.computeIfAbsent(path) { ConcurrentLinkedQueue() } += sse
     }
 
     fun requestBodies(path: String): List<String> = bodies[path].orEmpty()
@@ -52,7 +64,13 @@ internal class ProviderStubServer {
             headers.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } +=
                 it.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
             bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += String(it.requestBody.readBytes(), Charsets.UTF_8)
-            val (contentType, body) = if (streaming) "text/event-stream" to sse else "application/json" to json
+            val next = scripted[it.requestURI.path]?.poll()
+            val (contentType, body) =
+                when {
+                    next != null -> "text/event-stream" to next
+                    streaming -> "text/event-stream" to sse
+                    else -> "application/json" to json
+                }
             val bytes = body.toByteArray(Charsets.UTF_8)
             it.responseHeaders.add("Content-Type", contentType)
             it.sendResponseHeaders(200, bytes.size.toLong())
