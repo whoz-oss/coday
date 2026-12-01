@@ -2408,6 +2408,203 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('model and effort chip of a shared case', () => {
+    const loadCase = (): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
+    }
+    const HINT = 'Address an agent with @ to change its model or effort'
+    const members = (guest = false): MemberItem[] => [
+      { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+      { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+    ]
+
+    /** A chat of the current user (u-0) on a case shared with one other person, with the case in the loaded list. */
+    function sharedChat(guest = false): ComponentRef<CaseChatComponent> {
+      loadCase()
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(members(guest))
+      shareCase(ref, 2)
+      return ref
+    }
+
+    const agent = { name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig
+    const addressAgent = (ref: ComponentRef<CaseChatComponent>): void => {
+      ref.instance['inputValue'].set('@code')
+      ref.instance['onAgentSelected'](agent)
+    }
+
+    it('is inert, with its reason, while no agent is addressed', () => {
+      const ref = sharedChat()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(autocomplete.canChangeEffort()).toBe(false)
+      expect(autocomplete.canChangeModel()).toBe(false)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
+      expect(ref.instance['settingsHint']()).toBe(HINT)
+    })
+
+    it('is usable once an agent is addressed, and saves the choice on the case', () => {
+      const ref = sharedChat()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+      addressAgent(ref)
+
+      expect(ref.instance['inputValue']()).toBe('@code-review ')
+      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBeNull()
+      expect(autocomplete.canChangeEffort()).toBe(true)
+      expect(autocomplete.canChangeModel()).toBe(true)
+
+      ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+      ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
+
+      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
+      expect(TestBed.inject(CaseStateService).setReasoningEffort).toHaveBeenCalled()
+    })
+
+    it('is inert again once the agent is no longer the first word of the message', () => {
+      const ref = sharedChat()
+      addressAgent(ref)
+
+      ref.instance['inputValue'].set('hello @code-review ')
+
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBe(HINT)
+    })
+
+    it('stays inert while the agent runs, and on an ended case', () => {
+      const ref = sharedChat()
+      addressAgent(ref)
+
+      ref.instance['isRunning'].set(true)
+      expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['_sseStatus'].set('KILLED')
+      expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+    })
+
+    it('is inert for a guest, who cannot address an agent, and gives no hint about @', () => {
+      const ref = sharedChat(true)
+      addressAgent(ref)
+
+      expect(ref.instance['addressedAgent']()).toBeNull()
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
+      expect(ref.instance['settingsHint']()).toBeNull()
+    })
+
+    it('is unchanged in a solo case: usable without addressing anybody, and no hint', () => {
+      loadCase()
+      const ref = makeComponent()
+      shareCase(ref, 1)
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+
+      expect(autocomplete.canChangeEffort()).toBe(true)
+      expect(autocomplete.canChangeModel()).toBe(true)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBeNull()
+    })
+
+    it('forgets an open /model picker when the case becomes shared', () => {
+      loadCase()
+      const ref = makeComponent()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+      autocomplete.modelSuggestions.set([AGENT_MODEL_CHOICE])
+
+      shareCase(ref, 2)
+
+      expect(autocomplete.modelSuggestions()).toEqual([])
+    })
+
+    describe('as rendered', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** Renders the chat of u-0 on a case shared with u-1 (the members are read when it opens). */
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        memberState.listMembers.mockReturnValue(of(members()))
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      it('disables the chip, with the reason as its tooltip, until an agent is addressed', () => {
+        const { ref, chip } = render()
+        try {
+          expect(ref.instance['teamChat']()).toBe(true)
+          expect(chip().disabled).toBe(true)
+          expect(chip().title).toBe(HINT)
+
+          addressAgent(ref)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(chip().disabled).toBe(false)
+          expect(chip().title).toContain('Reasoning effort and AI model of this case')
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('cannot change the settings while the agent runs, even with an agent addressed', () => {
+        const { ref, chip } = render()
+        try {
+          addressAgent(ref)
+          ref.instance['isRunning'].set(true)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(chip().disabled).toBe(false)
+          expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
+    })
+  })
+
   describe('/model command', () => {
     const MODELS = [null, 'BIG', 'SMALL', 'claude-haiku', 'claude-opus']
     const loadCase = (extra: Partial<Case> = {}): void => {

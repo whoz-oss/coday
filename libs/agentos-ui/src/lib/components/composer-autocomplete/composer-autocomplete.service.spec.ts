@@ -614,6 +614,21 @@ describe('ComposerAutocompleteService', () => {
       expect(service.atSuggestions()).toHaveLength(2)
     }))
 
+    it('lists one agent when a platform and a namespace agent share a name: the namespace one', fakeAsync(() => {
+      const { service, agentState } = setup()
+      const platform = { id: 'p', name: 'Archay' } as AgentConfig
+      const namespace = { id: 'n', name: 'Archay', namespaceId: NS } as AgentConfig
+      agentState.listEffective.mockReturnValue(of([platform, namespace, makeAgent('Bob')]))
+
+      service.onInput('@', { set: jest.fn() })
+      tick(60)
+      expect(service.atSuggestions()).toEqual([namespace, makeAgent('Bob')])
+
+      // The shadowed agent stays out when the list is filtered from the cache, too.
+      service.onInput('@arc', { set: jest.fn() })
+      expect(service.atSuggestions()).toEqual([namespace])
+    }))
+
     it('does not call HTTP again after the first load', fakeAsync(() => {
       const { service, agentState } = setup()
       agentState.listEffective.mockReturnValue(of([makeAgent('alice')]))
