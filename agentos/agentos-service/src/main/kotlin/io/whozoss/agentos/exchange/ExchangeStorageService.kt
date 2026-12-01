@@ -225,6 +225,104 @@ class ExchangeStorageService(
     }
 
     /**
+     * The regular files under [root] to copy to another exchange, with their size, in path order.
+     *
+     * The walk of [listManifest], with the differences a copy needs: links are never followed nor listed, reserved
+     * entries are skipped, and the top-level entries named in [excludedTopLevel] (compared without case, so `Repo/` is
+     * excluded on a case-insensitive filesystem too) are skipped **without being walked**: a repository checkout holds
+     * tens of thousands of files. A nested entry of the same name (`docs/repo/x.md`) is an ordinary one.
+     *
+     * Returns an empty list if [root] does not exist.
+     *
+     * @throws IOException if [root] exists but cannot be read.
+     */
+    fun listFilesForCopy(
+        root: Path,
+        excludedTopLevel: Set<String>,
+    ): List<ExchangeFileEntry> {
+        if (!Files.exists(root)) return emptyList()
+        val excluded = excludedTopLevel.mapTo(mutableSetOf()) { it.lowercase() }
+        val entries = mutableListOf<ExchangeFileEntry>()
+        var rootFailure: IOException? = null
+        fun isExcludedTopLevel(path: Path): Boolean = path.parent == root && path.fileName?.toString()?.lowercase() in excluded
+        Files.walkFileTree(
+            root,
+            emptySet(),
+            MANIFEST_MAX_DEPTH,
+            object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(
+                    dir: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult =
+                    when {
+                        reservedEntries.reserves(dir.fileName?.toString()) || isExcludedTopLevel(dir) -> FileVisitResult.SKIP_SUBTREE
+                        else -> FileVisitResult.CONTINUE
+                    }
+
+                override fun visitFile(
+                    file: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult {
+                    // Reserved entries can be files (a linked worktree's `.git`); a link is neither followed nor copied.
+                    if (reservedEntries.reserves(file.fileName?.toString()) || isExcludedTopLevel(file)) return FileVisitResult.CONTINUE
+                    if (attrs.isRegularFile) {
+                        runCatching { entries += toEntry(root, file, ExchangeScope.CASE) }
+                            .onFailure { e ->
+                                if (e !is NoSuchFileException) logger.warn(e) { "Skipping exchange file in copy: $file" }
+                            }
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(
+                    file: Path,
+                    exc: IOException,
+                ): FileVisitResult {
+                    if (file == root) {
+                        rootFailure = exc
+                        logger.error(exc) { "Exchange scope root is unreadable: $root" }
+                    } else {
+                        logger.warn(exc) { "Skipping unreadable exchange path in copy: $file" }
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+        if (rootFailure != null) throw IOException("Failed to list exchange files")
+        return entries.sortedBy { it.path }
+    }
+
+    /**
+     * Copy the regular file [sourcePath] of [sourceRoot] to [targetPath] under [targetRoot], creating the folders on
+     * the way. Create-only like [writeNew]: an existing target is never replaced. The content is streamed, never held
+     * in memory, and a link is refused rather than followed.
+     *
+     * @throws InvalidExchangePathException if a path escapes its root or reaches a reserved entry.
+     * @throws NoSuchFileException if the source does not exist or is not a regular file (a link included).
+     * @throws FileExistsException if the target already exists.
+     * @return metadata of the new file.
+     */
+    fun copyFile(
+        sourceRoot: Path,
+        sourcePath: String,
+        targetRoot: Path,
+        targetPath: String,
+    ): ExchangeFileEntry {
+        val source = resolveWithin(sourceRoot, sourcePath)
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(sourcePath)
+        Files.createDirectories(targetRoot)
+        val target = resolveWithin(targetRoot, targetPath)
+        target.parent?.let { Files.createDirectories(it) }
+        try {
+            Files.copy(source, target, LinkOption.NOFOLLOW_LINKS)
+        } catch (e: FileAlreadyExistsException) {
+            logger.warn(e) { "File '$targetPath' already exists" }
+            throw FileExistsException("File already exists: $targetPath")
+        }
+        return toEntry(targetRoot.toRealPath(), target, ExchangeScope.CASE)
+    }
+
+    /**
      * Read the UTF-8 text content of [relativePath] under [root].
      *
      * @throws InvalidExchangePathException if the path escapes the scope boundary.
