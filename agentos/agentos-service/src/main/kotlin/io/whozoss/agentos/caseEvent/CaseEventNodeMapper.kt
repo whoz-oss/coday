@@ -243,13 +243,6 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
-                    node.executionStatus,
-                    node.executionUserId,
-                    node.executionAgentId,
-                    node.executionAgentName,
-                    node.executionStarted,
-                    node.executionAvailableAt,
-                    node.executionLeaseToken,
                 )
             }
 

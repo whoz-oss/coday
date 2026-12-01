@@ -20,7 +20,23 @@ data class ClaimedLoopToolRequest(
     val executionStarted: Boolean,
 )
 
-/** The request event doubles as the queue entry. Only requests enqueued here have execution metadata. */
+/**
+ * Durable queue of AgentLoop tool calls, with leases.
+ *
+ * The [ToolRequestEvent] stays an immutable history event: nothing here mutates it, the queue only reads its
+ * `removed` flag. Each queued request gets a `LoopToolExecution` node holding the mutable job state: status, lease,
+ * start marker and the identity of the triggering user and agent. It mirrors the `ScheduledPromptUserRun` pattern:
+ * ```
+ * (:LoopToolExecution {requestId, status, userId, agentId, agentName, started, availableAt, leaseToken})
+ *   -[:EXECUTES]->(:CaseEvent:ToolRequestEvent)-[:BELONGS_TO]->(:Case)
+ * ```
+ * `LoopToolExecution` is not a Spring Data entity: it is only reached through the raw Cypher of this class, so a
+ * save or a soft delete of the event through [CaseEventRepository] can never touch a lease.
+ *
+ * Terminal executions (DONE, FAILED, CANCELLED) are kept as an audit trail; dropping `availableAt` takes them out of
+ * the claim scan index. Requests without an execution node (historical ones, tools executed inline by SIMPLE and
+ * ADVANCED agents) are never claimed.
+ */
 @Repository
 class LoopToolRequestRepository(
     private val neo4j: Neo4jClient,
@@ -39,10 +55,12 @@ class LoopToolRequestRepository(
             UNWIND $requests AS row
             WITH c, row ORDER BY row.id
             MERGE (r:CaseEvent:ToolRequestEvent {id: row.id})
-            ON CREATE SET r += row, r.caseId = c.id, r.namespaceId = c.namespaceId,
-                r.executionUserId = $userId, r.executionAgentId = $agentId, r.executionAgentName = $agentName,
-                r.executionStatus = 'PENDING', r.executionAvailableAt = datetime.realtime()
+            ON CREATE SET r += row, r.caseId = c.id, r.namespaceId = c.namespaceId
             MERGE (r)-[:BELONGS_TO]->(c)
+            MERGE (x:LoopToolExecution {requestId: row.id})
+            ON CREATE SET x.status = 'PENDING', x.availableAt = datetime.realtime(),
+                x.userId = $userId, x.agentId = $agentId, x.agentName = $agentName
+            MERGE (x)-[:EXECUTES]->(r)
             RETURN r.id AS id
             """,
         ).bindAll(
@@ -72,22 +90,23 @@ class LoopToolRequestRepository(
         neo4j.query(
             $$"""
             WITH datetime.realtime() AS now
-            MATCH (r:ToolRequestEvent)
-            WHERE r.executionStatus IN ['PENDING', 'RUNNING'] AND r.executionAvailableAt <= now
+            MATCH (x:LoopToolExecution)-[:EXECUTES]->(r:ToolRequestEvent)
+            WHERE x.status IN ['PENDING', 'RUNNING'] AND x.availableAt <= now
               AND NOT coalesce(r.removed, false)
-            WITH r ORDER BY r.executionAvailableAt, r.id LIMIT $limit
-            WITH r ORDER BY r.id
-            $$LOCK_REQUEST
-            WHERE r.executionStatus IN ['PENDING', 'RUNNING'] AND r.executionAvailableAt <= datetime.realtime()
+            WITH x, r ORDER BY x.availableAt, x.requestId LIMIT $limit
+            WITH x, r ORDER BY x.requestId
+            $$LOCK_EXECUTION
+            WHERE x.status IN ['PENDING', 'RUNNING'] AND x.availableAt <= datetime.realtime()
               AND NOT coalesce(r.removed, false)
-            SET r.executionStatus = 'RUNNING', r.executionLeaseToken = randomUUID(),
-                r.executionAvailableAt = datetime.realtime() + duration({seconds: $leaseSeconds})
-            RETURN r
+            SET x.status = 'RUNNING', x.leaseToken = randomUUID(),
+                x.availableAt = datetime.realtime() + duration({seconds: $leaseSeconds})
+            RETURN x, r
             """,
         ).bindAll(mapOf("limit" to limit, "leaseSeconds" to leaseSeconds))
             .fetchAs(ClaimedLoopToolRequest::class.java)
             .mappedBy { _, record ->
                 val r = record["r"]
+                val x = record["x"]
                 val id = UUID.fromString(r["id"].asString())
                 ClaimedLoopToolRequest(
                     event = ToolRequestEvent(
@@ -99,22 +118,22 @@ class LoopToolRequestRepository(
                         toolName = r["toolName"].asString(),
                         args = r["args"].asString(null),
                     ),
-                    userId = UUID.fromString(r["executionUserId"].asString()),
-                    agentId = UUID.fromString(r["executionAgentId"].asString()),
-                    agentName = r["executionAgentName"].asString(),
-                    leaseToken = r["executionLeaseToken"].asString(),
-                    executionStarted = r["executionStarted"].asBoolean(false),
+                    userId = UUID.fromString(x["userId"].asString()),
+                    agentId = UUID.fromString(x["agentId"].asString()),
+                    agentName = x["agentName"].asString(),
+                    leaseToken = x["leaseToken"].asString(),
+                    executionStarted = x["started"].asBoolean(false),
                 )
             }.all().toList()
 
     /** Recheck the lease and parent case immediately before invoking the tool. */
     fun begin(claim: ClaimedLoopToolRequest): Boolean =
-        changeLease(claim, "SET r.executionStarted = true", onlyBeforeStart = true)
+        changeLease(claim, "SET x.started = true", onlyBeforeStart = true)
 
     fun renew(claim: ClaimedLoopToolRequest, leaseSeconds: Long): Boolean =
         changeLease(
             claim,
-            $$"SET r.executionAvailableAt = datetime.realtime() + duration({seconds: $leaseSeconds})",
+            $$"SET x.availableAt = datetime.realtime() + duration({seconds: $leaseSeconds})",
             mapOf("leaseSeconds" to leaseSeconds),
         )
 
@@ -126,9 +145,9 @@ class LoopToolRequestRepository(
     ): Boolean =
         neo4j.query(
             $$"""
-            MATCH (r:ToolRequestEvent {id: $id})
-            $$LOCK_REQUEST
-            WHERE $$OWNS_LEASE AND (NOT $onlyBeforeStart OR NOT coalesce(r.executionStarted, false))
+            MATCH (x:LoopToolExecution {requestId: $id})-[:EXECUTES]->(r:ToolRequestEvent)
+            $$LOCK_EXECUTION
+            WHERE $$OWNS_LEASE AND (NOT $onlyBeforeStart OR NOT coalesce(x.started, false))
             MATCH (r)-[:BELONGS_TO]->(c:Case {status: 'RUNNING'})
             WHERE NOT coalesce(c.removed, false)
             $$update
@@ -164,12 +183,12 @@ class LoopToolRequestRepository(
     ): ToolResponseEvent? {
         val started = neo4j.query(
             $$"""
-            MATCH (r:ToolRequestEvent {id: $id})
-            $$LOCK_REQUEST
+            MATCH (x:LoopToolExecution {requestId: $id})-[:EXECUTES]->(r:ToolRequestEvent)
+            $$LOCK_EXECUTION
             WHERE $$OWNS_LEASE
-            SET r.executionStatus = $status
-            REMOVE r.executionLeaseToken, r.executionAvailableAt
-            RETURN coalesce(r.executionStarted, false) AS started
+            SET x.status = $status
+            REMOVE x.leaseToken, x.availableAt
+            RETURN coalesce(x.started, false) AS started
             """,
         ).bindAll(leaseParameters(claim) + ("status" to status))
             .fetch().one().map { it.getValue("started") as Boolean }.orElse(null)
@@ -182,12 +201,12 @@ class LoopToolRequestRepository(
             $$"""
             UNWIND $ids AS id
             WITH id ORDER BY id
-            MATCH (r:ToolRequestEvent {id: id})
-            $$LOCK_REQUEST
-            WHERE r.executionStatus IN ['PENDING', 'RUNNING'] AND NOT coalesce(r.removed, false)
-            SET r.executionStatus = 'CANCELLED'
-            REMOVE r.executionLeaseToken, r.executionAvailableAt
-            RETURN r.id AS id, coalesce(r.executionStarted, false) AS started
+            MATCH (x:LoopToolExecution {requestId: id})-[:EXECUTES]->(r:ToolRequestEvent)
+            $$LOCK_EXECUTION
+            WHERE x.status IN ['PENDING', 'RUNNING'] AND NOT coalesce(r.removed, false)
+            SET x.status = 'CANCELLED'
+            REMOVE x.leaseToken, x.availableAt
+            RETURN r.id AS id, coalesce(x.started, false) AS started
             """,
         ).bind(requests.map { it.id.toString() }).to("ids")
             .fetch().all().associate { row ->
@@ -244,10 +263,10 @@ class LoopToolRequestRepository(
 
     companion object {
         // Neo4j must acquire the write lock before rechecking any status or lease predicate.
-        private const val LOCK_REQUEST = "SET r.executionLock = true REMOVE r.executionLock WITH r"
+        private const val LOCK_EXECUTION = "SET x.lock = true REMOVE x.lock WITH x, r"
         private const val OWNS_LEASE = $$"""
-            r.executionStatus = 'RUNNING' AND r.executionLeaseToken = $token
-            AND r.executionAvailableAt > datetime.realtime() AND NOT coalesce(r.removed, false)
+            x.status = 'RUNNING' AND x.leaseToken = $token
+            AND x.availableAt > datetime.realtime() AND NOT coalesce(r.removed, false)
         """
 
         private fun responseId(requestId: UUID): UUID = UUID.nameUUIDFromBytes("$requestId:response".toByteArray())

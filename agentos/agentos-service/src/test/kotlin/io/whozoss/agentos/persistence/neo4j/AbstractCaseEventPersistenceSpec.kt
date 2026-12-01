@@ -205,8 +205,8 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 driver.session().use { session ->
                     session.run(
                         $$"""
-                        MATCH (r:ToolRequestEvent {id: $id})
-                        SET r.executionAvailableAt = datetime.realtime() - duration('PT1S')
+                        MATCH (x:LoopToolExecution {requestId: $id})
+                        SET x.availableAt = datetime.realtime() - duration('PT1S')
                         """,
                         mapOf("id" to request.id.toString()),
                     ).consume()
@@ -238,6 +238,35 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             loopRequests.responses(listOf(request)).single().also {
                 it.id shouldBe response?.id
                 it.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe "OUTCOME_UNKNOWN"
+            }
+            loopRequests.claimBatch(60, 5).shouldBeEmpty()
+        }
+
+        "rewriting or soft-deleting a queued request through the event repository does not touch its execution" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id).copy(status = CaseStatus.RUNNING))
+            val request = ToolRequestEvent(
+                namespaceId = ns.id, caseId = case.id, toolRequestId = "queued", toolName = "tool", args = "{}",
+            )
+            loopRequests.enqueue(listOf(request), UUID.randomUUID(), UUID.randomUUID(), "loop").single().id shouldBe request.id
+            val claim = loopRequests.claimBatch(60, 5).single()
+
+            // The SDN save path rebuilds the node from the domain event: it must leave the lease alone.
+            repo.save(request)
+            loopRequests.renew(claim, 60) shouldBe true
+            loopRequests.begin(claim) shouldBe true
+
+            // A soft delete of the event fences the execution: no renewal, and no re-claim after expiry.
+            repo.delete(request.id).shouldBeTrue()
+            loopRequests.renew(claim, 60) shouldBe false
+            driver.session().use { session ->
+                session.run(
+                    $$"""
+                    MATCH (x:LoopToolExecution {requestId: $id})
+                    SET x.availableAt = datetime.realtime() - duration('PT1S')
+                    """,
+                    mapOf("id" to request.id.toString()),
+                ).consume()
             }
             loopRequests.claimBatch(60, 5).shouldBeEmpty()
         }

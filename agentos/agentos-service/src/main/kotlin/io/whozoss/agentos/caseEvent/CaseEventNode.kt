@@ -187,14 +187,6 @@ class ToolRequestEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
-    // Null for historical requests and tools executed inline by SIMPLE / ADVANCED.
-    val executionStatus: String? = null,
-    val executionUserId: String? = null,
-    val executionAgentId: String? = null,
-    val executionAgentName: String? = null,
-    val executionStarted: Boolean? = null,
-    val executionAvailableAt: Instant? = null,
-    val executionLeaseToken: String? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("ToolResponseEvent")
