@@ -76,7 +76,8 @@ class CompactContextToolUnitSpec :
         "the input schema requires summary" {
             val schema = mapper.readTree(tool.inputSchema)
 
-            schema["required"].map { it.asText() } shouldBe listOf("summary")
+            // Jackson 3: JsonNode has its own map(Function) member, which wins over Iterable.map.
+            schema["required"].toList().map { it.asString() } shouldBe listOf("summary")
             schema["properties"]["summary"]["maxLength"].asInt() shouldBe 20_000
             schema["additionalProperties"].asBoolean() shouldBe false
         }

@@ -62,7 +62,7 @@ class AgentSimpleLogContextUnitSpec :
             val chatClient = mockk<ChatClient>(relaxed = true)
             val streamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val callbacks = slot<List<ToolCallback>>()
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(callbacks)).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).tools(capture(callbacks)).stream() } answers {
                 // Simulate Spring AI: the callback runs on a pooled thread carrying its own MDC
                 // (an infrastructure trace id, and a stale caseId left by a previous task).
                 val worker =

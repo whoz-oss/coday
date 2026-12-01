@@ -292,7 +292,8 @@ class ShareCaseToolUnitSpec :
         "the input schema requires members, and declares caseId and the member fields" {
             val schema = mapper.readTree(tool().inputSchema)
 
-            schema["required"].map { it.asString() }.toList() shouldBe listOf("members")
+            // Jackson 3: JsonNode has its own map(Function) member, which wins over Iterable.map.
+            schema["required"].toList().map { it.asString() } shouldBe listOf("members")
             schema["properties"].propertyNames().toList() shouldBe listOf("caseId", "members")
             schema["properties"]["members"]["items"]["properties"].propertyNames().toList() shouldBe
                 listOf("userId", "externalId", "role")

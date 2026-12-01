@@ -205,7 +205,20 @@ class ChatClientProviderUnitSpec :
             every { nativeModel.call(any<Prompt>()) } returns ChatResponse(listOf(Generation(toolCall)))
             val factory =
                 mockk<ChatModelFactory> {
-                    every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
+                    every {
+                        createChatModel(
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                        )
+                    } returns nativeModel
                 }
             val client =
                 ChatClientProvider(factory, limits, UsageConfigProperties(enabled = true))
@@ -220,7 +233,7 @@ class ChatClientProviderUnitSpec :
             val response =
                 client
                     .prompt("Hello")
-                    .toolCallbacks(callback)
+                    .tools(callback)
                     .call()
                     .chatResponse()
             response?.metadata?.get<Int>(UsageTrackingChatModel.MAX_ITERATIONS_REACHED) shouldBe
@@ -229,11 +242,17 @@ class ChatClientProviderUnitSpec :
         }
 
         "the namespace tool rounds override the platform value" {
-            toolExecutionsUntilCapped(LimitsConfigProperties(agentMaxIterations = 1000), namespaceMaxToolRounds = 2) shouldBe 2
+            toolExecutionsUntilCapped(
+                LimitsConfigProperties(agentMaxIterations = 1000),
+                namespaceMaxToolRounds = 2,
+            ) shouldBe 2
         }
 
         "a namespace without tool rounds inherits the platform value" {
-            toolExecutionsUntilCapped(LimitsConfigProperties(agentMaxIterations = 3), namespaceMaxToolRounds = null) shouldBe 3
+            toolExecutionsUntilCapped(
+                LimitsConfigProperties(agentMaxIterations = 3),
+                namespaceMaxToolRounds = null,
+            ) shouldBe 3
         }
 
         "enabled accounting still calls the native model directly when no accumulator is supplied" {
@@ -242,7 +261,20 @@ class ChatClientProviderUnitSpec :
             every { nativeModel.call(any<Prompt>()) } returns ChatResponse(listOf(Generation(AssistantMessage("Done"))))
             val factory =
                 mockk<ChatModelFactory> {
-                    every { createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns nativeModel
+                    every {
+                        createChatModel(
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                            any(),
+                        )
+                    } returns nativeModel
                 }
             val clientProvider = ChatClientProvider(factory, usageConfig = UsageConfigProperties(enabled = true))
             val client = clientProvider.getChatClient(model(), provider(), promptCacheTtl = PromptCacheTtl.STANDARD)

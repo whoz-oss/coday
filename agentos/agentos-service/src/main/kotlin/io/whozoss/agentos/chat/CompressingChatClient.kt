@@ -21,8 +21,6 @@ import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.prompt.ChatOptions
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.template.TemplateRenderer
-import org.springframework.ai.tool.ToolCallback
-import org.springframework.ai.tool.ToolCallbackProvider
 import org.springframework.core.io.Resource
 import reactor.core.publisher.Flux
 import java.nio.charset.Charset
@@ -127,15 +125,6 @@ class CompressingChatClient(
             CompressingRequestSpec(delegate.options(customizer), buffer)
 
         override fun tools(vararg toolObjects: Any): ChatClientRequestSpec = CompressingRequestSpec(delegate.tools(*toolObjects), buffer)
-
-        override fun toolCallbacks(vararg toolCallbacks: ToolCallback): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(*toolCallbacks), buffer)
-
-        override fun toolCallbacks(toolCallbacks: List<ToolCallback>): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(toolCallbacks), buffer)
-
-        override fun toolCallbacks(vararg toolCallbackProviders: ToolCallbackProvider): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(*toolCallbackProviders), buffer)
 
         override fun toolContext(toolContext: Map<String, Any>): ChatClientRequestSpec =
             CompressingRequestSpec(delegate.toolContext(toolContext), buffer)

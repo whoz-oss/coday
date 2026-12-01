@@ -5,7 +5,6 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.sdk.actor.Actor
@@ -33,253 +32,268 @@ import java.util.UUID
  * (provider, model, message and tool counts, never the content) and, depending on
  * `agentos.ai-provider-errors.expose-response-body`, the masked provider response body.
  */
-class AgentSimpleProviderErrorUnitSpec : StringSpec({
-    timeout = 5000
+class AgentSimpleProviderErrorUnitSpec :
+    StringSpec({
+        timeout = 5000
 
-    fun makeAgent(
-        agentId: UUID,
-        chatClient: ChatClient,
-        exposeBody: Boolean = false,
-        tools: Collection<StandardTool<*>> = emptyList(),
-    ): AgentSimple =
-        AgentSimple(
-            metadata = EntityMetadata(id = agentId),
-            name = "TestAgent",
-            chatClient = chatClient,
-            tools = tools,
-            llmProvider = "openai",
-            llmModel = "gpt-4o",
-            exposeProviderResponseBody = exposeBody,
+        fun makeAgent(
+            agentId: UUID,
+            chatClient: ChatClient,
+            exposeBody: Boolean = false,
+            tools: Collection<StandardTool<*>> = emptyList(),
+        ): AgentSimple =
+            AgentSimple(
+                metadata = EntityMetadata(id = agentId),
+                name = "TestAgent",
+                chatClient = chatClient,
+                tools = tools,
+                llmProvider = "openai",
+                llmModel = "gpt-4o",
+                exposeProviderResponseBody = exposeBody,
+            )
+
+        fun namedTool(toolName: String): StandardTool<*> {
+            val tool = mockk<StandardTool<*>>(relaxed = true)
+            every { tool.name } returns toolName
+            every { tool.description } returns "desc of $toolName"
+            every { tool.inputSchema } returns """{"type":"object"}"""
+            return tool
+        }
+
+        fun failingChatClient(error: Throwable): ChatClient {
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every {
+                mockChatClient.prompt(any<Prompt>()).tools(any<List<ToolCallback>>()).stream()
+            } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns Flux.error(error)
+            return mockChatClient
+        }
+
+        fun userMessage(
+            namespaceId: UUID,
+            caseId: UUID,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = caseId,
+            actor = Actor("user1", "User", ActorRole.USER),
+            content = listOf(MessageContent.Text("hello")),
         )
 
-    fun namedTool(toolName: String): StandardTool<*> {
-        val tool = mockk<StandardTool<*>>(relaxed = true)
-        every { tool.name } returns toolName
-        every { tool.description } returns "desc of $toolName"
-        every { tool.inputSchema } returns """{"type":"object"}"""
-        return tool
-    }
+        fun webClientException(
+            status: HttpStatus,
+            body: String,
+        ): WebClientResponseException =
+            WebClientResponseException(
+                status.value(),
+                status.reasonPhrase,
+                org.springframework.http.HttpHeaders.EMPTY,
+                body.toByteArray(StandardCharsets.UTF_8),
+                StandardCharsets.UTF_8,
+            )
 
-    fun failingChatClient(error: Throwable): ChatClient {
-        val mockChatClient = mockk<ChatClient>(relaxed = true)
-        val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-        every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(any<List<ToolCallback>>()).stream() } returns mockStreamSpec
-        every { mockStreamSpec.chatResponse() } returns Flux.error(error)
-        return mockChatClient
-    }
+        // -----------------------------------------------------------------------
+        // 4xx bare — emitted as ErrorEvent (not WarnEvent) without body in message
+        // -----------------------------------------------------------------------
 
-    fun userMessage(
-        namespaceId: UUID,
-        caseId: UUID,
-    ) = MessageEvent(
-        namespaceId = namespaceId,
-        caseId = caseId,
-        actor = Actor("user1", "User", ActorRole.USER),
-        content = listOf(MessageContent.Text("hello")),
-    )
+        "streaming 400 emits a diagnostic ErrorEvent without exposing the response body" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
 
-    fun webClientException(
-        status: HttpStatus,
-        body: String,
-    ): WebClientResponseException =
-        WebClientResponseException(
-            status.value(),
-            status.reasonPhrase,
-            org.springframework.http.HttpHeaders.EMPTY,
-            body.toByteArray(StandardCharsets.UTF_8),
-            StandardCharsets.UTF_8,
-        )
+            val body =
+                """{"error":{"type":"invalid_request_error","message":"tools.9.custom.name: String should match pattern '^[a-zA-Z0-9_-]{1,128}$'"}}"""
+            val ex = webClientException(HttpStatus.BAD_REQUEST, body)
 
-    // -----------------------------------------------------------------------
-    // 4xx bare — emitted as ErrorEvent (not WarnEvent) without body in message
-    // -----------------------------------------------------------------------
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns Flux.error(ex)
 
-    "streaming 400 emits a diagnostic ErrorEvent without exposing the response body" {
-        val namespaceId = UUID.randomUUID()
-        val caseId = UUID.randomUUID()
-        val agentId = UUID.randomUUID()
+            val events =
+                makeAgent(agentId, mockChatClient)
+                    .run(listOf(userMessage(namespaceId, caseId)))
+                    .toList()
 
-        val body = """{"error":{"type":"invalid_request_error","message":"tools.9.custom.name: String should match pattern '^[a-zA-Z0-9_-]{1,128}$'"}}"""
-        val ex = webClientException(HttpStatus.BAD_REQUEST, body)
+            // Must emit ErrorEvent (not WarnEvent) so the case lifecycle terminates correctly
+            val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
+            errorEvent shouldNotBe null
+            errorEvent!!.message shouldContain "AI provider"
+            errorEvent.message shouldContain "400 BAD_REQUEST"
+            errorEvent.message shouldNotContain body
+            errorEvent.message shouldNotContain "tools.9.custom.name"
 
-        val mockChatClient = mockk<ChatClient>(relaxed = true)
-        val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-        every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockStreamSpec.chatResponse() } returns Flux.error(ex)
+            // Must NOT emit a WarnEvent for a provider error (WarnEvent = generic path)
+            events.filterIsInstance<WarnEvent>().size shouldBe 0
 
-        val events = makeAgent(agentId, mockChatClient)
-            .run(listOf(userMessage(namespaceId, caseId)))
-            .toList()
+            // Run must still terminate
+            events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+        }
 
-        // Must emit ErrorEvent (not WarnEvent) so the case lifecycle terminates correctly
-        val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
-        errorEvent shouldNotBe null
-        errorEvent!!.message shouldContain "AI provider"
-        errorEvent.message shouldContain "400 BAD_REQUEST"
-        errorEvent.message shouldNotContain body
-        errorEvent.message shouldNotContain "tools.9.custom.name"
+        // -----------------------------------------------------------------------
+        // 4xx Reactor-wrapped — the real production path
+        // -----------------------------------------------------------------------
 
-        // Must NOT emit a WarnEvent for a provider error (WarnEvent = generic path)
-        events.filterIsInstance<WarnEvent>().size shouldBe 0
+        "streaming 400 wrapped by Reactor emits a diagnostic ErrorEvent without exposing the response body" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
 
-        // Run must still terminate
-        events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
-    }
+            val body = """{"error":{"type":"invalid_request_error","message":"bad tool name"}}"""
+            val raw = webClientException(HttpStatus.BAD_REQUEST, body)
+            // Simulate Reactor wrapping: this is what actually arrives at the catch block
+            val wrapped = Exceptions.propagate(raw)
 
-    // -----------------------------------------------------------------------
-    // 4xx Reactor-wrapped — the real production path
-    // -----------------------------------------------------------------------
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns Flux.error(wrapped)
 
-    "streaming 400 wrapped by Reactor emits a diagnostic ErrorEvent without exposing the response body" {
-        val namespaceId = UUID.randomUUID()
-        val caseId = UUID.randomUUID()
-        val agentId = UUID.randomUUID()
+            val events =
+                makeAgent(agentId, mockChatClient)
+                    .run(listOf(userMessage(namespaceId, caseId)))
+                    .toList()
 
-        val body = """{"error":{"type":"invalid_request_error","message":"bad tool name"}}"""
-        val raw = webClientException(HttpStatus.BAD_REQUEST, body)
-        // Simulate Reactor wrapping: this is what actually arrives at the catch block
-        val wrapped = Exceptions.propagate(raw)
+            val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
+            errorEvent shouldNotBe null
+            errorEvent!!.message shouldContain "AI provider"
+            errorEvent.message shouldContain "400 BAD_REQUEST"
+            errorEvent.message shouldNotContain body
+            errorEvent.message shouldNotContain "bad tool name"
+            events.filterIsInstance<WarnEvent>().size shouldBe 0
+            events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+        }
 
-        val mockChatClient = mockk<ChatClient>(relaxed = true)
-        val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-        every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockStreamSpec.chatResponse() } returns Flux.error(wrapped)
+        // -----------------------------------------------------------------------
+        // 5xx — becomes TransientAiException path — still ErrorEvent
+        // -----------------------------------------------------------------------
 
-        val events = makeAgent(agentId, mockChatClient)
-            .run(listOf(userMessage(namespaceId, caseId)))
-            .toList()
+        "streaming 503 emits a transient diagnostic ErrorEvent without exposing the response body" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
 
-        val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
-        errorEvent shouldNotBe null
-        errorEvent!!.message shouldContain "AI provider"
-        errorEvent.message shouldContain "400 BAD_REQUEST"
-        errorEvent.message shouldNotContain body
-        errorEvent.message shouldNotContain "bad tool name"
-        events.filterIsInstance<WarnEvent>().size shouldBe 0
-        events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
-    }
+            val body = """{"error":"service unavailable"}"""
+            val ex = webClientException(HttpStatus.SERVICE_UNAVAILABLE, body)
 
-    // -----------------------------------------------------------------------
-    // 5xx — becomes TransientAiException path — still ErrorEvent
-    // -----------------------------------------------------------------------
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns Flux.error(ex)
 
-    "streaming 503 emits a transient diagnostic ErrorEvent without exposing the response body" {
-        val namespaceId = UUID.randomUUID()
-        val caseId = UUID.randomUUID()
-        val agentId = UUID.randomUUID()
+            val events =
+                makeAgent(agentId, mockChatClient)
+                    .run(listOf(userMessage(namespaceId, caseId)))
+                    .toList()
 
-        val body = """{"error":"service unavailable"}"""
-        val ex = webClientException(HttpStatus.SERVICE_UNAVAILABLE, body)
+            val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
+            errorEvent shouldNotBe null
+            errorEvent!!.message shouldContain "AI provider"
+            errorEvent.message shouldContain "transient error"
+            errorEvent.message shouldContain "503 SERVICE_UNAVAILABLE"
+            errorEvent.message shouldNotContain body
+            errorEvent.message shouldNotContain "service unavailable"
+            events.filterIsInstance<WarnEvent>().size shouldBe 0
+            events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+        }
 
-        val mockChatClient = mockk<ChatClient>(relaxed = true)
-        val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-        every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockStreamSpec.chatResponse() } returns Flux.error(ex)
+        // -----------------------------------------------------------------------
+        // exposeProviderResponseBody = true, request summary
+        // -----------------------------------------------------------------------
 
-        val events = makeAgent(agentId, mockChatClient)
-            .run(listOf(userMessage(namespaceId, caseId)))
-            .toList()
+        "streaming 400 with the body exposed puts the masked response body and the request summary in the ErrorEvent" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val body = """{"error":{"message":"tools.9.custom.name: invalid"},"api_key":"hunter2"}"""
+            val chatClient = failingChatClient(Exceptions.propagate(webClientException(HttpStatus.BAD_REQUEST, body)))
 
-        val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
-        errorEvent shouldNotBe null
-        errorEvent!!.message shouldContain "AI provider"
-        errorEvent.message shouldContain "transient error"
-        errorEvent.message shouldContain "503 SERVICE_UNAVAILABLE"
-        errorEvent.message shouldNotContain body
-        errorEvent.message shouldNotContain "service unavailable"
-        events.filterIsInstance<WarnEvent>().size shouldBe 0
-        events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
-    }
+            val events =
+                makeAgent(
+                    UUID.randomUUID(),
+                    chatClient,
+                    exposeBody = true,
+                    tools = listOf(namedTool("jira__search"), namedTool("bad name")),
+                ).run(listOf(userMessage(namespaceId, caseId)))
+                    .toList()
 
-    // -----------------------------------------------------------------------
-    // exposeProviderResponseBody = true, request summary
-    // -----------------------------------------------------------------------
+            val errorEvent = events.filterIsInstance<ErrorEvent>().single()
+            errorEvent.message shouldContain "400 BAD_REQUEST"
+            errorEvent.message shouldContain "provider response:"
+            errorEvent.message shouldContain "tools.9.custom.name: invalid"
+            errorEvent.message shouldNotContain "hunter2"
+            errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=2 (jira__search, bad name)"
+            events.filterIsInstance<WarnEvent>().size shouldBe 0
+            events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+        }
 
-    "streaming 400 with the body exposed puts the masked response body and the request summary in the ErrorEvent" {
-        val namespaceId = UUID.randomUUID()
-        val caseId = UUID.randomUUID()
-        val body = """{"error":{"message":"tools.9.custom.name: invalid"},"api_key":"hunter2"}"""
-        val chatClient = failingChatClient(Exceptions.propagate(webClientException(HttpStatus.BAD_REQUEST, body)))
+        "streaming 503 with the body exposed puts the response body and the request summary in the transient ErrorEvent" {
+            val chatClient =
+                failingChatClient(webClientException(HttpStatus.SERVICE_UNAVAILABLE, "upstream overloaded"))
 
-        val events =
-            makeAgent(UUID.randomUUID(), chatClient, exposeBody = true, tools = listOf(namedTool("jira__search"), namedTool("bad name")))
-                .run(listOf(userMessage(namespaceId, caseId)))
-                .toList()
+            val events =
+                makeAgent(UUID.randomUUID(), chatClient, exposeBody = true)
+                    .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                    .toList()
 
-        val errorEvent = events.filterIsInstance<ErrorEvent>().single()
-        errorEvent.message shouldContain "400 BAD_REQUEST"
-        errorEvent.message shouldContain "provider response:"
-        errorEvent.message shouldContain "tools.9.custom.name: invalid"
-        errorEvent.message shouldNotContain "hunter2"
-        errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=2 (jira__search, bad name)"
-        events.filterIsInstance<WarnEvent>().size shouldBe 0
-        events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
-    }
+            val errorEvent = events.filterIsInstance<ErrorEvent>().single()
+            errorEvent.message shouldContain "transient error"
+            errorEvent.message shouldContain "provider response: upstream overloaded"
+            errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=0"
+        }
 
-    "streaming 503 with the body exposed puts the response body and the request summary in the transient ErrorEvent" {
-        val chatClient = failingChatClient(webClientException(HttpStatus.SERVICE_UNAVAILABLE, "upstream overloaded"))
+        "streaming 400 with the body hidden still carries the request summary and never the conversation" {
+            val chatClient = failingChatClient(webClientException(HttpStatus.BAD_REQUEST, "private body"))
 
-        val events =
-            makeAgent(UUID.randomUUID(), chatClient, exposeBody = true)
-                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
-                .toList()
+            val events =
+                makeAgent(UUID.randomUUID(), chatClient, exposeBody = false)
+                    .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                    .toList()
 
-        val errorEvent = events.filterIsInstance<ErrorEvent>().single()
-        errorEvent.message shouldContain "transient error"
-        errorEvent.message shouldContain "provider response: upstream overloaded"
-        errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=0"
-    }
+            val errorEvent = events.filterIsInstance<ErrorEvent>().single()
+            errorEvent.message shouldNotContain "private body"
+            errorEvent.message shouldNotContain "provider response"
+            errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=0"
+            errorEvent.message shouldNotContain "hello"
+        }
 
-    "streaming 400 with the body hidden still carries the request summary and never the conversation" {
-        val chatClient = failingChatClient(webClientException(HttpStatus.BAD_REQUEST, "private body"))
+        "a blocking-path NonTransientAiException already carrying the body is not given the body twice" {
+            val ex =
+                org.springframework.ai.retry
+                    .NonTransientAiException("HTTP 400 - {\"error\":\"spring body\"}")
+            val chatClient = failingChatClient(ex)
 
-        val events =
-            makeAgent(UUID.randomUUID(), chatClient, exposeBody = false)
-                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
-                .toList()
+            val events =
+                makeAgent(UUID.randomUUID(), chatClient, exposeBody = true)
+                    .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                    .toList()
 
-        val errorEvent = events.filterIsInstance<ErrorEvent>().single()
-        errorEvent.message shouldNotContain "private body"
-        errorEvent.message shouldNotContain "provider response"
-        errorEvent.message shouldContain "request: provider=openai, model=gpt-4o, messages=1, tools=0"
-        errorEvent.message shouldNotContain "hello"
-    }
+            val message = events.filterIsInstance<ErrorEvent>().single().message
+            message.split("spring body").size - 1 shouldBe 1
+            message shouldContain "request: provider=openai, model=gpt-4o"
+        }
 
-    "a blocking-path NonTransientAiException already carrying the body is not given the body twice" {
-        val ex = org.springframework.ai.retry.NonTransientAiException("HTTP 400 - {\"error\":\"spring body\"}")
-        val chatClient = failingChatClient(ex)
+        // -----------------------------------------------------------------------
+        // Non-HTTP exception — must still produce WarnEvent (original behaviour)
+        // -----------------------------------------------------------------------
 
-        val events =
-            makeAgent(UUID.randomUUID(), chatClient, exposeBody = true)
-                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
-                .toList()
+        "streaming generic RuntimeException still produces WarnEvent (no regression)" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
 
-        val message = events.filterIsInstance<ErrorEvent>().single().message
-        message.split("spring body").size - 1 shouldBe 1
-        message shouldContain "request: provider=openai, model=gpt-4o"
-    }
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns Flux.error(RuntimeException("some generic error"))
 
-    // -----------------------------------------------------------------------
-    // Non-HTTP exception — must still produce WarnEvent (original behaviour)
-    // -----------------------------------------------------------------------
+            val events =
+                makeAgent(agentId, mockChatClient)
+                    .run(listOf(userMessage(namespaceId, caseId)))
+                    .toList()
 
-    "streaming generic RuntimeException still produces WarnEvent (no regression)" {
-        val namespaceId = UUID.randomUUID()
-        val caseId = UUID.randomUUID()
-        val agentId = UUID.randomUUID()
-
-        val mockChatClient = mockk<ChatClient>(relaxed = true)
-        val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-        every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockStreamSpec.chatResponse() } returns Flux.error(RuntimeException("some generic error"))
-
-        val events = makeAgent(agentId, mockChatClient)
-            .run(listOf(userMessage(namespaceId, caseId)))
-            .toList()
-
-        // Generic exceptions produce WarnEvent (not ErrorEvent)
-        events.filterIsInstance<WarnEvent>().firstOrNull() shouldNotBe null
-        events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
-    }
-})
+            // Generic exceptions produce WarnEvent (not ErrorEvent)
+            events.filterIsInstance<WarnEvent>().firstOrNull() shouldNotBe null
+            events.filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+        }
+    })

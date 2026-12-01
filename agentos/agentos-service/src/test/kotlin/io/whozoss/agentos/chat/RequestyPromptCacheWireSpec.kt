@@ -98,7 +98,8 @@ class RequestyPromptCacheWireSpec :
             val options =
                 OpenAiChatOptions
                     .builder()
-                    .baseUrl(stub.baseUrl)
+                    // The OpenAI SDK behind Spring AI 2 expects the base URL to end with /v1, like ChatModelFactory sends it.
+                    .baseUrl(ChatModelFactory.toOpenAiSdkBaseUrl(stub.baseUrl))
                     .apiKey("sk-test")
                     .temperature(0.7)
                     .model(modelName)

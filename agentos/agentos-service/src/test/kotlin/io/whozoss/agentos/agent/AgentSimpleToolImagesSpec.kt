@@ -296,7 +296,7 @@ class AgentSimpleToolImagesSpec :
             val toolCallbacks = slot<List<ToolCallback>>()
             var returned: String? = null
             var thrown: Throwable? = null
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).tools(capture(toolCallbacks)).stream() } answers {
                 thrown = runCatching { returned = toolCallbacks.captured.single().call("{}") }.exceptionOrNull()
                 streamSpec
             }

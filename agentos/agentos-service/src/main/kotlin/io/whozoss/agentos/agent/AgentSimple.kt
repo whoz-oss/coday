@@ -34,8 +34,8 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.slf4j.MDCContext
 import mu.KLogging
 import org.slf4j.MDC
 import org.springframework.ai.chat.client.ChatClient
@@ -142,6 +142,7 @@ class AgentSimple(
 
             // Size of the last message list sent to the provider, for the summary of a rejected request.
             var sentMessageCount: Int? = null
+
             fun requestSummary() =
                 ProviderRequestSummary(
                     llmProvider = llmProvider,
@@ -213,7 +214,8 @@ class AgentSimple(
                 var maxIterationsReached: Int? = null
 
                 while (true) {
-                    val allMessages = listOfNotNull(effectiveSystemMessage) + convertEventsToMessages(events + runEvents)
+                    val allMessages =
+                        listOfNotNull(effectiveSystemMessage) + convertEventsToMessages(events + runEvents)
                     sentMessageCount = allMessages.size
 
                     logger.debug {
@@ -224,15 +226,15 @@ class AgentSimple(
                     val iterationEvents = mutableListOf<CaseEvent>()
                     val outcome =
                         streamOnce(
-                            allMessages,
-                            toolCallbacks,
-                            toolEventChannel,
-                            iterationEvents,
-                            namespaceId,
-                            caseId,
-                            shouldContinue,
-                            llmTurnMark,
-                            llmTurnIndex,
+                            messages = allMessages,
+                            toolCallbacks = toolCallbacks,
+                            toolEventChannel = toolEventChannel,
+                            durableEvents = iterationEvents,
+                            namespaceId = namespaceId,
+                            caseId = caseId,
+                            shouldContinue = shouldContinue,
+                            llmTurnMark = llmTurnMark,
+                            llmTurnIndex = llmTurnIndex,
                         )
 
                     if (!outcome.imagesProduced) {
@@ -382,7 +384,7 @@ class AgentSimple(
             // Add tool callbacks if available
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
-                    prompt.toolCallbacks(toolCallbacks)
+                    prompt.tools(toolCallbacks)
                 } else {
                     prompt
                 }
@@ -796,7 +798,7 @@ class AgentSimple(
                     }
                 if (llmTurnMark != null) {
                     "tool '${tool.name}' executed in $toolDuration, success=${executionResult.success}" +
-                            (executionResult.errorType?.let { ", errorType=$it" } ?: "")
+                        (executionResult.errorType?.let { ", errorType=$it" } ?: "")
                 }
                 // Success and tool-error paths stop the timer here. AgentInterrupt stops it before
                 // rethrowing; cancellation/interruption rethrow without recording a metric.

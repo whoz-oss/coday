@@ -1,7 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -24,7 +22,6 @@ import org.springframework.ai.tool.definition.ToolDefinition
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
-import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.UUID
 
@@ -36,7 +33,7 @@ import java.util.UUID
  * Those options (Anthropic `cacheOptions`, OpenAI `reasoning_effort` / `max_completion_tokens` /
  * `stream_options`, vLLM `chat_template_kwargs`...) live in the default options of the provider's chat model.
  * Spring AI merges runtime options (e.g. the generic tool-calling options created by
- * `prompt.toolCallbacks(...)`) over those defaults, and a wrapper model that hides the provider defaults, or
+ * `prompt.tools(...)`) over those defaults, and a wrapper model that hides the provider defaults, or
  * a merge that resets them, silently drops them: everything is configured, no error is raised, and the
  * option is never sent (for Anthropic: no `cache_control`, so no prompt caching).
  *
@@ -199,7 +196,7 @@ class ProviderOptionsWireSpec :
         "caching enabled, with tools, usage tracking enabled: cache_control reaches the wire" {
             anthropicClient(promptCachingEnabled = true, usageTracking = true)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .call()
                 .content() shouldBe "Done"
 
@@ -212,7 +209,7 @@ class ProviderOptionsWireSpec :
         "caching enabled, with tools, usage tracking disabled: cache_control reaches the wire" {
             anthropicClient(promptCachingEnabled = true, usageTracking = false)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .call()
                 .content() shouldBe "Done"
 
@@ -236,7 +233,7 @@ class ProviderOptionsWireSpec :
         "caching disabled, with tools: no cache_control anywhere on the wire" {
             anthropicClient(promptCachingEnabled = false, usageTracking = false)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .call()
                 .content() shouldBe "Done"
 
@@ -251,7 +248,7 @@ class ProviderOptionsWireSpec :
             stub.streaming = true
             anthropicClient(promptCachingEnabled = true, usageTracking = true)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .streamedText() shouldBe "Done"
 
             val request = capturedRequest(ProviderStubServer.ANTHROPIC_PATH)
@@ -318,7 +315,7 @@ class ProviderOptionsWireSpec :
         "openai, with tools, usage tracking enabled: reasoning effort and token limit reach the wire" {
             openAiClient(usageTracking = true)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .call()
                 .content() shouldBe "Done"
 
@@ -329,7 +326,7 @@ class ProviderOptionsWireSpec :
             stub.streaming = true
             openAiClient(usageTracking = true)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .streamedText() shouldBe "Done"
 
             val request = capturedRequest(ProviderStubServer.OPENAI_PATH)
@@ -340,7 +337,7 @@ class ProviderOptionsWireSpec :
         "openai, with tools, usage tracking disabled: reasoning effort and token limit reach the wire" {
             openAiClient(usageTracking = false)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .call()
                 .content() shouldBe "Done"
 
@@ -351,7 +348,7 @@ class ProviderOptionsWireSpec :
             stub.streaming = true
             openAiClient(usageTracking = false)
                 .prompt(prompt())
-                .toolCallbacks(weatherTool, clockTool)
+                .tools(weatherTool, clockTool)
                 .streamedText() shouldBe "Done"
 
             val request = capturedRequest(ProviderStubServer.OPENAI_PATH)
@@ -405,7 +402,7 @@ class ProviderOptionsWireSpec :
                     maxCompletionTokens = 1024,
                     reasoningEffort = ReasoningEffort.MEDIUM,
                 ).prompt(prompt())
-                    .toolCallbacks(weatherTool, clockTool)
+                    .tools(weatherTool, clockTool)
                     .streamedText() shouldBe "Done"
 
                 assertVllmOptions(capturedRequest(ProviderStubServer.OPENAI_PATH))

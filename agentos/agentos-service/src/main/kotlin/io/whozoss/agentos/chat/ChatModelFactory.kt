@@ -21,14 +21,13 @@ import org.springframework.ai.ollama.management.ModelManagementOptions
 import org.springframework.ai.ollama.management.PullModelStrategy
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
+import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer
 import org.springframework.ai.retry.RetryUtils
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
 import org.springframework.stereotype.Component
 import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.client.RestClient
-import org.springframework.web.reactive.function.client.WebClient
 
 /**
  * Configuration for Anthropic-specific features.
@@ -157,21 +156,21 @@ class ChatModelFactory internal constructor(
         promptCacheTtl: PromptCacheTtl,
         providerCost: ProviderReportedCost? = null,
     ): ChatModel {
-        // Same defaults as OpenAiApi.Builder; request/response hooks are added only when needed.
-        val restClientBuilder = RestClient.builder()
-        val webClientBuilder = WebClient.builder()
-        if (providerCost != null) {
-            // Reads the cost the provider reports in the response.
-            restClientBuilder.requestInterceptor(ProviderCostCapture.interceptor(providerCost))
-            webClientBuilder.filter(ProviderCostCapture.filter(providerCost))
-        }
+        // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
+        // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
         val oneHourRequestyCache =
             promptCacheTtl == PromptCacheTtl.EXTENDED && isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)
-        if (oneHourRequestyCache) {
-            // Rewrites the outgoing request body; independent of the response-side cost hooks above.
-            restClientBuilder.requestInterceptor(RequestyPromptCache.interceptor())
-            webClientBuilder.filter(RequestyPromptCache.filter())
-        }
+        val httpCustomizers =
+            buildList {
+                if (oneHourRequestyCache) {
+                    // Rewrites the outgoing request body.
+                    add(OpenAiHttpClientBuilderCustomizer { it.interceptor(RequestyPromptCache.okHttpInterceptor()) })
+                }
+                if (providerCost != null) {
+                    // Reads the cost the provider reports in the response.
+                    add(OpenAiHttpClientBuilderCustomizer { it.interceptor(ProviderCostCapture.okHttpInterceptor(providerCost)) })
+                }
+            }
 
         val optionsBuilder =
             OpenAiChatOptions
@@ -192,6 +191,7 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options)
             .observationRegistry(observationRegistry)
+            .httpClientBuilderCustomizers(httpCustomizers)
             .build()
     }
 
