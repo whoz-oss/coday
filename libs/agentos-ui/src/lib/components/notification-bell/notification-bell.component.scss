@@ -1,0 +1,241 @@
+@use 'libs/design-system/src/styles' as ds;
+
+:host {
+  display: inline-flex;
+  flex: none;
+}
+
+.notification-bell {
+  &__button {
+    @include ds.button-reset;
+
+    position: relative;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-sm, 0);
+    background: transparent;
+    color: var(--color-neutral-600);
+    cursor: pointer;
+    transition:
+      border-color 140ms,
+      color 140ms;
+
+    &:hover,
+    &--open {
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    // Settings topbar: a text-height control, no frame, like the links beside it.
+    &--topbar {
+      border-color: transparent;
+    }
+  }
+
+  &__icon {
+    font-size: 18px;
+  }
+
+  &__badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-pill, 8px);
+    background: var(--color-accent);
+    color: var(--color-text-on-accent, var(--color-bg));
+    font-family: var(--font-heading);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  &__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 499;
+  }
+
+  // Fixed, like the compact rail menus: no overflow of a host can clip it.
+  &__panel {
+    position: fixed;
+    z-index: 500;
+    width: min(360px, calc(100vw - 16px));
+    max-height: min(70vh, 520px);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--color-surface);
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-md, 0);
+    box-shadow: var(--shadow-lg);
+    color: var(--color-text);
+    white-space: normal;
+
+    &:focus {
+      outline: none;
+    }
+  }
+
+  &__header,
+  &__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    flex: none;
+  }
+
+  &__header {
+    border-bottom: 1px solid var(--color-divider);
+  }
+
+  &__footer {
+    border-top: 1px solid var(--color-divider);
+  }
+
+  &__title {
+    font-family: var(--font-heading);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  &__link-button,
+  &__more {
+    @include ds.button-reset;
+
+    color: var(--color-accent-700, var(--color-accent));
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      color: var(--color-neutral-600);
+      cursor: default;
+    }
+  }
+
+  &__more {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    text-align: center;
+  }
+
+  &__link {
+    color: var(--color-accent-700, var(--color-accent));
+    font-size: 13px;
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  &__list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  &__item {
+    @include ds.button-reset;
+
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+    transition: background 100ms;
+
+    &:hover {
+      background: var(--color-bg-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+
+    &--unread .notification-bell__dot {
+      background: var(--color-accent);
+    }
+
+    &--unread .notification-bell__item-title {
+      font-weight: 600;
+    }
+  }
+
+  &__dot {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: transparent;
+  }
+
+  &__item-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  &__item-title {
+    font-size: 14px;
+  }
+
+  &__item-case {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__item-meta {
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 11px;
+  }
+
+  &__empty {
+    margin: 0;
+    padding: 20px 12px;
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 13px;
+    text-align: center;
+  }
+}

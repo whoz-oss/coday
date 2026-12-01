@@ -1,0 +1,152 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  ElementRef,
+  HostListener,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core'
+import { RouterLink } from '@angular/router'
+import { NotificationItem } from '@whoz-oss/agentos-api-client'
+import { CompanionNavigationService } from '../../services/companion-navigation.service'
+import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
+import { relativeTime } from '../../utils/relative-time'
+
+/** Where the bell sits, which only changes how its button and its panel are anchored. */
+export type NotificationBellVariant = 'sidebar' | 'rail' | 'topbar'
+
+/** What an inbox entry says about itself, read from the semantic variables of its type. */
+interface NotificationView {
+  readonly item: NotificationItem
+  readonly caseTitle: string | null
+  readonly initiatorName: string | null
+  readonly when: string
+  readonly unread: boolean
+  /** Where a click leads, null when the entry names no case the user can still open. */
+  readonly target: { namespaceId: string; caseId: string } | null
+}
+
+/**
+ * The notification bell: an icon with the unread count, and the inbox panel it opens.
+ *
+ * Self-contained, like the companion toggles: it injects its own state, takes no data from its host, and can be dropped
+ * into any shell (sidebar, collapsed rail, mobile and settings topbars). The panel is `position: fixed` and clamped to
+ * the viewport, so no host `overflow` clips it.
+ *
+ * An entry is a button: clicking it marks it read and, when it names a case the user can still read, opens it.
+ * The panel is a dialog: Escape and a click outside close it, and focus returns to the bell.
+ */
+@Component({
+  selector: 'agentos-notification-bell',
+  imports: [RouterLink],
+  templateUrl: './notification-bell.component.html',
+  styleUrl: './notification-bell.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class NotificationBellComponent {
+  private readonly inbox = inject(NotificationInboxStateService)
+  private readonly companionNavigation = inject(CompanionNavigationService)
+
+  readonly variant = input<NotificationBellVariant>('sidebar')
+
+  protected readonly unreadCount = this.inbox.unreadCount
+  protected readonly open = this.inbox.open
+  protected readonly loading = this.inbox.loading
+  protected readonly hasMore = this.inbox.hasMore
+
+  protected readonly badge = computed(() => {
+    const count = this.unreadCount()
+    return count > 99 ? '99+' : String(count)
+  })
+
+  protected readonly ariaLabel = computed(() => {
+    const count = this.unreadCount()
+    return count > 0 ? `Notifications, ${count} unread` : 'Notifications'
+  })
+
+  protected readonly views = computed<NotificationView[]>(() => this.inbox.items().map((item) => toView(item)))
+
+  protected readonly panelTop = signal(0)
+  protected readonly panelLeft = signal(0)
+
+  private readonly button = viewChild<ElementRef<HTMLButtonElement>>('bellButton')
+  private readonly panel = viewChild<ElementRef<HTMLElement>>('panel')
+
+  constructor() {
+    this.inbox.start()
+  }
+
+  protected toggle(event: MouseEvent): void {
+    if (this.open()) {
+      this.close()
+      return
+    }
+    this.place((event.currentTarget as HTMLElement).getBoundingClientRect())
+    this.inbox.setOpen(true)
+    // The panel exists once the change detection ran: focus it for keyboard and screen reader users.
+    setTimeout(() => this.panel()?.nativeElement.focus(), 0)
+  }
+
+  protected close(returnFocus = true): void {
+    if (!this.open()) return
+    this.inbox.setOpen(false)
+    if (returnFocus) this.button()?.nativeElement.focus()
+  }
+
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    this.close()
+  }
+
+  protected select(view: NotificationView): void {
+    if (view.unread) this.inbox.markRead(view.item.id)
+    if (!view.target) return
+    this.close(false)
+    this.companionNavigation.navigateTo(view.target.namespaceId, view.target.caseId)
+  }
+
+  protected markAllRead(): void {
+    this.inbox.markAllRead()
+  }
+
+  protected loadMore(): void {
+    this.inbox.loadMore()
+  }
+
+  /** The preferences link leaves the page: the panel has no reason to stay open behind it. */
+  protected onPreferencesClick(): void {
+    this.close(false)
+  }
+
+  /** Anchors the panel next to the bell, then keeps it inside the viewport (the rail sits at the left edge). */
+  private place(rect: DOMRect): void {
+    const margin = 8
+    const width = Math.min(360, window.innerWidth - 2 * margin)
+    const variant = this.variant()
+    const left = variant === 'rail' ? rect.right + margin : variant === 'topbar' ? rect.right - width : rect.left
+    this.panelLeft.set(Math.max(margin, Math.min(left, window.innerWidth - width - margin)))
+    const top = variant === 'rail' || variant === 'sidebar' ? rect.top : rect.bottom + margin
+    this.panelTop.set(Math.max(margin, Math.min(top, window.innerHeight - 160)))
+  }
+}
+
+function toView(item: NotificationItem): NotificationView {
+  const variables = (item.variables ?? {}) as Record<string, unknown>
+  const text = (key: string): string | null => {
+    const value = variables[key]
+    return typeof value === 'string' && value.trim() ? value : null
+  }
+  const namespaceId = text('namespaceId')
+  const caseId = item.entity?.type === 'Case' ? item.entity.id : null
+  return {
+    item,
+    caseTitle: text('caseTitle'),
+    initiatorName: text('initiatorName'),
+    when: relativeTime(item.createdAt),
+    unread: !item.readAt,
+    target: namespaceId && caseId ? { namespaceId, caseId } : null,
+  }
+}

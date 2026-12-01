@@ -1,0 +1,252 @@
+import { signal } from '@angular/core'
+import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { provideRouter } from '@angular/router'
+import { NotificationItem } from '@whoz-oss/agentos-api-client'
+import { CompanionNavigationService } from '../../services/companion-navigation.service'
+import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
+import { NotificationBellComponent } from './notification-bell.component'
+
+describe('NotificationBellComponent', () => {
+  let fixture: ComponentFixture<NotificationBellComponent>
+  let inbox: {
+    unreadCount: ReturnType<typeof signal<number>>
+    items: ReturnType<typeof signal<NotificationItem[]>>
+    hasMore: ReturnType<typeof signal<boolean>>
+    loading: ReturnType<typeof signal<boolean>>
+    open: ReturnType<typeof signal<boolean>>
+    start: jest.Mock
+    setOpen: jest.Mock
+    markRead: jest.Mock
+    markAllRead: jest.Mock
+    loadMore: jest.Mock
+  }
+  let navigateTo: jest.Mock
+
+  const caseId = 'case-1'
+  const namespaceId = 'ns-1'
+
+  const item = (id: string, overrides: Partial<NotificationItem> = {}): NotificationItem => ({
+    id,
+    typeId: 'case.added',
+    title: 'Added to a case',
+    createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    expiresAt: '2099-01-01T00:00:00Z',
+    entity: { type: 'Case', id: caseId },
+    variables: { caseTitle: 'Quarterly plan', namespaceId, initiatorName: 'Ada Lovelace', role: 'MEMBER' },
+    ...overrides,
+  })
+
+  const element = (): HTMLElement => fixture.nativeElement as HTMLElement
+  const button = (): HTMLButtonElement => element().querySelector('.notification-bell__button') as HTMLButtonElement
+  const render = (): void => fixture.detectChanges()
+
+  /** Opens the panel the way a click does: the state holds `open`, which the template reads. */
+  function openPanel(): void {
+    inbox.setOpen.mockImplementation((open: boolean) => inbox.open.set(open))
+    button().click()
+    render()
+  }
+
+  beforeEach(() => {
+    inbox = {
+      unreadCount: signal(0),
+      items: signal<NotificationItem[]>([]),
+      hasMore: signal(false),
+      loading: signal(false),
+      open: signal(false),
+      start: jest.fn(),
+      setOpen: jest.fn((open: boolean) => inbox.open.set(open)),
+      markRead: jest.fn(),
+      markAllRead: jest.fn(),
+      loadMore: jest.fn(),
+    }
+    navigateTo = jest.fn()
+    TestBed.configureTestingModule({
+      imports: [NotificationBellComponent],
+      providers: [
+        provideRouter([]),
+        { provide: NotificationInboxStateService, useValue: inbox },
+        { provide: CompanionNavigationService, useValue: { navigateTo } },
+      ],
+    })
+    fixture = TestBed.createComponent(NotificationBellComponent)
+  })
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('starts the inbox state when it is created', () => {
+    render()
+
+    expect(inbox.start).toHaveBeenCalledTimes(1)
+  })
+
+  describe('badge', () => {
+    it('is hidden at zero, and the label carries no count', () => {
+      render()
+
+      expect(element().querySelector('.notification-bell__badge')).toBeNull()
+      expect(button().getAttribute('aria-label')).toBe('Notifications')
+    })
+
+    it('shows the unread count, and says it in the label', () => {
+      inbox.unreadCount.set(3)
+      render()
+
+      expect(element().querySelector('.notification-bell__badge')?.textContent?.trim()).toBe('3')
+      expect(button().getAttribute('aria-label')).toBe('Notifications, 3 unread')
+    })
+
+    it('caps at 99+ in the badge, the label keeping the real count', () => {
+      inbox.unreadCount.set(150)
+      render()
+
+      expect(element().querySelector('.notification-bell__badge')?.textContent?.trim()).toBe('99+')
+      expect(button().getAttribute('aria-label')).toBe('Notifications, 150 unread')
+    })
+  })
+
+  describe('panel', () => {
+    it('opens a dialog on click, announced to assistive technologies', () => {
+      render()
+      expect(button().getAttribute('aria-haspopup')).toBe('dialog')
+      expect(button().getAttribute('aria-expanded')).toBe('false')
+
+      openPanel()
+
+      expect(inbox.setOpen).toHaveBeenCalledWith(true)
+      expect(element().querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Notifications')
+      expect(button().getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('lists the entries with their label, case, initiator and age, the unread one marked', () => {
+      inbox.items.set([item('a'), item('b', { readAt: '2026-12-01T10:00:00Z' })])
+      openPanel()
+
+      const entries = element().querySelectorAll('.notification-bell__item')
+      expect(entries).toHaveLength(2)
+      expect(entries[0].textContent).toContain('Added to a case')
+      expect(entries[0].textContent).toContain('Quarterly plan')
+      expect(entries[0].textContent).toContain('by Ada Lovelace')
+      expect(entries[0].textContent).toContain('5 min ago')
+      expect(entries[0].classList).toContain('notification-bell__item--unread')
+      expect(entries[0].textContent).toContain('(unread)')
+      expect(entries[1].classList).not.toContain('notification-bell__item--unread')
+    })
+
+    it('says there is nothing when the inbox is empty', () => {
+      openPanel()
+
+      expect(element().textContent).toContain('No notifications.')
+    })
+
+    it('closes on Escape and gives the focus back to the bell', () => {
+      openPanel()
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      render()
+
+      expect(inbox.setOpen).toHaveBeenLastCalledWith(false)
+      expect(element().querySelector('[role="dialog"]')).toBeNull()
+      expect(document.activeElement).toBe(button())
+    })
+
+    it('closes on a click outside', () => {
+      openPanel()
+      ;(element().querySelector('.notification-bell__backdrop') as HTMLElement).click()
+      render()
+
+      expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('closes when the bell is clicked again', () => {
+      openPanel()
+
+      button().click()
+      render()
+
+      expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('offers more entries only when there are more, and asks for them', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+      expect(element().querySelector('.notification-bell__more')).toBeNull()
+
+      inbox.hasMore.set(true)
+      render()
+      ;(element().querySelector('.notification-bell__more') as HTMLButtonElement).click()
+
+      expect(inbox.loadMore).toHaveBeenCalledTimes(1)
+    })
+
+    it('links to the notification preferences', () => {
+      openPanel()
+
+      const link = element().querySelector('.notification-bell__footer a') as HTMLAnchorElement
+
+      expect(link.textContent).toContain('Notification preferences')
+      expect(link.getAttribute('href')).toBe('/notifications')
+    })
+  })
+
+  describe('an entry', () => {
+    it('marks it read and opens its case on click', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+      ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
+      render()
+
+      expect(inbox.markRead).toHaveBeenCalledWith('a')
+      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+      expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('does not mark an entry already read again, but still opens its case', () => {
+      inbox.items.set([item('a', { readAt: '2026-12-01T10:00:00Z' })])
+      openPanel()
+      ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
+
+      expect(inbox.markRead).not.toHaveBeenCalled()
+      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+    })
+
+    it('only marks read, and leaves the panel open, when it names no case the user can open', () => {
+      inbox.items.set([item('a', { entity: undefined, variables: {} })])
+      openPanel()
+      ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
+      render()
+
+      expect(inbox.markRead).toHaveBeenCalledWith('a')
+      expect(navigateTo).not.toHaveBeenCalled()
+      expect(element().querySelector('[role="dialog"]')).not.toBeNull()
+    })
+
+    it('is a button, so that the keyboard operates it', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+
+      expect(element().querySelector('.notification-bell__item')?.tagName).toBe('BUTTON')
+    })
+  })
+
+  describe('mark all as read', () => {
+    it('is enabled with unread entries, and marks them all', () => {
+      inbox.unreadCount.set(2)
+      inbox.items.set([item('a'), item('b')])
+      openPanel()
+      const markAll = element().querySelector('.notification-bell__header button') as HTMLButtonElement
+
+      expect(markAll.disabled).toBe(false)
+      markAll.click()
+
+      expect(inbox.markAllRead).toHaveBeenCalledTimes(1)
+    })
+
+    it('is disabled when nothing is unread', () => {
+      inbox.items.set([item('a', { readAt: '2026-12-01T10:00:00Z' })])
+      openPanel()
+
+      expect((element().querySelector('.notification-bell__header button') as HTMLButtonElement).disabled).toBe(true)
+    })
+  })
+})

@@ -1,12 +1,38 @@
-import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
+import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
+import { provideRouter } from '@angular/router'
+import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
 import { ShellSidebarComponent } from './shell-sidebar.component'
+
+/**
+ * The sidebar hosts the notification bell, which reads the inbox state: a stub of it, since these specs are about the
+ * New case buttons and must not open the global stream.
+ */
+function provideInboxStub(): void {
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      {
+        provide: NotificationInboxStateService,
+        useValue: {
+          unreadCount: signal(0),
+          items: signal([]),
+          hasMore: signal(false),
+          loading: signal(false),
+          open: signal(false),
+          start: () => undefined,
+        },
+      },
+    ],
+  })
+}
 
 /**
  * Render a real ShellSidebarComponent with its required inputs set, so the template bindings of the
  * New case buttons can be asserted on the DOM.
  */
 function makeComponentRef(newCaseDisabled?: boolean): ComponentRef<ShellSidebarComponent> {
+  provideInboxStub()
   const environmentInjector = TestBed.inject(EnvironmentInjector)
   const appRef = TestBed.inject(ApplicationRef)
 

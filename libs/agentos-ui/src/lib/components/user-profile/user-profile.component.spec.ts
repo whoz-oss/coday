@@ -1,5 +1,6 @@
 import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { provideRouter } from '@angular/router'
 import { PromptCacheTtl, User } from '@whoz-oss/agentos-api-client'
 import { of } from 'rxjs'
 import { AiProviderConfigStateService } from '../../services/ai-provider-config-state.service'
@@ -52,6 +53,7 @@ describe('UserProfileComponent (prompt cache)', () => {
     TestBed.configureTestingModule({
       imports: [UserProfileComponent],
       providers: [
+        provideRouter([]),
         { provide: UserStateService, useValue: userState },
         { provide: IntegrationConfigStateService, useValue: noUserGlobal },
         { provide: AiProviderConfigStateService, useValue: noUserGlobal },

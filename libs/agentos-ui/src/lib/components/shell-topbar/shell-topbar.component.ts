@@ -3,6 +3,7 @@ import { RouterLink, RouterLinkActive } from '@angular/router'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { ShellContextService } from '../../services/shell-context.service'
 import { UserStateService } from '../../services/user-state.service'
+import { NotificationBellComponent } from '../notification-bell/notification-bell.component'
 
 /**
  * ShellTopbarComponent — navigation shared by every settings page (namespace, administration, profile).
@@ -23,7 +24,7 @@ import { UserStateService } from '../../services/user-state.service'
   templateUrl: './shell-topbar.component.html',
   styleUrl: './shell-topbar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, RouterLinkActive],
+  imports: [RouterLink, RouterLinkActive, NotificationBellComponent],
 })
 export class ShellTopbarComponent {
   private readonly userState = inject(UserStateService)
