@@ -514,9 +514,10 @@ class AgentSimple(
      * Tool calls are replayed as the model sent them, so that a turn repeats the prefix the provider cached during
      * the previous one: one assistant message per model response ([ToolRequestEvent.roundId]), with the text the
      * model wrote before its calls ([ToolRequestEvent.roundText]) and the ids it gave them
-     * ([ToolRequestEvent.providerCallId]). The agent's message stored at the end of the run repeats those texts at
-     * its start (the stream is stored whole), so that start is left out of it, see [ownMessage]. Calls recorded
-     * without their response (older events) are grouped up to the next message, as before.
+     * ([ToolRequestEvent.providerCallId], when every provider accepts them). The agent's message stored at the end
+     * of the run repeats those texts at its start (the stream is stored whole), so that start is left out of it, see
+     * [ownMessage]. Calls recorded without their response (older events) are grouped up to the next message, as
+     * before.
      */
     internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
         val events = allEvents.sinceContextReset()
@@ -542,8 +543,10 @@ class AgentSimple(
                 .filterValues { it > 1 }
                 .keys
 
+        // The case model can change and other agents replay these calls, so an id that some provider would refuse
+        // is not replayed either (see PORTABLE_CALL_ID).
         fun ToolRequestEvent.replayCallId(): String =
-            providerCallId?.takeIf { it !in ambiguousProviderIds } ?: toolRequestId
+            providerCallId?.takeIf { it !in ambiguousProviderIds && PORTABLE_CALL_ID.matches(it) } ?: toolRequestId
 
         // Determine which tool responses get image Media attachments (newest-first budget walk).
         // maxDetailedChars = Int.MAX_VALUE disables text compression — AgentSimple has no history
@@ -947,5 +950,12 @@ class AgentSimple(
          * sees them right away. Bounds the extra calls of a model looping on image tools.
          */
         internal const val MAX_IMAGE_CONTINUATIONS = 8
+
+        /**
+         * A provider call id every provider accepts: Anthropic refuses a tool_use id outside `[a-zA-Z0-9_-]`, OpenAI
+         * one over 40 characters. Claude (`toolu_…`) and GPT (`call_…`) ids match; Kimi (`functions.name:0`) and
+         * DeepSeek (`call_0_<uuid>`) ids do not, and are replayed under the call's own id.
+         */
+        private val PORTABLE_CALL_ID = Regex("^[a-zA-Z0-9_-]{1,40}$")
     }
 }

@@ -268,4 +268,61 @@ class AgentSimpleReplayWireSpec :
                 }
             }
         }
+
+        /** The ids of the tool calls and tool results a request replays, in either format. */
+        fun JsonNode.replayedCallIds(): List<String> =
+            get("messages").flatMap { message ->
+                message.path("tool_calls").map { it.get("id").asText() } +
+                    listOfNotNull(message.path("tool_call_id").takeIf { it.isTextual }?.asText()) +
+                    message.path("content").mapNotNull { part ->
+                        when (part.path("type").asText()) {
+                            "tool_use" -> part.get("id").asText()
+                            "tool_result" -> part.get("tool_use_id").asText()
+                            else -> null
+                        }
+                    }
+            }
+
+        // The case model can change, and another agent replays the calls: a model of another provider made them.
+        val refusedIds =
+            mapOf(
+                // Kimi served by vLLM: Anthropic refuses a tool_use id outside [a-zA-Z0-9_-].
+                AiApiType.Anthropic to "functions.repo__readFile:0",
+                // DeepSeek: OpenAI refuses an id over 40 characters.
+                AiApiType.OpenAI to "call_0_2b4a85ee-b04a-40ad-a16b-a405caf6e65b",
+            )
+        for ((apiType, refusedId) in refusedIds) {
+            "$apiType: a call id it would refuse, from another provider's model, is replayed under the call's own id" {
+                stub.enqueueSse(ProviderStubServer.OPENAI_PATH, openAi("", Call(refusedId, """{"filePath":"a"}""")))
+                stub.enqueueSse(ProviderStubServer.OPENAI_PATH, openAi("Done."))
+                val path = paths.getValue(apiType)
+                val answer = if (apiType == AiApiType.Anthropic) ::anthropic else ::openAi
+                stub.enqueueSse(path, answer("Next done.", emptyArray()))
+
+                fun agent(apiType: AiApiType) =
+                    AgentSimple(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        name = "dev",
+                        chatClient = chatClient(apiType, usageTracking = true),
+                        tools = listOf(tool),
+                        llmProvider = "stub",
+                        llmModel = "m",
+                    )
+                val firstTurn = userMessage("Read the file")
+                val stored =
+                    agent(AiApiType.OpenAI)
+                        .run(listOf(firstTurn)) { true }
+                        .toList()
+                        .filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+                val request = stored.filterIsInstance<ToolRequestEvent>().single()
+                request.providerCallId shouldBe refusedId
+
+                agent(apiType).run(listOf(firstTurn) + stored + userMessage("And now?")) { true }.toList()
+
+                val body = mapper.readTree(stub.requestBodies(path).last())
+                withClue("request:\n$body") {
+                    body.replayedCallIds() shouldBe listOf(request.toolRequestId, request.toolRequestId)
+                }
+            }
+        }
     })

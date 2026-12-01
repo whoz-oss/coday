@@ -299,4 +299,27 @@ class AgentSimpleReplaySpec :
             responseIds shouldBe listOf("r1", "r2")
             callIds shouldBe listOf("r1", "r2")
         }
+
+        "a provider id some provider would refuse is replayed under the call's own id" {
+            val claudeId = "toolu_01A09q90qw90lq917835lq9"
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    // Kimi: Anthropic refuses the dot and the colon.
+                    request("r1", roundId = "round-1", providerCallId = "functions.testTool:0"),
+                    toolResponse("r1"),
+                    // DeepSeek: OpenAI refuses more than 40 characters.
+                    request("r2", roundId = "round-2", providerCallId = "call_0_2b4a85ee-b04a-40ad-a16b-a405caf6e65b"),
+                    toolResponse("r2"),
+                    request("r3", roundId = "round-3", providerCallId = claudeId),
+                    toolResponse("r3"),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            val responseIds = replayed.filterIsInstance<ToolResponseMessage>().flatMap { it.responses }.map { it.id() }
+            val callIds = replayed.filterIsInstance<AssistantMessage>().flatMap { it.toolCalls }.map { it.id() }
+            responseIds shouldBe listOf("r1", "r2", claudeId)
+            callIds shouldBe listOf("r1", "r2", claudeId)
+        }
     })
