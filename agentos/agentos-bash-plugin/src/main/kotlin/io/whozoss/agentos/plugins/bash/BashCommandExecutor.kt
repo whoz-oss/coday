@@ -99,6 +99,12 @@ object BashCommandExecutor : KLogging() {
             return BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
         }
 
+        // Nothing is ever written to the command: close its stdin so that a program reading it gets end of file
+        // at once. Left open, `grep pattern` with an empty file list, `cat` or a confirmation prompt waits for
+        // input that never comes, until the timeout.
+        runCatching { process.outputStream.close() }
+            .onFailure { logger.debug(it) { "Could not close stdin of command: $command" } }
+
         // Drain stdout and stderr asynchronously — same anti-deadlock pattern as SearchFilesTool.
         // If we read stdout synchronously after waitFor(), the process may never exit because
         // it is blocked trying to write to a full pipe buffer.
