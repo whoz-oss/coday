@@ -318,8 +318,10 @@ export class FactoryStore implements OnDestroy {
           this.applyNamespaces(items)
           this.namespaceOptionsLoading.set(false)
           // Restore the remembered selection when it is still accessible; a stale id is forgotten.
+          // The restore is only a default: it never overrides an explicit choice, so it is skipped (and the
+          // stored value kept) when a deep link has already selected a run, whose detail request it would cancel.
           const stored = readStoredNamespace()
-          if (stored && this.selectedNamespaceId() === null) {
+          if (stored && this.selectedNamespaceId() === null && this.selectedWorkflowId === null) {
             if (extractNamespaceOptions(items).some((option) => option.id === stored)) {
               this.selectNamespace(stored)
               return

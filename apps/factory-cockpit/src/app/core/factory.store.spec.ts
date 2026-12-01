@@ -169,6 +169,36 @@ describe('FactoryStore', () => {
       fresh.http.match(() => true)
     })
 
+    it('lets a deep link win: a remembered workstream never cancels or clears the run it opened', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      // Cold load of /sessions/wf-deep?namespaceId=ns-b: the run is selected before the namespaces answer.
+      fresh.store.selectSession('wf-deep', 'ns-b')
+      const detail = fresh.http.expectOne((r) => r.url === '/api/factory/workflows/wf-deep')
+      expect(detail.request.params.get('namespaceId')).toBe('ns-b')
+
+      answerNamespaces(fresh.http)
+
+      // The restore is skipped: the detail request survives, nothing is selected, the stored value is kept.
+      expect(detail.cancelled).toBe(false)
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      expect(FakeEventSource.instances).toHaveLength(0)
+
+      detail.flush({ data: snapshotFor('wf-deep', 'ns-b', 'Deep link') })
+      expect(fresh.store.session('wf-deep')?.id).toBe('wf-deep')
+      fresh.http.match(() => true)
+    })
+
+    it('still restores the remembered workstream when no run is selected', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-a')
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      fresh.http.match(() => true)
+    })
+
     it('stays on All workstreams when nothing is remembered', () => {
       const fresh = freshStore()
       answerNamespaces(fresh.http)

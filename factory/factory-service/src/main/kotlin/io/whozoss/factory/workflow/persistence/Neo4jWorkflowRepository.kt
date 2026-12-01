@@ -404,6 +404,9 @@ class Neo4jWorkflowRepository(
             return ProjectionPublishResult.Idempotent(current)
         }
         val nextRevision = current.revision + 1
+        // Known, accepted window: `existing.displayTitle` is read above and the whole node is saved below, so a
+        // rename landing in between can be overwritten. A rename is a retryable display action; a Cypher-level
+        // merge of the title is a follow-up.
         projections.save(
             WorkflowProjectionNode.fromDomain(
                 scope = scope,
