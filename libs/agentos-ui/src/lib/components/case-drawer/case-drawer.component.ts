@@ -29,6 +29,11 @@ export interface CaseTreeItem extends CaseListItem {
   canCreateSubCase: boolean
   /** Raw case status — used for the compact-mode status glyph. */
   status: string
+  /**
+   * True when a case below this one, at any depth, is RUNNING. The node's own status is not
+   * included. Lets a collapsed parent row show that work is going on in its branch.
+   */
+  hasRunningDescendant: boolean
 }
 
 /**
@@ -99,6 +104,8 @@ export class CaseDrawerComponent {
     return source.map((item, i, arr) => ({
       ...item,
       initials: getInitials(item.name),
+      /** Status shown by the compact rail glyph: RUNNING for an active family, see [compactGlyphStatus]. */
+      glyphStatus: compactGlyphStatus(item),
       /** True if this item is the first of its group in the compact rail. */
       isFirstInCompactGroup: i === 0 || item.groupKey !== arr[i - 1]?.groupKey,
     }))
@@ -406,6 +413,23 @@ export class CaseDrawerComponent {
 
   // Exposed to the template for use in @switch / [class] bindings
   protected readonly Status = CaseStatusEventStatusEnum
+
+  /** Exposed to the template: whether a parent row shows the running spinner. */
+  protected readonly showsActivity = showsActivity
+}
+
+/** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
+export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): boolean {
+  return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
+}
+
+/**
+ * Status the compact rail glyph shows: RUNNING for an active family, unless the root ended in
+ * ERROR or KILLED (those stay visible).
+ */
+export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): string {
+  const ended = node.status === CaseStatusEventStatusEnum.ERROR || node.status === CaseStatusEventStatusEnum.KILLED
+  return !ended && showsActivity(node) ? CaseStatusEventStatusEnum.RUNNING : node.status
 }
 
 /** Longest title a user may set, matching the legacy thread rename input. */
@@ -456,6 +480,7 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
     status: c.status ?? 'IDLE',
     canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
+    hasRunningDescendant: false,
   })
 
   const nodeMap = new Map<string, CaseTreeItem>()
@@ -477,7 +502,13 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
   const sortDesc = (items: CaseTreeItem[]): CaseTreeItem[] =>
     items
       .sort((a, b) => ((modifiedAt.get(b.id) ?? '') > (modifiedAt.get(a.id) ?? '') ? 1 : -1))
-      .map((item) => ({ ...item, children: sortDesc(item.children) }))
+      .map((item) => {
+        const children = sortDesc(item.children)
+        const hasRunningDescendant = children.some(
+          (child) => child.status === CaseStatusEventStatusEnum.RUNNING || child.hasRunningDescendant
+        )
+        return { ...item, children, hasRunningDescendant }
+      })
 
   return sortDesc(roots)
 }

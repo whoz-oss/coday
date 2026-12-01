@@ -43,6 +43,14 @@ data class Case(
      */
     val originCaseId: UUID? = null,
     /**
+     * Id of the case this one continues ("Continue in...", [CaseContinuationService]): the conversation of that case
+     * was handed over to this one, in another namespace. Null for cases created otherwise.
+     *
+     * A trace of provenance only. Unlike [originCaseId] it is read by no rule: a continued case is a top-level case
+     * in every respect, and its agents may still start cases.
+     */
+    val continuedFromCaseId: UUID? = null,
+    /**
      * Per-case override of the run cost threshold, expressed in the platform's currency unit.
      *
      * **On a root case, `null` means "inherit from the namespace or platform default", never "no limit" or
