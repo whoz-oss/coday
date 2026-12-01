@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicReference
  * metadata so the agent can tell the user it stopped early. A response without tool calls at
  * that point completes the run normally.
  *
- * A cost reported by the provider for a request ([providerCost]) replaces the pricing estimate.
+ * A cost reported by the provider for a request ([providerCost]) replaces the pricing estimate, and the cache writes
+ * it reported are counted as such instead of as plain input.
  */
 class UsageTrackingChatModel(
     private val delegate: ChatModel,
@@ -223,11 +224,23 @@ class UsageTrackingChatModel(
      * Records one request. The cost split follows the estimate's proportions and is scaled to the final cost, so it
      * adds up to the provider's figure when that replaces the estimate. Without an estimate it stays unattributed.
      */
-    private fun record(estimated: LlmUsage) {
+    private fun record(extracted: LlmUsage) {
+        val estimated = withProviderCacheWrites(extracted)
         val final = withProviderCost(estimated)
         val split = CostCalculator.split(estimated, model.pricing)?.scaledTo(final.estimatedCostUsd)
         accumulator.record(final, model.contextWindow, split)
     }
+
+    /**
+     * Cache writes an OpenAI-compatible provider reported outside the standard usage (Requesty), which the standard
+     * one counts as plain input. Ignored when the standard usage already carries cache writes (Anthropic).
+     */
+    private fun withProviderCacheWrites(usage: LlmUsage): LlmUsage =
+        providerCost
+            ?.takeCacheWrites()
+            ?.takeIf { it > 0 && usage.cacheWriteTokens == 0L }
+            ?.let { CostCalculator.withCacheWrites(usage, it, model.pricing) }
+            ?: usage
 
     /** The provider's own figure is authoritative; the estimate remains the fallback. */
     private fun withProviderCost(usage: LlmUsage): LlmUsage =

@@ -115,5 +115,24 @@ object CostCalculator : KLogging() {
         return cost.takeIf { it.isFinite() && it >= 0 }
     }
 
+    /**
+     * [usage] with [writes] of its input tokens counted as cache writes, for a provider that reports them outside the
+     * standard usage (Requesty's `caching_tokens`): the prompt size is unchanged, and the estimate, when there is
+     * one, is computed again with the cache write price.
+     */
+    fun withCacheWrites(
+        usage: LlmUsage,
+        writes: Long,
+        pricing: ModelPricing?,
+    ): LlmUsage {
+        val moved = writes.coerceIn(0, usage.inputTokens)
+        val input = Input(usage.inputTokens - moved, usage.cacheReadTokens, usage.cacheWriteTokens + moved)
+        return usage.copy(
+            inputTokens = input.tokens,
+            cacheWriteTokens = input.write,
+            estimatedCostUsd = usage.estimatedCostUsd?.let { estimate(pricing, input, usage.outputTokens) },
+        )
+    }
+
     internal fun resetWarnings() = warned.clear()
 }
