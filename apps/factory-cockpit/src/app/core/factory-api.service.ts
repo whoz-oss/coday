@@ -116,6 +116,8 @@ export interface LegacyContract {
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
+  /** Agent steps only: `return` replays an upstream step on an accepted agent NEEDS_RESEARCH, `block` parks it for a human. */
+  needsResearch?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
 }
 
 export interface FullWorkflowStep {

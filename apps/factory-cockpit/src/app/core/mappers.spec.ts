@@ -2495,6 +2495,205 @@ describe('mappers', () => {
     })
   })
 
+  describe('NEEDS_RESEARCH return replay (#1929)', () => {
+    const stepOf = (id: string, status: string, executionId: string, dependsOn: string[] = []) => ({
+      id,
+      name: id,
+      status,
+      executionId,
+      dependsOn,
+      responsibility: { kind: 'agent', name: id === 'design' ? 'Archay' : 'Builder' },
+    })
+    const designAttempt = {
+      attemptId: 'att-design-1',
+      stepId: 'design',
+      attemptNumber: 1,
+      agentName: 'Archay',
+      status: 'succeeded',
+      caseId: 'case-1',
+      startedAt,
+      completedAt: isoOffset(10),
+    }
+    const researchAttempt = {
+      attemptId: 'att-1',
+      stepId: 'build',
+      attemptNumber: 1,
+      agentName: 'Builder',
+      status: 'INDETERMINATE',
+      failureCode: 'AGENT_NEEDS_RESEARCH',
+      caseId: 'case-1',
+      startedAt: isoOffset(10),
+      completedAt: isoOffset(40),
+    }
+    const rejectedLedger = [
+      { executionId: 'd-1', stepId: 'design', executionNumber: 1, cycleNumber: 0, status: 'completed' },
+      {
+        executionId: 'b-1',
+        stepId: 'build',
+        executionNumber: 1,
+        cycleNumber: 0,
+        status: 'needs_research',
+        attemptId: 'att-1',
+        startedAt: isoOffset(10),
+        completedAt: isoOffset(40),
+      },
+    ]
+    const replayedLedger = [
+      ...rejectedLedger,
+      {
+        executionId: 'd-2',
+        stepId: 'design',
+        executionNumber: 2,
+        cycleNumber: 1,
+        status: 'pending',
+        triggeringExecutionId: 'b-1',
+      },
+      {
+        executionId: 'b-2',
+        stepId: 'build',
+        executionNumber: 2,
+        cycleNumber: 1,
+        status: 'pending',
+        triggeringExecutionId: 'b-1',
+      },
+    ]
+    const correction = {
+      cycleId: 'cycle-1',
+      cycleNumber: 1,
+      maxCycles: 2,
+      status: 'active',
+      triggeringStepId: 'build',
+      returnTargetStepId: 'design',
+    }
+    const detailOf = (projection: Record<string, unknown>, attempts: unknown[]) =>
+      mapProjectionToSessionDetail(
+        { workflowId: 'wf-1929', projection },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        attempts
+      )
+
+    it('does not keep a replayed run waiting for a human because of the rejected NEEDS_RESEARCH attempt', () => {
+      const session = detailOf(
+        {
+          status: 'ready',
+          correction,
+          stepExecutions: replayedLedger,
+          steps: [stepOf('design', 'pending', 'd-2'), stepOf('build', 'pending', 'b-2', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('pending')
+      expect(session.executionState).not.toBe('waiting_human')
+      expect(session.status).toBe('queued')
+      expect(mapSessionDetailToRunSummary({ workflowId: 'wf-1929' }, session).cardState).toBe('pending')
+      // The rejected attempt stays visible in the timeline, still rendered as a human-wait block.
+      const rejected = session.lanes.flatMap((lane) => lane.blocks).find((block) => block.executionId === 'b-1')
+      expect(rejected).toMatchObject({
+        stepId: 'build',
+        attemptId: 'att-1',
+        failureCode: 'AGENT_NEEDS_RESEARCH',
+        status: 'waiting_human',
+      })
+    })
+
+    it('is running, not waiting for a human, while the replayed target executes', () => {
+      const session = detailOf(
+        {
+          status: 'running',
+          correction,
+          stepExecutions: replayedLedger.map((execution) =>
+            execution.executionId === 'd-2' ? { ...execution, status: 'running', startedAt: isoOffset(50) } : execution
+          ),
+          steps: [stepOf('design', 'running', 'd-2'), stepOf('build', 'pending', 'b-2', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('running')
+      expect(session.status).toBe('running')
+    })
+
+    it('still waits for a human while the NEEDS_RESEARCH step is parked in its current execution', () => {
+      const session = detailOf(
+        {
+          status: 'needs_research',
+          stepExecutions: rejectedLedger,
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'needs_research', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+      expect(session.status).toBe('running')
+    })
+
+    it('waits for a human when the latest execution of the step still points at the NEEDS_RESEARCH attempt', () => {
+      // Projected step status not yet needs_research (e.g. between persistence steps): the ledger link is enough.
+      const session = detailOf(
+        {
+          status: 'ready',
+          stepExecutions: rejectedLedger,
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'pending', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+    })
+
+    it('keeps the legacy behavior without an execution ledger: a NEEDS_RESEARCH attempt waits for a human', () => {
+      const session = detailOf(
+        {
+          status: 'ready',
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'pending', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+    })
+
+    it('renders a historical attempt of an undeclared step defensively from its recorded agent name', () => {
+      const lanes = mapProjectionToLanes(
+        { projection: { steps: [stepOf('design', 'completed', 'd-1')] } },
+        { startedAt },
+        [
+          {
+            attemptId: 'att-legacy',
+            stepId: 'design--searcher',
+            attemptNumber: 1,
+            agentName: 'Searcher',
+            status: 'succeeded',
+            caseId: 'case-1',
+            startedAt: isoOffset(5),
+            completedAt: isoOffset(15),
+          },
+          {
+            attemptId: 'att-anonymous',
+            stepId: 'orphan-step',
+            attemptNumber: 1,
+            agentName: '',
+            status: 'succeeded',
+            caseId: 'case-1',
+            startedAt: isoOffset(20),
+            completedAt: isoOffset(25),
+          },
+        ]
+      )
+
+      const blocks = lanes.flatMap((lane) => lane.blocks)
+      expect(blocks.find((block) => block.attemptId === 'att-legacy')).toMatchObject({ label: 'Searcher' })
+      expect(lanes.map((lane) => lane.id)).toContain('agent:Searcher')
+      // No agent name recorded: the step id is the fallback, never a hardcoded Searcher.
+      expect(lanes.map((lane) => lane.id)).toContain('agent:orphan-step')
+      expect(lanes.map((lane) => lane.id).filter((id) => id === 'agent:Searcher')).toHaveLength(1)
+    })
+  })
+
   describe('outcome execution projection', () => {
     it('keeps each ledger execution and its evidence isolated across correction cycles', () => {
       const workflow = {

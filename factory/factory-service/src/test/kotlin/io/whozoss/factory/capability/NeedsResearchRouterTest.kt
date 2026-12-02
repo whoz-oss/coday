@@ -1,29 +1,26 @@
 package io.whozoss.factory.capability
 
-import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
-import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
-import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
-import io.whozoss.factory.persistence.TenantScope
-import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
-import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
-import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
-import io.whozoss.factory.workflow.domain.ResponsibilityKind
-import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
-import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
+import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.workflow.domain.ResponsibilityKind
+import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
+import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
+import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
+import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Pure unit tests of the automatic NEEDS_RESEARCH → Searcher routing (Lot E).
+ * Pure unit tests of the durable NEEDS_RESEARCH proof preservation ([NeedsResearchRouter.preserveProof]).
  *
- * The Searcher turn is injected as a callback, so no AgentOS transport is
- * required: the tests pin the orchestration contract — the original proof is
- * preserved, the initial step is re-armed on the SAME worktree only once the
- * Searcher succeeded, and nothing is ever converted into a terminal failure.
+ * Factory never spawns an undeclared agent on NEEDS_RESEARCH: the router only persists the append-only
+ * `needs-research` evidence that the governed human `resume_research` relies on. No successor attempt is
+ * registered and no Searcher step exists.
  */
 class NeedsResearchRouterTest {
 
@@ -52,22 +49,6 @@ class NeedsResearchRouterTest {
         claims = mapOf("modifiedFiles" to listOf("libs/a.ts")),
     )
 
-    private val predecessor = DurableAgentAttempt(
-        attemptId = "attempt-1",
-        caseId = "case-A",
-        namespaceId = namespace,
-        workflowId = workflowId,
-        stepId = "A",
-        attemptNumber = 1,
-        agentName = "architect",
-        brief = "frozen brief",
-        contextEnvelope = "{\"schemaVersion\":1,\"briefHash\":\"frozen\"}",
-        expectedAmendmentSeq = 4L,
-        rootCaseId = "root-case",
-        parentCaseId = "root-case",
-        status = AgentAttemptStatus.INDETERMINATE,
-    )
-
     private fun stubEvidenceAppend(): MutableList<WorkflowEvidenceItem> {
         val captured = mutableListOf<WorkflowEvidenceItem>()
         val slot = slot<WorkflowEvidenceItem>()
@@ -79,63 +60,54 @@ class NeedsResearchRouterTest {
     }
 
     @Test
-    fun `preserves the original proof and re-arms the step on the same worktree after a successful search`() {
+    fun `preserves the original proof verbatim and registers neither a Searcher step nor a retry attempt`() {
         val persisted = stubEvidenceAppend()
-        every { attempts.find(scope, namespace, workflowId, "A", "attempt-1") } returns predecessor
-        every { attempts.nextAttemptNumber(scope, namespace, workflowId, "A") } returns 2
-        val registered = slot<DurableAgentAttempt>()
-        every { attempts.registerRetry(scope, capture(registered), any()) } answers { registered.captured }
 
-        val outcome = router.route(scope, namespace, workflowId, step, result) { searcherStep ->
-            assertThat(searcherStep.responsibility.name).isEqualTo(NeedsResearchRouter.SEARCHER_AGENT_NAME)
-            CapabilityExecution(
-                outcome = CapabilityOutcome.AgentCompleted(searcherStep.id, "Searcher", "PASS", emptyMap()),
-                attemptId = "searcher-attempt",
-            )
-        }
+        val evidenceId = router.preserveProof(scope, namespace, workflowId, step, result)
 
-        assertThat(outcome.reArmed).isTrue()
-        assertThat(outcome.searcherSucceeded).isTrue()
-        assertThat(outcome.searcherAttemptId).isEqualTo("searcher-attempt")
-        assertThat(outcome.reArmedAttemptId)
-            .isEqualTo(CapabilityExecutionService.retryAttemptId(workflowId, "A", 2))
-
-        // The proof is preserved verbatim, never rewritten.
         assertThat(persisted).hasSize(1)
         val proof = persisted.single()
+        assertThat(evidenceId).isEqualTo(proof.evidenceId)
         assertThat(proof.kind).isEqualTo(NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND)
         assertThat(proof.outcome).isEqualTo(NeedsResearchRouter.NEEDS_RESEARCH_OUTCOME)
+        assertThat(proof.stepId).isEqualTo("A")
+        assertThat(proof.idempotencyKey).isEqualTo("needs-research:attempt-1")
+        assertThat(proof.source?.get("persona")).isEqualTo("architect")
+        assertThat(proof.facts["summary"]).isEqualTo("missing upstream contract")
         assertThat(proof.facts["findings"]).isEqualTo(result.findings)
         assertThat(proof.facts["artifacts"]).isEqualTo(result.artifacts)
         assertThat(proof.facts["claims"]).isEqualTo(result.claims)
+        assertThat(proof.facts["resultId"]).isEqualTo("result-1")
+        assertThat(proof.facts["attemptId"]).isEqualTo("attempt-1")
 
-        // The re-armed attempt continues the SAME case family (worktree / sub-case).
-        val successor = registered.captured
-        assertThat(successor.attemptNumber).isEqualTo(2)
-        assertThat(successor.caseId).isEqualTo("case-A")
-        assertThat(successor.rootCaseId).isEqualTo("root-case")
-        assertThat(successor.parentCaseId).isEqualTo("root-case")
-        assertThat(successor.brief).isEqualTo(predecessor.brief)
-        assertThat(successor.contextEnvelope).isEqualTo(predecessor.contextEnvelope)
-        assertThat(successor.expectedAmendmentSeq).isEqualTo(4L)
-        assertThat(successor.resumptionContext).contains("NEEDS_RESEARCH")
+        // The mocks are strict: any attempt lookup or registration would have thrown. Be explicit anyway.
+        verify(exactly = 0) { attempts.registerRetry(any(), any(), any()) }
+        verify(exactly = 0) { attempts.nextAttemptNumber(any(), any(), any(), any()) }
+        verify(exactly = 1) { evidence.append(scope, namespace, workflowId, any()) }
     }
 
     @Test
-    fun `a failed search preserves the proof but does not re-arm`() {
-        val persisted = stubEvidenceAppend()
+    fun `an idempotent replay returns the pre-existing evidence id, never the fresh candidate`() {
+        val existing = WorkflowEvidenceItem(
+            "existing-proof", namespace, workflowId, "A", NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND,
+            NeedsResearchRouter.NEEDS_RESEARCH_OUTCOME, null, emptyMap(), "needs-research:attempt-1", null,
+        )
+        every { evidence.append(scope, namespace, workflowId, any()) } returns EvidenceAppendResult.Idempotent(existing)
 
-        val outcome = router.route(scope, namespace, workflowId, step, result) { searcherStep ->
-            CapabilityExecution(
-                outcome = CapabilityOutcome.AgentFailed(searcherStep.id, "Searcher", "AGENT_CASE_ERROR", "boom"),
-                attemptId = "searcher-attempt",
-            )
-        }
+        val first = router.preserveProof(scope, namespace, workflowId, step, result)
+        val second = router.preserveProof(scope, namespace, workflowId, step, result)
 
-        assertThat(outcome.reArmed).isFalse()
-        assertThat(outcome.searcherSucceeded).isFalse()
-        assertThat(outcome.reArmedAttemptId).isNull()
-        assertThat(persisted).hasSize(1)
+        assertThat(first).isEqualTo("existing-proof")
+        assertThat(second).isEqualTo("existing-proof")
         verify(exactly = 0) { attempts.registerRetry(any(), any(), any()) }
+    }
+
+    @Test
+    fun `an evidence collision is surfaced instead of silently replaced`() {
+        every { evidence.append(scope, namespace, workflowId, any()) } returns EvidenceAppendResult.Collision("EVIDENCE_COLLISION")
+
+        org.assertj.core.api.Assertions.assertThatThrownBy {
+            router.preserveProof(scope, namespace, workflowId, step, result)
+        }.isInstanceOf(IllegalStateException::class.java)
     }
 }

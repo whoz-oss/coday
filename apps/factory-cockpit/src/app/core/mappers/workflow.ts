@@ -222,17 +222,42 @@ export function mapProjectionToSessionDetail(
   const hasRunningAttempt = latestAttempts.some(
     (attempt) => attempt.status.toLowerCase() === 'running' || attempt.status.toLowerCase() === 'starting'
   )
+  // An outcome-managed run (execution ledger present) can replay a region (FAIL / NEEDS_RESEARCH return): the
+  // rejected attempt of the previous execution stays in the attempts list while the replayed execution has no
+  // attempt yet. Such a superseded attempt must not keep the run waiting for a human.
+  const outcomeManaged = stepExecutions.length > 0
+  const latestExecutionByStep = new Map<string, StepExecution>()
+  for (const execution of stepExecutions) {
+    const previous = latestExecutionByStep.get(execution.stepId)
+    if (!previous || execution.executionNumber >= previous.executionNumber) {
+      latestExecutionByStep.set(execution.stepId, execution)
+    }
+  }
+  const projectedStatusByStep = new Map<string, string>()
+  for (const raw of steps) {
+    const step = asObject(raw)
+    const stepId = getString(step, 'id')
+    if (stepId) projectedStatusByStep.set(stepId, getString(step, 'status') ?? 'pending')
+  }
+  const belongsToCurrentExecution = (attempt: AgentAttempt): boolean => {
+    // Legacy runs, and steps the ledger does not know, keep the attempt-only behavior.
+    if (!outcomeManaged) return true
+    const latestExecution = latestExecutionByStep.get(attempt.stepId)
+    if (!latestExecution) return true
+    if (latestExecution.attemptId === attempt.attemptId) return true
+    return ['needs_research', 'waiting_human'].includes(projectedStatusByStep.get(attempt.stepId) ?? '')
+  }
   const hasNeedsResearchAttempt =
     !hasRunningAttempt &&
     latestAttempts.some(
       (attempt) =>
         attempt.status.toLowerCase() === 'indeterminate' &&
-        attempt.failureCode?.toUpperCase() === 'AGENT_NEEDS_RESEARCH'
+        attempt.failureCode?.toUpperCase() === 'AGENT_NEEDS_RESEARCH' &&
+        belongsToCurrentExecution(attempt)
     )
   const stepStates = steps.map(resolveStepState)
-  // An outcome-managed run (execution ledger present) can hold a failed step while the backend is still replaying
-  // a correction: its projected status is then the authority and only a published `failed` ends the run.
-  const outcomeManaged = stepExecutions.length > 0
+  // A replayed correction can hold a failed step while the backend is still replaying it: the projected status is
+  // then the authority and only a published `failed` ends the run.
   const stepsForceFailedStatus = derivedStatus === 'failed' && (!outcomeManaged || projectedStatus === 'failed')
   const isActivelyRunning = stepStates.includes('running') || hasRunningAttempt
   // A step polling an external condition (CI checks, agent IN_PROGRESS) is active, not failed and not waiting for a human.
@@ -242,7 +267,7 @@ export function mapProjectionToSessionDetail(
     (correction?.status === 'waiting_human' ||
       stepStates.includes('waiting_human') ||
       hasNeedsResearchAttempt ||
-      latestAttempts.some((attempt) => attempt.status === 'waiting_human') ||
+      latestAttempts.some((attempt) => attempt.status === 'waiting_human' && belongsToCurrentExecution(attempt)) ||
       (agentQuestions ?? []).some((q) => !q.answered))
   const status: RunStatus =
     isActivelyRunning || waitingHuman || waitingExternal

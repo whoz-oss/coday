@@ -2006,6 +2006,12 @@ class WorkflowService(
             runCatching { resolveDefinition(scope, current) }.getOrNull()
                 ?.steps?.filter { it.responsibility.kind == ResponsibilityKind.AGENT }?.map { it.id }?.toSet()
         }
+        // Steps whose definition owns the NEEDS_RESEARCH routing (`needsResearch.return`): Factory returns or
+        // escalates them itself, so the human `resume_research` action is never advertised for them.
+        val needsResearchReturnStepIds: Set<String> = governedInstance?.let { current ->
+            runCatching { resolveDefinition(scope, current) }.getOrNull()
+                ?.steps?.filter { it.outcomeTransitions?.needsResearch?.action == "return" }?.map { it.id }?.toSet()
+        }.orEmpty()
         val steps = ((projectionState["projection"] as? Map<*, *>)?.get("steps") as? List<*>)
             .orEmpty()
             .mapNotNull { entry -> (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } }
@@ -2061,7 +2067,8 @@ class WorkflowService(
                 WorkflowStatuses.NEEDS_RESEARCH -> {
                     blocker(WorkflowBlockerCodes.NEEDS_RESEARCH, stepId, "Step '$stepId' needs additional research or repository access.")
                     // A sealed (terminal) run is never reopened: the blocker stays visible, the action does not.
-                    if (!runSealed) {
+                    // A step that declares `needsResearch.return` is routed (or escalated) by Factory itself.
+                    if (!runSealed && stepId !in needsResearchReturnStepIds) {
                         actions.add(
                             AllowedActionDto(
                                 type = WorkflowActionTypes.RESUME_RESEARCH,
@@ -2163,7 +2170,9 @@ class WorkflowService(
                 )
 
                 AgentAttemptStatus.INDETERMINATE -> if (attempt.failureCode == "AGENT_NEEDS_RESEARCH") {
-                    blocker(
+                    // After a `needsResearch.return` replay, the rejected attempt stays the latest one until the
+                    // replayed step is claimed again: it is history, not a blocker.
+                    if (!pinnedToPreviousExecution(attempt)) blocker(
                         WorkflowBlockerCodes.NEEDS_RESEARCH,
                         attempt.stepId,
                         "Execution attempt '${attempt.attemptId}' needs additional research or corrected repository access.",
