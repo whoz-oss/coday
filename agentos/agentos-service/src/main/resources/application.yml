@@ -422,6 +422,29 @@ agentos:
     # reduce the maximum blocking window. Default: 2 minutes.
     # Override with env var: AGENTOS_OAUTH_FLOW_TIMEOUT_MINUTES
     # flow-timeout-minutes: 2
+  lumisdata:
+    # Entry point for the Lumisdata chat bridge (Slack, Teams, Google Chat -> a new case of the agent), at
+    # POST /api/integrations/lumisdata/events. Off by default: the endpoint does not exist until it is enabled.
+    # Enabled, it refuses to start unless inbound-token, signing-secret, answer-url, namespace-id and agent-name are
+    # all set. The values come from the environment only: never put a token or a secret in a committed file.
+    # The user is found by the email of the chat message and is never created. Namespace, agent and answer URL are
+    # these settings only: the request cannot choose them.
+    # Duplicates of an event (same eventId) are dropped from a memory kept for dedup-ttl-minutes: it is lost on
+    # restart and not shared between instances, so a repeat across a restart starts another case.
+    # Override with env var: AGENTOS_LUMISDATA_ENABLED
+    enabled: ${AGENTOS_LUMISDATA_ENABLED:false}
+    # Bearer token the bridge sends (Product tab of the bridge, authentication BEARER).
+    inbound-token: ${AGENTOS_LUMISDATA_INBOUND_TOKEN:}
+    # Shared HMAC secret (at least 32 characters): verifies the events, signs the answers.
+    signing-secret: ${AGENTOS_LUMISDATA_SIGNING_SECRET:}
+    # Full URL the answers are posted to, e.g. https://<bridge>/product/answers.
+    answer-url: ${AGENTOS_LUMISDATA_ANSWER_URL:}
+    # Namespace of the cases the bridge creates, and the agent that answers in it. The user must read the namespace
+    # and have the agent deployed.
+    namespace-id: ${AGENTOS_LUMISDATA_NAMESPACE_ID:}
+    agent-name: ${AGENTOS_LUMISDATA_AGENT_NAME:}
+    # Optional origin of the web app (e.g. https://astra.example.com): when set, the answers link the case on the web.
+    web-base-url: ${AGENTOS_LUMISDATA_WEB_BASE_URL:}
   bootstrap:
     # Enable bootstrap service to run on startup
     # Override with env var: AGENTOS_BOOTSTRAP_ENABLED

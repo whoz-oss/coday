@@ -49,6 +49,15 @@ open class Neo4jUserRepository(
         limit: Int,
     ): List<User> = userNodeNeo4jRepository.searchActive(query.trim().lowercase(), limit).map { it.toDomain() }
 
+    override fun findActiveByEmail(email: String): List<User> =
+        email
+            .trim()
+            .lowercase()
+            .takeIf { it.isNotEmpty() }
+            ?.let { userNodeNeo4jRepository.findActiveByEmailIgnoreCase(it) }
+            .orEmpty()
+            .map { it.toDomain() }
+
     override fun count(): Long = userNodeNeo4jRepository.countActive()
 
     override fun delete(id: UUID): Boolean =

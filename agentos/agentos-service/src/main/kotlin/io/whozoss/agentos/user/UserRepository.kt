@@ -32,6 +32,12 @@ interface UserRepository : EntityRepository<User, String> {
     ): List<User>
 
     /**
+     * Non-removed users whose email equals [email], ignoring case and surrounding whitespace; at most 2, which is
+     * enough to tell a unique match from an ambiguous one. A blank [email] matches nobody.
+     */
+    fun findActiveByEmail(email: String): List<User>
+
+    /**
      * Count the total number of non-removed users in the system.
      *
      * @return The number of active (non-removed) users

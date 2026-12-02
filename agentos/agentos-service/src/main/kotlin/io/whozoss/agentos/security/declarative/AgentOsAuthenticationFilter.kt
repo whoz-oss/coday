@@ -1,5 +1,6 @@
 package io.whozoss.agentos.security.declarative
 
+import io.whozoss.agentos.lumisdata.LumisdataPaths
 import io.whozoss.agentos.user.PersonalNamespaceProvisioner
 import io.whozoss.agentos.user.UserService
 import jakarta.servlet.FilterChain
@@ -74,9 +75,17 @@ class AgentOsAuthenticationFilter(
      * These are infrastructure probes (health, metrics, info) that do not
      * carry an [io.whozoss.agentos.security.AuthSecurityService.X_EXTERNAL_USER_ID_HEADER]
      * header and do not need a Spring Security principal.
+     *
+     * Also skip the Lumisdata bridge endpoint ([LumisdataPaths]). The bridge is a machine, not a user: it carries no
+     * user identity, and the endpoint authenticates it itself (bearer token and signature). Running the resolution
+     * there would be a hazard, not a no-op: [UserService.getCurrentUser] auto-creates a user, so an
+     * `X-External-User-Id` header (auth mode), or the OS user (local mode), sent to that path would resolve or create
+     * one before the bridge is even authenticated. Whatever identity header such a request carries must have no effect.
      */
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestURI.startsWith("/management/")
+        request.requestURI.startsWith("/management/") ||
+            request.requestURI == LumisdataPaths.BASE_PATH ||
+            request.requestURI.startsWith(LumisdataPaths.BASE_PATH_PREFIX)
 
     companion object : KLogging()
 }
