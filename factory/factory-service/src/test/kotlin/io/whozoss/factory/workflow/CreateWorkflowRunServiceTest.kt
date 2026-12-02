@@ -24,8 +24,16 @@ class CreateWorkflowRunServiceTest {
     fun `create identity preserves the historical literal seed`() {
         val expected = UUID.nameUUIDFromBytes("create-workflow-run|org-a|ws-a|ns-a|key-a".toByteArray()).toString()
         assertThat(service.workflowIdFor(scope, "ns-a", RunIdentity.Create, "key-a")).isEqualTo(expected)
-        every { workflowService.start(any(), any(), any(), any(), any()) } returns WorkflowHttpResult(201, emptyMap<String, Any?>())
-        service.create(scope, "ns-a", "actor", null, CreateWorkflowRunService.Command("delivery", null, null, idempotencyKey = "key-a"), null)
+        every { workflowService.start(any(), any(), any(), any(), any()) } returns
+            WorkflowHttpResult(201, emptyMap<String, Any?>())
+        service.create(
+            scope,
+            "ns-a",
+            "actor",
+            null,
+            CreateWorkflowRunService.Command("delivery", null, null, idempotencyKey = "key-a"),
+            null,
+        )
         verify { workflowService.start(scope, "ns-a", match { it.workflowId == expected }, any(), any()) }
     }
 
