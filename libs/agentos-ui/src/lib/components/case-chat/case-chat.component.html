@@ -568,7 +568,7 @@
                   }
                 </div>
               } @else {
-                <ng-container *ngTemplateOutlet="toolCallCard; context: { $implicit: call }" />
+                <ng-container *ngTemplateOutlet="toolCallCard; context: { $implicit: item.call }" />
               }
             }
           }
