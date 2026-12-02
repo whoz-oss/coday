@@ -76,6 +76,8 @@ export interface FactoryRun {
   id: string
   /** Workflow type (e.g. `adw_simple_sdlc`), when known. */
   workflowType?: string
+  governed: boolean
+  parentRunId?: string
   /** Lifecycle status of the run. */
   status: SandboxStatus
   /**

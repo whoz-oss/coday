@@ -8,6 +8,8 @@ export * from './ai-provider-controller.service'
 import { AiProviderControllerService } from './ai-provider-controller.service'
 export * from './auth-setting-controller.service'
 import { AuthSettingControllerService } from './auth-setting-controller.service'
+export * from './case-agent-room-controller.service'
+import { CaseAgentRoomControllerService } from './case-agent-room-controller.service'
 export * from './case-continuation-controller.service'
 import { CaseContinuationControllerService } from './case-continuation-controller.service'
 export * from './case-controller.service'
@@ -84,6 +86,7 @@ export const APIS = [
   AiModelControllerService,
   AiProviderControllerService,
   AuthSettingControllerService,
+  CaseAgentRoomControllerService,
   CaseContinuationControllerService,
   CaseControllerService,
   CaseEventRestControllerService,

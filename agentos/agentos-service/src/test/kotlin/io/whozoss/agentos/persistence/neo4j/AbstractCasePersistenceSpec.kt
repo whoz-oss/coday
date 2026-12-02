@@ -96,6 +96,17 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             found.getValue(plain.id).summaryMessageCount.shouldBeNull()
         }
 
+        "save and findByIds round-trips invitedAgentNames in order, empty by default" {
+            val ns = namespaceRepo.save(namespace())
+            val withRoom = repo.save(case(ns.id).copy(invitedAgentNames = listOf("qa-architect", "security")))
+            val withoutRoom = repo.save(case(ns.id))
+
+            val found = repo.findByIds(listOf(withRoom.id, withoutRoom.id)).associateBy { it.id }
+
+            found.getValue(withRoom.id).invitedAgentNames shouldBe listOf("qa-architect", "security")
+            found.getValue(withoutRoom.id).invitedAgentNames shouldBe emptyList()
+        }
+
         "findByParent returns cases for that namespace only" {
             val ns1 = namespaceRepo.save(namespace())
             val ns2 = namespaceRepo.save(namespace())

@@ -116,6 +116,8 @@ export interface LegacyContract {
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
+  /** Agent steps only: `return` replays an upstream step on an accepted agent NEEDS_RESEARCH, `block` parks it for a human. */
+  needsResearch?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
 }
 
 export interface FullWorkflowStep {
@@ -231,6 +233,16 @@ export interface CreateWorkflowRunResponse {
   submissionStatus: string
   status: string
   revision: number
+}
+
+export interface RelaunchWorkflowRunRequest {
+  namespaceId: string
+  title?: string
+  initialRequest?: string
+}
+export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
+  sourceWorkflowId: string
+  namespaceId: string
 }
 
 /** Body of a governed research-resumption command. */
@@ -490,6 +502,21 @@ export class FactoryApiService {
     const namespaceId = requireNamespaceId(payload.namespaceId)
     return this.post<CreateWorkflowRunResponse>(
       '/api/factory/workflows',
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  relaunchWorkflowRun(
+    workflowId: string,
+    payload: RelaunchWorkflowRunRequest,
+    idempotencyKey: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<RelaunchWorkflowRunResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/relaunch`,
       { ...payload, namespaceId },
       namespaceId,
       undefined,

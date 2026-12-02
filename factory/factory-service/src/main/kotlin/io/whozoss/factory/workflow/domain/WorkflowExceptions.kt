@@ -17,6 +17,8 @@ object WorkflowErrorCodes {
     const val INVALID_NAMESPACE_ID = "INVALID_NAMESPACE_ID"
     const val INVALID_WORKFLOW_ID = "INVALID_WORKFLOW_ID"
     const val INVALID_START_REQUEST = "INVALID_START_REQUEST"
+    /** A source run's recorded inputs do not satisfy its pinned definition. */
+    const val RELAUNCH_INPUTS_INCOMPATIBLE = "RELAUNCH_INPUTS_INCOMPATIBLE"
     const val INVALID_PROJECTION = "INVALID_PROJECTION"
     const val INVALID_TRANSITION_REQUEST = "INVALID_TRANSITION_REQUEST"
     const val UNTRUSTED_REQUEST_ID = "UNTRUSTED_REQUEST_ID"

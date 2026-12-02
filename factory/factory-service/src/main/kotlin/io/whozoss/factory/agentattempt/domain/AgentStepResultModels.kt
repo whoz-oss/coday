@@ -14,12 +14,12 @@ enum class AgentStepResultStatus {
     FAIL,
 
     /**
-     * The step is BLOQUÉ: the worker proved it lacks missing research. The
+     * The step is BLOCKED: the worker proved it lacks missing research. The
      * proof (findings / artifacts / claims) is preserved, the dependants are
      * NOT launched, and the verdict is NEVER converted into a terminal
-     * [FAIL] — a terminal run is sealed. The engine routes the step to a
-     * Searcher attempt, then re-arms this step as a brand-new attempt on the
-     * same worktree.
+     * [FAIL] — a terminal run is sealed. Either a declared
+     * `outcomeTransitions.needsResearch.return` replays the upstream target,
+     * or the step waits in `needs_research` for governed human `resume_research`.
      */
     NEEDS_RESEARCH,
 

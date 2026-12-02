@@ -203,7 +203,7 @@
         @if (step.join) {
           <p>Join: waits for every selected branch of {{ step.join }} to succeed, plus ordinary dependencies.</p>
         }
-        @if (step.outcomeTransitions?.pass || step.outcomeTransitions?.fail) {
+        @if (step.outcomeTransitions?.pass || step.outcomeTransitions?.fail || step.outcomeTransitions?.needsResearch) {
           <h3>After this step</h3>
           <p>
             PASS: {{ step.outcomeTransitions?.pass?.action ?? 'continue' }}
@@ -218,6 +218,15 @@
             }
             @if (step.outcomeTransitions?.fail?.action === 'return') {
               · {{ step.outcomeTransitions?.fail?.maxCycles ?? 2 }} correction cycles
+            }
+          </p>
+          <p>
+            NEEDS_RESEARCH: {{ step.outcomeTransitions?.needsResearch?.action ?? 'block' }}
+            @if (step.outcomeTransitions?.needsResearch?.target; as target) {
+              → {{ dependencyLabel(target) }}
+            }
+            @if (step.outcomeTransitions?.needsResearch?.action === 'return') {
+              · {{ step.outcomeTransitions?.needsResearch?.maxCycles ?? 2 }} correction cycles
             }
           </p>
         }
@@ -464,6 +473,56 @@
                     [ngModel]="step.outcomeTransitions?.fail?.maxCycles ?? 2"
                     (ngModelChange)="state.updateFailBudget($event)"
                     data-outcome-fail-budget
+                  />
+                </label>
+              }
+              <label
+                >On NEEDS_RESEARCH
+                <select
+                  [ngModel]="step.outcomeTransitions?.needsResearch?.action ?? 'block'"
+                  (ngModelChange)="state.updateOutcome('needsResearch', $event)"
+                  data-outcome-needs-research
+                >
+                  <option value="block">Pause for human research resumption</option>
+                  @if (state.canConfigureNeedsResearchReturn(step)) {
+                    <option value="return">Return to upstream step (accepted agent NEEDS_RESEARCH)</option>
+                  } @else if (step.outcomeTransitions?.needsResearch?.action === 'return') {
+                    <option value="return" disabled>Return to upstream step (preserved; unsupported trigger)</option>
+                  }
+                </select>
+              </label>
+              @if (!state.canConfigureNeedsResearchReturn(step)) {
+                <p class="sf-muted">
+                  NEEDS_RESEARCH return is available only on agent steps: only an agent can report it. Without a return,
+                  Factory keeps the proof and waits for a human to resume the research.
+                </p>
+              }
+              @if (
+                step.outcomeTransitions?.needsResearch?.action === 'return' &&
+                state.canConfigureNeedsResearchReturn(step)
+              ) {
+                <label
+                  >Return destination
+                  <select
+                    [ngModel]="step.outcomeTransitions?.needsResearch?.target ?? ''"
+                    (ngModelChange)="state.updateOutcomeTarget('needsResearch', $event)"
+                    data-outcome-needs-research-target
+                  >
+                    <option value="">Choose step</option>
+                    @for (candidate of def.steps; track candidate.id) {
+                      <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
+                    }
+                  </select>
+                </label>
+                <label
+                  >Correction cycle budget
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    [ngModel]="step.outcomeTransitions?.needsResearch?.maxCycles ?? 2"
+                    (ngModelChange)="state.updateNeedsResearchBudget($event)"
+                    data-outcome-needs-research-budget
                   />
                 </label>
               }

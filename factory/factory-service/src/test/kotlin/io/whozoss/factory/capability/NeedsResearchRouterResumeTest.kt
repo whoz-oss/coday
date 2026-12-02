@@ -230,22 +230,4 @@ class NeedsResearchRouterResumeTest {
         verify(exactly = 0) { evidence.append(any(), any(), any(), any()) }
         verify(exactly = 0) { attempts.registerRetry(any(), any(), any()) }
     }
-
-    @Test
-    fun `the automatic re-arm also gets its own capability and successor brief`() {
-        stubAll()
-
-        val outcome = router.route(scope, namespace, workflowId, step, result) { searcherStep ->
-            CapabilityExecution(
-                outcome = CapabilityOutcome.AgentCompleted(searcherStep.id, "Searcher", "PASS", emptyMap()),
-                attemptId = "searcher-attempt",
-            )
-        }
-
-        assertThat(outcome.reArmed).isTrue()
-        val successor = registered.captured
-        assertThat(successor.capabilityToken).isEqualTo("new-token")
-        assertThat(successor.brief).doesNotContain("att-1").contains(outcome.reArmedAttemptId!!)
-        assertThat(identity.captured.briefHash).isEqualTo(CanonicalJsonHash.sha256(successor.brief!!))
-    }
 }

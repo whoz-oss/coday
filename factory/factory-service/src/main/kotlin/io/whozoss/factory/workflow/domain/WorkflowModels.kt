@@ -41,10 +41,10 @@ object WorkflowStatuses {
     const val SKIPPED = "skipped"
 
     /**
-     * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
-     * BLOCKED (its dependants are not launched) but the status is NOT terminal
-     * and NEVER sealed as [FAILED]: the engine routes a Searcher attempt then
-     * re-arms the step as a brand-new attempt.
+     * A step whose authoritative result was `NEEDS_RESEARCH`. The step is BLOCKED (its dependants are not
+     * launched) but the status is NOT terminal and NEVER sealed as [FAILED]. Factory spawns no undeclared agent:
+     * the proof is preserved, then either the definition's `outcomeTransitions.needsResearch.return` replays an
+     * upstream region, or the step waits for the governed human `resume_research`.
      */
     const val NEEDS_RESEARCH = "needs_research"
 
@@ -246,6 +246,8 @@ data class WorkflowStartCommand(
      * `null` = caller without declared-input validation (compatibility start, parent Run fragments).
      */
     val launchInputs: Map<String, Any?>? = null,
+    /** `{ sourceWorkflowId, requestHash }` of a relaunch; null for every other start. */
+    val relaunchOrigin: Map<String, Any?>? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */
