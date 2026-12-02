@@ -246,6 +246,8 @@ data class WorkflowStartCommand(
      * `null` = caller without declared-input validation (compatibility start, parent Run fragments).
      */
     val launchInputs: Map<String, Any?>? = null,
+    /** `{ sourceWorkflowId, requestHash }` of a relaunch; null for every other start. */
+    val relaunchOrigin: Map<String, Any?>? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */

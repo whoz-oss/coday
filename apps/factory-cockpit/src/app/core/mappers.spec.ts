@@ -8,6 +8,7 @@ import {
   extractRealCost,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
   mapProjectionToLanes,
   mapProjectionToPhaseByStepId,
   mapProjectionToPhaseByAttemptId,
@@ -2987,6 +2988,54 @@ describe('mappers', () => {
       expect(run.branch).toBe('feature/x')
       expect(run.workflowType).toBe('adw_simple_sdlc')
       expect(run.status).toBe('working')
+    })
+
+    it('keeps instance-only ticket out of the card while mapping the relaunch context', () => {
+      const input = {
+        ...snapshot,
+        governanceMode: 'governed',
+        relations: {},
+        controllerRequest,
+        instance: { ticket: 'WZ-1', definitionVersion: '2.0.0', runId: 'parent' },
+      }
+      const run = mapProjectionToFactoryRun(input)
+      expect(run).toMatchObject({ governed: true, parentRunId: 'parent' })
+      expect(run.ticket).toBeUndefined()
+      expect(run.branch).toBeUndefined()
+      expect(mapSnapshotToRelaunchContext(input)).toMatchObject({
+        ticket: 'WZ-1',
+        definitionVersion: '2.0.0',
+        initialRequest: controllerRequest.text,
+        title: 'My run',
+      })
+    })
+
+    it('maps only governed standalone runs as eligible and reads a parent from relations', () => {
+      expect(mapProjectionToFactoryRun(snapshot).governed).toBe(false)
+      const run = mapProjectionToFactoryRun({
+        ...snapshot,
+        governanceMode: 'governed',
+        instance: { runId: '  ' },
+        relations: { runId: 'parent' },
+      })
+      expect(run.governed).toBe(true)
+      expect(run.parentRunId).toBe('parent')
+    })
+
+    it('uses the relation ticket as a fallback for the relaunch detail', () => {
+      const context = mapSnapshotToRelaunchContext({
+        ...snapshot,
+        controllerRequest,
+        definitionVersion: '1.2.0',
+      })
+      expect(context).toMatchObject({
+        workflowId: 'wf-1',
+        namespaceId: 'ns-1',
+        title: 'My run',
+        ticket: 'ABC-1',
+        definitionVersion: '1.2.0',
+        initialRequest: controllerRequest.text,
+      })
     })
 
     it('leaves namespaceId undefined when the snapshot has none', () => {

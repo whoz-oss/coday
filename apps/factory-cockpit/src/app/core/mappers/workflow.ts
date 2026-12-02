@@ -647,6 +647,7 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
   const projection = asObject(obj['projection']) ?? obj
   const relations = asObject(obj['relations']) ?? asObject(asObject(obj['instance'])?.['relations'])
   const namespaceId = namespaceOf(snapshot)
+  const instance = asObject(obj['instance'])
   const ticket = getString(relations, 'ticket')
   const branch = getString(relations, 'branch') ?? ticket
   const workflowType = getString(projection, 'workflowType')
@@ -657,6 +658,7 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
 
   const factoryRun: FactoryRun = {
     id: run.id,
+    governed: obj['governanceMode'] === 'governed',
     title: name,
     project: namespaceId ?? ticket ?? 'coday',
     status: forcedStatus ?? (run.status === 'failed' ? 'failed' : deriveRunStatus(state, run.status)),
@@ -667,6 +669,9 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
     run,
   }
   if (namespaceId) factoryRun.namespaceId = namespaceId
+  const directParent = getString(instance, 'runId')
+  const parentRunId = directParent?.trim() ? directParent : getString(relations, 'runId')
+  if (parentRunId?.trim()) factoryRun.parentRunId = parentRunId
   if (workflowType) factoryRun.workflowType = workflowType
   if (ticket) factoryRun.ticket = ticket
   if (branch) factoryRun.branch = branch

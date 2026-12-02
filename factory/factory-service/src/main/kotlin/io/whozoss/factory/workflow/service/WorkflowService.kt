@@ -1649,13 +1649,6 @@ class WorkflowService(
         return FailedAttemptSummary(resultId = null, failureCode = code, summary = summary)
     }
 
-    /** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
-    private fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
-        (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-        val relations = instance.instance["relations"] as? Map<*, *>
-        return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
-    }
-
     // ------------------------------------------------------------------
     // Lifecycle
     // ------------------------------------------------------------------
@@ -2432,6 +2425,13 @@ class WorkflowService(
         /** Upper bound of the read-only `limit` filter of [listProjections] (contract §6.1). */
         const val MAX_LIST_LIMIT = 200
     }
+}
+
+/** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
+internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
+    (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+    val relations = instance.instance["relations"] as? Map<*, *>
+    return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
 }
 
 /** Parses a persisted definition into its policy projection. */
