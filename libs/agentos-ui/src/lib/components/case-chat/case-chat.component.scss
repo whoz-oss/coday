@@ -283,13 +283,33 @@
     background 0.15s ease,
     border-color 0.15s ease;
 
-  &--interactive {
-    cursor: pointer;
+  &--interactive:hover {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
+  }
+}
 
-    &:hover {
-      border-color: var(--color-accent);
-      background: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
-    }
+.case-chat__hand-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 }
 
@@ -950,6 +970,13 @@
 
   // The comments on passages a message carries: the passage as a quote (clickable, to see it in its answer), the
   // comment under it.
+  &__bubble-annotation {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
   &__bubble-annotations {
     display: flex;
     flex-direction: column;
@@ -957,13 +984,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-
-  &__bubble-annotation {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-    min-width: 0;
   }
 
   &__bubble-annotation-quote {
