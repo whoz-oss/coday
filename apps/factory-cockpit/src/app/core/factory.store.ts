@@ -134,6 +134,9 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  readonly continuingAgentStepId = signal<string | null>(null)
+  readonly continueAgentFeedback = signal<StepFeedback | null>(null)
+  private readonly continueAgentKeys = new Map<string, { payload: string; key: string }>()
   /** Run currently being renamed, and the last rename that failed (shown under the rename field). */
   readonly renamingRunId = signal<string | null>(null)
   readonly renameFeedback = signal<{ workflowId: string; message: string } | null>(null)
@@ -1208,6 +1211,27 @@ export class FactoryStore implements OnDestroy {
           if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  continueAgent(workflowId: string, payload: { stepId: string; pauseEventId: string; expectedRevision: number }, namespaceId?: string): void {
+    if (this.continuingAgentStepId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns) return
+    const fingerprint = JSON.stringify({ namespaceId: ns, pauseEventId: payload.pauseEventId, expectedRevision: payload.expectedRevision })
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.continueAgentKeys.get(target)
+    const key = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.continueAgentKeys.set(target, { payload: fingerprint, key })
+    this.continuingAgentStepId.set(payload.stepId)
+    this.continueAgentFeedback.set(null)
+    this.api.continueAgent(workflowId, payload.stepId, { namespaceId: ns, pauseEventId: payload.pauseEventId, expectedRevision: payload.expectedRevision }, key).subscribe({
+      next: () => { this.continuingAgentStepId.set(null); this.continueAgentKeys.delete(target); this.refreshAfterAction(workflowId) },
+      error: (error: FactoryApiError) => {
+        this.continuingAgentStepId.set(null)
+        this.continueAgentFeedback.set(stepCommandFeedback(payload.stepId, error, 'continuation'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
   }
 
   /** Cancel a durable agent attempt, then re-fetch the authoritative state. */

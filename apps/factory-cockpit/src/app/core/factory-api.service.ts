@@ -263,6 +263,9 @@ export interface ResearchResumptionResponse {
   queued: boolean
 }
 
+export interface ContinueAgentRequest { namespaceId: string; pauseEventId: string; expectedRevision: number; message?: string }
+export interface ContinueAgentResponse { workflowId: string; stepId: string; attemptId: string; pauseEventId: string; status: string; idempotent: boolean }
+
 /** Body of a governed failed-step retry command. `additionalContext` is optional (0 to 4000 characters). */
 export interface FailedStepRetryRequest {
   namespaceId: string
@@ -629,6 +632,14 @@ export class FactoryApiService {
       namespaceId,
       undefined,
       idempotencyKey
+    )
+  }
+
+  continueAgent(workflowId: string, stepId: string, payload: ContinueAgentRequest, idempotencyKey: string): Observable<ContinueAgentResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<ContinueAgentResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/agent-continuations`,
+      { ...payload, namespaceId }, namespaceId, undefined, idempotencyKey
     )
   }
 

@@ -2,6 +2,7 @@ package io.whozoss.factory.workflow.service
 
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
 import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
@@ -883,6 +884,40 @@ class WorkflowService(
                 "status" to "accepted",
             ),
         )
+    }
+
+    fun continueAgent(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String,
+                      pauseEventId: String, expectedRevision: Int, message: String?, actorId: String,
+                      idempotencyKey: String): WorkflowHttpResult {
+        val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val mapper = objectMapper ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val normalized = message?.trim()?.takeIf { it.isNotEmpty() } ?: "Continue"
+        val key = "agent-continuation:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val hash = CanonicalHash.sha256Hex(mapper.writeValueAsString(linkedMapOf("workflowId" to workflowId,
+            "namespaceId" to namespaceId, "stepId" to stepId, "pauseEventId" to pauseEventId,
+            "expectedRevision" to expectedRevision, "message" to normalized, "actorId" to actorId)))
+        idempotency.find(scope, key)?.let { cached ->
+            if (cached.requestHash != hash) throw IdempotencyKeyCollisionException()
+            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
+            return WorkflowHttpResult(200, response + ("idempotent" to true))
+        }
+        if (actorId.isBlank()) throw workflowException("AGENT_ANSWER_IDENTITY_REQUIRED")
+        if (normalized.length > MAX_AGENT_ANSWER_LENGTH) throw workflowException("INVALID_AGENT_ANSWER")
+        assertNotSealed(activeInstance(scope, namespaceId, workflowId))
+        val attempt = durableAgentAttemptService?.findLatestForStep(scope, namespaceId, workflowId, stepId)
+            ?: throw workflowException("AGENT_ATTEMPT_NOT_FOUND")
+        if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) throw workflowException("AGENT_CONTINUATION_STALE")
+        if (attempt.revision != expectedRevision) throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT)
+        val adapter = agentOsExecutionAdapter ?: throw workflowException("AGENT_ANSWER_UNAVAILABLE")
+        val wait = VerdictDeriver.pendingHumanWait(adapter.persistedEvents(attempt.caseId))
+        if (wait == null || wait.ref != pauseEventId) throw workflowException("AGENT_CONTINUATION_STALE", "The agent pause is no longer active.")
+        if (wait.waitKind != VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) throw workflowException("AGENT_CONTINUATION_NOT_ALLOWED", "Review the pending interaction in AgentOS.")
+        refreshResultCapabilityForAgentAnswer(scope, attempt, pauseEventId)
+        adapter.postContinuation(attempt.caseId, normalized, attempt.attemptId, actorId)
+        val response = mapOf("workflowId" to workflowId, "stepId" to stepId, "attemptId" to attempt.attemptId,
+            "pauseEventId" to pauseEventId, "status" to "accepted", "idempotent" to false)
+        idempotency.save(scope, key, hash, mapper.writeValueAsString(response))
+        return WorkflowHttpResult(202, response)
     }
 
     private fun refreshResultCapabilityForAgentAnswer(
@@ -2051,11 +2086,20 @@ class WorkflowService(
                 WorkflowStatuses.BLOCKED ->
                     blocker(WorkflowBlockerCodes.STEP_BLOCKED, stepId, "Step '$stepId' is blocked by a dependency.")
 
-                WorkflowStatuses.WAITING_HUMAN -> blocker(
-                    WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
-                    stepId,
-                    "Waiting for a human decision on step '$stepId'.",
-                )
+                WorkflowStatuses.WAITING_HUMAN -> {
+                    val waiting = step["waitingQuestion"] as? Map<*, *>
+                    val kind = waiting?.get("waitKind") as? String
+                    val name = waiting?.get("agentName") as? String ?: "agent"
+                    val message = when (kind) {
+                        VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> {
+                            val count = waiting?.get("maxIterationsReached")?.let { " ($it iterations)" } ?: ""
+                            "Agent '$name' reached its tool-call limit$count on step '$stepId'. Continue execution to let it finish."
+                        }
+                        VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> "Agent '$name' is waiting for confirmation to run tool '${waiting?.get("toolName") ?: "tool"}' on step '$stepId'. Open the AgentOS case to review and confirm or decline."
+                        else -> "Waiting for a human decision on step '$stepId'."
+                    }
+                    blocker(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION, stepId, message, kind)
+                }
 
                 WorkflowStatuses.NEEDS_RESEARCH -> {
                     blocker(WorkflowBlockerCodes.NEEDS_RESEARCH, stepId, "Step '$stepId' needs additional research or repository access.")
@@ -2148,6 +2192,14 @@ class WorkflowService(
                         label = "Retry stop",
                     ),
                 )
+            }
+            val waiting = (steps.firstOrNull { it["id"] == attempt.stepId }?.get("waitingQuestion") as? Map<*, *>)
+            val pauseRef = (waiting?.get("questionRef") as? String)?.takeIf { it.isNotBlank() }
+            if (!runSealed && attempt.status == AgentAttemptStatus.WAITING_HUMAN &&
+                waiting?.get("waitKind") == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS && pauseRef != null) {
+                actions.add(AllowedActionDto(type = WorkflowActionTypes.CONTINUE_AGENT, stepId = attempt.stepId,
+                    attemptId = attempt.attemptId, caseId = attempt.caseId, questionEventId = pauseRef,
+                    expectedRevision = attempt.revision, label = "Continue agent '${waiting["agentName"] ?: "agent"}'"))
             }
             when (attempt.status) {
                 AgentAttemptStatus.WAITING_HUMAN -> blocker(

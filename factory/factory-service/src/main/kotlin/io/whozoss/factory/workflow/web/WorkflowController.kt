@@ -781,6 +781,27 @@ class WorkflowController(
         return respond(service.resumeResearch(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, additionalContext, caller.actorId, key))
     }
 
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/agent-continuations"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Continue an agent paused at its iteration limit.")
+    @ApiResponses(ApiResponse(responseCode = "202", description = "Continuation accepted"),
+        ApiResponse(responseCode = "200", description = "Idempotent replay"),
+        ApiResponse(responseCode = "400", description = "Invalid request"),
+        ApiResponse(responseCode = "409", description = "Stale or disallowed continuation"))
+    fun continueAgent(@PathVariable workflowId: String, @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "pauseEventId", "expectedRevision", "message") } ||
+            (request["message"] != null && request["message"] !is String)) throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val ref = (request["pauseEventId"] as? String)?.takeIf { it.isNotBlank() } ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val revision = (request["expectedRevision"] as? Number)?.toInt() ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 } ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(service.continueAgent(caller.scope, caller.namespaceId, workflowId, stepId, ref, revision,
+            request["message"] as? String, caller.actorId, key))
+    }
+
     // ----- failed-step retry ----------------------------------------------
 
     @PostMapping(path = ["/{workflowId}/steps/{stepId}/failed-step-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])

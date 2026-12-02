@@ -164,6 +164,10 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      * Forward a bounded human answer to AgentOS. This command only requests the
      * answer; callers must confirm it from the persisted correlated AnswerEvent.
      */
+    fun postContinuation(caseId: String, content: String, attemptId: String, actingUserId: String): Unit {
+        throw UnsupportedOperationException("AgentOS continuation is not supported by this adapter")
+    }
+
     fun answerQuestion(caseId: String, questionEventId: String, answer: String, attemptId: String): Unit {
         throw UnsupportedOperationException("AgentOS answer forwarding requires an authenticated answering identity")
     }

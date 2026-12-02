@@ -57,6 +57,19 @@ describe('ActionBarComponent', () => {
     expect(buttons(host)).toHaveLength(0)
   })
 
+  it('renders and emits only an authorized agent continuation', () => {
+    const emitted: unknown[] = []
+    fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+    fixture.componentRef.setInput('namespaceId', 'ns-1')
+    const host = render([{ type: 'continue_agent', stepId: 'build', questionEventId: 'pause', expectedRevision: 7, caseId: 'case-1' }])
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/agentos/home?ns=ns-1&case=case-1')
+    buttons(host)[0]?.click()
+    expect(emitted).toEqual([{ stepId: 'build', pauseEventId: 'pause', expectedRevision: 7 }])
+    fixture.componentRef.setInput('continuingAgentStepId', 'build')
+    fixture.detectChanges()
+    expect(buttons(host)[0]?.disabled).toBe(true)
+  })
+
   it('renders ONLY the actions present in allowedActions', () => {
     const host = render([{ type: 'retry', stepId: 'build', expectedRevision: 7 }], [], [interaction])
 

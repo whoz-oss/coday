@@ -1,5 +1,7 @@
 package io.whozoss.factory.adapter.agentos
 
+import io.mockk.every
+import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
@@ -405,6 +407,36 @@ class DefaultAgentOsExecutionAdapterTest {
 
         adapter.startTurn("case-1", "architect", "do the thing", "user-1", "attempt-1", null)
 
+        server.verify()
+    }
+
+    @Test
+    fun `observed verdict survives unavailable history`() {
+        val observer = mockk<AgentOsSseClient>()
+        val timeout = AgentOsExecutionVerdict.Indeterminate(VerdictDeriver.HUMAN_WAIT_TIMEOUT,
+            mapOf("questionRef" to "pause", "waitKind" to VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+        val failure = AgentOsExecutionVerdict.Failed("AGENT_CASE_ERROR", "error")
+        every { observer.observe(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returnsMany listOf(timeout, failure)
+        val (adapter, server) = build { observer }
+        repeat(2) { server.expect(requestTo(eventsUrl)).andRespond(withServerError()) }
+        val first = adapter.observeTurnResult(TurnToken.unbaselined("case-1", "attempt-1"), 100)
+        val second = adapter.observeTurnResult(TurnToken.unbaselined("case-1", "attempt-2"), 100)
+        assertThat(first.verdict).isEqualTo(timeout)
+        assertThat(first.runtimeProof).isNull()
+        assertThat(second.verdict).isEqualTo(failure)
+        assertThat(second.runtimeProof).isNull()
+        server.verify()
+    }
+
+    @Test
+    fun `continuation posts an authenticated plain message`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1/messages"))
+            .andExpect(header("X-External-User-Id", "actor-1"))
+            .andExpect(jsonPath("$.content").value("Continue"))
+            .andExpect(jsonPath("$.answerToEventId").doesNotExist())
+            .andRespond(withSuccess("", MediaType.APPLICATION_JSON))
+        adapter.postContinuation("case-1", "Continue", "attempt-1", "actor-1")
         server.verify()
     }
 

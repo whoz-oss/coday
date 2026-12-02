@@ -101,14 +101,22 @@ class AgentOsSseClient(
             if (current is HumanWaitPhase.Active) {
                 activeBudgetMs = (deadline - observedAt).coerceAtLeast(0)
             }
-            phase = HumanWaitPhase.WaitingHuman(verdict.questionRef, observedAt + humanWaitTimeoutMs)
+            phase = HumanWaitPhase.WaitingHuman(verdict.questionRef, observedAt + humanWaitTimeoutMs, verdict.waitKind)
             onIntermediateVerdict(verdict)
         }
         fun applyLifecycleEvent(event: CaseEventView) {
             when (val current = phase) {
-                is HumanWaitPhase.WaitingHuman -> if (event.answeredQuestionId == current.questionRef) {
-                    phase = HumanWaitPhase.WaitingForResume(current.questionRef)
-                    deadline = now() + activeBudgetMs
+                is HumanWaitPhase.WaitingHuman -> {
+                    if (current.waitKind == VerdictDeriver.WAIT_KIND_QUESTION && event.answeredQuestionId == current.questionRef) {
+                        phase = HumanWaitPhase.WaitingForResume(current.questionRef)
+                        deadline = now() + activeBudgetMs
+                    } else if (current.waitKind != VerdictDeriver.WAIT_KIND_QUESTION &&
+                        VerdictDeriver.isResumeEvent(event, current.questionRef, current.waitKind)) {
+                        phase = if (event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING")
+                            HumanWaitPhase.Active else HumanWaitPhase.WaitingForResume(current.questionRef)
+                        deadline = now() + activeBudgetMs
+                        onAnswerObserved(event)
+                    }
                 }
                 is HumanWaitPhase.WaitingForResume -> {
                     val resumedBySelection = event.selectedQuestionId == current.questionRef
@@ -117,13 +125,14 @@ class AgentOsSseClient(
                 }
                 HumanWaitPhase.Active -> Unit
             }
+            if (event.type == CaseEventView.ANSWER_EVENT) onAnswerObserved(event)
         }
         fun currentDeadline(): Long = when (val current = phase) {
             is HumanWaitPhase.WaitingHuman -> current.deadline
             else -> deadline
         }
         fun timeoutVerdict(): AgentOsExecutionVerdict = when (val current = phase) {
-            is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current.questionRef)
+            is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current)
             else -> observationTimeout(caseId)
         }
         // Seed from the warm checkpoint (fresh start ⇒ empty ⇒ full replay + dedup).
@@ -158,7 +167,6 @@ class AgentOsSseClient(
                             observed.add(event)
                             onEvent(event)
                             applyLifecycleEvent(event)
-                            if (event.type == CaseEventView.ANSWER_EVENT) onAnswerObserved(event)
                         }
                     }
                     evaluateVerdict()?.let { return it }
@@ -213,10 +221,10 @@ class AgentOsSseClient(
             mapOf("caseId" to caseId),
         )
 
-    private fun humanWaitTimeout(caseId: String, questionRef: String?): AgentOsExecutionVerdict =
+    private fun humanWaitTimeout(caseId: String, current: HumanWaitPhase.WaitingHuman): AgentOsExecutionVerdict =
         AgentOsExecutionVerdict.Indeterminate(
             VerdictDeriver.HUMAN_WAIT_TIMEOUT,
-            mapOf("caseId" to caseId, "questionRef" to questionRef, "humanWaitTimeoutMs" to humanWaitTimeoutMs),
+            mapOf("caseId" to caseId, "questionRef" to current.questionRef, "waitKind" to current.waitKind, "humanWaitTimeoutMs" to humanWaitTimeoutMs),
         )
 
     private fun interruptedObservation(caseId: String): AgentOsExecutionVerdict =
@@ -234,7 +242,7 @@ class AgentOsSseClient(
 
     private sealed interface HumanWaitPhase {
         data object Active : HumanWaitPhase
-        data class WaitingHuman(val questionRef: String, val deadline: Long) : HumanWaitPhase
+        data class WaitingHuman(val questionRef: String, val deadline: Long, val waitKind: String) : HumanWaitPhase
         data class WaitingForResume(val questionRef: String) : HumanWaitPhase
     }
 
@@ -383,7 +391,6 @@ class AgentOsSseClient(
         observed.add(view)
         onEvent(view)
         onLifecycleEvent(view)
-        if (view.type == CaseEventView.ANSWER_EVENT) onAnswerObserved(view)
         return evaluateVerdict()?.let(StreamOutcome::Verdict)
     }
 

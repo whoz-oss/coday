@@ -324,6 +324,7 @@ class BridgeRecoveryWorker(
         verdict: AgentOsExecutionVerdict.WaitingHuman,
     ): Outcome {
         val attempt = candidate.attempt
+        if (verdict.waitKind != VerdictDeriver.WAIT_KIND_QUESTION) return ensureWaiting(candidate)
         val questionId = (verdict.evidence["questionId"] as? String) ?: verdict.questionRef
         val events = runCatching { adapter.persistedEvents(attempt.caseId) }
             .getOrElse { error ->
@@ -412,7 +413,11 @@ class BridgeRecoveryWorker(
         val attempt = candidate.attempt
         val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
         attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.STARTING)
-        attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING)
+        val resumed = if (attempt.status == AgentAttemptStatus.WAITING_HUMAN) runCatching {
+            VerdictDeriver.lastResumedPause(adapter.persistedEvents(attempt.caseId))
+        }.getOrNull() else null
+        val running = attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING, lastObservedEventId = resumed?.resumeEvent?.eventId)
+        if (resumed != null) refreshCapabilityAfterHumanWait(candidate.scope, running, VerdictDeriver.pauseGeneration(resumed.ref, resumed.waitKind, resumed.resumeEvent))
         val observation = runCatching {
             adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope), effectiveObservationTimeoutMs)
         }.getOrElse {
@@ -530,7 +535,7 @@ class BridgeRecoveryWorker(
 
     /** Applies the verdict observed while already owning a fenced lease. */
     private fun applyResumedVerdict(candidate: ScopedDurableAgentAttempt, owner: String, observation: AgentOsObservationResult) {
-        val verdict = observation.verdict
+        val verdict = VerdictDeriver.parkedPause(observation.verdict) ?: observation.verdict
         val attempt = candidate.attempt
         when (verdict) {
             is AgentOsExecutionVerdict.WaitingHuman -> attempts.transition(

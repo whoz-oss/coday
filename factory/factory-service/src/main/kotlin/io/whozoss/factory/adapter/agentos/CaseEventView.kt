@@ -62,6 +62,21 @@ data class CaseEventView(
             null
         }
 
+    val maxIterationsReached: Int?
+        get() = if (type == AGENT_FINISHED_EVENT) (raw["maxIterationsReached"] as? Number)?.toInt() else null
+
+    val agentName: String?
+        get() = if (type in setOf(AGENT_FINISHED_EVENT, AGENT_SELECTED_EVENT, QUESTION_EVENT)) raw["agentName"] as? String else null
+
+    val pendingToolName: String?
+        get() = if (type == PENDING_CONFIRMATION_EVENT) raw["toolName"] as? String else null
+
+    val resolvedPendingEventId: String?
+        get() = if (type == CONFIRMATION_RESOLVED_EVENT) raw["pendingEventId"] as? String else null
+
+    fun isTurnStartingUserMessage(): Boolean = type == MESSAGE_EVENT &&
+        (raw["actor"] as? Map<*, *>)?.get("role") == "USER" && raw["startsAgentTurn"] != false
+
     /** True for an agent-authored `MessageEvent` (`actor.role == "AGENT"`). */
     fun isAgentMessage(): Boolean =
         type == MESSAGE_EVENT && (raw["actor"] as? Map<*, *>)?.get("role") == "AGENT"
@@ -91,6 +106,8 @@ data class CaseEventView(
         const val AGENT_SELECTED_EVENT = "AgentSelectedEvent"
         const val AGENT_FINISHED_EVENT = "AgentFinishedEvent"
         const val TOOL_RESPONSE_EVENT = "ToolResponseEvent"
+        const val PENDING_CONFIRMATION_EVENT = "PendingConfirmationEvent"
+        const val CONFIRMATION_RESOLVED_EVENT = "ConfirmationResolvedEvent"
 
         /** `TransientCaseEvent` subtypes — display-only, never verdict-relevant. */
         val TRANSIENT_TYPES: Set<String> = setOf("ThinkingEvent", "TextChunkEvent", "CaseUpdatedEvent")

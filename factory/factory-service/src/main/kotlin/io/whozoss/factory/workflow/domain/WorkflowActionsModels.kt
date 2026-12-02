@@ -21,6 +21,7 @@ object WorkflowActionTypes {
     const val RETRY = "retry"
     const val RESUME_RESEARCH = "resume_research"
     const val CANCEL_ATTEMPT = "cancel_attempt"
+    const val CONTINUE_AGENT = "continue_agent"
     const val CONTINUE_COST = "continue_cost"
     const val STOP_COST = "stop_cost"
 }
@@ -49,6 +50,7 @@ object WorkflowBlockerCodes {
  * to [type]:
  *  * `reply` -> [interactionId] (+ [stepId], [questionEventId] when projected),
  *  * `retry` -> [stepId],
+ *  * `continue_agent` -> [stepId], [attemptId], [caseId], [questionEventId] (pause id), with the attempt revision,
  *  * `cancel_attempt` -> [attemptId] (+ [stepId], [caseId]),
  *  * `continue_cost` / `stop_cost` -> [caseId].
  *

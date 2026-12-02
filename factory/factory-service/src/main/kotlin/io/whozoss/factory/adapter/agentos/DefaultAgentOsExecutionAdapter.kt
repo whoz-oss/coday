@@ -324,8 +324,10 @@ class DefaultAgentOsExecutionAdapter(
         val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved)
         val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
             ?: modelBaseline(turn) ?: turn.baseline
-        val events = persistedEvents(turn.caseId)
-        observeModel(turn, events)
+        val events = runCatching { persistedEvents(turn.caseId) }
+            .onFailure { logger.warn { "AgentOS history unavailable after observing case ${turn.caseId}; keeping the observed verdict without runtime proof" } }
+            .getOrNull() ?: return AgentOsObservationResult(verdict, null)
+        runCatching { observeModel(turn, events) }
         val derived = VerdictDeriver.deriveWithProof(events, contextFor(turn.caseId), turn.attemptId, baseline)
         return AgentOsObservationResult(verdict, derived.runtimeProof)
     }
@@ -450,6 +452,13 @@ class DefaultAgentOsExecutionAdapter(
 
     override fun reconcile(caseId: String): AgentOsExecutionVerdict =
         reconcile(TurnToken.unbaselined(caseId, attemptId = ""))
+
+    override fun postContinuation(caseId: String, content: String, attemptId: String, actingUserId: String) {
+        require(content.isNotBlank() && content.length <= MAX_ANSWER_LENGTH)
+        require(actingUserId.isNotBlank())
+        client.post().uri("/api/cases/$caseId/messages").contentType(MediaType.APPLICATION_JSON)
+            .header("X-External-User-Id", actingUserId).body(mapOf("content" to content)).retrieve().toBodilessEntity()
+    }
 
     @Deprecated("Authenticated answers must supply answeringUserId")
     override fun answerQuestion(caseId: String, questionEventId: String, answer: String, attemptId: String) {

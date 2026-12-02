@@ -1707,6 +1707,21 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([])
   })
 
+  it('prevents duplicate continuations and reuses the key after a transport failure', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment()
+    const payload = { stepId: 'build', pauseEventId: 'pause', expectedRevision: 7 }
+    store.continueAgent('wf-1', payload)
+    store.continueAgent('wf-1', payload)
+    const first = http.expectOne((r) => r.url.endsWith('/steps/build/agent-continuations'))
+    const key = first.request.headers.get('Idempotency-Key')
+    first.error(new ProgressEvent('error'))
+    store.continueAgent('wf-1', payload)
+    const replay = http.expectOne((r) => r.url.endsWith('/steps/build/agent-continuations'))
+    expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+    replay.error(new ProgressEvent('error'))
+  })
+
   it('retryFailedStep posts the new command with a key and refetches the authoritative state', () => {
     flushInitialWorkflows([snapshot])
     flushEnrichment()

@@ -104,6 +104,10 @@ data class AgentObservationUpdate(
     val text: String? = null,
     val type: String? = null,
     val options: List<String> = emptyList(),
+    val waitKind: String? = null,
+    val agentName: String? = null,
+    val maxIterationsReached: Int? = null,
+    val toolName: String? = null,
 )
 
 /**
@@ -345,6 +349,7 @@ class CapabilityExecutionService(
     fun canResumeWaitingAgentStep(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String): Boolean {
         val attempt = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
         return attempt.status.terminal || attempt.status == AgentAttemptStatus.RUNNING ||
+            (attempt.status == AgentAttemptStatus.WAITING_HUMAN && agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, stepId, attempt.attemptId) != null) ||
             (attempt.attemptNumber > 1 && attempt.status == AgentAttemptStatus.PENDING)
     }
 
@@ -2219,6 +2224,7 @@ class CapabilityExecutionService(
         }
         onAgentObservation(AgentObservationUpdate(status = "running"))
         var waitingQuestion: String? = null
+        var waitingKind: String? = null
         val observed = try {
             adapter.observeTurnResult(
                 turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope),
@@ -2226,6 +2232,7 @@ class CapabilityExecutionService(
                 onIntermediateVerdict = { waiting ->
                 if (waitingQuestion != waiting.questionRef) {
                     waitingQuestion = waiting.questionRef
+                    waitingKind = waiting.waitKind
                     newTransaction {
                         attempts.transition(
                             scope, namespaceId, workflowId, step.id, reservation.attemptId,
@@ -2238,6 +2245,10 @@ class CapabilityExecutionService(
                             questionRef = waiting.questionRef,
                             text = waiting.questionText?.take(MAX_QUESTION_TEXT),
                             type = waiting.evidence["questionType"]?.toString()?.take(MAX_QUESTION_TYPE),
+                            waitKind = waiting.waitKind,
+                            agentName = waiting.evidence["agentName"] as? String,
+                            maxIterationsReached = (waiting.evidence["maxIterationsReached"] as? Number)?.toInt(),
+                            toolName = waiting.evidence["toolName"] as? String,
                             options = (waiting.evidence["options"] as? List<*>)
                                 .orEmpty().mapNotNull { it?.toString()?.take(MAX_QUESTION_OPTION) }.take(MAX_QUESTION_OPTIONS),
                         ),
@@ -2246,7 +2257,8 @@ class CapabilityExecutionService(
                 },
                 onAnswerObserved = { answer ->
                     val question = waitingQuestion
-                    if (question != null && answer.answeredQuestionId == question) {
+                    if (question != null && (if (waitingKind == null || waitingKind == VerdictDeriver.WAIT_KIND_QUESTION)
+                            answer.answeredQuestionId == question else VerdictDeriver.isResumeEvent(answer, question, waitingKind!!))) {
                         newTransaction {
                             val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                             if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
@@ -2255,8 +2267,10 @@ class CapabilityExecutionService(
                                     reservation.ownerToken, AgentAttemptStatus.RUNNING,
                                     lastObservedEventId = answer.eventId,
                                 )
-                                refreshCapabilityAfterHumanWait(scope, attempts, running, question)
+                                refreshCapabilityAfterHumanWait(scope, attempts, running, VerdictDeriver.pauseGeneration(question, waitingKind ?: VerdictDeriver.WAIT_KIND_QUESTION, answer))
                                 onAgentObservation(AgentObservationUpdate(status = "running"))
+                                waitingQuestion = null
+                                waitingKind = null
                             }
                         }
                     }
@@ -2270,21 +2284,23 @@ class CapabilityExecutionService(
                 ))
             }
         }
-        if (waitingQuestion != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman) {
+        val parked = VerdictDeriver.parkedPause(observed.verdict)
+        if (waitingQuestion != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman && parked == null) {
             newTransaction {
                 val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                 if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                    val persistedAnswer = adapter.persistedEvents(caseId).lastOrNull {
-                        it.type == CaseEventView.ANSWER_EVENT &&
-                            it.answeredQuestionId == waitingQuestion
-                    }
+                    val ref = waitingQuestion ?: return@newTransaction
+                    val kind = waitingKind ?: VerdictDeriver.WAIT_KIND_QUESTION
+                    val persistedAnswer = if (kind == VerdictDeriver.WAIT_KIND_QUESTION) {
+                        adapter.persistedEvents(caseId).lastOrNull { it.type == CaseEventView.ANSWER_EVENT && it.answeredQuestionId == ref }
+                    } else runCatching { VerdictDeriver.resumeOf(adapter.persistedEvents(caseId), ref, kind) }.getOrNull()
                     if (persistedAnswer != null) {
                         val running = attempts.transition(
                             scope, namespaceId, workflowId, step.id, reservation.attemptId,
                             reservation.ownerToken, AgentAttemptStatus.RUNNING,
                             lastObservedEventId = persistedAnswer.eventId,
                         )
-                        refreshCapabilityAfterHumanWait(scope, attempts, running, waitingQuestion)
+                        refreshCapabilityAfterHumanWait(scope, attempts, running, VerdictDeriver.pauseGeneration(ref, kind, persistedAnswer))
                         onAgentObservation(AgentObservationUpdate(status = "running"))
                     }
                 }
@@ -2352,6 +2368,7 @@ class CapabilityExecutionService(
             }
             return AgentOsObservationResult(businessVerdict, observed.runtimeProof)
         }
+        parked?.let { return AgentOsObservationResult(it, observed.runtimeProof) }
         // Without an accepted result, an indeterminate observation starts the
         // normal reconnect/kill escalation chain.
         return if (observed.verdict is AgentOsExecutionVerdict.Indeterminate) {

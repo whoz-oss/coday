@@ -359,6 +359,15 @@ describe('FactoryApiService', () => {
   })
 
   describe('governed action POSTs', () => {
+    it('posts a continuation with encoded ids, namespace and idempotency key', () => {
+      service.continueAgent('wf/1', 'step/1', { namespaceId: 'ns-1', pauseEventId: 'pause', expectedRevision: 4 }, 'key').subscribe()
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/steps/step%2F1/agent-continuations')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', pauseEventId: 'pause', expectedRevision: 4 })
+      expect(request.request.headers.get('Idempotency-Key')).toBe('key')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      request.flush({ data: { status: 'accepted' } })
+    })
+
     it('answers an AgentOS queryUser question through the standard answer projection', () => {
       service.answerAgentQuestion('wf/1', 'q/1', { stepId: 'build', answer: 'Option A' }, 'ns-1').subscribe()
 

@@ -30,6 +30,7 @@ import { StatusChipComponent } from '../../shared/ui/status-chip.component'
 import {
   ActionBarComponent,
   AgentQuestionAnswerIntent,
+  ContinueAgentIntent,
   CancelIntent,
   ReplyIntent,
   ResearchResumptionIntent,
@@ -324,6 +325,11 @@ export class SessionPageComponent implements OnDestroy {
     const id = this.effectiveRunId()
     if (!id) return
     this.store.resumeResearch(id, intent, this.currentNamespaceId())
+  }
+
+  protected onContinueAgent(intent: ContinueAgentIntent): void {
+    const id = this.effectiveRunId()
+    if (id) this.store.continueAgent(id, intent, this.currentNamespaceId())
   }
 
   protected onCancelAttempt(intent: CancelIntent): void {

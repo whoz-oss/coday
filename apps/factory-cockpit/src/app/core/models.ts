@@ -472,7 +472,7 @@ export interface HumanInteraction {
 /* ───── Governed actions & blockers (backend authority) ───── */
 
 /** Stable `type` values of an {@link AllowedAction} (backend `WorkflowActionTypes`). */
-export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_attempt' | 'continue_cost' | 'stop_cost'
+export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_attempt' | 'continue_cost' | 'stop_cost' | 'continue_agent'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current

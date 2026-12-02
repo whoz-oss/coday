@@ -11,6 +11,8 @@ package io.whozoss.factory.adapter.agentos
  * - `IDLE`:
  *   - an unanswered `QuestionEvent` (no matching `AnswerEvent.questionId`) →
  *     [AgentOsExecutionVerdict.WaitingHuman] with `questionRef = questionId`;
+ *   - else an unresolved tool confirmation or unhandled iteration limit →
+ *     [AgentOsExecutionVerdict.WaitingHuman] with the corresponding pause kind;
  *   - else → [AgentOsExecutionVerdict.Indeterminate] with reason
  *     [AGENT_NO_STRUCTURED_RESULT] — **never** [AgentOsExecutionVerdict.Succeeded].
  *     A raw agent `MessageEvent` (free text) is NOT an authoritative result:
@@ -30,6 +32,10 @@ package io.whozoss.factory.adapter.agentos
  * [OBSERVATION_TIMEOUT] / [RECONNECT_BUDGET_EXHAUSTED].
  */
 object VerdictDeriver {
+
+    const val WAIT_KIND_QUESTION = "QUESTION"
+    const val WAIT_KIND_MAX_ITERATIONS = "MAX_ITERATIONS_REACHED"
+    const val WAIT_KIND_TOOL_CONFIRMATION = "TOOL_CONFIRMATION_PENDING"
 
     const val IDLE_WITHOUT_OUTPUT = "Turn reached IDLE without structured output"
 
@@ -111,7 +117,9 @@ object VerdictDeriver {
             emptyList()
         }
         val lastStatus = postBaseline.lastOrNull { it.type == CaseEventView.CASE_STATUS_EVENT }
-        val proof = lastStatus?.takeIf { it.status in CaseEventView.QUIESCENT_STATUSES }?.let {
+        val proof = lastStatus?.takeIf {
+            it.status in CaseEventView.QUIESCENT_STATUSES && !(it.status == "IDLE" && resumedAfterLastIdle(postBaseline))
+        }?.let {
             RuntimeCaseTerminationProof(context.caseId, attemptId, it.eventId, it.status!!)
         }
         return DerivedVerdict(deriveVerdict(postBaseline, context), proof)
@@ -140,17 +148,26 @@ object VerdictDeriver {
                 facts,
             )
             "IDLE" -> {
-                val pending = lastUnansweredQuestion(durable)
+                if (resumedAfterLastIdle(durable)) return null
+                val pending = pendingHumanWait(durable)
+                val question = if (pending?.waitKind == WAIT_KIND_QUESTION) lastUnansweredQuestion(durable) else null
                 when {
                     pending != null -> AgentOsExecutionVerdict.WaitingHuman(
-                        questionRef = pending.questionRef,
-                        questionText = pending.questionText,
+                        questionRef = pending.ref,
+                        questionText = pending.text,
                         evidence = facts + mapOf(
-                            "questionRef" to pending.questionRef,
-                            "question" to pending.questionText,
-                            "questionType" to pending.questionType,
-                            "options" to pending.options,
-                        ),
+                            "questionRef" to pending.ref,
+                            "question" to pending.text,
+                            "questionType" to question?.questionType,
+                            "options" to (question?.options ?: emptyList<String>()),
+                            "waitKind" to pending.waitKind,
+                        ) + if (question == null) mapOf(
+                            "agentName" to pending.agentName,
+                            "maxIterationsReached" to pending.maxIterationsReached,
+                            "toolName" to pending.toolName,
+                            "summary" to pending.text,
+                        ) else emptyMap(),
+                        waitKind = pending.waitKind,
                     )
                     else -> {
                         // No pending question: the turn is over, but a raw
@@ -170,6 +187,86 @@ object VerdictDeriver {
             // Any other status (RUNNING, PENDING, unexpected values) is not a verdict.
             else -> null
         }
+    }
+
+    data class PendingHumanWait(
+        val ref: String, val waitKind: String, val text: String?, val agentName: String?,
+        val maxIterationsReached: Int?, val toolName: String?,
+    )
+
+    data class ResumedPause(val ref: String, val waitKind: String, val resumeEvent: CaseEventView)
+
+    fun lastUnresolvedConfirmation(events: List<CaseEventView>): CaseEventView? {
+        val resolved = events.mapNotNull { it.resolvedPendingEventId }.toSet()
+        return events.lastOrNull { it.type == CaseEventView.PENDING_CONFIRMATION_EVENT && it.eventId !in resolved }
+    }
+
+    fun lastUnhandledMaxIterations(events: List<CaseEventView>): CaseEventView? {
+        val index = events.indexOfLast { it.type == CaseEventView.AGENT_FINISHED_EVENT }
+        if (index < 0) return null
+        val event = events[index]
+        return event.takeIf { it.maxIterationsReached != null && events.drop(index + 1).none { e -> e.isTurnStartingUserMessage() } }
+    }
+
+    fun pendingHumanWait(events: List<CaseEventView>): PendingHumanWait? {
+        lastUnansweredQuestion(events)?.let { return PendingHumanWait(it.questionRef, WAIT_KIND_QUESTION, it.questionText, null, null, null) }
+        lastUnresolvedConfirmation(events)?.let {
+            return PendingHumanWait(it.eventId, WAIT_KIND_TOOL_CONFIRMATION, lastAgentMessage(events),
+                events.lastOrNull { e -> e.type == CaseEventView.AGENT_FINISHED_EVENT }?.agentName, null, it.pendingToolName)
+        }
+        lastUnhandledMaxIterations(events)?.let {
+            return PendingHumanWait(it.eventId, WAIT_KIND_MAX_ITERATIONS, lastAgentMessage(events), it.agentName, it.maxIterationsReached, null)
+        }
+        return null
+    }
+
+    fun resumedAfterLastIdle(events: List<CaseEventView>): Boolean {
+        val index = events.indexOfLast { it.type == CaseEventView.CASE_STATUS_EVENT && it.status == "IDLE" }
+        return index >= 0 && events.drop(index + 1).any {
+            it.isTurnStartingUserMessage() || it.type == CaseEventView.CONFIRMATION_RESOLVED_EVENT
+        }
+    }
+
+    fun isResumeEvent(event: CaseEventView, ref: String, waitKind: String): Boolean {
+        if (waitKind == WAIT_KIND_QUESTION) return false
+        return event.isTurnStartingUserMessage() ||
+            (event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING") ||
+            (waitKind == WAIT_KIND_TOOL_CONFIRMATION && event.resolvedPendingEventId == ref)
+    }
+
+    fun resumeOf(events: List<CaseEventView>, ref: String, waitKind: String): CaseEventView? {
+        val index = events.indexOfFirst { it.eventId == ref }
+        if (index < 0) return null
+        var armed = false
+        var candidate: CaseEventView? = null
+        for (event in events.drop(index + 1)) {
+            if (event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "IDLE") armed = true
+            else if (armed && isResumeEvent(event, ref, waitKind)) {
+                candidate = event
+                armed = false
+            }
+        }
+        return candidate
+    }
+
+    fun lastResumedPause(events: List<CaseEventView>): ResumedPause? = events.asReversed().firstNotNullOfOrNull { event ->
+        val kind = when {
+            event.type == CaseEventView.PENDING_CONFIRMATION_EVENT -> WAIT_KIND_TOOL_CONFIRMATION
+            event.maxIterationsReached != null -> WAIT_KIND_MAX_ITERATIONS
+            else -> null
+        }
+        kind?.let { resumeOf(events, event.eventId, it)?.let { resume -> ResumedPause(event.eventId, kind, resume) } }
+    }
+
+    fun pauseGeneration(ref: String, waitKind: String, resumeEvent: CaseEventView): String =
+        if (waitKind == WAIT_KIND_TOOL_CONFIRMATION) resumeEvent.eventId else ref
+
+    fun parkedPause(verdict: AgentOsExecutionVerdict): AgentOsExecutionVerdict.WaitingHuman? {
+        if (verdict !is AgentOsExecutionVerdict.Indeterminate || verdict.reason != HUMAN_WAIT_TIMEOUT) return null
+        val kind = verdict.evidence["waitKind"] as? String ?: return null
+        if (kind !in setOf(WAIT_KIND_MAX_ITERATIONS, WAIT_KIND_TOOL_CONFIRMATION)) return null
+        val ref = verdict.evidence["questionRef"] as? String ?: return null
+        return AgentOsExecutionVerdict.WaitingHuman(ref, evidence = verdict.evidence + ("humanWaitTimedOut" to true), waitKind = kind)
     }
 
     /** The last `QuestionEvent` with no matching `AnswerEvent`, if any. */

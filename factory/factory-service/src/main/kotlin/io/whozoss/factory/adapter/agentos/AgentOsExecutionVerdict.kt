@@ -28,6 +28,7 @@ sealed interface AgentOsExecutionVerdict {
         val questionRef: String,
         val questionText: String? = null,
         val evidence: Map<String, Any?> = emptyMap(),
+        val waitKind: String = "QUESTION",
     ) : AgentOsExecutionVerdict
 
     /** The case reached a terminal error state (`ERROR`, `KILLED`, qualified timeout). */

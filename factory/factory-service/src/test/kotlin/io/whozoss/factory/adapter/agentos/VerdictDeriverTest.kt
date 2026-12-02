@@ -45,6 +45,34 @@ class VerdictDeriverTest {
     )
 
     @Test
+    fun `iteration limit and confirmation derive human waits`() {
+        val limit = CaseEventView("limit", "AgentFinishedEvent", "case-1", null,
+            mapOf("maxIterationsReached" to 50, "agentName" to "Builder"))
+        val pending = CaseEventView("pending", "PendingConfirmationEvent", "case-1", null, mapOf("toolName" to "tool"))
+        val idle = status("e2", "IDLE")
+        val limitVerdict = VerdictDeriver.derive(listOf(limit, idle), context) as AgentOsExecutionVerdict.WaitingHuman
+        assertThat(limitVerdict.waitKind).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        assertThat(limitVerdict.questionRef).isEqualTo("limit")
+        assertThat(limitVerdict.evidence["maxIterationsReached"]).isEqualTo(50)
+        val confirmation = VerdictDeriver.derive(listOf(limit, pending, idle), context) as AgentOsExecutionVerdict.WaitingHuman
+        assertThat(confirmation.waitKind).isEqualTo(VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION)
+        assertThat(confirmation.questionRef).isEqualTo("pending")
+    }
+
+    @Test
+    fun `resume makes old idle stale and timed out pause can be parked`() {
+        val limit = CaseEventView("limit", "AgentFinishedEvent", "case-1", null, mapOf("maxIterationsReached" to 50))
+        val idle = status("e2", "IDLE")
+        val resume = CaseEventView("resume", "MessageEvent", "case-1", null, mapOf("actor" to mapOf("role" to "USER")))
+        val events = listOf(limit, idle, resume)
+        assertThat(VerdictDeriver.derive(events, context)).isNull()
+        assertThat(VerdictDeriver.resumeOf(events, "limit", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)).isEqualTo(resume)
+        val timeout = AgentOsExecutionVerdict.Indeterminate(VerdictDeriver.HUMAN_WAIT_TIMEOUT,
+            mapOf("questionRef" to "limit", "waitKind" to VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+        assertThat(VerdictDeriver.parkedPause(timeout)?.evidence?.get("humanWaitTimedOut")).isEqualTo(true)
+    }
+
+    @Test
     fun `no events derives no verdict`() {
         assertThat(VerdictDeriver.derive(emptyList(), context)).isNull()
     }

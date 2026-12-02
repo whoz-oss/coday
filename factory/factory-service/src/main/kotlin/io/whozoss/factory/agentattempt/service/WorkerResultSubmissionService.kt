@@ -1,6 +1,15 @@
 package io.whozoss.factory.agentattempt.service
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
+import io.whozoss.factory.agentattempt.domain.AgentStepResultObservedIdentity
+import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
+import io.whozoss.factory.agentattempt.domain.ResultAttemptNotRefreshableException
+import io.whozoss.factory.persistence.TenantScope
+import org.springframework.beans.factory.annotation.Autowired
+import java.time.Instant
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.InvalidResultRequestException
 import io.whozoss.factory.agentattempt.persistence.ScopedDurableAgentAttempt
@@ -21,6 +30,7 @@ import org.springframework.stereotype.Service
 class WorkerResultSubmissionService(
     private val durableAttempts: DurableAgentAttemptService,
     private val results: AgentStepResultService,
+    @param:Autowired(required = false) private val agentOsExecutionAdapter: AgentOsExecutionAdapter? = null,
 ) {
 
     fun submit(
@@ -55,6 +65,9 @@ class WorkerResultSubmissionService(
         if (attempt.brief?.let(CanonicalJsonHash::sha256) == null) {
             throw InvalidResultRequestException("The durable attempt has no frozen context")
         }
+        if (attempt.status == AgentAttemptStatus.WAITING_HUMAN) {
+            attempt = refreshParkedCapability(found.scope, attempt) ?: attempt
+        }
         return results.submitTrusted(
             scope = found.scope,
             attempt = attempt,
@@ -62,6 +75,25 @@ class WorkerResultSubmissionService(
             agentName = null,
             idempotencyKey = "${attempt.attemptId}:$effectiveKey",
         )
+    }
+
+    private fun refreshParkedCapability(scope: TenantScope, attempt: DurableAgentAttempt): DurableAgentAttempt? {
+        val adapter = agentOsExecutionAdapter ?: return null
+        val oldToken = attempt.capabilityToken?.takeIf { it.isNotBlank() } ?: return null
+        val events = runCatching { adapter.persistedEvents(attempt.caseId) }.getOrNull() ?: return null
+        val ownEvents = events.filter { event ->
+            val timestamp = event.timestamp?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            attempt.startedAt == null || timestamp == null || !timestamp.isBefore(attempt.startedAt)
+        }
+        val resumed = VerdictDeriver.lastResumedPause(ownEvents) ?: return null
+        val generation = VerdictDeriver.pauseGeneration(resumed.ref, resumed.waitKind, resumed.resumeEvent)
+        val key = "agentos-query-user:${attempt.attemptId}:$generation"
+        if (results.resolveCapability(scope, oldToken)?.refreshKey == key) return null
+        val issued = try {
+            results.refresh(scope, AgentStepResultObservedIdentity(attempt.attemptId, attempt.caseId, attempt.agentName, attempt.namespaceId), "agentos-primary", key)
+        } catch (_: ResultAttemptNotRefreshableException) { return null }
+        durableAttempts.replaceCapability(scope, attempt, oldToken, issued.token)
+        return durableAttempts.find(scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
     }
 
     private fun resolveAttempt(organizationId: String, attemptId: String): ScopedDurableAgentAttempt {

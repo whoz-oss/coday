@@ -38,6 +38,8 @@ export interface CancelIntent {
   reason?: string
 }
 
+export interface ContinueAgentIntent { stepId: string; pauseEventId: string; expectedRevision: number }
+
 export interface ContinueCostIntent {
   expectedThreshold?: number
 }
@@ -78,6 +80,9 @@ export class ActionBarComponent {
   readonly resumingResearchStepId = input<string | null>(null)
   readonly retryingStepId = input<string | null>(null)
   readonly retryFeedback = input<StepFeedback | null>(null)
+  readonly continuingAgentStepId = input<string | null>(null)
+  readonly continueAgentFeedback = input<StepFeedback | null>(null)
+  readonly continueAgentRequested = output<ContinueAgentIntent>()
   readonly researchResumptionFeedback = input<StepFeedback | null>(null)
 
   readonly reply = output<ReplyIntent>()
@@ -98,6 +103,7 @@ export class ActionBarComponent {
   protected readonly agentQuestions = computed(() =>
     this.agentQuestionsInput().filter((question) => !question.answered)
   )
+  protected readonly continueAgentActions = computed(() => this.allowedActions().filter((action) => action.type === 'continue_agent'))
   protected readonly retryActions = computed(() => this.allowedActions().filter((action) => action.type === 'retry'))
   protected readonly researchResumptionActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'resume_research')
@@ -175,6 +181,11 @@ export class ActionBarComponent {
       expectedRevision: action.expectedRevision,
       additionalContext,
     })
+  }
+
+  protected requestContinueAgent(action: AllowedAction): void {
+    if (!action.stepId || !action.questionEventId || action.expectedRevision === undefined || this.continuingAgentStepId()) return
+    this.continueAgentRequested.emit({ stepId: action.stepId, pauseEventId: action.questionEventId, expectedRevision: action.expectedRevision })
   }
 
   protected requestCancel(action: AllowedAction): void {
