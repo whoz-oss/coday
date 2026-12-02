@@ -1,3 +1,20 @@
+## 3.52.0 (2026-12-02)
+
+### 🚀 Features
+
+- **agentos:** add user fetch pagination (WZ-35739) ([8d4a90b47](https://github.com/whoz-oss/coday/commit/8d4a90b47))
+- **agentos:** add paged user and group-member lists with count endpoints (WZ-35739) ([076a18363](https://github.com/whoz-oss/coday/commit/076a18363))
+- **agentos:** fix neo4j request and add text index on email (WZ-35739) ([076e8dc0b](https://github.com/whoz-oss/coday/commit/076e8dc0b))
+- **agentos:** externalid index and improved query (WZ-35739) ([7ee0daf62](https://github.com/whoz-oss/coday/commit/7ee0daf62))
+- **agentos:** improve index names to avoid potential clashes (WZ-35739) ([e139a3bd0](https://github.com/whoz-oss/coday/commit/e139a3bd0))
+- **agentos:** add data driven tests (WZ-35739) ([7f1c368df](https://github.com/whoz-oss/coday/commit/7f1c368df))
+- **agentos:** add user fetch pagination (WZ-35739) ([#1708](https://github.com/whoz-oss/coday/pull/1708))
+
+### ❤️ Thank You
+
+- Tim Crellin
+- tim-crellin-whoz
+
 ## 3.51.0 (2026-11-20)
 
 ### 🚀 Features
