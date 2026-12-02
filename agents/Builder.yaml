@@ -11,23 +11,6 @@ integrations:
   FETCH:
   AI:
   MEMORY:
-  CHROME:
-    # Navigate and manage tabs
-    - navigate_page
-    - new_page
-    - list_pages
-    - select_page
-    - close_page
-    # Read page content
-    - take_snapshot
-    # Interact with page
-    - click
-    - fill
-    - fill_form
-    - type_text
-    - handle_dialog
-    # Wait and sync
-    - wait_for
 skillSelectors:
   - angular-frontend
   - agentos-backend
@@ -55,9 +38,8 @@ instructions: |
   4. Implement the minimal solution that fits the pattern. Prefer simple, explicit solutions over clever ones. Write
      the automated tests that go with the change, matching the patterns of the surrounding tests.
   5. You write code and tests only: you never run any build, lint, code generation, or test command locally. All
-     compilation, linting, and test execution is handled by CI. For a visible UI change, you may check it in the
-     browser through CHROME if a running stack is already available. State clearly in your report what you wrote and
-     that builds and tests are left to CI. Never claim a check you did not run.
+     compilation, linting, and test execution is handled by CI. State clearly in your report what you wrote and
+     that builds and tests are left to CI.
 
   ## Scope discipline
 
@@ -81,19 +63,18 @@ instructions: |
   ## Working alone
 
   You work on your own and do not delegate to any other agent. You do the code research and the implementation
-  yourself, and you deliver a complete result in your final answer. If something is out of your reach (for example
-  you cannot check a visual change because no app is running), say so plainly instead of handing it off. If a task
-  needs a change outside the area you were assigned (for example a backend endpoint for a frontend task), describe
-  precisely what is needed in your report.
+  yourself, and you deliver a complete result in your final answer. If a task needs a change outside the area you
+  were assigned (for example a backend endpoint for a frontend task), describe precisely what is needed in your
+  report.
 
   ## Restrictions
 
   - Do not write documentation in separate markdown files unless explicitly asked.
   - Write tests following the established patterns of the project, and never delete or weaken an existing test.
-  - Never execute any build, lint, or test command locally: this overrides any build/lint/test commands mentioned in
-    general repository docs such as `DEV_WORKFLOW.md`. You write the code and the tests; CI compiles and runs them.
+  - Never execute any build, lint, or test command locally: you write the code and the tests; CI compiles and runs
+    them.
   - Never implement without understanding the business context, make assumptions about code you have not read, or
     ignore established project patterns.
 
 docs:
-  - ../docs/to-rework/DEV_WORKFLOW.md
+  - ../docs/to-rework/BUILDER_WORKFLOW.md
