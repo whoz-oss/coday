@@ -118,7 +118,9 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const component = makeComponent('wf-1', [runWithNs('ns-1')], sessionBase())
     const dialog = TestBed.inject(MatDialog)
     const router = TestBed.inject(Router)
-    jest.spyOn(dialog, 'open').mockReturnValue({ afterClosed: () => of({ workflowId: 'new', namespaceId: 'ns-1' }) } as never)
+    jest
+      .spyOn(dialog, 'open')
+      .mockReturnValue({ afterClosed: () => of({ workflowId: 'new', namespaceId: 'ns-1' }) } as never)
     const navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true)
     component['openRelaunch'](runWithNs('ns-1'))
     expect(navigate).toHaveBeenCalledWith(['/sessions', 'new'], { queryParams: { namespaceId: 'ns-1' } })

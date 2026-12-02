@@ -21,6 +21,7 @@ import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import io.whozoss.factory.workflow.domain.WorkflowExecution
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
@@ -269,9 +270,22 @@ class WorkflowController(
     @ApiResponses(
         ApiResponse(responseCode = "201", description = "New independent run created."),
         ApiResponse(responseCode = "200", description = "Idempotent replay."),
-        ApiResponse(responseCode = "400", description = "Invalid request."),
-        ApiResponse(responseCode = "404", description = "Workflow or definition not found."),
-        ApiResponse(responseCode = "409", description = "Run, definition, inputs or identity conflict."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "404",
+            description = "WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, " +
+                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
     )
     fun relaunchRun(
         @PathVariable workflowId: String,
@@ -279,18 +293,20 @@ class WorkflowController(
         @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
-        val request = requireBody(body)
+        val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         if (request.keys.any { it !in setOf("namespaceId", "title", "initialRequest") } ||
             listOf("title", "initialRequest").any { request.containsKey(it) && request[it] !is String }) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         }
         val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+        if (!WorkflowIdentifiers.WORKFLOW_ID_PATTERN.matches(workflowId)) {
+            throw workflowException(WorkflowErrorCodes.INVALID_WORKFLOW_ID)
+        }
         val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
         if (workstreamService.findDomain(caller.scope, caller.scope.workstreamId)?.status != WorkstreamStatus.ACTIVE) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The namespace workstream is inactive.")
         }
-        if (!Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").matches(workflowId)) throw workflowException(WorkflowErrorCodes.INVALID_WORKFLOW_ID)
         val root = resolveRepoRoot(caller.namespaceId, user.userId) ?: sessionProperties.defaultRepoRoot
         val overrides = RelaunchWorkflowRunService.RelaunchOverrides(request.containsKey("title"), request["title"] as? String, request.containsKey("initialRequest"), request["initialRequest"] as? String)
         val plan = relaunchWorkflowRunService.prepare(caller.scope, caller.namespaceId, workflowId, overrides, key)

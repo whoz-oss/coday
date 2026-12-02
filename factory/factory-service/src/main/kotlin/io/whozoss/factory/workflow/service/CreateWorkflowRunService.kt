@@ -8,6 +8,7 @@ import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowLaunchInputs
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import org.springframework.stereotype.Service
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -46,7 +47,7 @@ class CreateWorkflowRunService(
         val seed = when (identity) {
             RunIdentity.Create -> "create-workflow-run|$scopeSeed|$idempotencyKey"
             is RunIdentity.Relaunch -> {
-                if (!Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").matches(identity.sourceWorkflowId)) {
+                if (!WorkflowIdentifiers.WORKFLOW_ID_PATTERN.matches(identity.sourceWorkflowId)) {
                     throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
                 }
                 "relaunch-workflow-run|$scopeSeed|${identity.sourceWorkflowId}|$idempotencyKey"
@@ -141,9 +142,9 @@ class CreateWorkflowRunService(
             .ifBlank { "workflow run" }
             .replaceFirstChar { it.uppercase() }
 
-    private companion object {
-        const val TITLE_MAX = 200
-        const val INITIAL_REQUEST_MAX = 4_000
-        const val INITIAL_REQUEST_SOURCE = "factory-create-run"
+    companion object {
+        internal const val TITLE_MAX = 200
+        internal const val INITIAL_REQUEST_MAX = 4_000
+        private const val INITIAL_REQUEST_SOURCE = "factory-create-run"
     }
 }

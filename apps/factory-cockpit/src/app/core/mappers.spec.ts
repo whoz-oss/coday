@@ -8,6 +8,7 @@ import {
   extractRealCost,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
   mapProjectionToLanes,
   mapProjectionToPhaseByStepId,
   mapProjectionToPhaseByAttemptId,
@@ -2989,10 +2990,24 @@ describe('mappers', () => {
       expect(run.status).toBe('working')
     })
 
-    it('maps relaunch context from the instance and request', () => {
-      const run = mapProjectionToFactoryRun({ ...snapshot, relations: {}, controllerRequest,
-        instance: { ticket: 'WZ-1', definitionVersion: '2.0.0', caseTitleExplicit: false, runId: 'parent' } })
-      expect(run).toMatchObject({ ticket: 'WZ-1', definitionVersion: '2.0.0', initialRequest: controllerRequest.text, caseTitleExplicit: false, parentRunId: 'parent' })
+    it('keeps instance-only ticket out of the card while mapping the relaunch context', () => {
+      const input = {
+        ...snapshot,
+        governanceMode: 'governed',
+        relations: {},
+        controllerRequest,
+        instance: { ticket: 'WZ-1', definitionVersion: '2.0.0', runId: 'parent' },
+      }
+      const run = mapProjectionToFactoryRun(input)
+      expect(run).toMatchObject({ governed: true, parentRunId: 'parent' })
+      expect(run.ticket).toBeUndefined()
+      expect(run.branch).toBeUndefined()
+      expect(mapSnapshotToRelaunchContext(input)).toMatchObject({
+        ticket: 'WZ-1',
+        definitionVersion: '2.0.0',
+        initialRequest: controllerRequest.text,
+        title: 'My run',
+      })
     })
 
     it('leaves namespaceId undefined when the snapshot has none', () => {

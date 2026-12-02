@@ -2,6 +2,11 @@ package io.whozoss.factory.workstreamservice
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.whozoss.factory.error.ErrorResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.factory.agentattempt.domain.toDto
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
@@ -15,6 +20,7 @@ import io.whozoss.factory.web.factoryError
 import io.whozoss.factory.workflow.domain.WorkflowBlockerDto
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import io.whozoss.factory.workflow.domain.WorkflowTicket
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
@@ -320,6 +326,31 @@ class WorkstreamServiceController(
 
     @PostMapping("/workflows/{workflowId}/relaunch", produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(operationId = "relaunch_workflow", summary = "Relaunch a workflow as a new independent run.")
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "New independent run created."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "403",
+            description = "WORKSTREAM_BOUNDARY_VIOLATION or WORKSTREAM_NAMESPACE_MAPPING_INVALID.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "404",
+            description = "WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, " +
+                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
     fun relaunchWorkflow(
         @RequestParam(name = "namespaceId") namespaceId: String,
         @PathVariable workflowId: String,
@@ -327,16 +358,15 @@ class WorkstreamServiceController(
         @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): ResponseEntity<WorkflowDataEnvelope<Map<String, Any?>>> {
-        val caller = resolveCaller(user, namespaceId)
-        val id = requireWorkflowId(workflowId)
-        val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
         val request = body ?: emptyMap()
-        if (request.keys.any { it !in setOf("title", "initialRequest") } ||
-            request.values.any { it !is String } || ((request["title"] as? String)?.trim()?.length ?: 0) > MAX_TITLE) {
+        if (request.keys.any { it !in RELAUNCH_FIELDS } || request.values.any { it !is String }) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         }
         val key = idempotencyKey?.trim()?.takeIf { KEY_PATTERN.matches(it) }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+        val id = requireWorkflowId(workflowId)
+        val caller = resolveCaller(user, namespaceId)
+        val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
         val overrides = RelaunchWorkflowRunService.RelaunchOverrides(request.containsKey("title"), request["title"] as? String, request.containsKey("initialRequest"), request["initialRequest"] as? String)
         val plan = relaunchWorkflowRunService.prepare(caller.scope, namespace, id, overrides, "svc:${caller.userId}:$key")
         assertWorkflowTypeAllowed(caller.scope, plan.workflowType)
@@ -446,7 +476,7 @@ class WorkstreamServiceController(
         const val MAX_LIST_LIMIT = 200
         const val MAX_TITLE = 200
 
-        val ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+        val ID_PATTERN = WorkflowIdentifiers.WORKFLOW_ID_PATTERN
         val STEP_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
         val KEY_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
         val TICKET_PATTERN = WorkflowTicket.WORKSTREAM_START_PATTERN
@@ -454,6 +484,7 @@ class WorkstreamServiceController(
         val DEFINITION_HASH_PATTERN = Regex("^[0-9a-f]{64}$")
         val REASON_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
         val START_FIELDS = setOf("workflowType", "title", "ticket", "initialRequest", "definitionVersion", "definitionHash")
+        val RELAUNCH_FIELDS = setOf("title", "initialRequest")
         val RETRY_FIELDS = setOf("stepId", "expectedRevision", "reasonCode")
     }
 }

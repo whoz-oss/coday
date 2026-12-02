@@ -142,8 +142,16 @@
         </button>
       }
 
-      @if (!r.parentRunId) {
-        <button mat-stroked-button class="sf-secondary" (click)="action.emit('relaunch')" data-run-relaunch title="Start a new independent run with the same workflow, ticket and instructions"><mat-icon>replay</mat-icon>Relaunch</button>
+      @if (r.governed && !r.parentRunId) {
+        <button
+          mat-stroked-button
+          class="sf-secondary"
+          (click)="action.emit('relaunch')"
+          data-run-relaunch
+          title="Start a new independent run with the same workflow, ticket and instructions"
+        >
+          <mat-icon>replay</mat-icon>Relaunch
+        </button>
       }
       <span class="sf-spacer"></span>
       <button mat-stroked-button class="sf-danger" (click)="action.emit('remove')">Remove</button>

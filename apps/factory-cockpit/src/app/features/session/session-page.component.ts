@@ -16,7 +16,10 @@ import { MatExpansionModule } from '@angular/material/expansion'
 import { MatIconModule } from '@angular/material/icon'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { MatDialog } from '@angular/material/dialog'
-import { RelaunchRunDialogComponent, RelaunchRunDialogResult } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
+import {
+  RelaunchRunDialogComponent,
+  RelaunchRunDialogResult,
+} from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { combineLatest, distinctUntilChanged, map, tap } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import { FactoryRun, TimelineBlock } from '../../core/models'
@@ -215,9 +218,15 @@ export class SessionPageComponent implements OnDestroy {
   }
 
   protected openRelaunch(run: FactoryRun): void {
-    this.dialog.open(RelaunchRunDialogComponent, { width: '560px', data: { run } }).afterClosed()
-      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: RelaunchRunDialogResult | undefined) => {
-        if (result) void this.router.navigate(['/sessions', result.workflowId], { queryParams: { namespaceId: result.namespaceId } })
+    this.dialog
+      .open(RelaunchRunDialogComponent, { width: '560px', data: { workflowId: run.id, namespaceId: run.namespaceId } })
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: RelaunchRunDialogResult | undefined) => {
+        if (result)
+          void this.router.navigate(['/sessions', result.workflowId], {
+            queryParams: { namespaceId: result.namespaceId },
+          })
       })
   }
 

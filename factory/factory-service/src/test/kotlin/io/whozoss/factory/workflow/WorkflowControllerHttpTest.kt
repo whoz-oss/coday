@@ -783,6 +783,37 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(workflowRepository.listInstances(scope, namespace)).hasSize(before)
     }
 
+    @Test
+    fun `relaunch validates title before looking up a removed source`() {
+        registerWorkstream()
+        registerDefinition()
+        val source = data(createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "long-title-source").body)["workflowId"] as String
+        service.remove(scope, namespace, source)
+
+        assertInvalidStart(relaunch(source, "long-title", mapOf("namespaceId" to namespace, "title" to "x".repeat(201))))
+    }
+
+    @Test
+    fun `relaunch validates instructions before looking up a removed source`() {
+        registerWorkstream()
+        registerDefinition()
+        val source = data(createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "long-text-source").body)["workflowId"] as String
+        service.remove(scope, namespace, source)
+
+        assertInvalidStart(relaunch(source, "long-text", mapOf("namespaceId" to namespace, "initialRequest" to "x".repeat(4001))))
+    }
+
+    @Test
+    fun `relaunch validates overrides before resolving a replay`() {
+        registerWorkstream()
+        registerDefinition()
+        val source = data(createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "long-replay-source").body)["workflowId"] as String
+        assertThat(relaunch(source, "long-replay").statusCode).isEqualTo(HttpStatus.CREATED)
+
+        assertInvalidStart(relaunch(source, "long-replay", mapOf("namespaceId" to namespace, "title" to "x".repeat(201))))
+        assertInvalidStart(relaunch(source, "long-replay", mapOf("namespaceId" to namespace, "initialRequest" to "x".repeat(4001))))
+    }
+
     private fun assertInvalidStart(response: ResponseEntity<Map<String, Any?>>) {
         assertThat(response.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
         assertThat((response.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("INVALID_START_REQUEST")

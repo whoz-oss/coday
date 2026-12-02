@@ -29,6 +29,8 @@ import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
   extractAttempts,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
+  RelaunchContext,
   mapProjectionToSessionDetail,
   mapSessionDetailToRunSummary,
   namespaceOf,
@@ -1011,10 +1013,56 @@ export class FactoryStore implements OnDestroy {
       : undefined
   }
 
-  relaunchRun(workflowId: string, payload: { title?: string; initialRequest?: string }, idempotencyKey: string, namespaceId?: string): Observable<RelaunchWorkflowRunResponse> {
+  loadRelaunchContext(workflowId: string, namespaceId?: string): Observable<RelaunchContext> {
     const ns = namespaceId ?? this.namespaceFor(workflowId)
-    if (!ns) return throwError(() => ({ code: 'NAMESPACE_UNAVAILABLE', message: 'Namespace is unavailable.', status: 0, raw: null } satisfies FactoryApiError))
-    return this.api.relaunchWorkflowRun(workflowId, { ...payload, namespaceId: ns }, idempotencyKey).pipe(tap(() => this.refresh()))
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api.getWorkflow(workflowId, ns).pipe(
+      map((snapshot) => {
+        const state = (snapshot as { state?: unknown } | null)?.state
+        if (state !== 'existing') {
+          const code =
+            state === 'removed' ? 'WORKFLOW_REMOVED' : state === 'purged' ? 'WORKFLOW_PURGED' : 'WORKFLOW_NOT_FOUND'
+          throw {
+            code,
+            message: 'The source run is no longer available.',
+            status: 0,
+            raw: snapshot,
+          } satisfies FactoryApiError
+        }
+        return mapSnapshotToRelaunchContext(snapshot)
+      })
+    )
+  }
+
+  relaunchRun(
+    workflowId: string,
+    payload: { title?: string; initialRequest?: string },
+    idempotencyKey: string,
+    namespaceId?: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api
+      .relaunchWorkflowRun(workflowId, { ...payload, namespaceId: ns }, idempotencyKey)
+      .pipe(tap(() => this.refresh()))
   }
 
   /** Reply to a human interaction, then re-fetch the authoritative state. */

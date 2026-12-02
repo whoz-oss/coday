@@ -648,7 +648,7 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
   const relations = asObject(obj['relations']) ?? asObject(asObject(obj['instance'])?.['relations'])
   const namespaceId = namespaceOf(snapshot)
   const instance = asObject(obj['instance'])
-  const ticket = getString(relations, 'ticket') ?? getString(instance, 'ticket')
+  const ticket = getString(relations, 'ticket')
   const branch = getString(relations, 'branch') ?? ticket
   const workflowType = getString(projection, 'workflowType')
   const title = getString(projection, 'title')
@@ -658,6 +658,7 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
 
   const factoryRun: FactoryRun = {
     id: run.id,
+    governed: obj['governanceMode'] === 'governed',
     title: name,
     project: namespaceId ?? ticket ?? 'coday',
     status: forcedStatus ?? (run.status === 'failed' ? 'failed' : deriveRunStatus(state, run.status)),
@@ -668,12 +669,8 @@ export function mapProjectionToFactoryRun(snapshot: unknown, forcedStatus?: Sand
     run,
   }
   if (namespaceId) factoryRun.namespaceId = namespaceId
-  const definitionVersion = getString(obj, 'definitionVersion') ?? getString(instance, 'definitionVersion')
-  const initialRequest = readControllerRequest(obj, projection)?.text
-  const parentRunId = getString(instance, 'runId') ?? getString(relations, 'runId')
-  if (definitionVersion) factoryRun.definitionVersion = definitionVersion
-  if (initialRequest?.trim()) factoryRun.initialRequest = initialRequest
-  if (typeof instance?.['caseTitleExplicit'] === 'boolean') factoryRun.caseTitleExplicit = instance['caseTitleExplicit']
+  const directParent = getString(instance, 'runId')
+  const parentRunId = directParent?.trim() ? directParent : getString(relations, 'runId')
   if (parentRunId?.trim()) factoryRun.parentRunId = parentRunId
   if (workflowType) factoryRun.workflowType = workflowType
   if (ticket) factoryRun.ticket = ticket

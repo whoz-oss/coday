@@ -7,6 +7,7 @@ import { RunCardComponent } from './run-card.component'
 import { of } from 'rxjs'
 
 const run: FactoryRun = {
+  governed: true,
   id: 'wf-1',
   title: 'wf-1',
   project: 'ns-1',
@@ -213,6 +214,7 @@ describe('RunCardComponent', () => {
     host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
     expect(actions).toEqual(['relaunch'])
     expect(host.querySelector('.actions .sf-spacer')?.nextElementSibling?.textContent).toContain('Remove')
+    expect(render({ ...run, governed: false }).querySelector('[data-run-relaunch]')).toBeNull()
     expect(render({ ...run, parentRunId: 'parent' }).querySelector('[data-run-relaunch]')).toBeNull()
     expect(render({ ...run, status: 'destroyed' }).querySelector('[data-run-relaunch]')).toBeNull()
   })

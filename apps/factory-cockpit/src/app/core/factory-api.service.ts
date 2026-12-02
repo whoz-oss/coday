@@ -235,8 +235,15 @@ export interface CreateWorkflowRunResponse {
   revision: number
 }
 
-export interface RelaunchWorkflowRunRequest { namespaceId: string; title?: string; initialRequest?: string }
-export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse { sourceWorkflowId: string; namespaceId: string }
+export interface RelaunchWorkflowRunRequest {
+  namespaceId: string
+  title?: string
+  initialRequest?: string
+}
+export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
+  sourceWorkflowId: string
+  namespaceId: string
+}
 
 /** Body of a governed research-resumption command. */
 export interface ResearchResumptionRequest {
@@ -502,9 +509,19 @@ export class FactoryApiService {
     )
   }
 
-  relaunchWorkflowRun(workflowId: string, payload: RelaunchWorkflowRunRequest, idempotencyKey: string): Observable<RelaunchWorkflowRunResponse> {
+  relaunchWorkflowRun(
+    workflowId: string,
+    payload: RelaunchWorkflowRunRequest,
+    idempotencyKey: string
+  ): Observable<RelaunchWorkflowRunResponse> {
     const namespaceId = requireNamespaceId(payload.namespaceId)
-    return this.post<RelaunchWorkflowRunResponse>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/relaunch`, { ...payload, namespaceId }, namespaceId, undefined, idempotencyKey)
+    return this.post<RelaunchWorkflowRunResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/relaunch`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
   }
 
   /**

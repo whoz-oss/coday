@@ -44,6 +44,7 @@ function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
   const id = overrides.id ?? 'wf-1'
   return {
     id,
+    governed: true,
     title: `Run ${id}`,
     project: 'ns-1',
     namespaceId: 'ns-1',
@@ -232,7 +233,10 @@ describe('WorkstreamsPageComponent', () => {
     const store = createStore({ workstreams: [createWorkstream('ns-1', [run])] })
     const { host, dialog } = await setup(store)
     host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
-    expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, { width: '560px', data: { run } })
+    expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, {
+      width: '560px',
+      data: { workflowId: run.id, namespaceId: run.namespaceId },
+    })
   })
 
   describe('lifecycle actions', () => {

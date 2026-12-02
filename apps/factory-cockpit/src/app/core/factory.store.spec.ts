@@ -228,6 +228,16 @@ describe('FactoryStore', () => {
   })
 
   describe('run relaunch', () => {
+    it('loads relaunch context from the scoped detail', () => {
+      flushNamespaces()
+      let context: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe((value) => (context = value))
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: { ...snapshot, state: 'existing' } })
+      expect(context).toEqual(expect.objectContaining({ workflowId: 'wf-1', title: 'Real workflow', ticket: 'ABC-1' }))
+    })
+
     it('propagates the result and refreshes on success', () => {
       flushInitialWorkflows([snapshot])
       flushEnrichment()
@@ -247,7 +257,9 @@ describe('FactoryStore', () => {
       expect(missing).toEqual(expect.objectContaining({ code: 'NAMESPACE_UNAVAILABLE' }))
       let failure: unknown
       store.relaunchRun('wf-1', {}, 'key', 'ns-1').subscribe({ error: (error) => (failure = error) })
-      http.expectOne((r) => r.url.endsWith('/wf-1/relaunch')).flush({ error: { code: 'WORKFLOW_REMOVED', message: 'Removed' } }, { status: 409, statusText: 'Conflict' })
+      http
+        .expectOne((r) => r.url.endsWith('/wf-1/relaunch'))
+        .flush({ error: { code: 'WORKFLOW_REMOVED', message: 'Removed' } }, { status: 409, statusText: 'Conflict' })
       expect(failure).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
     })
   })

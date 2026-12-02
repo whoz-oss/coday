@@ -2,17 +2,54 @@ import { TestBed } from '@angular/core/testing'
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog'
 import { Subject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
-import { FactoryRun } from '../../core/models'
 import { RelaunchRunDialogComponent } from './relaunch-run-dialog.component'
 
 describe('RelaunchRunDialogComponent', () => {
+  it('disables submission while loading and shows a load error', async () => {
+    const loading = new Subject<never>()
+    const store = { loadRelaunchContext: jest.fn().mockReturnValue(loading), relaunchRun: jest.fn() }
+    await TestBed.configureTestingModule({
+      imports: [RelaunchRunDialogComponent],
+      providers: [
+        { provide: FactoryStore, useValue: store },
+        { provide: MAT_DIALOG_DATA, useValue: { workflowId: 'source', namespaceId: 'ns' } },
+        { provide: MatDialogRef, useValue: { close: jest.fn(), disableClose: false } },
+      ],
+    }).compileComponents()
+    const fixture = TestBed.createComponent(RelaunchRunDialogComponent)
+    fixture.detectChanges()
+    const host = fixture.nativeElement as HTMLElement
+    expect(host.querySelector('mat-spinner')).not.toBeNull()
+    expect(host.querySelector<HTMLButtonElement>('[data-relaunch-submit]')?.disabled).toBe(true)
+    loading.error({ message: 'Cannot load source' })
+    fixture.detectChanges()
+    expect(host.querySelector('[data-relaunch-error]')?.textContent).toContain('Cannot load source')
+    expect(host.querySelector<HTMLButtonElement>('[data-relaunch-submit]')?.disabled).toBe(true)
+  })
+
   it('submits unchanged values as inheritance and closes with the new identity', async () => {
-    const store = { relaunchRun: jest.fn().mockReturnValue(of({ workflowId: 'new', namespaceId: 'ns' })) }
+    const store = {
+      loadRelaunchContext: jest.fn().mockReturnValue(
+        of({
+          workflowId: 'source',
+          namespaceId: 'ns',
+          title: 'Original',
+          workflowType: 'delivery',
+          ticket: 'WZ-1',
+          initialRequest: 'Details',
+        })
+      ),
+      relaunchRun: jest.fn().mockReturnValue(of({ workflowId: 'new', namespaceId: 'ns' })),
+    }
     const ref = { close: jest.fn(), disableClose: false }
-    const run = { id: 'source', namespaceId: 'ns', title: 'Original', workflowType: 'delivery', ticket: 'WZ-1', initialRequest: 'Details' } as FactoryRun
-    await TestBed.configureTestingModule({ imports: [RelaunchRunDialogComponent], providers: [
-      { provide: FactoryStore, useValue: store }, { provide: MAT_DIALOG_DATA, useValue: { run } }, { provide: MatDialogRef, useValue: ref },
-    ] }).compileComponents()
+    await TestBed.configureTestingModule({
+      imports: [RelaunchRunDialogComponent],
+      providers: [
+        { provide: FactoryStore, useValue: store },
+        { provide: MAT_DIALOG_DATA, useValue: { workflowId: 'source', namespaceId: 'ns' } },
+        { provide: MatDialogRef, useValue: ref },
+      ],
+    }).compileComponents()
     const fixture = TestBed.createComponent(RelaunchRunDialogComponent)
     fixture.detectChanges()
     const host = fixture.nativeElement as HTMLElement
@@ -25,12 +62,28 @@ describe('RelaunchRunDialogComponent', () => {
 
   it('retains edits and reuses the key for an identical retry', async () => {
     const request = new Subject<never>()
-    const store = { relaunchRun: jest.fn().mockReturnValue(request) }
+    const store = {
+      loadRelaunchContext: jest.fn().mockReturnValue(
+        of({
+          workflowId: 'source',
+          namespaceId: 'ns',
+          title: 'Original',
+          workflowType: 'delivery',
+          definitionVersion: '1.0.0',
+          initialRequest: 'Details',
+        })
+      ),
+      relaunchRun: jest.fn().mockReturnValue(request),
+    }
     const ref = { close: jest.fn(), disableClose: false }
-    const run = { id: 'source', namespaceId: 'ns', title: 'Original', workflowType: 'delivery', definitionVersion: '1.0.0', initialRequest: 'Details' } as FactoryRun
-    await TestBed.configureTestingModule({ imports: [RelaunchRunDialogComponent], providers: [
-      { provide: FactoryStore, useValue: store }, { provide: MAT_DIALOG_DATA, useValue: { run } }, { provide: MatDialogRef, useValue: ref },
-    ] }).compileComponents()
+    await TestBed.configureTestingModule({
+      imports: [RelaunchRunDialogComponent],
+      providers: [
+        { provide: FactoryStore, useValue: store },
+        { provide: MAT_DIALOG_DATA, useValue: { workflowId: 'source', namespaceId: 'ns' } },
+        { provide: MatDialogRef, useValue: ref },
+      ],
+    }).compileComponents()
     const fixture = TestBed.createComponent(RelaunchRunDialogComponent)
     fixture.detectChanges()
     const host = fixture.nativeElement as HTMLElement

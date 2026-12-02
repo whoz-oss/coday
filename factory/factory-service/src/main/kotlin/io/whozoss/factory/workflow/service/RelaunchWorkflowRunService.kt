@@ -23,7 +23,22 @@ class RelaunchWorkflowRunService(
     data class RelaunchOverrides(
         val titleSet: Boolean = false, val title: String? = null,
         val initialRequestSet: Boolean = false, val initialRequest: String? = null,
-    )
+    ) {
+        fun validate() {
+            if ((title?.trim()?.length ?: 0) > CreateWorkflowRunService.TITLE_MAX) {
+                throw workflowException(
+                    WorkflowErrorCodes.INVALID_START_REQUEST,
+                    "title must not exceed ${CreateWorkflowRunService.TITLE_MAX} characters.",
+                )
+            }
+            if ((initialRequest?.trim()?.length ?: 0) > CreateWorkflowRunService.INITIAL_REQUEST_MAX) {
+                throw workflowException(
+                    WorkflowErrorCodes.INVALID_START_REQUEST,
+                    "initialRequest must not exceed ${CreateWorkflowRunService.INITIAL_REQUEST_MAX} characters.",
+                )
+            }
+        }
+    }
     data class RelaunchPlan(
         val sourceWorkflowId: String, val targetWorkflowId: String, val replay: Boolean,
         val workflowType: String, val command: CreateWorkflowRunService.Command,
@@ -34,7 +49,14 @@ class RelaunchWorkflowRunService(
      * A remove followed by purge between this read and start's lookup can still recreate the id;
      * closing that existing create-run race requires a common start/purge fence.
      */
-    fun prepare(scope: TenantScope, namespaceId: String, sourceWorkflowId: String, overrides: RelaunchOverrides, idempotencyKey: String): RelaunchPlan {
+    fun prepare(
+        scope: TenantScope,
+        namespaceId: String,
+        sourceWorkflowId: String,
+        overrides: RelaunchOverrides,
+        idempotencyKey: String,
+    ): RelaunchPlan {
+        overrides.validate()
         val identity = RunIdentity.Relaunch(sourceWorkflowId)
         val target = createWorkflowRunService.workflowIdFor(scope, namespaceId, identity, idempotencyKey)
         val fingerprint = buildMap<String, Any?> {

@@ -449,12 +449,43 @@ paths:
               type: object
               additionalProperties: {}
       responses:
-        "200":
-          description: OK
+        "201":
+          description: New independent run created.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+        "200":
+          description: Idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+        "400":
+          description: "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: WORKSTREAM_BOUNDARY_VIOLATION or WORKSTREAM_NAMESPACE_MAPPING_INVALID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows:
     get:
       tags:
@@ -842,23 +873,24 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "400":
-          description: Invalid request.
+          description: "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Workflow or definition not found.
+          description: WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+                $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: "Run, definition, inputs or identity conflict."
+          description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/purge:
     post:
       tags:
@@ -2843,6 +2875,24 @@ components:
           additionalProperties: {}
       required:
       - data
+    ErrorDetail:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+      required:
+      - code
+      - message
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+      required:
+      - error
     OracleRunRequest:
       type: object
       properties:
@@ -2913,24 +2963,6 @@ components:
       required:
       - expectedRevision
       - namespaceId
-    ErrorDetail:
-      type: object
-      properties:
-        code:
-          type: string
-        message:
-          type: string
-        details: {}
-      required:
-      - code
-      - message
-    ErrorResponse:
-      type: object
-      properties:
-        error:
-          $ref: "#/components/schemas/ErrorDetail"
-      required:
-      - error
     ReleaseEnvironmentRequest:
       type: object
       properties:

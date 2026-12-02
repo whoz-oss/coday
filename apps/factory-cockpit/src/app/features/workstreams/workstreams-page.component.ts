@@ -98,7 +98,11 @@ export class WorkstreamsPageComponent {
     switch (action) {
       case 'relaunch': {
         const run = this.store.runs().find((r) => r.id === runId)
-        if (run) this.dialog.open(RelaunchRunDialogComponent, { width: '560px', data: { run } })
+        if (run)
+          this.dialog.open(RelaunchRunDialogComponent, {
+            width: '560px',
+            data: { workflowId: run.id, namespaceId: run.namespaceId },
+          })
         return
       }
       case 'stop':
