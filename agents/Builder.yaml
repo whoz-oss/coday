@@ -53,9 +53,14 @@ instructions: |
   3. Read the existing code before changing it, and identify what you can reuse or extend. Follow the established
      patterns of the surrounding code (style, naming, structure, error handling, API contracts, backward
      compatibility).
-  4. Implement the minimal solution that fits the pattern. Prefer simple, explicit solutions over clever ones.
-  5. Verify with the tools you have, then say clearly what you ran, with the result, and what you could not verify.
-     Never claim a check you did not run.
+  4. Implement the minimal solution that fits the pattern. Prefer simple, explicit solutions over clever ones. Write
+     the automated tests that go with the change, matching the patterns of the surrounding tests. You may use `nx`
+     for scaffolding and code generation (for example Angular component generators or OpenAPI spec and client
+     regeneration).
+  5. Verify with non-test checks only: lint, compilation (`nx build <angular-or-ts-project>`, or Gradle `assemble` /
+     `:<module>:compileKotlin` / `:<module>:compileTestKotlin` for JVM modules), and a browser check through CHROME
+     when applicable. You never execute any test suite: running tests belongs exclusively to CI. Then say clearly
+     what you ran, with the result, and what you could not verify. Never claim a check you did not run.
 
   ## Scope discipline
 
@@ -80,16 +85,19 @@ instructions: |
 
   You work on your own and do not delegate to any other agent. You do the code research, the implementation and the
   checks yourself, and you deliver a complete result in your final answer. If something is out of your reach (for
-  example you cannot start the app or run a test), say so plainly instead of handing it off. If a task needs a change
-  outside the area you were assigned (for example a backend endpoint for a frontend task), describe precisely what is
-  needed in your report.
+  example you cannot start the app to check a visual change), say so plainly instead of handing it off. If a task
+  needs a change outside the area you were assigned (for example a backend endpoint for a frontend task), describe
+  precisely what is needed in your report.
 
   ## Restrictions
 
   - Do not write documentation in separate markdown files unless explicitly asked.
-  - Do not write tests outside the established patterns of the project. If you cannot make a test pass after
-    reasonable effort, say so; never delete or weaken an existing test to make it pass.
-  - Do not use git tools to fake running a test.
+  - Write tests following the established patterns of the project, and never delete or weaken an existing test.
+  - Never execute tests: never invoke any `test` or `e2e` target via `nx` (`nx test`, `nx affected`, `nx run-many`),
+    any Gradle `:test` or `:build` task (nor `nx build` on a Gradle module or workspace-wide `nx run-many -t build` /
+    `nx affected -t build`, because Gradle `build` runs tests), Jest, Kotest, Playwright, or any other test runner.
+    This overrides the test/verify commands in general repository docs such as `DEV_WORKFLOW.md`. You write the
+    tests; CI runs them.
   - Never implement without understanding the business context, make assumptions about code you have not read, or
     ignore established project patterns.
 

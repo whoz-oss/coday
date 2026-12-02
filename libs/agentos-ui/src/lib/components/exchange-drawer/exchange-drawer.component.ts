@@ -90,7 +90,8 @@ interface ExchangeNameForm {
  *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin) upload / delete.
  *
  * Selecting a file swaps the list for the content viewer (narrow drawer); the viewer's back
- * button returns to the lists. A section is hidden entirely when not visible (forbidden →
+ * button returns to the lists. In `page` mode (namespace settings) the lists and the viewer sit side by side, with no
+ * header and no case section. A section is hidden entirely when not visible (forbidden →
  * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (retry banner) / empty
  * (empty-state) / ready (list).
  *
@@ -118,6 +119,12 @@ interface ExchangeNameForm {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ExchangeDrawerComponent {
+  /**
+   * 'drawer' (default): narrow panel, both scopes, the viewer replaces the lists. 'page': namespace only, no header,
+   * lists and viewer side by side, no selection composer (no case to receive it).
+   */
+  readonly mode = input<'drawer' | 'page'>('drawer')
+  protected readonly pageMode = computed(() => this.mode() === 'page')
   readonly caseId = input<string | null>(null)
   readonly environmentActive = input(false)
   // ── Case scope ──────────────────────────────────────────────────────────────

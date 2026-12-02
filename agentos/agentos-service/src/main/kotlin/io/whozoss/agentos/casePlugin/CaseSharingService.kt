@@ -1,5 +1,7 @@
 package io.whozoss.agentos.casePlugin
 
+import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseAddedNotifier
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.membership.findGuestAdmins
 import io.whozoss.agentos.membership.findInviteesOutsideNamespace
@@ -40,6 +42,9 @@ import java.util.UUID
  *
  * It only grants or changes roles, never revokes.
  *
+ * Once the grant is applied, each user newly added to the case (no relation on it before, never the caller) is
+ * notified through [CaseAddedNotifier], best-effort: a notification failure never fails the share.
+ *
  * ## Why this service injects repositories, not [io.whozoss.agentos.caseFlow.CaseService]
  *
  * Same constraint as [CaseToolService]: `CaseService -> AgentService -> ToolRegistryService -> plugins`, so a
@@ -51,6 +56,7 @@ class CaseSharingService(
     private val caseRepository: CaseRepository,
     private val permissionService: PermissionService,
     private val userService: UserService,
+    private val caseAddedNotifier: CaseAddedNotifier,
 ) {
     /**
      * Applies the share and returns the resulting members of the case.
@@ -59,7 +65,7 @@ class CaseSharingService(
      *   other failure is thrown as is.
      */
     fun share(request: CaseShareRequest): List<MemberItem> {
-        requireCanShare(request)
+        val case = requireCanShare(request)
         val users = resolveUsers(request.members)
         val entries = toShareEntries(request, users)
         val externalIdById = users.associate { (user, _) -> user.id.toString() to user.externalId }
@@ -90,11 +96,14 @@ class CaseSharingService(
             )
         }
 
-        permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries)
+        // Read before the write: after it, nobody can tell who was already on the case.
+        val onCaseBefore = permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, entries.map { it.first }).keys
+        val applied = permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries).toSet()
         logger.info {
             "[CaseSharing] case ${request.caseId} shared by user ${request.callerUserId}: " +
                 "${entries.size} entry(ies) applied"
         }
+        notifyAdded(request, case, entries, onCaseBefore, applied)
         return resolveMembers(
             request.caseId,
             EntityType.CASE,
@@ -104,8 +113,8 @@ class CaseSharingService(
         )
     }
 
-    /** Case WRITE first, then existence and namespace: all refused as one and the same NOT_FOUND. */
-    private fun requireCanShare(request: CaseShareRequest) {
+    /** Case WRITE first, then existence and namespace: all refused as one and the same NOT_FOUND. Returns the case. */
+    private fun requireCanShare(request: CaseShareRequest): Case {
         val canWrite =
             permissionService.hasPermission(
                 request.callerUserId.toString(),
@@ -113,11 +122,40 @@ class CaseSharingService(
                 request.caseId.toString(),
                 Action.WRITE,
             )
-        val inNamespace =
-            canWrite &&
-                caseRepository.findByIds(listOf(request.caseId)).firstOrNull()?.namespaceId == request.callerNamespaceId
-        if (!inNamespace) {
-            refuse(CaseShareRefusal.NOT_FOUND, "No such case, or you may not share it.")
+        val case =
+            canWrite
+                .takeIf { it }
+                ?.let { caseRepository.findByIds(listOf(request.caseId)).firstOrNull() }
+                ?.takeIf { it.namespaceId == request.callerNamespaceId }
+        return case ?: refuse(CaseShareRefusal.NOT_FOUND, "No such case, or you may not share it.")
+    }
+
+    /**
+     * Tells the users the share really added. The caller is never in [entries]; a user already on the case before is a
+     * role change, not an addition. Never throws: the share is done.
+     */
+    private fun notifyAdded(
+        request: CaseShareRequest,
+        case: Case,
+        entries: List<Pair<String, PermissionRelation?>>,
+        onCaseBefore: Set<String>,
+        applied: Set<String>,
+    ) {
+        try {
+            val added =
+                entries
+                    .mapNotNull { (userId, role) ->
+                        role?.takeIf { userId !in onCaseBefore && userId in applied }?.let { UUID.fromString(userId) to it }
+                    }.toMap()
+            val initiator = added.takeIf { it.isNotEmpty() }?.let { userService.findByIds(listOf(request.callerUserId)).firstOrNull() }
+            when {
+                added.isEmpty() -> Unit
+                initiator == null ->
+                    logger.warn { "[CaseSharing] initiator ${request.callerUserId} not found: no notification sent" }
+                else -> caseAddedNotifier.notifyAdded(case, initiator, added)
+            }
+        } catch (e: Exception) {
+            logger.warn(e) { "[CaseSharing] could not notify the users added to case ${request.caseId}" }
         }
     }
 

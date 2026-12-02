@@ -16,7 +16,7 @@ Open with `FILES` the documents that match the task, and follow them over this s
 - `apps/client/docs/angular-guidelines.md`: mandatory Angular patterns (standalone, `inject()`, `@if`/`@for`, signals, typed forms, OnPush)
 - `apps/client/docs/architecture.md`: layout of the client and the two frontends
 - `apps/client/docs/entity-crud-pattern.md`: when building list/form/detail pages for an entity
-- `apps/client/docs/nx-tasks.md`: build, lint, test and client generation commands
+- `apps/client/docs/nx-tasks.md`: build, lint and client generation commands (ignore any `test` command or workspace-wide `run-many` / `affected` `build` command it lists: see below)
 - `libs/design-system/GUIDELINES.md`: when touching `ds-*` primitives, tokens or the type scale
 - `libs/agentos-ui/GUIDELINES.md`: when touching AgentOS pages, themes or page patterns
 - `libs/agentos-api-client/GUIDELINES.md`: when consuming or regenerating the API client
@@ -52,15 +52,25 @@ Open with `FILES` the documents that match the task, and follow them over this s
   `libs/agentos-api-client/src/custom/`. The generated client follows `agentos/openapi/agentos-openapi.yaml`,
   itself generated from the Kotlin controllers.
 
-## Verification
+## Tests
 
-Run what applies and report exactly what you ran and what you could not run:
+Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code, but **never
+execute them**: no `nx test`, no Jest, no Playwright/e2e run. CI is the only runner of tests.
+
+## Code generation and verification
+
+`nx` may be used for scaffolding and generation (for example `pnpm nx g @nx/angular:component ...` or
+`pnpm nx run agentos-api-client:generate-client`) and for non-test checks on Angular/TypeScript projects (`client`,
+`factory-cockpit`, `design-system`, `agentos-ui`, `agentos-api-client`). Run what applies and report exactly what you
+ran and what you could not run:
 
 ```bash
 pnpm nx lint <project>
-pnpm nx test <project>
 pnpm nx build <project>
-pnpm nx affected -t lint test
+pnpm nx affected -t lint
 ```
+
+Never invoke a `test` or e2e target (directly or through `nx affected` / `nx run-many`), and never run workspace-wide
+`nx run-many -t build` or `nx affected -t build` (those include Gradle modules whose `build` target runs tests).
 
 For a visible change, check it in the browser when a CHROME integration and a running stack are available.

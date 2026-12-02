@@ -48,18 +48,21 @@ Open with `FILES` the documents that match the task, and follow them over this s
 
 ## Tests
 
-Follow the existing patterns only (Kotest `StringSpec`, MockK, unit specs without Spring context, integration specs
-with the `test` profile). If a test cannot be made to pass after reasonable effort, say so instead of weakening it.
+Write tests following the existing patterns only (Kotest `StringSpec`, MockK, `*UnitSpec` without Spring context,
+`*IntegrationSpec` with the `test` profile). Never delete or weaken an existing test. **Do not run any test
+command**: CI executes the test suite.
 
 ## Verification
 
 Use the `PROJECT_SCRIPTS` tools (`gradle`, `nx`) when available; otherwise the commands below from the repository root:
 
 ```bash
-cd agentos && ./gradlew :agentos-service:test --tests <TestClass>
-cd agentos && ./gradlew :agentos-sdk:test
-pnpm nx test agentos-service
+cd agentos && ./gradlew :agentos-service:compileKotlin :agentos-service:compileTestKotlin
+cd agentos && ./gradlew :agentos-sdk:compileKotlin :agentos-sdk:compileTestKotlin
+pnpm nx run agentos-service:assemble
 pnpm nx run agentos-service:check-openapi-spec
 ```
+
+Replace `:agentos-service` with `:<plugin-module>` when changing a plugin (for example `:agentos-git-plugin:compileKotlin :agentos-git-plugin:compileTestKotlin`). Never invoke a Gradle `test` or `build` task (in Gradle, `build` runs `test`), an `nx test` target, or `nx build` on a Gradle module (including via `nx run-many` / `nx affected`): tests are run by CI only.
 
 Report exactly what you ran and what you could not run (Java 25 is required for the JVM services).

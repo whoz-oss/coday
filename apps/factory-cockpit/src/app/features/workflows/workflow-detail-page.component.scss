@@ -118,6 +118,18 @@ p {
   border-radius: 8px;
 }
 
+/* Read-only marker of an archived (DEPRECATED) definition. */
+.wf-archived-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--sf-text-muted);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-pill, 0);
+  background: var(--color-surface-muted);
+}
+
 .page {
   display: flex;
   flex-direction: column;

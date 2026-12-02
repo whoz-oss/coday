@@ -111,6 +111,35 @@ describe('GlobalStreamService', () => {
     expect(events).toEqual([])
   })
 
+  it('exposes the notification signals apart from the case events and the invalidations', () => {
+    configure(false)
+    const signals: string[] = []
+    const events: CaseEvent[] = []
+    const invalidated: string[] = []
+    service.notificationSignals$.subscribe((id) => signals.push(id))
+    service.caseEvents$.subscribe((event) => events.push(event))
+    service.caseListInvalidations$.subscribe((namespaceId) => invalidated.push(namespaceId))
+    service.start()
+
+    messages$.next({ kind: 'notification-created', notificationId: 'n-1' })
+    messages$.next(caseEventMessage)
+
+    expect(signals).toEqual(['n-1'])
+    expect(events).toEqual([caseEvent])
+    expect(invalidated).toEqual([])
+  })
+
+  it('relays a notification signal to the other tabs, like any other message', async () => {
+    configure(true)
+    service.start()
+    becomeStreamOwner()
+    await Promise.resolve()
+
+    messages$.next({ kind: 'notification-created', notificationId: 'n-1' })
+
+    expect(broadcastGlobalMessage).toHaveBeenCalledWith({ kind: 'notification-created', notificationId: 'n-1' }, 'u-1')
+  })
+
   it('relays what it reads to the other tabs', async () => {
     configure(true)
     service.start()

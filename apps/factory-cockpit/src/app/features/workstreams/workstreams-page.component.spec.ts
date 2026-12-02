@@ -417,6 +417,18 @@ describe('WorkstreamsPageComponent', () => {
     })
   })
 
+  it('remembers the workstream picked in the selector, and forgets it for All workstreams', async () => {
+    const store = createStore()
+    await setup(store)
+    const page = fixture.componentInstance as unknown as { selectNamespace(id: string): void }
+
+    page.selectNamespace('ns-9')
+    expect(store.selectNamespace).toHaveBeenLastCalledWith('ns-9', { remember: true })
+
+    page.selectNamespace('')
+    expect(store.selectNamespace).toHaveBeenLastCalledWith(null, { remember: true })
+  })
+
   it('sets the Workstreams breadcrumb pointing at /workstreams', async () => {
     const { host } = await setup(createStore())
     expect(host).toBeTruthy()

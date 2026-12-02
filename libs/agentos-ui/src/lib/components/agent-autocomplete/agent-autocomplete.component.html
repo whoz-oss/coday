@@ -1,4 +1,9 @@
 <ul class="agent-autocomplete" role="listbox" aria-label="Mentions">
+  @if (grouped()) {
+    @if (agents().length > 0) {
+      <li class="agent-autocomplete__group-label" role="presentation">Agents</li>
+    }
+  }
   @for (agent of agents(); track agent.id; let i = $index) {
     <li
       #agentItem
@@ -15,6 +20,15 @@
       @if (agent.description) {
         <span class="agent-autocomplete__description">{{ agent.description }}</span>
       }
+    </li>
+  }
+  @if (grouped()) {
+    <li
+      class="agent-autocomplete__group-label"
+      [class.agent-autocomplete__group-label--separated]="agents().length > 0"
+      role="presentation"
+    >
+      People
     </li>
   }
   @for (member of members(); track member.id; let i = $index) {

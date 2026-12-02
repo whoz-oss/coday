@@ -82,6 +82,7 @@ describe('FactoryStore', () => {
 
   beforeEach(() => {
     FakeEventSource.instances = []
+    localStorage.clear()
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
@@ -101,6 +102,183 @@ describe('FactoryStore', () => {
   function flushNamespaces(items: unknown = []): void {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
   }
+
+  describe('remembered workstream', () => {
+    const STORAGE_KEY = 'factory-cockpit.selected-namespace'
+
+    /** A store created after the storage was prepared, as on a fresh visit. */
+    function freshStore(): { store: FactoryStore; http: HttpTestingController } {
+      http.match(() => true)
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: EVENT_SOURCE_FACTORY,
+            useValue: (url: string) => new FakeEventSource(url) as unknown as EventSource,
+          },
+        ],
+      })
+      return { store: TestBed.inject(FactoryStore), http: TestBed.inject(HttpTestingController) }
+    }
+
+    function answerNamespaces(target: HttpTestingController): void {
+      target
+        .expectOne((r) => r.url === '/api/agentos/api/namespaces')
+        .flush({
+          data: [
+            { namespaceId: 'ns-a', name: 'Alpha' },
+            { namespaceId: 'ns-b', name: 'Beta' },
+          ],
+        })
+    }
+
+    it('remembers a selection made in the Workstreams selector and forgets it for All workstreams', () => {
+      store.selectNamespace('ns-a', { remember: true })
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      store.selectNamespace(null, { remember: true })
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('does not remember a programmatic selection', () => {
+      store.selectNamespace('ns-a')
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('restores the remembered workstream on a fresh visit', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-b')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-b')
+      const requests = fresh.http.match((r) => r.url === '/api/factory/workflows')
+      expect(requests).toHaveLength(2)
+      expect(requests.every((request) => request.request.params.get('namespaceId') === 'ns-b')).toBe(true)
+    })
+
+    it('ignores and clears a remembered workstream that is no longer accessible', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-gone')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      fresh.http.match(() => true)
+    })
+
+    it('lets a deep link win: a remembered workstream never cancels or clears the run it opened', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      // Cold load of /sessions/wf-deep?namespaceId=ns-b: the run is selected before the namespaces answer.
+      fresh.store.selectSession('wf-deep', 'ns-b')
+      const detail = fresh.http.expectOne((r) => r.url === '/api/factory/workflows/wf-deep')
+      expect(detail.request.params.get('namespaceId')).toBe('ns-b')
+
+      answerNamespaces(fresh.http)
+
+      // The restore is skipped: the detail request survives, nothing is selected, the stored value is kept.
+      expect(detail.cancelled).toBe(false)
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      expect(FakeEventSource.instances).toHaveLength(0)
+
+      detail.flush({ data: snapshotFor('wf-deep', 'ns-b', 'Deep link') })
+      expect(fresh.store.session('wf-deep')?.id).toBe('wf-deep')
+      fresh.http.match(() => true)
+    })
+
+    it('still restores the remembered workstream when no run is selected', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-a')
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      fresh.http.match(() => true)
+    })
+
+    it('stays on All workstreams when nothing is remembered', () => {
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      fresh.http.match(() => true)
+    })
+
+    it('tolerates an unavailable storage', () => {
+      const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      try {
+        const fresh = freshStore()
+        answerNamespaces(fresh.http)
+        expect(fresh.store.selectedNamespaceId()).toBeNull()
+        expect(() => fresh.store.selectNamespace('ns-a', { remember: true })).not.toThrow()
+        expect(fresh.store.selectedNamespaceId()).toBe('ns-a')
+        fresh.http.match(() => true)
+      } finally {
+        get.mockRestore()
+        set.mockRestore()
+      }
+    })
+  })
+
+  describe('run rename', () => {
+    it('puts the new name through PUT /title and refreshes the authoritative state', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', '  Fix the login redirect  ')
+      expect(store.renamingRunId()).toBe('wf-1')
+
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1/title')
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'Fix the login redirect' })
+      request.flush({ data: { workflowId: 'wf-1', namespaceId: 'ns-1', title: 'Fix the login redirect' } })
+      expect(store.renamingRunId()).toBeNull()
+      expect(store.renameFeedback()).toBeNull()
+
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('keeps the failure message for the run it targets and does not refresh', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', 'New name')
+      http
+        .expectOne((r) => r.url === '/api/factory/workflows/wf-1/title')
+        .flush(
+          { error: { code: 'INVALID_LIFECYCLE_TRANSITION', message: 'The run was removed.' } },
+          { status: 400, statusText: 'Bad Request' }
+        )
+
+      expect(store.renamingRunId()).toBeNull()
+      expect(store.renameFeedback()).toEqual({ workflowId: 'wf-1', message: 'The run was removed.' })
+      http.expectNone((r) => r.url === '/api/factory/workflows')
+    })
+
+    it('sends nothing for a blank name or while another rename is in flight', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', '   ')
+      http.expectNone((r) => r.url.endsWith('/title'))
+
+      store.renameRun('wf-1', 'One')
+      store.renameRun('wf-1', 'Two')
+      const requests = http.match((r) => r.url.endsWith('/wf-1/title'))
+      expect(requests).toHaveLength(1)
+      requests[0]!.flush({ data: {} })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+  })
 
   it('loads all accessible namespaces by default without opening multiple SSE connections', () => {
     flushNamespaces([
