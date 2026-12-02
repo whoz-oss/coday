@@ -18,7 +18,7 @@ Open with `FILES` the documents that match the task, and follow them over this s
 - `apps/client/docs/entity-crud-pattern.md`: when building list/form/detail pages for an entity
 - `libs/design-system/GUIDELINES.md`: when touching `ds-*` primitives, tokens or the type scale
 - `libs/agentos-ui/GUIDELINES.md`: when touching AgentOS pages, themes or page patterns
-- `libs/agentos-api-client/GUIDELINES.md`: when consuming or regenerating the API client
+- `libs/agentos-api-client/GUIDELINES.md`: when consuming the API client
 
 ## Component architecture
 
@@ -53,10 +53,5 @@ Open with `FILES` the documents that match the task, and follow them over this s
 
 ## Tests
 
-Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code, but **never
-execute them**: no Jest, no Playwright/e2e run. CI is the only runner of tests.
-
-## Verification
-
-For a visible change, check it in the browser when a CHROME integration and a running stack are available. Report
-clearly what you verified and what you could not run.
+Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code. You only write
+code and tests: **never execute any build, lint, or test command** (CI runs them).
