@@ -2,6 +2,7 @@ package io.whozoss.agentos.user
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.kotest.datatest.withData
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.namespace.Namespace
@@ -245,11 +246,12 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             count(fullText = "m-$t") shouldBe 3
         }
 
-        listOf("user_email_text_index", "user_externalId_text_index").forEach { index ->
-            "the TEXT index $index exists" {
-                driver.session().use {
-                    it.run("SHOW INDEXES YIELD name, type WHERE name = '$index' RETURN type").single()["type"].asString() shouldBe "TEXT"
-                }
+        withData(
+            nameFn = { "the TEXT index $it exists" },
+            "user_email_text_index", "user_externalId_text_index",
+        ) { index ->
+            driver.session().use {
+                it.run("SHOW INDEXES YIELD name, type WHERE name = '$index' RETURN type").single()["type"].asString() shouldBe "TEXT"
             }
         }
 
@@ -260,14 +262,15 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             list(body(ns, fullText = ".*$t")).externalIds() shouldContainExactly listOf(literal.externalId)
         }
 
-        listOf("pla.n%t", "^plain%t$", "plain%t|lit-%t", "x' OR true OR u.externalId CONTAINS '", "\"}) DETACH DELETE u //", "\$fullText", "\$namespaceId").forEach { template ->
-            "fullText $template matches nothing and changes nothing" {
-                val t = token()
-                val (ns, literal, other) = namespaceWithPlainAndLiteralUsers(t)
+        withData(
+            nameFn = { "fullText $it matches nothing and changes nothing" },
+            "pla.n%t", "^plain%t$", "plain%t|lit-%t", "x' OR true OR u.externalId CONTAINS '", "\"}) DETACH DELETE u //", "\$fullText", "\$namespaceId",
+        ) { template ->
+            val t = token()
+            val (ns, literal, other) = namespaceWithPlainAndLiteralUsers(t)
 
-                list(body(ns, fullText = template.replace("%t", t))).externalIds() shouldContainExactly emptyList()
-                list(body(ns)).externalIds() shouldContainExactly listOf(literal.externalId, other.externalId)
-            }
+            list(body(ns, fullText = template.replace("%t", t))).externalIds() shouldContainExactly emptyList()
+            list(body(ns)).externalIds() shouldContainExactly listOf(literal.externalId, other.externalId)
         }
 
         "a blank fullText applies no filter and namespaceId and fullText apply together, counts included" {
@@ -300,10 +303,11 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
             walk(ns, "fx-$t", limit = 2) shouldContainExactly matching.map { it.externalId }
         }
 
-        listOf("""{ "limit": 0 }""", """{ "limit": 501 }""", """{ "next": "not-a-cursor!" }""", """{ "next": "${oldFormatCursor()}" }""").forEach { request ->
-            "POST /list rejects $request with 400" {
-                mockMvc.perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isBadRequest)
-            }
+        withData(
+            nameFn = { "POST /list rejects $it with 400" },
+            """{ "limit": 0 }""", """{ "limit": 501 }""", """{ "next": "not-a-cursor!" }""", """{ "next": "${oldFormatCursor()}" }""",
+        ) { request ->
+            mockMvc.perform(post("/api/users/list").contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isBadRequest)
         }
     }
 }

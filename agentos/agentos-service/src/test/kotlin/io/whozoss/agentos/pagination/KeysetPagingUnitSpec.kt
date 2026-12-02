@@ -2,6 +2,7 @@ package io.whozoss.agentos.pagination
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.datatest.withData
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.exception.BadRequestException
@@ -63,15 +64,16 @@ class KeysetPagingUnitSpec :
             page.next shouldBe null
         }
 
-        listOf("", " ", "é-ü", "日本語", "a:b/c+d=", ":", "7:x").forEach { key ->
-            "a cursor round-trips the key '$key'" {
-                val first = KeysetPaging.read(CursorPageRequest(1), { it: String -> it }, { _, _ -> listOf(key, "next-row") })
-                var resumedAfter: String? = "unset"
+        withData(
+            nameFn = { "a cursor round-trips the key '$it'" },
+            "", " ", "é-ü", "日本語", "a:b/c+d=", ":", "7:x",
+        ) { key ->
+            val first = KeysetPaging.read(CursorPageRequest(1), { it: String -> it }, { _, _ -> listOf(key, "next-row") })
+            var resumedAfter: String? = "unset"
 
-                KeysetPaging.read(CursorPageRequest(1, first.next), { it: String -> it }, { after, _ -> resumedAfter = after; emptyList() })
+            KeysetPaging.read(CursorPageRequest(1, first.next), { it: String -> it }, { after, _ -> resumedAfter = after; emptyList() })
 
-                resumedAfter shouldBe key
-            }
+            resumedAfter shouldBe key
         }
 
         "the cursor carries only the last key, behind a versioned prefix" {
@@ -82,9 +84,10 @@ class KeysetPagingUnitSpec :
 
         fun cursor(raw: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray())
 
-        listOf("***not base64***", cursor("id-03"), cursor("key1"), cursor("after:id-03"), cursor("after:5:id-03")).forEach { badCursor ->
-            "rejects the cursor $badCursor with 400" {
-                shouldThrow<BadRequestException> { read(next = badCursor) }
-            }
+        withData(
+            nameFn = { "rejects the cursor $it with 400" },
+            "***not base64***", cursor("id-03"), cursor("key1"), cursor("after:id-03"), cursor("after:5:id-03"),
+        ) { badCursor ->
+            shouldThrow<BadRequestException> { read(next = badCursor) }
         }
     })
