@@ -2,6 +2,7 @@ package io.whozoss.agentos.chat
 
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.agent.AgentInterrupt
+import io.whozoss.agentos.agent.RoundAwareToolCallingManager
 import io.whozoss.agentos.agent.ToolImagesProduced
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -51,7 +52,7 @@ class UsageTrackingChatModel(
     private val accumulator: UsageAccumulator,
     private val apiType: AiApiType,
     private val model: AiModel,
-    private val toolManager: ToolCallingManager = DefaultToolCallingManager.builder().build(),
+    private val toolManager: ToolCallingManager = RoundAwareToolCallingManager(DefaultToolCallingManager.builder().build()),
     private val maxToolRounds: Int = LimitsConfigProperties().agentMaxIterations,
     private val providerCost: ProviderReportedCost? = null,
 ) : ChatModel by delegate {

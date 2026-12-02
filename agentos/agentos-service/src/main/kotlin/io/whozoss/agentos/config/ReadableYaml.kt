@@ -1,24 +1,30 @@
 package io.whozoss.agentos.config
 
-import org.yaml.snakeyaml.DumperOptions
-import org.yaml.snakeyaml.DumperOptions.ScalarStyle
+import org.snakeyaml.engine.v2.api.DumpSettings
+import org.snakeyaml.engine.v2.common.ScalarStyle
+import org.snakeyaml.engine.v2.common.SpecVersion
 import org.yaml.snakeyaml.nodes.NodeId
 import org.yaml.snakeyaml.nodes.Tag
 import org.yaml.snakeyaml.resolver.Resolver
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.ObjectWriteContext
 import tools.jackson.core.io.IOContext
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.cfg.DateTimeFeature
 import tools.jackson.dataformat.yaml.YAMLFactory
 import tools.jackson.dataformat.yaml.YAMLFactoryBuilder
 import tools.jackson.dataformat.yaml.YAMLGenerator
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.dataformat.yaml.YAMLWriteFeature
 import tools.jackson.dataformat.yaml.util.StringQuotingChecker
 import java.io.Writer
 
 /**
  * Decides whether a string must be quoted to survive a YAML round-trip.
  *
- * A string is left unquoted only when the SnakeYAML [Resolver] (the one the YAML parser uses when
- * reading) resolves it back to a string. Numbers in any notation, booleans, null, timestamps and the
- * merge key are therefore quoted, which the default Jackson checker does not do for numbers.
+ * A string is left unquoted only when the SnakeYAML [Resolver] resolves it back to a string. Numbers in any
+ * notation, booleans, null, timestamps and the merge key are therefore quoted, which the default Jackson checker
+ * does not do for numbers.
  */
 internal object ReadableYamlQuotingChecker : StringQuotingChecker() {
     private const val serialVersionUID = 1L
@@ -39,39 +45,35 @@ internal object ReadableYamlQuotingChecker : StringQuotingChecker() {
  * quotes otherwise, and an empty plain scalar (bare key) for null.
  */
 internal class ReadableYamlGenerator(
-    ctxt: IOContext,
-    jsonFeatures: Int,
+    writeContext: ObjectWriteContext,
+    ioContext: IOContext,
+    streamWriteFeatures: Int,
     yamlFeatures: Int,
     quotingChecker: StringQuotingChecker?,
-    codec: ObjectCodec?,
     out: Writer,
-    version: DumperOptions.Version?,
+    version: SpecVersion?,
+    dumpSettings: DumpSettings?,
 ) : YAMLGenerator(
-        ctxt,
-        ctxt,
-        jsonFeatures,
+        writeContext,
+        ioContext,
+        streamWriteFeatures,
         yamlFeatures,
         quotingChecker,
-        codec,
         out,
         version,
+        dumpSettings,
     ) {
-    override fun writeNull() {
+    override fun writeNull(): JsonGenerator {
         _verifyValueWrite("write null value")
         _writeScalar("", "object", ScalarStyle.PLAIN)
+        return this
     }
 
-    override fun writeString(text: String?) {
-        when (text) {
-            null -> {
-                writeNull()
-            }
-
-            else -> {
-                _verifyValueWrite("write String value")
-                _writeScalar(text, "string", styleOf(text))
-            }
-        }
+    override fun writeString(text: String?): JsonGenerator {
+        if (text == null) return writeNull()
+        _verifyValueWrite("write String value")
+        _writeScalar(text, "string", styleOf(text))
+        return this
     }
 
     private fun styleOf(text: String): ScalarStyle =
@@ -103,20 +105,22 @@ internal class ReadableYamlFactory(
     builder: YAMLFactoryBuilder,
 ) : YAMLFactory(builder) {
     override fun _createGenerator(
+        writeCtxt: ObjectWriteContext,
+        ioCtxt: IOContext,
         out: Writer,
-        ctxt: IOContext,
     ): YAMLGenerator =
         ReadableYamlGenerator(
-            ctxt,
-            _generatorFeatures,
-            _yamlGeneratorFeatures,
+            writeCtxt,
+            ioCtxt,
+            writeCtxt.getStreamWriteFeatures(_streamWriteFeatures),
+            writeCtxt.getFormatWriteFeatures(_formatWriteFeatures),
             _quotingChecker,
-            _objectCodec,
             out,
             _version,
+            _dumpSettings,
         )
 
-    // Required: YAMLFactory.copy() refuses subclasses that do not override it (ObjectMapper.copy() relies on it).
+    // Required: YAMLFactory.copy() refuses subclasses that do not override it.
     override fun copy(): YAMLFactory = ReadableYamlFactory(rebuild())
 }
 
@@ -130,17 +134,18 @@ internal class ReadableYamlFactory(
  *   Strings containing CR or other non-LF line breaks, or tabs, stay double-quoted.
  * - Null is a bare key (`FILES:`), distinct from an empty list (`FILES: []`) and from an absent key.
  * - Long values are not folded, list items are indented under their key, no `---` marker.
- * - Dates are written as ISO-8601 strings.
+ * - Dates are written as ISO-8601 strings (java.time support is built into Jackson 3).
  */
 fun yamlExportObjectMapper(): ObjectMapper =
-    ObjectMapper(
-        ReadableYamlFactory(
-            YAMLFactory
-                .builder()
-                .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
-                .disable(YAMLGenerator.Feature.SPLIT_LINES)
-                .enable(YAMLGenerator.Feature.INDENT_ARRAYS_WITH_INDICATOR)
-                .stringQuotingChecker(ReadableYamlQuotingChecker),
-        ),
-    ).registerModule(JavaTimeModule())
-        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+    YAMLMapper
+        .builder(
+            ReadableYamlFactory(
+                YAMLFactory
+                    .builder()
+                    .disable(YAMLWriteFeature.WRITE_DOC_START_MARKER)
+                    .disable(YAMLWriteFeature.SPLIT_LINES)
+                    .enable(YAMLWriteFeature.INDENT_ARRAYS_WITH_INDICATOR)
+                    .stringQuotingChecker(ReadableYamlQuotingChecker),
+            ),
+        ).disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+        .build()

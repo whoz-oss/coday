@@ -775,13 +775,13 @@ class AgentSimple(
 
             override fun call(toolInput: String): String = withMdc(logContext) { callWithLogContext(toolInput, null) }
 
-            /** Spring AI's entry point: its tool context carries the model response that requested the call. */
+            /** Spring AI's entry point; the requesting response comes from [RoundAwareToolCallingManager]. */
             override fun call(
                 toolInput: String,
                 toolContext: SpringToolContext?,
             ): String =
                 withMdc(logContext) {
-                    callWithLogContext(toolInput, rounds.roundOf(toolContext, tool.name, toolInput))
+                    callWithLogContext(toolInput, rounds.roundOf(ToolCallRounds.currentResponse(), tool.name, toolInput))
                 }
 
             private fun callWithLogContext(

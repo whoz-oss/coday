@@ -1,6 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
 import io.whozoss.agentos.permissions.Action
@@ -9,6 +8,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.user.User
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID

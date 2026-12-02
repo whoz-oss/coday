@@ -1,5 +1,7 @@
 package io.whozoss.agentos.chat
 
+import io.micrometer.observation.ObservationRegistry
+import io.whozoss.agentos.agent.RoundAwareToolCallingManager
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiModel
@@ -7,6 +9,7 @@ import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.chat.client.ChatClient
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor
 import org.springframework.stereotype.Service
 
 /**
@@ -72,7 +75,16 @@ class ChatClientProvider(
                     maxToolRounds = maxToolRounds ?: limits.agentMaxIterations,
                     providerCost = providerCost,
                 ).chatClient()
-            } ?: ChatClient.builder(chatModel).build()
+            } ?: ChatClient
+                .builder(
+                    chatModel,
+                    ObservationRegistry.NOOP,
+                    null,
+                    null,
+                    // Without accounting, ChatClient's advisor runs the tool loop: it must expose the requesting
+                    // response to the callbacks too (see ToolCallRounds).
+                    ToolCallingAdvisor.builder().toolCallingManager(RoundAwareToolCallingManager()),
+                ).build()
     }
 
     companion object {
