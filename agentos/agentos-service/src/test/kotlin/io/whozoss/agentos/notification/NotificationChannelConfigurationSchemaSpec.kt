@@ -1,8 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -13,6 +10,9 @@ import io.kotest.matchers.string.shouldNotContain
 import io.whozoss.agentos.notification.admin.NotificationChannelConfigurationSchema
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannelDescriptor
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 class NotificationChannelConfigurationSchemaSpec :
     StringSpec({

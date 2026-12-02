@@ -165,8 +165,8 @@ class CompressingChatClientSpec :
                     .chatResponse()
 
             response shouldNotBe null
-            response!!.result.output.text shouldContain REAL_UUID
-            response.result.output.text shouldNotContain alias
+            response!!.result!!.output.text shouldContain REAL_UUID
+            response.result!!.output.text shouldNotContain alias
         }
 
         "prompt(Prompt) call: null content from delegate is returned as null" {
@@ -251,7 +251,7 @@ class CompressingChatClientSpec :
                     .collectList()
                     .block()!!
 
-            val combined = responses.joinToString("") { it.result.output.text ?: "" }
+            val combined = responses.joinToString("") { it.result?.output?.text ?: "" }
             combined shouldContain REAL_UUID
             combined shouldNotContain alias
         }
@@ -290,7 +290,7 @@ class CompressingChatClientSpec :
                     .collectList()
                     .block()!!
 
-            val combined = responses.joinToString("") { it.result.output.text ?: "" }
+            val combined = responses.joinToString("") { it.result?.output?.text ?: "" }
             combined shouldContain REAL_UUID
             combined shouldNotContain alias
         }
@@ -326,7 +326,7 @@ class CompressingChatClientSpec :
                     .collectList()
                     .block()!!
 
-            val combined = responses.joinToString("") { it.result.output.text ?: "" }
+            val combined = responses.joinToString("") { it.result?.output?.text ?: "" }
             combined shouldContain REAL_UUID
         }
 
@@ -547,9 +547,9 @@ class CompressingChatClientSpec :
         // -----------------------------------------------------------------------
 
         // -----------------------------------------------------------------------
-        // Fluent chain regression — toolCallbacks must not escape the compression envelope
+        // Fluent chain regression — tools must not escape the compression envelope
         //
-        // Before the fix, toolCallbacks() was delegated transparently and returned the
+        // Before the fix, tools() was delegated transparently and returned the
         // bare delegate spec. The subsequent stream() call then ran on the unwrapped
         // delegate, skipping CompressingStreamSpec, so IDs in the response were never
         // decompressed. This test fails without the fix and passes with it.
@@ -576,15 +576,15 @@ class CompressingChatClientSpec :
                         capturedP1.captured.instructions.joinToString("") { it.text ?: "" },
                     )?.value ?: error("No alias found")
 
-            // Pass 2: go through toolCallbacks() before stream()
+            // Pass 2: go through tools() before stream()
             val delegate = mockk<ChatClient>(relaxed = true)
             val reqSpec = mockk<ChatClient.ChatClientRequestSpec>(relaxed = true)
             val streamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallback = mockk<org.springframework.ai.tool.ToolCallback>(relaxed = true)
 
             every { delegate.prompt(any<Prompt>()) } returns reqSpec
-            // toolCallbacks must return the same reqSpec (simulates the real fluent chain)
-            every { reqSpec.toolCallbacks(*anyVararg<org.springframework.ai.tool.ToolCallback>()) } returns reqSpec
+            // tools must return the same reqSpec (simulates the real fluent chain)
+            every { reqSpec.tools(*anyVararg<org.springframework.ai.tool.ToolCallback>()) } returns reqSpec
             every { reqSpec.stream() } returns streamSpec
             // The response contains the alias — decompression must still happen
             every { streamSpec.chatResponse() } returns makeFlux(listOf("answer: $alias"))
@@ -592,7 +592,7 @@ class CompressingChatClientSpec :
             val responses =
                 CompressingChatClient(delegate, service)
                     .prompt(Prompt(listOf(UserMessage(REAL_UUID))))
-                    .toolCallbacks(toolCallback) // fluent — must stay inside compression envelope
+                    .tools(toolCallback) // fluent — must stay inside compression envelope
                     .stream()
                     .chatResponse()
                     .collectList()
@@ -612,18 +612,18 @@ class CompressingChatClientSpec :
             every { reqSpec.call() } returns callSpec
             every { callSpec.content() } returns "ok"
             // toolCallbacks is a non-intercepted method — it should flow to the delegate spec
-            every { reqSpec.toolCallbacks(*anyVararg<org.springframework.ai.tool.ToolCallback>()) } returns reqSpec
+            every { reqSpec.tools(*anyVararg<org.springframework.ai.tool.ToolCallback>()) } returns reqSpec
 
             val client = CompressingChatClient(delegate, service)
             // The by-delegation CompressingRequestSpec exposes toolCallbacks via the delegate;
             // calling it must not throw and must invoke the underlying spec.
             val spec = client.prompt(Prompt(listOf(UserMessage("hi"))))
             // Pass an explicit empty typed vararg to resolve the overload ambiguity between
-            // toolCallbacks(ToolCallback...) and toolCallbacks(ToolCallbackProvider...)
-            spec.toolCallbacks(*emptyArray<org.springframework.ai.tool.ToolCallback>())
+            // tools(ToolCallback...) and tools(ToolCallbackProvider...)
+            spec.tools(*emptyArray<org.springframework.ai.tool.ToolCallback>())
 
             // Verify the delegate reqSpec received the call
-            verify(atLeast = 0) { reqSpec.toolCallbacks(*anyVararg<org.springframework.ai.tool.ToolCallback>()) }
+            verify(atLeast = 0) { reqSpec.tools(*anyVararg<org.springframework.ai.tool.ToolCallback>()) }
         }
 
         // -----------------------------------------------------------------------

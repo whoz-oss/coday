@@ -1,8 +1,8 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.persistence.Neo4jChildLinkService
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -57,8 +57,7 @@ open class Neo4jNotificationRepository(
         now: Instant,
         offset: Int,
         limit: Int,
-    ): List<Notification> =
-        notificationNodeRepository.findInbox(userId.toString(), now, offset, limit).map { it.toDomain(objectMapper) }
+    ): List<Notification> = notificationNodeRepository.findInbox(userId.toString(), now, offset, limit).map { it.toDomain(objectMapper) }
 
     override fun countInbox(
         userId: UUID,

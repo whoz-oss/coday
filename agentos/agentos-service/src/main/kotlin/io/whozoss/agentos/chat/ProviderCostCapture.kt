@@ -1,8 +1,14 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import mu.KLogging
+import okhttp3.Interceptor
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.Source
+import okio.buffer
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatusCode
@@ -11,6 +17,8 @@ import org.springframework.http.client.ClientHttpRequestInterceptor
 import org.springframework.http.client.ClientHttpResponse
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction
 import reactor.core.publisher.Mono
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -50,6 +58,55 @@ object ProviderCostCapture : KLogging() {
     private const val COST_FIELD = "\"cost\""
     private const val CACHE_WRITES_FIELD = "\"caching_tokens\""
     private const val SSE_DATA_PREFIX = "data:"
+
+    /**
+     * OkHttp hook, the transport of the OpenAI SDK behind Spring AI 2, for blocking and streaming calls alike:
+     * a JSON body is buffered, read and replayed; an SSE body is scanned as the SDK reads it, never buffered.
+     */
+    fun okHttpInterceptor(sink: ProviderReportedCost): Interceptor =
+        object : Interceptor {
+            override fun intercept(chain: Interceptor.Chain): Response {
+                val response = chain.proceed(chain.request())
+                val body = response.body
+                if (!response.isSuccessful || body == null) return response
+                val type = body.contentType()
+                return when {
+                    type?.type == "text" && type.subtype == "event-stream" -> {
+                        val scanned = CostScanningSource(body.source(), SseCostScanner(sink)).buffer()
+                        response.newBuilder().body(scanned.asResponseBody(type, body.contentLength())).build()
+                    }
+
+                    type?.type == "application" && type.subtype == "json" -> {
+                        val bytes = body.bytes()
+                        extractCost(bytes)?.let(sink::report)
+                        response.newBuilder().body(bytes.toResponseBody(type)).build()
+                    }
+
+                    else -> {
+                        response
+                    }
+                }
+            }
+        }
+
+    /** Hands every byte the SDK reads to the scanner, without changing what it reads. */
+    private class CostScanningSource(
+        delegate: Source,
+        private val scanner: SseCostScanner,
+    ) : ForwardingSource(delegate) {
+        override fun read(
+            sink: Buffer,
+            byteCount: Long,
+        ): Long {
+            val read = super.read(sink, byteCount)
+            if (read > 0) {
+                val chunk = Buffer()
+                sink.copyTo(chunk, sink.size - read, read)
+                scanner.accept(chunk.readByteArray())
+            }
+            return read
+        }
+    }
 
     /** Blocking path (`call()`): buffers the JSON body, reads the cost, and replays the body. */
     fun interceptor(sink: ProviderReportedCost): ClientHttpRequestInterceptor =

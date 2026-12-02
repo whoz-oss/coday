@@ -19,12 +19,8 @@ import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.ToolResponseMessage
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
-import org.springframework.ai.model.tool.DefaultToolCallingManager
-import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
-import org.springframework.ai.openai.api.OpenAiApi
-import org.springframework.ai.retry.RetryUtils
 import org.springframework.ai.tool.ToolCallback
 import org.springframework.ai.tool.definition.ToolDefinition
 import org.springframework.http.HttpHeaders
@@ -98,32 +94,18 @@ class RequestyPromptCacheWireSpec :
             )
         }
 
-        /**
-         * The chat client as built before the setting existed (no usage tracking): the reference for "unchanged".
-         */
         fun originalChatClient(modelName: String = claude): ChatClient {
-            val api =
-                OpenAiApi
-                    .Builder()
-                    .baseUrl(stub.baseUrl)
-                    .apiKey("sk-test")
-                    .build()
             val options =
                 OpenAiChatOptions
                     .builder()
+                    // The OpenAI SDK behind Spring AI 2 expects the base URL to end with /v1, like ChatModelFactory sends it.
+                    .baseUrl(ChatModelFactory.toOpenAiSdkBaseUrl(stub.baseUrl))
+                    .apiKey("sk-test")
                     .temperature(0.7)
                     .model(modelName)
                     .maxCompletionTokens(1024)
                     .build()
-            val model =
-                OpenAiChatModel(
-                    api,
-                    options,
-                    DefaultToolCallingManager.builder().build(),
-                    RetryUtils.DEFAULT_RETRY_TEMPLATE,
-                    ObservationRegistry.NOOP,
-                    DefaultToolExecutionEligibilityPredicate(),
-                )
+            val model = OpenAiChatModel.builder().options(options).build()
             return ChatClient.builder(model).build()
         }
 
@@ -150,8 +132,16 @@ class RequestyPromptCacheWireSpec :
                     AssistantMessage
                         .builder()
                         .content("")
-                        .toolCalls(listOf(AssistantMessage.ToolCall("call-1", "function", "get_weather", """{"city":"Paris"}""")))
-                        .build(),
+                        .toolCalls(
+                            listOf(
+                                AssistantMessage.ToolCall(
+                                    "call-1",
+                                    "function",
+                                    "get_weather",
+                                    """{"city":"Paris"}""",
+                                ),
+                            ),
+                        ).build(),
                     ToolResponseMessage
                         .builder()
                         .responses(listOf(ToolResponseMessage.ToolResponse("call-1", "get_weather", "sunny")))
@@ -176,7 +166,13 @@ class RequestyPromptCacheWireSpec :
             withClue("headers sent were: ${sent.headers}") {
                 sent.headers["authorization"] shouldBe "Bearer sk-test"
                 // A Content-Length, when sent, must match the body actually sent; otherwise the body is chunked.
-                sent.headers["content-length"]?.let { it shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString() }
+                sent.headers["content-length"]?.let {
+                    it shouldBe
+                        sent.body
+                            .toByteArray(Charsets.UTF_8)
+                            .size
+                            .toString()
+                }
                     ?: (sent.headers["transfer-encoding"] shouldBe "chunked")
             }
             return sent
@@ -190,7 +186,7 @@ class RequestyPromptCacheWireSpec :
         ): Sent {
             stub.reset()
             stub.streaming = streaming
-            val request = client.prompt(prompt).toolCallbacks(weatherTool)
+            val request = client.prompt(prompt).tools(weatherTool)
             val answer =
                 if (streaming) {
                     request
@@ -223,7 +219,13 @@ class RequestyPromptCacheWireSpec :
             }
             val expected = mapper.readTree(marker)
             withClue("the system message must carry the cache_control $marker, body was: $body") {
-                (request.message("system").get("content").last().get("cache_control") == expected) shouldBe true
+                (
+                    request
+                        .message("system")
+                        .get("content")
+                        .last()
+                        .get("cache_control") == expected
+                ) shouldBe true
             }
             withClue("the last message (tool result) must carry the cache_control $marker, body was: $body") {
                 val tool = request.message("tool")
@@ -254,16 +256,26 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(sent.body)
                 (mapper.readTree(sent.body).get("stream")?.asBoolean() ?: false) shouldBe streaming
                 // The rewritten body is sent with its own, exact length (checked in send).
-                sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
+                sent.headers["content-length"] shouldBe
+                    sent.body
+                        .toByteArray(Charsets.UTF_8)
+                        .size
+                        .toString()
             }
 
             "$mode, Requesty with 1h and usage tracking disabled: the body carries 1h markers" {
-                assertOneHourMarkers(send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming).body)
+                assertOneHourMarkers(
+                    send(
+                        chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false),
+                        streaming,
+                    ).body,
+                )
             }
 
             "$mode, Requesty with 5m: the body carries 5-minute markers and turns automatic caching off" {
                 // Requesty's automatic caching never caches the first request of a run: the markers are explicit.
-                val sent = send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
+                val sent =
+                    send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
 
                 assertMarkers(sent.body, """{"type":"ephemeral"}""")
                 sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
@@ -271,7 +283,8 @@ class RequestyPromptCacheWireSpec :
 
             "$mode, another provider with 1h: the body is byte-for-byte the one sent before the setting existed" {
                 val baseline = send(originalChatClient(), streaming)
-                val otherProvider = send(chatClient(PromptCacheTtl.EXTENDED, requesty = false, usageTracking = false), streaming)
+                val otherProvider =
+                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = false, usageTracking = false), streaming)
 
                 otherProvider.body shouldBe baseline.body
                 otherProvider.framing shouldBe baseline.framing
@@ -298,7 +311,10 @@ class RequestyPromptCacheWireSpec :
                 val gpt = "openai/gpt-5"
                 val baseline = send(originalChatClient(gpt), streaming)
                 val otherModel =
-                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt), streaming)
+                    send(
+                        chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt),
+                        streaming,
+                    )
 
                 otherModel.body shouldBe baseline.body
                 otherModel.framing shouldBe baseline.framing
@@ -306,9 +322,16 @@ class RequestyPromptCacheWireSpec :
             }
 
             "$mode, Requesty with 1h and a body above the rewrite cap: the body is byte-for-byte the one sent before" {
-                val huge = Prompt(listOf(SystemMessage("System"), UserMessage("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt()))))
+                val huge =
+                    Prompt(
+                        listOf(
+                            SystemMessage("System"),
+                            UserMessage("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt())),
+                        ),
+                    )
                 val baseline = send(originalChatClient(), streaming, huge)
-                val oneHour = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming, huge)
+                val oneHour =
+                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming, huge)
 
                 (oneHour.body == baseline.body) shouldBe true
                 // Streaming keeps the encoder's Content-Length; blocking calls with the hook are buffered, so they
@@ -362,8 +385,19 @@ class RequestyPromptCacheWireSpec :
 
             val request = mapper.readTree(sent.body)
             request.get("requesty").get("auto_cache").asBoolean() shouldBe false
-            (request.get("messages").get(0).get("content").get(0).get("cache_control") ==
-                mapper.readTree("""{"type":"ephemeral","ttl":"1h"}""")) shouldBe true
-            sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
+            (
+                request
+                    .get("messages")
+                    .get(0)
+                    .get("content")
+                    .get(0)
+                    .get("cache_control") ==
+                    mapper.readTree("""{"type":"ephemeral","ttl":"1h"}""")
+            ) shouldBe true
+            sent.headers["content-length"] shouldBe
+                sent.body
+                    .toByteArray(Charsets.UTF_8)
+                    .size
+                    .toString()
         }
     })

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -14,6 +13,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEvent
 import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.sdk.notification.NotificationPublishReceipt
 import io.whozoss.agentos.user.User
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 class CaseAddedNotifierSpec :

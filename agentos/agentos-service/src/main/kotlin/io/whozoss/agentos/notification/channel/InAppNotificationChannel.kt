@@ -1,6 +1,5 @@
 package io.whozoss.agentos.notification.channel
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannel
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannelAvailability
@@ -10,6 +9,7 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryRequest
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryResult
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryStatus
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
 
 /**
  * The persisted inbox. The inbox record, written before any channel is called, is the delivery: there is nothing
@@ -24,8 +24,7 @@ class InAppNotificationChannel : NotificationChannel {
             description = "Shown in the notification bell.",
         )
 
-    override fun availability(configuration: JsonNode?) =
-        NotificationChannelAvailability(NotificationChannelAvailabilityStatus.AVAILABLE)
+    override fun availability(configuration: JsonNode?) = NotificationChannelAvailability(NotificationChannelAvailabilityStatus.AVAILABLE)
 
     override fun send(
         request: NotificationDeliveryRequest,

@@ -8,6 +8,10 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import mu.KLogging
+import okhttp3.Interceptor
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.Buffer
 import org.reactivestreams.Publisher
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
@@ -67,6 +71,39 @@ internal object RequestyPromptCache : KLogging() {
                 ?: return false
         return host == REQUESTY_DOMAIN || host.endsWith(".$REQUESTY_DOMAIN")
     }
+
+    /**
+     * OkHttp hook, the transport of the OpenAI SDK behind Spring AI 2: one interceptor for blocking and streaming
+     * calls. Rewrites the body of `/chat/completions` requests; a body that is not changed is sent as the very
+     * request the SDK built (same body, same framing), unless the SDK body can only be written once.
+     */
+    fun okHttpInterceptor(ttl: PromptCacheTtl): Interceptor =
+        object : Interceptor {
+            override fun intercept(chain: Interceptor.Chain): Response {
+                val request = chain.request()
+                val body = request.body
+                val path = request.url.encodedPath
+                if (body == null || !isChatCompletions(path)) return chain.proceed(request)
+                if (body.contentLength() > MAX_REWRITE_BYTES) {
+                    logger.debug {
+                        "Requesty 1h cache: body of $path is ${body.contentLength()} bytes, above $MAX_REWRITE_BYTES, sent unchanged"
+                    }
+                    return chain.proceed(request)
+                }
+                val bytes = Buffer().also { body.writeTo(it) }.readByteArray()
+                val rewritten =
+                    rewriteChatCompletionsBody(
+                        path = path,
+                        body = bytes,
+                        ttl = ttl,
+                    )
+                if (rewritten === bytes && !body.isOneShot()) return chain.proceed(request)
+                // A new body of known size: OkHttp sends it with its exact Content-Length.
+                return chain.proceed(
+                    request.newBuilder().method(request.method, rewritten.toRequestBody(body.contentType())).build(),
+                )
+            }
+        }
 
     /** RestClient hook (blocking calls): rewrites the body of `/chat/completions` requests with [ttl] markers. */
     fun interceptor(ttl: PromptCacheTtl): ClientHttpRequestInterceptor =
@@ -172,7 +209,8 @@ internal object RequestyPromptCache : KLogging() {
         val lastSystem = objects.lastOrNull { it.get("role")?.asText() == "system" && it.hasText() }
         val lastWithText = objects.lastOrNull { it.hasText() }
         // By identity: two distinct messages may have equal JSON.
-        val placed = listOfNotNull(lastSystem, lastWithText.takeIf { it !== lastSystem }).count { it.markLastTextPart(ttl) }
+        val placed =
+            listOfNotNull(lastSystem, lastWithText.takeIf { it !== lastSystem }).count { it.markLastTextPart(ttl) }
         if (placed == 0) {
             logger.debug { "Requesty cache: no message with text, sent unchanged" }
             return false
@@ -198,7 +236,10 @@ internal object RequestyPromptCache : KLogging() {
 
     private fun JsonNode.isTextPart(): Boolean {
         val text = get("text")
-        return this is ObjectNode && get("type")?.asText() == "text" && text != null && text.isTextual && text.asText().isNotEmpty()
+        return this is ObjectNode && get("type")?.asText() == "text" && text != null && text.isTextual &&
+            text
+                .asText()
+                .isNotEmpty()
     }
 
     private fun ObjectNode.hasText(): Boolean {

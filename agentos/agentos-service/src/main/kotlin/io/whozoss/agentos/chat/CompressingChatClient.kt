@@ -21,8 +21,6 @@ import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.prompt.ChatOptions
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.template.TemplateRenderer
-import org.springframework.ai.tool.ToolCallback
-import org.springframework.ai.tool.ToolCallbackProvider
 import org.springframework.core.io.Resource
 import reactor.core.publisher.Flux
 import java.nio.charset.Charset
@@ -123,22 +121,10 @@ class CompressingChatClient(
 
         override fun messages(messages: List<Message>): ChatClientRequestSpec = CompressingRequestSpec(delegate.messages(messages), buffer)
 
-        override fun <T : ChatOptions> options(options: T): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.options(options), buffer)
-
-        override fun toolNames(vararg toolNames: String): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolNames(*toolNames), buffer)
+        override fun <B : ChatOptions.Builder<*>> options(customizer: B): ChatClientRequestSpec =
+            CompressingRequestSpec(delegate.options(customizer), buffer)
 
         override fun tools(vararg toolObjects: Any): ChatClientRequestSpec = CompressingRequestSpec(delegate.tools(*toolObjects), buffer)
-
-        override fun toolCallbacks(vararg toolCallbacks: ToolCallback): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(*toolCallbacks), buffer)
-
-        override fun toolCallbacks(toolCallbacks: List<ToolCallback>): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(toolCallbacks), buffer)
-
-        override fun toolCallbacks(vararg toolCallbackProviders: ToolCallbackProvider): ChatClientRequestSpec =
-            CompressingRequestSpec(delegate.toolCallbacks(*toolCallbackProviders), buffer)
 
         override fun toolContext(toolContext: Map<String, Any>): ChatClientRequestSpec =
             CompressingRequestSpec(delegate.toolContext(toolContext), buffer)
@@ -328,8 +314,14 @@ class CompressingChatClient(
             // mutate() preserves media (image attachments) and metadata: rebuilding with
             // UserMessage(text) would silently strip them. Media byte arrays are never
             // regex-scanned; only the text goes through the compressor.
-            is UserMessage -> this.mutate().text(compressorService.compress(this.text, buffer)).build()
-            is SystemMessage -> SystemMessage(compressorService.compress(this.text, buffer))
+            is UserMessage -> {
+                this.mutate().text(compressorService.compress(this.text ?: return this, buffer)).build()
+            }
+
+            is SystemMessage -> {
+                SystemMessage(compressorService.compress(this.text ?: return this, buffer))
+            }
+
             is AssistantMessage -> {
                 val toolCalls = this.toolCalls
                 if (toolCalls.isEmpty()) {
@@ -349,6 +341,7 @@ class CompressingChatClient(
                     AssistantMessage.builder().toolCalls(compressedCalls).build()
                 }
             }
+
             is ToolResponseMessage -> {
                 // Compress each tool response body
                 val compressedResponses =
@@ -361,7 +354,10 @@ class CompressingChatClient(
                     }
                 ToolResponseMessage.builder().responses(compressedResponses).build()
             }
-            else -> this
+
+            else -> {
+                this
+            }
         }
     }
 
@@ -371,14 +367,7 @@ class CompressingChatClient(
      */
     private fun ChatResponse.withText(text: String): ChatResponse {
         val patched = AssistantMessage(text)
-        return ChatResponse(
-            listOf(
-                Generation(
-                    patched,
-                    this.result.metadata,
-                ),
-            ),
-            this.metadata,
-        )
+        val generation = this.result?.let { Generation(patched, it.metadata) } ?: Generation(patched)
+        return ChatResponse(listOf(generation), this.metadata)
     }
 }

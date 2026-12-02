@@ -2,20 +2,20 @@ package io.whozoss.agentos.agent
 
 import org.springframework.ai.chat.messages.AssistantMessage
 import java.util.UUID
-import org.springframework.ai.chat.model.ToolContext as SpringToolContext
 
 /**
  * Tells, for each tool callback of one run, which model response requested the call, so that the
  * [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent] records it and a later turn replays the conversation exactly
  * as the model saw it (see [AgentSimple.convertEventsToMessages]).
  *
- * Spring AI executes the calls of one response together, with one [SpringToolContext] for all of them, and that
- * context carries the response itself as the last message of [SpringToolContext.TOOL_CALL_HISTORY] when the prompt
- * declares a tool context. A new context is therefore a new response.
+ * Spring AI executes the calls of one response together, in one `ToolCallingManager.executeToolCalls`, on the
+ * calling thread. Spring AI 2 no longer hands that response to the callbacks (Spring AI 1.x put it in the tool
+ * context under `TOOL_CALL_HISTORY`), so [RoundAwareToolCallingManager] exposes it for the duration of the
+ * execution ([withResponse], read with [currentResponse]). A new response instance is therefore a new round.
  *
  * A call is matched to its entry in the response by tool name and arguments, then by name alone, so a call Spring
- * AI skipped (an unknown tool) cannot shift the others. Without the response (no tool context), [roundOf] answers
- * null and the call is recorded as before.
+ * AI skipped (an unknown tool) cannot shift the others. Without the response (tools executed by a manager that does
+ * not expose it), [roundOf] answers null and the call is recorded as before.
  */
 internal class ToolCallRounds {
     /** What [roundOf] records on a tool request. */
@@ -27,23 +27,21 @@ internal class ToolCallRounds {
         val providerCallId: String?,
     )
 
-    private var context: SpringToolContext? = null
+    private var response: AssistantMessage? = null
     private var roundId: String = ""
     private var calls: List<AssistantMessage.ToolCall> = emptyList()
     private val matched = mutableSetOf<Int>()
 
     @Synchronized
     fun roundOf(
-        context: SpringToolContext?,
+        response: AssistantMessage?,
         toolName: String,
         toolInput: String,
     ): Round? {
-        val response =
-            (context?.context?.get(SpringToolContext.TOOL_CALL_HISTORY) as? List<*>)?.lastOrNull() as? AssistantMessage
-                ?: return null
-        val first = context !== this.context
+        if (response == null) return null
+        val first = response !== this.response
         if (first) {
-            this.context = context
+            this.response = response
             roundId = UUID.randomUUID().toString()
             calls = response.toolCalls
             matched.clear()
@@ -59,9 +57,29 @@ internal class ToolCallRounds {
     }
 
     companion object {
+        private val current = ThreadLocal<AssistantMessage?>()
+
+        /** The model response whose tool calls are being executed on this thread, if any. */
+        fun currentResponse(): AssistantMessage? = current.get()
+
+        /** Runs [block] with [response] as the [currentResponse] of this thread, restoring the previous one after. */
+        fun <T> withResponse(
+            response: AssistantMessage?,
+            block: () -> T,
+        ): T {
+            val previous = current.get()
+            current.set(response)
+            try {
+                return block()
+            } finally {
+                if (previous == null) current.remove() else current.set(previous)
+            }
+        }
+
         /**
-         * Key of the tool context [AgentSimple] declares on its prompts: Spring AI only hands a callback the response
-         * that requested it when the prompt carries a non-empty tool context. The value is the agent name.
+         * Key of the tool context [AgentSimple] declares on its prompts (the value is the agent name). Spring AI 1.x
+         * only handed a callback the requesting response when the prompt carried a tool context; no longer needed
+         * for that, it is kept so that the tools receive the same context as before.
          */
         const val TOOL_CONTEXT_KEY = "agentos.agent"
     }

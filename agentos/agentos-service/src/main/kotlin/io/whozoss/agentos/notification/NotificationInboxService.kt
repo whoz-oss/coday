@@ -6,9 +6,9 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.user.User
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -86,9 +86,13 @@ class NotificationInboxService(
         entityId: UUID,
     ): Boolean =
         when (entityType) {
-            EntityType.CASE.label ->
+            EntityType.CASE.label -> {
                 permissionService.hasPermission(user.id.toString(), EntityType.CASE, entityId.toString(), Action.READ)
-            else -> false
+            }
+
+            else -> {
+                false
+            }
         }
 
     companion object {

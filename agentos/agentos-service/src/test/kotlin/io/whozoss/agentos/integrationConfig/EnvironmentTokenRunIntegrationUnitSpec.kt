@@ -1,12 +1,12 @@
 package io.whozoss.agentos.integrationConfig
 
 import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -57,12 +57,18 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
 
         "a declared token is substituted, positionally and repeated inside a string" {
             val configs =
-                listOf(config("api", """{"baseUrl": "{{FACTORY_URL}}/api", "cmd": "curl {{FACTORY_URL}}/a {{FACTORY_URL}}/b"}"""))
+                listOf(
+                    config(
+                        "api",
+                        """{"baseUrl": "{{FACTORY_URL}}/api", "cmd": "curl {{FACTORY_URL}}/a {{FACTORY_URL}}/b"}""",
+                    ),
+                )
 
-            val parameters = customizer("FACTORY_URL" to "http://127.0.0.1:3003").customize(configs, run).single().parameters
+            val parameters =
+                customizer("FACTORY_URL" to "http://127.0.0.1:3003").customize(configs, run).single().parameters
 
-            parameters.text("baseUrl") shouldBe "http://127.0.0.1:3003/api"
-            parameters.text("cmd") shouldBe "curl http://127.0.0.1:3003/a http://127.0.0.1:3003/b"
+            parameters?.get("baseUrl")?.asString() shouldBe "http://127.0.0.1:3003/api"
+            parameters?.get("cmd")?.asString() shouldBe "curl http://127.0.0.1:3003/a http://127.0.0.1:3003/b"
         }
 
         "tokens are substituted in nested objects and arrays, and numbers are preserved" {
@@ -85,11 +91,19 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
 
             val parameters = customizer("FACTORY_URL" to "http://f").customize(configs, run).single().parameters
 
-            parameters.text("timeoutSeconds") shouldBe "30"
+            parameters?.get("timeoutSeconds")?.asString() shouldBe "30"
             parameters?.get("timeoutSeconds")?.isInt shouldBe true
             parameters?.get("enabled")?.isBoolean shouldBe true
-            parameters?.get("servers")?.get(0)?.text("url") shouldBe "http://f/mcp"
-            parameters?.get("servers")?.get(0)?.get("retries")?.isInt shouldBe true
+            parameters
+                ?.get("servers")
+                ?.get(0)
+                ?.get("url")
+                ?.asString() shouldBe "http://f/mcp"
+            parameters
+                ?.get("servers")
+                ?.get(0)
+                ?.get("retries")
+                ?.isInt shouldBe true
             parameters?.get("servers")?.get(1)?.asText() shouldBe "http://f"
         }
 
@@ -102,8 +116,8 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
                     .single()
                     .parameters
 
-            parameters.text("a") shouldBe "http://f"
-            parameters.text("b") shouldBe "/data/ns/x"
+            parameters?.get("a")?.asString() shouldBe "http://f"
+            parameters?.get("b")?.asString() shouldBe "/data/ns/x"
         }
 
         "the saved configuration is never rewritten" {
@@ -111,7 +125,7 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
 
             customizer("FACTORY_URL" to "http://f").customize(listOf(original), run)
 
-            original.parameters.text("baseUrl") shouldBe "{{FACTORY_URL}}"
+            original.parameters?.get("baseUrl")?.asString() shouldBe "{{FACTORY_URL}}"
         }
 
         "a blank value removes the integration that carries the token and no other" {
@@ -144,8 +158,8 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
 
             val parameters = customizer("FACTORY_URL" to "http://f").customize(configs, run).single().parameters
 
-            parameters.text("a") shouldBe "{{SOMETHING}}"
-            parameters.text("b") shouldBe "http://f"
+            parameters?.get("a")?.asString() shouldBe "{{SOMETHING}}"
+            parameters?.get("b")?.asString() shouldBe "http://f"
         }
 
         "invalid keys are ignored" {
@@ -156,7 +170,11 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
                     .customize(configs, run)
 
             (result === configs) shouldBe true
-            result.single().parameters.text("a") shouldBe "{{1ST}}"
+            result
+                .single()
+                .parameters
+                ?.get("a")
+                ?.asString() shouldBe "{{1ST}}"
         }
 
         "reserved keys are ignored: the exchange tokens and the config path keep their own resolution" {
@@ -176,23 +194,37 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
                 ).customize(configs, run)
 
             (result === configs) shouldBe true
-            result.single().parameters.text("a") shouldBe "{{CASE_EXCHANGE}}"
+            result
+                .single()
+                .parameters
+                ?.get("a")
+                ?.asString() shouldBe "{{CASE_EXCHANGE}}"
         }
 
         "an invalid or reserved key does not prevent the valid ones" {
             val configs = listOf(config("api", """{"a": "{{FACTORY_URL}}"}"""))
 
-            val result = customizer("bad-key" to "x", "CASE_EXCHANGE" to "/evil", "FACTORY_URL" to "http://f")
-                .customize(configs, run)
+            val result =
+                customizer("bad-key" to "x", "CASE_EXCHANGE" to "/evil", "FACTORY_URL" to "http://f")
+                    .customize(configs, run)
 
-            result.single().parameters.text("a") shouldBe "http://f"
+            result
+                .single()
+                .parameters
+                ?.get("a")
+                ?.asString() shouldBe "http://f"
         }
 
         "a key Spring made of the environment variable form is folded back to its name" {
             // AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_FACTORY_URL reaches the map as factory.url
             val configs = listOf(config("api", """{"a": "{{FACTORY_URL}}"}"""))
 
-            customizer("factory.url" to "http://f").customize(configs, run).single().parameters.text("a") shouldBe
+            customizer("factory.url" to "http://f")
+                .customize(configs, run)
+                .single()
+                .parameters
+                ?.get("a")
+                ?.asString() shouldBe
                 "http://f"
         }
     }

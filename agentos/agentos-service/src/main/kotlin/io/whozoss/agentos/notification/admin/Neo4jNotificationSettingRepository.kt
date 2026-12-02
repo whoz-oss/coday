@@ -1,8 +1,8 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.encryption.FieldEncryptor
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Neo4j-backed [NotificationSettingRepository].
@@ -24,8 +24,7 @@ open class Neo4jNotificationSettingRepository(
             node.copy(configurationJson = plain).toDomain(objectMapper)
         }
 
-    override fun findTypeSettings(): List<NotificationTypeSetting> =
-        typeNodeRepository.findAllSettings().map { it.toDomain(objectMapper) }
+    override fun findTypeSettings(): List<NotificationTypeSetting> = typeNodeRepository.findAllSettings().map { it.toDomain(objectMapper) }
 
     @Transactional
     override fun saveChannelSetting(setting: NotificationChannelSetting) {
