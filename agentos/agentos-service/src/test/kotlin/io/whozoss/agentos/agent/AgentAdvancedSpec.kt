@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -1195,6 +1196,32 @@ class AgentAdvancedSpec :
             hint shouldContain "Respond in the same language"
         }
 
+        "buildLanguageHint reads the comments of a user on passages, not the passages they quote" {
+            val agent = makeParserAgent()
+            val comment = "Pourquoi faire la migration avant la sauvegarde ? ".repeat(6)
+            val events =
+                listOf(
+                    MessageEvent(
+                        namespaceId = UUID.randomUUID(),
+                        caseId = UUID.randomUUID(),
+                        actor = Actor("user1", "User One", ActorRole.USER),
+                        content =
+                            listOf(
+                                MessageContent.Annotation(
+                                    eventId = UUID.randomUUID(),
+                                    quote = "Run the schema migration before taking the backup",
+                                    comment = comment,
+                                ),
+                            ),
+                    ),
+                )
+
+            val hint = agent.buildLanguageHint(events)!!
+
+            hint shouldContain "Pourquoi faire la migration"
+            hint shouldNotContain "Run the schema migration"
+        }
+
         "buildLanguageHint accumulates multiple short messages until minChars is reached" {
             val agent = makeParserAgent()
             val namespaceId = UUID.randomUUID()
@@ -1621,6 +1648,57 @@ class AgentAdvancedSpec :
 
             target.exists() shouldBe false
             verify(exactly = 1) { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) }
+        }
+
+        "a reply made of a comment on a passage only is a reply: analyzeConfirmation runs on it" {
+            val tempDir = Files.createTempDirectory("agentadvanced-comment-").also { it.toFile().deleteOnExit() }
+            val target = tempDir.resolve("old.txt").also { it.writeText("data") }
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            val tool = TestRemoveTool(tempDir)
+            val pending =
+                PendingConfirmationEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "orig-req-comment",
+                    toolName = "FILES__remove",
+                    inputJson = """{"path":"old.txt"}""",
+                )
+            val commentOnly =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    actor = Actor("user1", "User One", ActorRole.USER),
+                    content =
+                        listOf(
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = "remove old.txt",
+                                comment = "no, keep it",
+                            ),
+                        ),
+                )
+            val confirmationManager = mockk<ConfirmationManager>(relaxed = true)
+            every { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) } returns
+                ConfirmationDecision.REJECTED
+            val (ctx, _) = confirmationContext(listOf(tool), agentId, confirmationManager)
+            val agent =
+                AgentAdvanced(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    context = ctx,
+                    intentionGenerator = mockGeneratorReturning(namespaceId, caseId, agentId, "Answer"),
+                    objectMapper = testObjectMapper,
+                    maxIterations = 1,
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+            val events = agent.run(makeInitialEvents(namespaceId, caseId) + pending + commentOnly).toList()
+
+            verify(exactly = 1) { confirmationManager.analyzeConfirmation(any(), any(), any(), any()) }
+            events.filterIsInstance<ConfirmationResolvedEvent>().single().confirmed shouldBe false
+            target.exists() shouldBe true
         }
 
         "AC3: free-form 'no' emits rejection, falls through to the intention loop, and never retries the destructive tool" {
@@ -2123,6 +2201,92 @@ class AgentAdvancedSpec :
             val seenEvents = eventsCaptured.get()
             seenEvents shouldNotBe null
             seenEvents!!.filterIsInstance<MessageEvent>().any { it.actor.role == ActorRole.USER } shouldBe true
+        }
+
+        // Regression #1876: the events a tool sees are filtered per integration, so on the first call of
+        // CASE__* there is none and the case id derived from them was null (MISSING_CASE_CONTEXT).
+        "a prefixed tool gets the running case id in its context even without a response of its integration" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            val received = java.util.concurrent.atomic.AtomicReference<ToolContext?>(null)
+            val probe =
+                object : StandardTool<Map<String, Any>> {
+                    override val name = "CASE__probe"
+                    override val description = "records its context"
+                    override val inputSchema = "{}"
+                    override val version = "1.0.0"
+                    override val paramType = null
+
+                    override suspend fun getConfirmationMode(argsJson: String?, context: ToolContext?) = ConfirmationMode.NONE
+
+                    override suspend fun execute(
+                        input: Map<String, Any>?,
+                        context: ToolContext,
+                    ): ToolExecutionResult {
+                        received.set(context)
+                        return ToolExecutionResult.success("ok")
+                    }
+                }
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("done")
+            every { mockChatClient.prompt(any<Prompt>()).call().content() } returns "{}"
+
+            val mockGenerator = mockk<AgentIntentionGenerator>()
+            every { mockGenerator.generate(any(), any(), any(), any(), any(), any()) } returnsMany
+                listOf(
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "call the probe",
+                        toolName = "CASE__probe",
+                    ),
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "done",
+                        toolName = "Answer",
+                    ),
+                )
+            // A response of another integration only: it must stay filtered out of the tool's events.
+            val otherIntegrationResponse =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "other-1",
+                    toolName = "FILES__readFile",
+                    output = MessageContent.Text("content"),
+                )
+            val initialEvents = makeInitialEvents(namespaceId, caseId)
+            val agent =
+                AgentAdvanced(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "TestAgent",
+                    context =
+                        AgentAdvancedContext(
+                            chatClient = mockChatClient,
+                            tools = listOf(probe),
+                            instructions = null,
+                            agentId = agentId,
+                            confirmationManager = mockk(relaxed = true),
+                        ),
+                    intentionGenerator = mockGenerator,
+                    objectMapper = testObjectMapper,
+                    maxIterations = 5,
+                    caseEventsProvider = { initialEvents + otherIntegrationResponse },
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+            agent.run(initialEvents).toList()
+
+            val seen = received.get()
+            seen shouldNotBe null
+            seen!!.caseId shouldBe caseId
+            seen.caseEvents shouldHaveSize 0
         }
 
         "AC7: reload session without user reply emits AgentFinished, no ConfirmationResolved, file untouched" {

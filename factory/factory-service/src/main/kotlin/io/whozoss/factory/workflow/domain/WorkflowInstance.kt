@@ -98,6 +98,9 @@ fun createWorkflowInstance(
         instance["ticket"] = command.ticket
     }
     command.controllerRequest?.let { instance["controllerRequest"] = it.toJson() }
+    command.caseTitleExplicit?.let { instance["caseTitleExplicit"] = it }
+    // Normalized declared launch inputs other than `ticket`; absent for runs launched without any.
+    if (!command.launchInputs.isNullOrEmpty()) instance["launchInputs"] = command.launchInputs
     val projection = linkedMapOf<String, Any?>(
         "schemaVersion" to "2",
         "workflowId" to command.workflowId,

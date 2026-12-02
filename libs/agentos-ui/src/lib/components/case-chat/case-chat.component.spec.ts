@@ -39,6 +39,7 @@ import { of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
+import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
@@ -173,10 +174,14 @@ describe('CaseChatComponent — submit with attachments', () => {
     refreshNamespace: jest.Mock
   }
   let calls: string[]
+  /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
+  let gitChanges: { count: WritableSignal<number | null>; bind: jest.Mock }
   let showTechnical: ReturnType<typeof signal<boolean>>
   let aiModels: { listAvailable: jest.Mock }
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
+  /** Every chat created by [makeComponent], destroyed after each test. */
+  const created: ComponentRef<CaseChatComponent>[] = []
 
   /** The case is shared with [people] persons in all (the owner included), as the members endpoint would say. */
   function shareCase(ref: ComponentRef<CaseChatComponent>, people = 2): void {
@@ -185,7 +190,9 @@ describe('CaseChatComponent — submit with attachments', () => {
 
   function makeComponent(): ComponentRef<CaseChatComponent> {
     const environmentInjector = TestBed.inject(EnvironmentInjector)
-    return createComponent(CaseChatComponent, { environmentInjector })
+    const ref = createComponent(CaseChatComponent, { environmentInjector })
+    created.push(ref)
+    return ref
   }
 
   function attachments(ref: ComponentRef<CaseChatComponent>): ComposerAttachmentsService {
@@ -196,6 +203,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     // The reply drafts live in localStorage, which outlives a test: one test's draft must not fill the next composer.
     localStorage.clear()
     calls = []
+    gitChanges = { count: signal<number | null>(null), bind: jest.fn() }
     showTechnical = signal(true)
     aiModels = {
       listAvailable: jest.fn().mockReturnValue(
@@ -272,9 +280,19 @@ describe('CaseChatComponent — submit with attachments', () => {
         },
       ],
     })
+    // The state is component-level: it is replaced on the component, not on the root injector.
+    TestBed.overrideComponent(CaseChatComponent, {
+      remove: { providers: [CaseGitChangesStateService] },
+      add: { providers: [{ provide: CaseGitChangesStateService, useValue: gitChanges }] },
+    })
   })
 
-  afterEach(() => TestBed.resetTestingModule())
+  afterEach(() => {
+    // The `document:paste` host listener is registered when a component is created, rendered or not: a component left
+    // alive by a test would keep receiving the pastes of the next ones.
+    created.splice(0).forEach((ref) => ref.destroy())
+    TestBed.resetTestingModule()
+  })
 
   it('opts into live inactive-case SSE only for team discussion', () => {
     const original = globalThis.EventSource
@@ -2052,6 +2070,303 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  /**
+   * A paste is never cancelled because files cannot be staged (#1847). The composer is rendered, with the stand-ins of
+   * the heavy children: the defect was in the bindings of the template and of the host, not in the attachment service.
+   */
+  describe('paste in the composer (#1847)', () => {
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat, so that the (paste) binding of the textarea and the document:paste host listener are live. */
+    function render(): { ref: ComponentRef<CaseChatComponent>; textarea: HTMLTextAreaElement } {
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      const textarea = (ref.location.nativeElement as HTMLElement).querySelector<HTMLTextAreaElement>(
+        'textarea.case-chat__input'
+      )!
+      return { ref, textarea }
+    }
+
+    /** A paste event as the browser fires it: cancelable, bubbling, carrying [clipboard] when there is one. */
+    function pasteEvent(clipboard?: object): Event {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      if (clipboard) Object.defineProperty(event, 'clipboardData', { value: clipboard })
+      return event
+    }
+
+    const textClipboard = { items: [], types: ['text/plain'], files: [] }
+    const imageClipboard = (extraTypes: string[] = []) => ({
+      items: [
+        { kind: 'file', type: 'image/png', getAsFile: () => new File(['png'], 'image.png', { type: 'image/png' }) },
+      ],
+      types: ['Files', ...extraTypes],
+      files: [],
+    })
+
+    it('does not cancel a text paste in the textarea while the agent runs, so a /btw question can be pasted', () => {
+      const { ref, textarea } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a paste without clipboard data while the agent runs', () => {
+      const { ref, textarea } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        const event = pasteEvent()
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a text paste during an upload batch', () => {
+      const { ref, textarea } = render()
+      try {
+        attachments(ref).isUploading.set(true)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel a text paste for a user who cannot write to the case exchange', () => {
+      const { ref, textarea } = render()
+      try {
+        exchangeState.canWriteCase.set(false)
+        expect(ref.instance['canStageFiles']()).toBe(false)
+        const event = pasteEvent(textClipboard)
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('does not cancel nor stage a paste anywhere else on the screen while the agent runs', () => {
+      const { ref } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        const text = pasteEvent(textClipboard)
+        const image = pasteEvent(imageClipboard())
+
+        document.body.dispatchEvent(text)
+        document.body.dispatchEvent(image)
+
+        expect(text.defaultPrevented).toBe(false)
+        expect(image.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still stages an image-only clipboard when files can be staged, and cancels the default paste', () => {
+      const { ref, textarea } = render()
+      try {
+        expect(ref.instance['canStageFiles']()).toBe(true)
+        const event = pasteEvent(imageClipboard())
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(attachments(ref).attachments()).toHaveLength(1)
+        expect(attachments(ref).attachments()[0]!.file.name).toMatch(/^pasted-image-/)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the text of a clipboard that carries an image and text, and attaches nothing', () => {
+      const { ref, textarea } = render()
+      try {
+        const event = pasteEvent(imageClipboard(['text/plain']))
+
+        textarea.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(false)
+        expect(attachments(ref).attachments()).toEqual([])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still stages an image pasted with nothing focused when files can be staged', () => {
+      const { ref } = render()
+      try {
+        const event = pasteEvent(imageClipboard())
+
+        document.body.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(attachments(ref).attachments()).toHaveLength(1)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('lets a pasted /btw question be asked while the agent runs', async () => {
+      const sideApi = { ask: jest.fn().mockReturnValue(new Subject()) }
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: sideApi })
+      const { ref } = render()
+      try {
+        ref.instance['isRunning'].set(true)
+        // What the browser does with an uncancelled paste: the text lands in the composer.
+        ref.instance['inputValue'].set('/btw pasted question')
+
+        await ref.instance['submit']()
+
+        expect(sideApi.ask).toHaveBeenCalledWith('c-1', 'pasted question')
+        expect(http.post).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  /**
+   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in…" opens a
+   * case of another namespace). Until then an old instance must not act on a case of the other namespace (#1887).
+   */
+  describe('namespace of the chat', () => {
+    let original: typeof EventSource
+    let params: Subject<Record<string, string>>
+
+    beforeEach(() => {
+      original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      params = new Subject<Record<string, string>>()
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = original
+      jest.restoreAllMocks()
+    })
+
+    function openOn(namespaceId: string, caseId: string): ComponentRef<CaseChatComponent> {
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: caseId, ns: namespaceId } }, queryParams: params },
+      })
+      const ref = makeComponent()
+      ref.instance.ngOnInit()
+      return ref
+    }
+
+    it('does not open a stream nor load the members of a case of another namespace', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        const streams = (globalThis.EventSource as unknown as jest.Mock).mock.calls.length
+        memberState.listMembers.mockClear()
+
+        params.next({ ns: 'ns-2', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-1')
+        expect(globalThis.EventSource).toHaveBeenCalledTimes(streams)
+        expect(memberState.listMembers).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still follows a case of its own namespace', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        memberState.listMembers.mockClear()
+
+        params.next({ ns: 'ns-1', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-2')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events')
+        expect(memberState.listMembers).toHaveBeenCalledWith('c-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('follows a case when the address carries no namespace, as before', () => {
+      const ref = openOn('ns-1', 'c-1')
+      try {
+        params.next({ case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('a chat built for the new namespace loads the models, and the prompts and agents, of that namespace', () => {
+      const ref = openOn('ns-2', 'c-3')
+      try {
+        expect(aiModels.listAvailable).toHaveBeenCalledWith('ns-2')
+        expect(ref.injector.get(ComposerAutocompleteService)['namespaceId']).toBe('ns-2')
+        expect(memberState.listMembers).toHaveBeenCalledWith('c-3')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
   describe('/effort command', () => {
     const loadCase = (): void => {
       TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
@@ -2090,6 +2405,203 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.injector.get(ComposerAutocompleteService).effortSuggestions()).toHaveLength(EFFORT_OPTIONS.length)
       expect(TestBed.inject(CaseStateService).setReasoningEffort).not.toHaveBeenCalled()
       expect(http.post).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('model and effort chip of a shared case', () => {
+    const loadCase = (): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
+    }
+    const HINT = 'Address an agent with @ to change its model or effort'
+    const members = (guest = false): MemberItem[] => [
+      { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+      { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+    ]
+
+    /** A chat of the current user (u-0) on a case shared with one other person, with the case in the loaded list. */
+    function sharedChat(guest = false): ComponentRef<CaseChatComponent> {
+      loadCase()
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(members(guest))
+      shareCase(ref, 2)
+      return ref
+    }
+
+    const agent = { name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig
+    const addressAgent = (ref: ComponentRef<CaseChatComponent>): void => {
+      ref.instance['inputValue'].set('@code')
+      ref.instance['onAgentSelected'](agent)
+    }
+
+    it('is inert, with its reason, while no agent is addressed', () => {
+      const ref = sharedChat()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(autocomplete.canChangeEffort()).toBe(false)
+      expect(autocomplete.canChangeModel()).toBe(false)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
+      expect(ref.instance['settingsHint']()).toBe(HINT)
+    })
+
+    it('is usable once an agent is addressed, and saves the choice on the case', () => {
+      const ref = sharedChat()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+      addressAgent(ref)
+
+      expect(ref.instance['inputValue']()).toBe('@code-review ')
+      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBeNull()
+      expect(autocomplete.canChangeEffort()).toBe(true)
+      expect(autocomplete.canChangeModel()).toBe(true)
+
+      ref.instance['onModelSelected']({ model: 'BIG', label: 'BIG', description: '' })
+      ref.instance['onEffortSelected'](EFFORT_OPTIONS[4]!)
+
+      expect(TestBed.inject(CaseStateService).setModel).toHaveBeenCalledWith('c-1', 'BIG')
+      expect(TestBed.inject(CaseStateService).setReasoningEffort).toHaveBeenCalled()
+    })
+
+    it('is inert again once the agent is no longer the first word of the message', () => {
+      const ref = sharedChat()
+      addressAgent(ref)
+
+      ref.instance['inputValue'].set('hello @code-review ')
+
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBe(HINT)
+    })
+
+    it('stays inert while the agent runs, and on an ended case', () => {
+      const ref = sharedChat()
+      addressAgent(ref)
+
+      ref.instance['isRunning'].set(true)
+      expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['_sseStatus'].set('KILLED')
+      expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+    })
+
+    it('is inert for a guest, who cannot address an agent, and gives no hint about @', () => {
+      const ref = sharedChat(true)
+      addressAgent(ref)
+
+      expect(ref.instance['addressedAgent']()).toBeNull()
+      expect(ref.instance['canChangeEffort']()).toBe(false)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(true)
+      expect(ref.instance['settingsHint']()).toBeNull()
+    })
+
+    it('is unchanged in a solo case: usable without addressing anybody, and no hint', () => {
+      loadCase()
+      const ref = makeComponent()
+      shareCase(ref, 1)
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+
+      expect(autocomplete.canChangeEffort()).toBe(true)
+      expect(autocomplete.canChangeModel()).toBe(true)
+      expect(ref.instance['settingsAwaitAgent']()).toBe(false)
+      expect(ref.instance['settingsHint']()).toBeNull()
+    })
+
+    it('forgets an open /model picker when the case becomes shared', () => {
+      loadCase()
+      const ref = makeComponent()
+      const autocomplete = ref.injector.get(ComposerAutocompleteService)
+      autocomplete.modelSuggestions.set([AGENT_MODEL_CHOICE])
+
+      shareCase(ref, 2)
+
+      expect(autocomplete.modelSuggestions()).toEqual([])
+    })
+
+    describe('as rendered', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** Renders the chat of u-0 on a case shared with u-1 (the members are read when it opens). */
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        memberState.listMembers.mockReturnValue(of(members()))
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      it('disables the chip, with the reason as its tooltip, until an agent is addressed', () => {
+        const { ref, chip } = render()
+        try {
+          expect(ref.instance['teamChat']()).toBe(true)
+          expect(chip().disabled).toBe(true)
+          expect(chip().title).toBe(HINT)
+
+          addressAgent(ref)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(chip().disabled).toBe(false)
+          expect(chip().title).toContain('Reasoning effort and AI model of this case')
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('cannot change the settings while the agent runs, even with an agent addressed', () => {
+        const { ref, chip } = render()
+        try {
+          addressAgent(ref)
+          ref.instance['isRunning'].set(true)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(chip().disabled).toBe(false)
+          expect(ref.injector.get(ComposerAutocompleteService).canChangeModel()).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
     })
   })
 
@@ -2339,6 +2851,50 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(items.every((i: { variant?: string }) => i.variant === 'danger')).toBe(true)
     })
 
+    it('offers Continue in… first, and not as a danger item, when the shell allows it', () => {
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+
+      const items = ref.instance['caseMenuItems']()
+
+      expect(items.map((i: { key: string }) => i.key)).toEqual(['continue', 'stop', 'delete'])
+      expect(items[0]).toEqual({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+    })
+
+    it('does not offer it by default, nor when the shell does not allow it', () => {
+      const ref = makeComponent()
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+
+      ref.setInput('canContinue', false)
+
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+    })
+
+    it('does not offer it to a guest, who has no menu', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+      expect(ref.instance['isGuest']()).toBe(true)
+      expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
+    })
+
+    it('asks the shell to continue the case, and opens no confirmation nor sends anything', () => {
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+      const requested: string[] = []
+      ref.instance.continueRequested.subscribe((id) => requested.push(id))
+
+      ref.instance['onCaseMenuAction']('continue')
+
+      expect(requested).toEqual(['c-1'])
+      expect(ref.instance['confirmingKill']()).toBe(false)
+      expect(ref.instance['confirmingDelete']()).toBe(false)
+      expect(http.post).not.toHaveBeenCalled()
+    })
+
     it('opens the confirmations, never acting directly', () => {
       const ref = makeComponent()
       ref.instance['onCaseMenuAction']('stop')
@@ -2523,6 +3079,430 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('comments on passages of the answers', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const draft = (id: string, comment = 'why?') => ({
+      id,
+      eventId: 'm-agent',
+      quote: 'step two',
+      comment,
+      from: 10,
+      to: 18,
+    })
+    const agentAnswer = {
+      ...base,
+      id: 'm-agent',
+      type: 'MessageEvent',
+      actor: { id: 'agent-1', displayName: 'Dev', role: ActorRoleEnum.AGENT },
+      content: [{ type: 'Text', content: 'Step one, step two.' }],
+    }
+    const commentedReply = {
+      ...base,
+      id: 'm-user',
+      type: 'MessageEvent',
+      actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+      content: [
+        { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'Too vague.' },
+        { type: 'Text', content: 'Please fix it.' },
+      ],
+    }
+
+    it('posts the comments with the message, then takes them out of the composer', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'and this?')])
+      ref.instance['inputValue'].set('fix both')
+
+      await ref.instance['submit']()
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        content: 'fix both',
+        annotations: [
+          { eventId: 'm-agent', quote: 'step two', comment: 'why?' },
+          { eventId: 'm-agent', quote: 'step two', comment: 'and this?' },
+        ],
+      })
+      expect(ref.instance['annotations']()).toEqual([])
+    })
+
+    it('sends a message of comments only, and posts no comments field without any', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1')])
+
+      expect(ref.instance['canSend']).toBe(true)
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[0]![1]).toMatchObject({ content: '', annotations: [expect.anything()] })
+
+      // The first send started a turn: once it is over, a plain message carries no comments field.
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(http.post.mock.calls[1]![1]).not.toHaveProperty('annotations')
+    })
+
+    it('keeps the comments when the send fails', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['annotations']()).toEqual([draft('a-1')])
+    })
+
+    const userMessageWith = (id: string, content: object[], extra: object = {}) => ({
+      ...base,
+      id,
+      type: 'MessageEvent',
+      actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+      content,
+      ...extra,
+    })
+
+    it('posts the comments with a message that uploads files, then takes them out of the composer', async () => {
+      const ref = makeComponent()
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('see the file')
+      attachments(ref).addFiles([new File(['x'], 'plan.pdf')])
+
+      await ref.instance['submit']()
+
+      const body = http.post.mock.calls[0]![1] as { content: string; annotations: unknown[] }
+      expect(body.content).toContain('plan.pdf')
+      expect(body.annotations).toEqual([{ eventId: 'm-agent', quote: 'step two', comment: 'why?' }])
+      expect(ref.instance['annotations']()).toEqual([])
+    })
+
+    it('keeps a comment added while the message is on its way', async () => {
+      const ref = makeComponent()
+      const response = new Subject<object>()
+      http.post.mockReturnValueOnce(response)
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      const sending = ref.instance['submit']()
+      ref.instance['onAnnotationAdded']({
+        eventId: 'm-agent',
+        quote: 'later',
+        comment: 'added meanwhile',
+        from: -1,
+        to: -1,
+      })
+      response.next({})
+      response.complete()
+      await sending
+
+      expect(ref.instance['annotations']().map((annotation) => annotation.comment)).toEqual(['added meanwhile'])
+    })
+
+    it('takes no more than 50 comments for one message', () => {
+      const ref = makeComponent()
+      for (let i = 0; i < 51; i++) {
+        ref.instance['onAnnotationAdded']({ eventId: 'm-agent', quote: `q${i}`, comment: 'c', from: -1, to: -1 })
+      }
+
+      expect(ref.instance['annotations']()).toHaveLength(50)
+    })
+
+    it('runs again a message of comments only, with no text', async () => {
+      const ref = makeComponent()
+      const commentsOnly = userMessageWith('m-comments', [
+        { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'why?' },
+      ]) as unknown as CaseMessageEvent
+
+      await ref.instance['rerunMessage'](commentsOnly, '')
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: '', rerunOf: 'm-comments' })
+    })
+
+    it('keeps on a rewind the comments on what stays, and puts back those of the rewound message', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        const first = userMessageWith('m-first', [{ type: 'Text', content: 'plan it' }])
+        const rewound = userMessageWith('m-user', [
+          { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'too vague' },
+          { type: 'Text', content: 'fix it' },
+        ])
+        const later = { ...agentAnswer, id: 'm-later', content: [{ type: 'Text', content: 'Fixed.' }] }
+        ref.instance['events'].set([first, agentAnswer, rewound, later] as never)
+        ref.instance['annotations'].set([draft('on-answer'), { ...draft('on-later'), eventId: 'm-later' }])
+
+        ref.instance['rewindTarget'].set(rewound as unknown as CaseMessageEvent)
+        ref.instance['rewind']()
+
+        expect(ref.instance['inputValue']()).toBe('fix it')
+        expect(ref.instance['annotations']().map((annotation) => [annotation.eventId, annotation.comment])).toEqual([
+          ['m-agent', 'why?'],
+          ['m-agent', 'too vague'],
+        ])
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    it('never puts back more than 50 comments on a rewind', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        const note = { type: 'Annotation', eventId: 'm-agent', quote: 'step two', comment: 'from the message' }
+        const notes = Array.from({ length: 30 }, () => note)
+        const rewound = userMessageWith('m-user', [...notes, { type: 'Text', content: 'x' }])
+        ref.instance['events'].set([agentAnswer, rewound] as never)
+        ref.instance['annotations'].set(Array.from({ length: 30 }, (_, index) => draft(`waiting-${index}`)))
+
+        ref.instance['rewindTarget'].set(rewound as unknown as CaseMessageEvent)
+        ref.instance['rewind']()
+
+        const annotations = ref.instance['annotations']()
+        expect(annotations).toHaveLength(50)
+        expect(annotations.filter((annotation) => annotation.comment === 'from the message')).toHaveLength(20)
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    it('takes out, before posting, a comment on an answer a re-run cut out, and says so', async () => {
+      const ref = makeComponent()
+      const ask = userMessageWith('m-ask', [{ type: 'Text', content: 'plan it' }])
+      // The answer is loaded, then cut out by the re-run of the question it answers.
+      ref.instance['events'].set([ask, agentAnswer, { ...ask, id: 'm-ask-2', rerunOf: 'm-ask' }] as never)
+      ref.instance['annotations'].set([draft('on-cut')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(http.post).not.toHaveBeenCalled()
+      expect(ref.instance['annotations']()).toEqual([])
+      expect(ref.instance['sendError']()).toContain('no longer in the conversation')
+      expect(ref.instance['inputValue']()).toBe('fix it')
+    })
+
+    it('keeps and posts a comment on a message the stream has not replayed yet (right after a rewind)', async () => {
+      const ref = makeComponent()
+      // Only the start of the case is back: the commented answer is not loaded yet.
+      ref.instance['events'].set([userMessageWith('m-first', [{ type: 'Text', content: 'plan it' }])] as never)
+      ref.instance['annotations'].set([draft('not-replayed-yet')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(http.post.mock.calls[0]![1]).toMatchObject({
+        annotations: [{ eventId: 'm-agent', quote: 'step two', comment: 'why?' }],
+      })
+      expect(ref.instance['sendError']()).toBe('')
+    })
+
+    it('lets the comments be removed again once a message is sent, with or without files', async () => {
+      const ref = makeComponent()
+      ref.instance['inputValue'].set('plain')
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['inputValue'].set('with a file')
+      attachments(ref).addFiles([new File(['x'], 'plan.pdf')])
+      await ref.instance['submit']()
+      expect(ref.instance['sending']()).toBe(false)
+    })
+
+    it('says why the server refused a message that carried comments', async () => {
+      const ref = makeComponent()
+      http.post.mockReturnValueOnce(
+        throwError(
+          () => new HttpErrorResponse({ status: 400, error: { message: 'A comment on a passage cannot be empty' } })
+        )
+      )
+      ref.instance['annotations'].set([draft('a-1')])
+      ref.instance['inputValue'].set('fix it')
+
+      await ref.instance['submit']()
+
+      expect(ref.instance['sendError']()).toBe('The message was not sent: A comment on a passage cannot be empty')
+    })
+
+    it('forgets the comments of a case when the chat moves to another one', () => {
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      try {
+        const ref = makeComponent()
+        ref.instance['annotations'].set([draft('a-1')])
+
+        ref.instance['reinitialise']()
+
+        expect(ref.instance['annotations']()).toEqual([])
+      } finally {
+        globalThis.EventSource = original
+      }
+    })
+
+    describe('as rendered', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+      })
+
+      function render(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        const ref = makeComponent()
+        ref.instance['events'].set(events as never)
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        return { ref, host: ref.location.nativeElement as HTMLElement }
+      }
+
+      it('marks the answers of the agents as commentable, and shows the comments a message carries', () => {
+        const { host } = render([agentAnswer, commentedReply])
+
+        const answer = host.querySelector('[data-message-id="m-agent"]')!
+        expect(answer.hasAttribute('data-annotatable')).toBe(true)
+        expect(host.querySelector('.case-chat__bubble-annotation-quote')?.textContent?.trim()).toBe('step two')
+        expect(host.querySelector('.case-chat__bubble-annotation-comment')?.textContent).toBe('Too vague.')
+        expect(host.querySelector('.case-chat__turn--user .case-chat__message-text--markdown')).not.toBeNull()
+      })
+
+      it('drops the comments on answers a re-run cuts out, and keeps those on messages not loaded yet', () => {
+        const ask = {
+          ...base,
+          id: 'm-ask',
+          type: 'MessageEvent',
+          actor: { id: 'user-1', displayName: 'Me', role: ActorRoleEnum.USER },
+          content: [{ type: 'Text', content: 'plan it' }],
+        }
+        const { ref } = render([ask, agentAnswer])
+        ref.instance['annotations'].set([draft('on-cut'), { ...draft('elsewhere'), eventId: 'm-not-loaded' }])
+        ref.changeDetectorRef.detectChanges()
+        expect(ref.instance['annotations']()).toHaveLength(2)
+
+        ref.instance['events'].set([ask, agentAnswer, { ...ask, id: 'm-ask-2', rerunOf: 'm-ask' }] as never)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['annotations']().map((annotation) => annotation.id)).toEqual(['elsewhere'])
+      })
+
+      it('offers no comment on the answers of a case that takes no more messages', () => {
+        const { ref, host } = render([agentAnswer])
+        expect(host.querySelector('[data-message-id="m-agent"]')!.hasAttribute('data-annotatable')).toBe(true)
+
+        ref.instance['caseGone'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('[data-message-id="m-agent"]')!.hasAttribute('data-annotatable')).toBe(false)
+      })
+
+      it('shows the passage of a sent comment in its answer when its quote is clicked', () => {
+        const scrolled = jest.fn()
+        const prototype = Element.prototype as { scrollIntoView?: unknown }
+        const originalScroll = prototype.scrollIntoView
+        prototype.scrollIntoView = scrolled
+        try {
+          const { host } = render([agentAnswer, commentedReply])
+
+          ;(host.querySelector('.case-chat__bubble-annotation-quote') as HTMLButtonElement).click()
+
+          expect(scrolled).toHaveBeenCalledTimes(1)
+          expect(
+            (scrolled.mock.contexts[0] as Element).closest('[data-message-id]')?.getAttribute('data-message-id')
+          ).toBe('m-agent')
+        } finally {
+          prototype.scrollIntoView = originalScroll
+        }
+      })
+
+      it('closes a comment being written when the chat moves to another case', () => {
+        const { ref, host } = render([agentAnswer])
+        const annotator = ref.instance['annotator']()!
+        const range = document.createRange()
+        range.selectNodeContents(host)
+        annotator['passage'].set({ eventId: 'm-agent', quote: 'step two', from: 0, to: 8, range, element: host })
+        annotator['writing'].set(true)
+        expect(annotator.isWriting()).toBe(true)
+
+        ref.instance['reinitialise']()
+
+        expect(annotator.isWriting()).toBe(false)
+        expect(annotator['passage']()).toBeNull()
+      })
+
+      it('disables the cross of the comments while their message is on its way', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1')])
+        ref.instance['sending'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(true)
+      })
+
+      it('enables the cross of a comment added after a plain message was sent', async () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['inputValue'].set('plain')
+        await ref.instance['submit']()
+        ref.instance['isRunning'].set(false)
+
+        ref.instance['annotations'].set([draft('added-after')])
+        ref.changeDetectorRef.detectChanges()
+
+        const cross = host.querySelector('.case-chat__annotations ds-icon-button button') as HTMLButtonElement
+        expect(cross.disabled).toBe(false)
+      })
+
+      it('lists the comments waiting for the next message, and removes one with its cross', () => {
+        const { ref, host } = render([agentAnswer])
+        ref.instance['annotations'].set([draft('a-1'), draft('a-2', 'second')])
+        ref.changeDetectorRef.detectChanges()
+
+        const chips = () => host.querySelectorAll('.case-chat__annotations agentos-annotation-chip')
+        expect(chips()).toHaveLength(2)
+        ;(chips()[0]!.querySelector('ds-icon-button button') as HTMLButtonElement).click()
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['annotations']().map((annotation) => annotation.comment)).toEqual(['second'])
+        expect(chips()).toHaveLength(1)
+      })
+    })
+  })
+
   describe('Open buttons of the exchange files an agent wrote', () => {
     const metadata = { id: '', created: '', modified: '', removed: false }
     const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
@@ -2700,6 +3680,154 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  /**
+   * A group of tool calls is a neutral card in every state (#1863): no status border, no shimmer, no status icon in its
+   * header. The calls inside an expanded group keep their own status look.
+   */
+  describe('tool-call group look (#1863)', () => {
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const base = { caseId: 'c-1', namespaceId: 'ns-1', timestamp: '2026-01-01T00:00:00Z', metadata }
+    const toolName = 'FILES__readFile'
+    const request = (id: string): ToolRequestEvent => ({
+      ...base,
+      id: `req-${id}`,
+      type: 'ToolRequestEvent',
+      toolName,
+      toolRequestId: id,
+      args: '{"filePath":"a.ts"}',
+    })
+    const response = (id: string, success = true): ToolResponseEvent => ({
+      ...base,
+      id: `res-${id}`,
+      type: 'ToolResponseEvent',
+      toolName,
+      toolRequestId: id,
+      output: { content: 'ok' },
+      success,
+      images: [],
+      toolMetadata: {},
+    })
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function renderChat(events: unknown[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const ref = makeComponent()
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** The one group of the timeline, checked to carry no status class, and its header, checked to carry no icon. */
+    function expectNeutralGroup(host: HTMLElement): HTMLElement {
+      const groups = host.querySelectorAll<HTMLElement>('.case-chat__tool-group')
+      expect(groups).toHaveLength(1)
+      const group = groups[0]!
+      expect(group.classList.contains('case-chat__tool-group--running')).toBe(false)
+      expect(group.classList.contains('case-chat__tool-group--failed')).toBe(false)
+      const header = group.querySelector<HTMLElement>('.case-chat__tool-group-header')!
+      expect(header.querySelector('.case-chat__tool-call-icon')).toBeNull()
+      expect(header.querySelector('.case-chat__tool-call-spinner')).toBeNull()
+      expect(header.querySelector('.material-icons')).toBeNull()
+      // What stays: the label, the count and the chevron.
+      expect(header.querySelector('.case-chat__tool-group-label')).not.toBeNull()
+      expect(header.querySelector('.case-chat__tool-group-count')).not.toBeNull()
+      expect(header.querySelector('.case-chat__tool-call-chevron')).not.toBeNull()
+      return group
+    }
+
+    it('has no running look nor header spinner while a call is pending', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2')])
+      try {
+        expectNeutralGroup(host)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('has no failed look nor header icon when a call failed, collapsed, and keeps the textual failure count', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+      try {
+        const group = expectNeutralGroup(host)
+        expect(group.querySelector('.case-chat__tool-group-label')?.textContent).toBe('Used 2 tools')
+        const count = group.querySelector('.case-chat__tool-group-count')?.textContent ?? ''
+        expect(count).toContain('2 tools')
+        expect(count).toContain('1 failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('stays neutral once expanded, while each call keeps its own status look and icon', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+      try {
+        ref.instance['toggleToolGroup']('group-t-1')
+        ref.changeDetectorRef.detectChanges()
+
+        const group = expectNeutralGroup(host)
+        const calls = Array.from(
+          group.querySelectorAll<HTMLElement>('.case-chat__tool-group-calls .case-chat__tool-call')
+        )
+        expect(calls).toHaveLength(2)
+        const [ok, failed] = calls as [HTMLElement, HTMLElement]
+        expect(ok.classList.contains('case-chat__tool-call--success')).toBe(true)
+        expect(ok.classList.contains('case-chat__tool-call--error')).toBe(false)
+        expect(ok.querySelector('.case-chat__tool-call-icon')?.textContent?.trim()).toBe('check_circle')
+        expect(failed.classList.contains('case-chat__tool-call--error')).toBe(true)
+        expect(failed.classList.contains('case-chat__tool-call--success')).toBe(false)
+        expect(failed.querySelector('.case-chat__tool-call-icon')?.textContent?.trim()).toBe('error')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('has no success icon in its header when every call succeeded', () => {
+      const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2')])
+      try {
+        const group = expectNeutralGroup(host)
+        expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
+        expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
   describe('guest tag next to the author of a turn', () => {
     const metadata = { id: '', created: '', modified: '', removed: false }
     const GUEST_INFO =
@@ -2823,6 +3951,145 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['isGuestAuthor']({ id: 'u-3', role: ActorRoleEnum.AGENT, displayName: 'Jane' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ id: 'u-2', role: ActorRoleEnum.USER, displayName: 'Bob' })).toBe(false)
       expect(ref.instance['isGuestAuthor']({ role: ActorRoleEnum.USER, displayName: 'Nobody' })).toBe(false)
+    })
+  })
+
+  /** The badge of the Files button counts the files changed in the Git workspace of the case (#1890), nothing else. */
+  describe('changed files badge on the Files button (#1890)', () => {
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    function render(): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const badge = (host: HTMLElement): HTMLElement | null => host.querySelector('.case-chat__exchange-badge')
+    /** The native button of the Files icon button, which carries the title the user reads. */
+    const filesButton = (host: HTMLElement): HTMLButtonElement =>
+      host.querySelector<HTMLButtonElement>('[data-track="CaseChat-openFiles"]')!
+
+    it('shows the number of changed files, with a title that says what it counts', () => {
+      gitChanges.count.set(3)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)?.textContent?.trim()).toBe('3')
+        expect(filesButton(host).title).toBe('Files · 3 changed files')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('says changed file, in the singular, for one', () => {
+      gitChanges.count.set(1)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)?.textContent?.trim()).toBe('1')
+        expect(filesButton(host).title).toBe('Files · 1 changed file')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it.each([0, null])('shows no badge and a plain title when the count is %s', (count) => {
+      gitChanges.count.set(count)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)).toBeNull()
+        expect(filesButton(host).title).toBe('Files')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('never falls back on the total number of file entries of the exchanges', () => {
+      exchangeState.fileCount.set(7)
+      gitChanges.count.set(null)
+      const { ref, host } = render()
+      try {
+        expect(badge(host)).toBeNull()
+        expect(filesButton(host).title).not.toContain('7')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('hides the badge while the Files drawer is open, and brings it back when it closes', () => {
+      gitChanges.count.set(3)
+      const { ref, host } = render()
+      try {
+        ref.instance['exchangeOpen'].set(true)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)).toBeNull()
+
+        ref.instance['exchangeOpen'].set(false)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)?.textContent?.trim()).toBe('3')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('follows the count as it changes', () => {
+      gitChanges.count.set(2)
+      const { ref, host } = render()
+      try {
+        gitChanges.count.set(5)
+        ref.changeDetectorRef.detectChanges()
+        expect(badge(host)?.textContent?.trim()).toBe('5')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('tells the state which case is on display and whether the drawer is open', () => {
+      const { ref } = render()
+      try {
+        expect(gitChanges.bind).toHaveBeenLastCalledWith('c-1', false)
+
+        ref.instance['exchangeOpen'].set(true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(gitChanges.bind).toHaveBeenLastCalledWith('c-1', true)
+      } finally {
+        ref.destroy()
+      }
     })
   })
 

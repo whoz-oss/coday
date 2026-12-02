@@ -16,6 +16,10 @@ import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOptio
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+
+/** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
+let nextSearchInputId = 0
 
 /**
  * ShellSidebarComponent — desktop sidebar.
@@ -42,6 +46,7 @@ import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.compone
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NotificationBellComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
   styleUrl: './shell-sidebar.component.scss',
@@ -56,6 +61,12 @@ export class ShellSidebarComponent {
   protected readonly isCompact = signal(false)
   /** Filter text for the case list — driven by the search input in the top bar. */
   protected readonly caseFilter = signal('')
+  /** Expanded sidebar: whether the filter input is open (it also stays visible while a filter is active). */
+  protected readonly searchOpen = signal(false)
+  /** The expanded filter input is shown while open or while a filter is active. */
+  protected readonly searchVisible = computed(() => this.searchOpen() || !!this.caseFilter())
+  /** Id of the expanded filter input, for the aria-controls of its toggle. */
+  protected readonly searchInputId = `shell-sidebar-search-${nextSearchInputId++}`
 
   // Fixed position for the user menu in compact mode
   protected readonly compactMenuTop = signal(0)
@@ -72,6 +83,23 @@ export class ShellSidebarComponent {
   protected readonly compactNsMenuLeft = signal(0)
 
   private readonly compactSearchInputRef = viewChild<ElementRef<HTMLInputElement>>('compactSearchInput')
+  private readonly searchInputRef = viewChild<ElementRef<HTMLInputElement>>('searchInput')
+
+  /** Expanded sidebar: closes (clearing the filter) when the input is visible, opens and focuses it otherwise. */
+  protected toggleSearch(): void {
+    if (this.searchVisible()) {
+      this.closeSearch()
+      return
+    }
+    this.searchOpen.set(true)
+    setTimeout(() => this.searchInputRef()?.nativeElement.focus(), 0)
+  }
+
+  /** Expanded sidebar: clears the filter and hides the input. */
+  protected closeSearch(): void {
+    this.caseFilter.set('')
+    this.searchOpen.set(false)
+  }
 
   protected onCompactSearchBtnClick(event: MouseEvent): void {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()

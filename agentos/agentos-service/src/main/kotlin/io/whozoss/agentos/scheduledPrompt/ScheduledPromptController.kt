@@ -179,6 +179,7 @@ class ScheduledPromptController(
             recurrence = resource.recurrence.toDomain(),
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
+            worktree = resource.worktree,
             nextRunAt = java.time.Instant.EPOCH,
             externalMetadata = resource.externalMetadata,
         )
@@ -243,6 +244,7 @@ class ScheduledPromptController(
             recurrence = resource.recurrence.toDomain(),
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
+            worktree = resource.worktree,
             externalMetadata = resource.externalMetadata,
         )
 
@@ -287,6 +289,7 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
             maxOccurrenceCount = entity.planning.maxOccurrenceCount,
         ),
         enabled = entity.enabled,
+        worktree = entity.worktree,
         nextRunAt = entity.nextRunAt,
         lastRunAt = entity.lastRunAt,
         createdBy = entity.metadata.createdBy,

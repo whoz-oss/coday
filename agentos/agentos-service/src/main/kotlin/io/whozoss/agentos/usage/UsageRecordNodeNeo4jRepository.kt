@@ -218,6 +218,7 @@ interface UsageRecordNodeNeo4jRepository : Neo4jRepository<UsageRecordNode, Stri
      * - `recordCount`    (Long)   — number of matching records (0 = no records yet)
      * - `partialCostSum` (Double) — sum of non-null costs (0.0 when all costs are null)
      * - `nullCostCount`  (Long)   — number of records whose cost is null
+     * - `inputCost`, `outputCost`, `cacheCost` (Double) — part of the cost attributed per category (null = 0)
      *
      * `partialCostSum` remains the known lower bound when `nullCostCount > 0`.
      * When `recordCount == 0` there are no records yet; the caller returns null.
@@ -240,11 +241,17 @@ interface UsageRecordNodeNeo4jRepository : Neo4jRepository<UsageRecordNode, Stri
               AND (u.removed IS NULL OR u.removed = false)
             WITH count(u) AS recordCount,
                  sum(CASE WHEN u.cost IS NOT NULL THEN u.cost ELSE 0 END) AS partialCostSum,
-                 sum(CASE WHEN u.cost IS NULL    THEN 1    ELSE 0 END) AS nullCostCount
+                 sum(CASE WHEN u.cost IS NULL    THEN 1    ELSE 0 END) AS nullCostCount,
+                 sum(coalesce(u.inputCost, 0.0)) AS inputCost,
+                 sum(coalesce(u.outputCost, 0.0)) AS outputCost,
+                 sum(coalesce(u.cacheCost, 0.0)) AS cacheCost
             RETURN collect({
                 recordCount:    recordCount,
                 partialCostSum: partialCostSum,
-                nullCostCount:  nullCostCount
+                nullCostCount:  nullCostCount,
+                inputCost:      inputCost,
+                outputCost:     outputCost,
+                cacheCost:      cacheCost
             })
             """,
     )

@@ -772,6 +772,50 @@ class CaseServiceImplSpec :
             }
         }
 
+        "AGENT mode picks the namespace agent when a platform agent has the same name" {
+            val platformConfig = AgentConfig(namespaceId = null, name = agentName)
+            val namespaceConfig = AgentConfig(namespaceId = namespaceId, name = agentName)
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(platformConfig, namespaceConfig)
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val runtime = service.getCaseRuntime(case.id)
+                val awaiter = expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName hello")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                awaiter.join()
+                events.findByParent(case.id).filterIsInstance<AgentSelectedEvent>().single().agentId shouldBe
+                    namespaceConfig.id
+                service.getById(case.id).status shouldBe CaseStatus.IDLE
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode still rejects two agents of the same level with the same name" {
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                    )
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events,
+                coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName help")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                }.statusCode.value() shouldBe 400
+                events.findByParent(case.id) shouldHaveSize 0
+            } finally { service.shutdown() }
+        }
+
         "HUMAN transport stores and broadcasts discussion without selecting or launching AI" {
             val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
             val users =
@@ -3303,6 +3347,42 @@ class CaseServiceImplSpec :
                     .filterIsInstance<CaseStatusEvent>()
                     .last()
                     .status shouldBe CaseStatus.IDLE
+            }
+        }
+
+        "a status change of a sub-case tells the clients to reload the case list of its namespace" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                val child =
+                    caseRepository.save(
+                        Case(namespaceId = namespaceId, parentCaseId = parent.id, status = CaseStatus.KILLED),
+                    )
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(child.id)
+
+                service.getById(child.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseUpdated(namespaceId) }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "a status change of a root case does not tell the clients to reload the case list" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val root = caseRepository.save(Case(namespaceId = namespaceId, status = CaseStatus.KILLED))
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(root.id)
+
+                service.getById(root.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 0) { caseListUpdateBroadcaster.publishCaseUpdated(any()) }
+            } finally {
+                service.shutdown()
             }
         }
 

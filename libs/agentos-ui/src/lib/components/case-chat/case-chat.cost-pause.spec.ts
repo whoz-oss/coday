@@ -19,6 +19,7 @@ import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { CaseStateService } from '../../services/case-state.service'
+import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
@@ -38,6 +39,7 @@ const notPaused = (): RunCostDto => ({
   paused: false,
   active: true,
   liveTokens: 0,
+  costBreakdown: { input: 0, output: 0, cache: 0 },
   pausedCases: [],
 })
 
@@ -163,6 +165,15 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
           useValue: { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) },
         },
       ],
+    })
+    // The Files button counts the changes of the Git workspace: not what this spec is about, and no real request.
+    TestBed.overrideComponent(CaseChatComponent, {
+      remove: { providers: [CaseGitChangesStateService] },
+      add: {
+        providers: [
+          { provide: CaseGitChangesStateService, useValue: { count: signal<number | null>(null), bind: jest.fn() } },
+        ],
+      },
     })
     TestBed.overrideComponent(CaseChatComponent, {
       set: {

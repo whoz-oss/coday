@@ -4,10 +4,12 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.saveChange
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
 import io.whozoss.agentos.sdk.api.usageRecord.PausedCostDto
 import io.whozoss.agentos.sdk.api.usageRecord.RunCostDto
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -53,6 +55,7 @@ class RunCostService(
         val ancestorIds: Set<UUID>,
         var cost: Double,
         var unknown: Long,
+        var split: CostSplit,
         var threshold: Double?,
         val live: MutableSet<UsageAccumulator> = mutableSetOf(),
         var confirmation: CompletableFuture<Void>? = null,
@@ -103,6 +106,7 @@ class RunCostService(
                             if (session.live.remove(accumulator)) {
                                 session.cost += usage.knownCost
                                 session.unknown += usage.unknownCalls
+                                session.split += usage.costSplit
                             }
                             if (session.live.isEmpty()) sessions.remove(id)
                         }
@@ -262,6 +266,7 @@ class RunCostService(
     private fun snapshot(session: Session): RunCostDto {
         requireHistory(session)
         val live = session.live.map { it.snapshot() }
+        val split = live.fold(session.split) { sum, it -> sum + it.costSplit }
         return RunCostDto(
             caseId = session.caseId,
             since = session.since,
@@ -271,6 +276,7 @@ class RunCostService(
             paused = session.confirmation != null && !session.stopped,
             active = session.live.isNotEmpty(),
             liveTokens = live.sumOf { it.usage.totalTokens },
+            costBreakdown = CostBreakdownDto(split.input, split.output, split.cache),
         )
     }
 
@@ -311,6 +317,7 @@ class RunCostService(
             ancestors(case.id).map { it.id }.toSet(),
             total?.cost ?: 0.0,
             total?.unknownCostCount ?: 0,
+            total?.let { CostSplit(it.inputCost, it.outputCost, it.cacheCost) } ?: CostSplit.ZERO,
             threshold,
             historyUnavailable = historyUnavailable,
         )

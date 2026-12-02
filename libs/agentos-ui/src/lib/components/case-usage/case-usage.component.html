@@ -5,104 +5,217 @@
   <button type="button" (click)="configuration.retry()">Retry usage settings</button>
 } @else if (configuration.enabled()) {
   @if (run(); as state) {
-    <details class="usage" [class.usage--paused]="state.paused || state.pausedCases.length > 0">
-      <summary>
+    <div class="usage" [class.usage--paused]="state.paused || state.pausedCases.length > 0">
+      <div class="usage__strip">
         @if (state.paused || state.pausedCases.length > 0) {
           <span class="usage__title usage__title--paused">Paused · cost threshold reached</span>
         } @else {
           <span class="usage__title">Usage</span>
         }
-        <!-- A readout, not a sentence: four figures, each under the word that says what it is. -->
-        <!--
-          Spans, not a definition list: `summary` is the disclosure control of `details` and its
-          content model is phrasing content, so a `dl` there is non-conforming and leaves the
-          native marker behaviour undefined. The layout is unchanged — `.usage__figures` sets its
-          own `display: flex` either way.
-        -->
-        <span class="usage__figures">
-          <span class="usage__figure">
-            <span class="usage__figure-label">this run</span>
-            <span class="usage__figure-value usage__figure-value--strong">
-              {{ state.cost | agentosCost: state.unknownCostCount }}
-            </span>
+
+        <!-- Cost: what the threshold guards, delegated work included. -->
+        <button
+          type="button"
+          class="usage__metric"
+          [class.usage__metric--open]="open() === 'cost'"
+          data-track="CaseUsage-cost"
+          aria-controls="usage-popover"
+          [attr.aria-expanded]="open() === 'cost'"
+          (click)="toggle('cost')"
+        >
+          <span class="usage__metric-label">Cost</span>
+          <span class="usage__metric-value usage__metric-value--strong">
+            {{ state.cost | agentosCost: state.unknownCostCount : currency }}
           </span>
-          @if (state.runCostThreshold !== null && state.runCostThreshold !== undefined) {
-            <span class="usage__figure">
-              <span class="usage__figure-label">threshold</span>
-              <!-- A threshold is a number someone typed, not an estimate: it is shown as set. -->
-              <span class="usage__figure-value">{{ state.runCostThreshold | number: '1.2-6' }}</span>
+          @if (costRatio() !== null) {
+            <!-- A threshold is a number someone typed, not an estimate: it is shown as set. -->
+            <span class="usage__metric-threshold">/ {{ state.runCostThreshold | agentosCost: 0 : currency }}</span>
+            <span
+              class="usage__mini-bar"
+              [class.usage__bar--warning]="costLevel() === 'warning'"
+              [class.usage__bar--critical]="costLevel() === 'critical'"
+              role="meter"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              [attr.aria-valuenow]="costPercent()"
+              [attr.aria-label]="
+                'Cost ' +
+                (state.cost | agentosCost: state.unknownCostCount : currency) +
+                ' of ' +
+                (state.runCostThreshold | agentosCost: 0 : currency) +
+                ' threshold (' +
+                costPercent() +
+                '%)'
+              "
+            >
+              <span class="usage__bar-fill" [style.width.%]="costPercent()"></span>
             </span>
           }
-          <!-- The conversation figures belong in the summary: they are what the panel is opened for. -->
-          @if (total(); as all) {
-            <span class="usage__figure">
-              <span class="usage__figure-label">conversation</span>
-              <span class="usage__figure-value">{{ all.cost | agentosCost: all.unknownCostCount }}</span>
-            </span>
-            <span class="usage__figure">
-              <span class="usage__figure-label">tokens</span>
-              <span class="usage__figure-value" [title]="all.totalTokens.toLocaleString() + ' recorded tokens'">
-                {{ all.totalTokens | agentosTokens }}
-              </span>
-            </span>
-          }
-          <!-- Not part of the totals: the gauge reads the latest turn, and is left out when the figures are unknown. -->
-          @if (context(); as ctx) {
-            <span class="usage__figure usage__figure--context" [title]="contextLabel()">
-              <span class="usage__figure-label">context</span>
-              <svg
-                class="usage__gauge"
-                [class.usage__gauge--warning]="level() === 'warning'"
-                [class.usage__gauge--critical]="level() === 'critical'"
-                viewBox="0 0 18 18"
-                width="14"
-                height="14"
-                role="meter"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                [attr.aria-valuenow]="percent()"
-                [attr.aria-label]="contextLabel()"
-              >
-                <circle class="usage__gauge-track" cx="9" cy="9" [attr.r]="radius" />
-                <circle
-                  class="usage__gauge-fill"
-                  cx="9"
-                  cy="9"
-                  [attr.r]="radius"
-                  [attr.stroke-dasharray]="circumference"
-                  [attr.stroke-dashoffset]="dashOffset()"
-                />
-              </svg>
-              <span class="usage__figure-value">
-                {{ ctx.usedTokens | agentosTokens }} / {{ ctx.windowTokens | agentosTokens }}
-              </span>
-            </span>
-          }
-        </span>
-      </summary>
-      <div class="usage__body">
-        <p>Includes delegated work. Costs are estimates in the platform currency.</p>
+        </button>
+
+        <!-- Tokens: the conversation total, as before. -->
         @if (total(); as all) {
-          <p>
-            Conversation: {{ all.cost | agentosCost: all.unknownCostCount }} recorded ·
-            {{ all.totalTokens | number }} recorded tokens — {{ all.inputTokens | number }} input,
-            {{ all.outputTokens | number }} output, {{ all.cacheReadTokens | number }} read from cache,
-            {{ all.cacheWriteTokens | number }} written to cache
-          </p>
+          <button
+            type="button"
+            class="usage__metric"
+            [class.usage__metric--open]="open() === 'tokens'"
+            data-track="CaseUsage-tokens"
+            aria-controls="usage-popover"
+            [attr.aria-expanded]="open() === 'tokens'"
+            [title]="all.totalTokens.toLocaleString('en-US') + ' recorded tokens'"
+            (click)="toggle('tokens')"
+          >
+            <span class="usage__metric-label">Tokens</span>
+            <span class="usage__metric-value">{{ all.totalTokens | agentosTokens }}</span>
+          </button>
         }
-        @if (state.liveTokens > 0) {
-          <p>{{ state.liveTokens | number }} tokens in active agent runs.</p>
-        }
-        @if (state.unknownCostCount > 0) {
-          <p class="usage__warning">
-            Some usage has no reliable price. The displayed cost is a lower bound; the threshold cannot guarantee a
-            spending cap.
-          </p>
+
+        <!-- Context: the latest turn, left out when the figures are unknown. -->
+        @if (context(); as ctx) {
+          <button
+            type="button"
+            class="usage__metric"
+            [class.usage__metric--open]="open() === 'context'"
+            data-track="CaseUsage-context"
+            aria-controls="usage-popover"
+            [attr.aria-expanded]="open() === 'context'"
+            [title]="contextLabel()"
+            (click)="toggle('context')"
+          >
+            <span class="usage__metric-label">Context</span>
+            <span class="usage__metric-value">
+              {{ ctx.usedTokens | agentosTokens }} / {{ ctx.windowTokens | agentosTokens }}
+            </span>
+          </button>
         }
       </div>
-    </details>
+
+      @if (open(); as metric) {
+        <div
+          id="usage-popover"
+          class="usage__popover"
+          role="dialog"
+          [attr.aria-label]="
+            metric === 'cost' ? 'Cost breakdown' : metric === 'tokens' ? 'Token breakdown' : 'Context usage'
+          "
+        >
+          @switch (metric) {
+            @case ('cost') {
+              <div class="usage__popover-head">
+                <span class="usage__popover-title">Cost</span>
+                <span class="usage__popover-value">{{
+                  state.cost | agentosCost: state.unknownCostCount : currency
+                }}</span>
+              </div>
+              @if (costRatio() !== null) {
+                <div class="usage__progress">
+                  <span
+                    class="usage__bar"
+                    [class.usage__bar--warning]="costLevel() === 'warning'"
+                    [class.usage__bar--critical]="costLevel() === 'critical'"
+                    aria-hidden="true"
+                  >
+                    <span class="usage__bar-fill" [style.width.%]="costPercent()"></span>
+                  </span>
+                  <span class="usage__progress-text">
+                    {{ costPercent() }}% of {{ state.runCostThreshold | agentosCost: 0 : currency }}
+                  </span>
+                </div>
+              }
+              @if (costSegments().length > 0) {
+                <ng-container *ngTemplateOutlet="stack; context: { segments: costSegments(), kind: 'cost' }" />
+              } @else {
+                <p class="usage__empty">No priced usage yet</p>
+              }
+              @if (state.unknownCostCount > 0) {
+                <p class="usage__note">Some usage has no price: this cost is a lower bound.</p>
+              }
+            }
+            @case ('tokens') {
+              @if (total(); as all) {
+                <div class="usage__popover-head">
+                  <span class="usage__popover-title">Tokens</span>
+                  <span
+                    class="usage__popover-value"
+                    [title]="all.totalTokens.toLocaleString('en-US') + ' recorded tokens'"
+                  >
+                    {{ all.totalTokens | agentosTokens }}
+                  </span>
+                </div>
+                @if (tokenSegments().length > 0) {
+                  <ng-container *ngTemplateOutlet="stack; context: { segments: tokenSegments(), kind: 'tokens' }" />
+                } @else {
+                  <p class="usage__empty">No tokens recorded yet</p>
+                }
+              }
+            }
+            @case ('context') {
+              @if (context(); as ctx) {
+                <div class="usage__popover-head">
+                  <span class="usage__popover-title">Context</span>
+                  <span class="usage__popover-value">
+                    {{ ctx.usedTokens | agentosTokens }} / {{ ctx.windowTokens | agentosTokens }}
+                  </span>
+                  <span class="usage__popover-percent">{{ contextPercent() }}%</span>
+                </div>
+                <span
+                  class="usage__bar usage__bar--tall"
+                  [class.usage__bar--warning]="contextLevel() === 'warning'"
+                  [class.usage__bar--critical]="contextLevel() === 'critical'"
+                  role="meter"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  [attr.aria-valuenow]="contextPercent()"
+                  [attr.aria-label]="contextLabel()"
+                >
+                  <span class="usage__bar-fill" [style.width.%]="contextPercent()"></span>
+                </span>
+              }
+            }
+          }
+        </div>
+      }
+    </div>
   }
   @if (error(); as message) {
     <p role="status" class="usage__warning">{{ message }}</p>
   }
 }
+
+<!--
+  A stacked bar and its legend. A segment carries its label and value when it is wide enough; the legend keeps every
+  category readable when a segment is too thin, and on narrow screens.
+-->
+<ng-template #stack let-segments="segments" let-kind="kind">
+  <div class="usage__stack">
+    @for (segment of segments; track segment.key) {
+      <span
+        class="usage__segment usage__segment--{{ segment.key }}"
+        [style.flex-grow]="segment.share"
+        [title]="
+          segment.label +
+          ': ' +
+          (kind === 'cost' ? (segment.value | agentosCost: 0 : currency) : (segment.value | agentosTokens))
+        "
+      >
+        @if (segment.inline) {
+          <span class="usage__segment-label">{{ segment.label }}</span>
+          <span class="usage__segment-value">
+            {{ kind === 'cost' ? (segment.value | agentosCost: 0 : currency) : (segment.value | agentosTokens) }}
+          </span>
+        }
+      </span>
+    }
+  </div>
+  <ul class="usage__legend">
+    @for (segment of segments; track segment.key) {
+      <li class="usage__legend-item">
+        <span class="usage__swatch usage__swatch--{{ segment.key }}" aria-hidden="true"></span>
+        <span class="usage__legend-label">{{ segment.label }}</span>
+        <span class="usage__legend-value">
+          {{ kind === 'cost' ? (segment.value | agentosCost: 0 : currency) : (segment.value | agentosTokens) }}
+        </span>
+      </li>
+    }
+  </ul>
+</ng-template>

@@ -4,7 +4,7 @@
 
 AgentOS uses PF4J for plugin loading. Plugins are JARs placed in the `plugins/` directory. At startup, `PluginService` loads all JARs and the discovery services query each extension point.
 
-The `agentos-sdk` module defines four extension points:
+The `agentos-sdk` module defines four extension points that contribute definitions and tools, and two for notifications:
 
 | Interface | Contributes |
 |---|---|
@@ -12,6 +12,8 @@ The `agentos-sdk` module defines four extension points:
 | `AiModelPlugin` | `AiModel` list -> `AiModelRegistry` |
 | `AiProviderPlugin` | `AiProvider` list -> `AiProviderRegistry` |
 | `ToolPlugin` | `StandardTool<*>` list -> `ToolRegistry` |
+| `NotificationCatalogProvider` | Notification categories and types -> `NotificationCatalogRegistry` (see [declaring a notification type](notifications/declaring-a-notification-type.md)) |
+| `NotificationChannel` | A delivery channel for notifications -> `NotificationChannelRegistry` (a duplicate id stops the startup) |
 
 A tool whose work blocks the calling thread (child process, socket, file lock) extends `BlockingTool<T>` instead of implementing `StandardTool<T>.execute` itself: it implements `executeBlocking`, which runs on `Dispatchers.IO` and is interrupted when the run is cancelled. It must release what it started (kill the child process...) when interrupted.
 
@@ -31,6 +33,7 @@ The `ToolPlugin` implementations shipped with the service (`./gradlew deployPlug
 |---|---|---|
 | `agentos-bash-plugin` | `BASH` | Configured bash commands |
 | `agentos-datetime-plugin` | `DATETIME` | Date/time tools |
+| `agentos-math-plugin` | `MATH` | Exact arithmetic evaluation (`Calculate`) |
 | `agentos-file-plugin` | `FILE_ACCESS` | File system tools under a root path (`readOnly` keeps only the read tools) |
 | `agentos-mcp-plugin` | `MCP_STDIO`, `MCP_HTTP` | Tools of a local (stdio) or remote (HTTP) MCP server |
 | `agentos-http-plugin` | `HTTP_API` | Operations of an OpenAPI-described HTTP API (see [http-api-integration.md](http-api-integration.md)) |

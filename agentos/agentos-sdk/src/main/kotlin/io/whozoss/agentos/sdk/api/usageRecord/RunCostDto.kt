@@ -16,7 +16,23 @@ data class RunCostDto(
     val liveTokens: Long,
     /** Readable pending limits for this case, its delegated work and its blocking ancestors. */
     val pausedCases: List<PausedCostDto> = emptyList(),
+    /** Known cost attributed per category, same scope as [cost]. */
+    val costBreakdown: CostBreakdownDto = CostBreakdownDto.ZERO,
 )
+
+/**
+ * Known run cost attributed per category, same scope as [RunCostDto.cost]. input + output + cache <= cost; the
+ * rest is known cost that cannot be attributed (older records, provider cost for a model without pricing).
+ */
+data class CostBreakdownDto(
+    val input: Double,
+    val output: Double,
+    val cache: Double,
+) {
+    companion object {
+        val ZERO = CostBreakdownDto(0.0, 0.0, 0.0)
+    }
+}
 
 data class PausedCostDto(
     val caseId: UUID,

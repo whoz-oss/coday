@@ -195,4 +195,83 @@ class WorkflowDefinitionValidatorTest {
         assertThat(errorCode(definitionWithExecution(mapOf("plugin" to "a".repeat(129)))))
             .isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
     }
+
+    // ------------------------------------------------------------------
+    // Optional launch inputs
+    // ------------------------------------------------------------------
+
+    private fun definitionWithInputs(inputs: Any?): Map<String, Any?> =
+        definition(step("one")) + mapOf("inputs" to inputs)
+
+    private fun declared(name: String = "ticket", extra: Map<String, Any?> = emptyMap()): Map<String, Any?> =
+        linkedMapOf<String, Any?>("name" to name, "label" to "Label $name", "type" to "integer") + extra
+
+    @Test
+    fun `normalizes declared inputs of every type with an explicit required flag`() {
+        val result = WorkflowDefinitionValidator.validate(
+            definitionWithInputs(
+                listOf(
+                    declared("ticket", mapOf("required" to true, "help" to "Issue number")),
+                    declared("area", mapOf("type" to "text")),
+                    declared("ref", mapOf("type" to "ticket", "required" to false)),
+                ),
+            ),
+        )
+        val normalized = (result as WorkflowDefinitionValidation.Valid).definition
+        assertThat(normalized["inputs"]).isEqualTo(
+            listOf(
+                mapOf("name" to "ticket", "label" to "Label ticket", "type" to "integer", "required" to true, "help" to "Issue number"),
+                mapOf("name" to "area", "label" to "Label area", "type" to "text", "required" to false),
+                mapOf("name" to "ref", "label" to "Label ref", "type" to "ticket", "required" to false),
+            ),
+        )
+    }
+
+    @Test
+    fun `an empty inputs array is kept while an absent one never appears`() {
+        val empty = WorkflowDefinitionValidator.validate(definitionWithInputs(emptyList<Any>())) as WorkflowDefinitionValidation.Valid
+        assertThat(empty.definition["inputs"]).isEqualTo(emptyList<Any>())
+        val absent = WorkflowDefinitionValidator.validate(definition(step("one"))) as WorkflowDefinitionValidation.Valid
+        assertThat(absent.definition).doesNotContainKey("inputs")
+    }
+
+    @Test
+    fun `declared inputs change the canonical hash while a definition without them keeps its hash`() {
+        val plain = WorkflowDefinitionValidator.validate(definition(step("one"))) as WorkflowDefinitionValidation.Valid
+        val withInputs = WorkflowDefinitionValidator.validate(definitionWithInputs(listOf(declared()))) as WorkflowDefinitionValidation.Valid
+        assertThat(hashWorkflowDefinition(withInputs.definition)).isNotEqualTo(hashWorkflowDefinition(plain.definition))
+        assertThat(canonicalizeWorkflowDefinition(plain.definition)).doesNotContain("inputs")
+    }
+
+    @Test
+    fun `rejects malformed declared inputs with the path of the failing field`() {
+        val tooMany = (1..21).map { declared("input$it".replaceFirstChar { c -> c.lowercase() }) }
+        listOf(
+            Triple("not an array", "x", "inputs"),
+            Triple("more than 20 items", tooMany, "inputs"),
+            Triple("an item that is not an object", listOf("ticket"), "inputs[0]"),
+            Triple("an unknown item key", listOf(declared(extra = mapOf("default" to "1"))), "inputs[0]"),
+            Triple("an uppercase name", listOf(declared("Ticket")), "inputs[0].name"),
+            Triple("a name with a dash", listOf(declared("my-input")), "inputs[0].name"),
+            Triple("a blank label", listOf(declared(extra = mapOf("label" to " "))), "inputs[0].label"),
+            Triple("a label over 128 characters", listOf(declared(extra = mapOf("label" to "l".repeat(129)))), "inputs[0].label"),
+            Triple("an unknown type", listOf(declared(extra = mapOf("type" to "date"))), "inputs[0].type"),
+            Triple("a non-boolean required", listOf(declared(extra = mapOf("required" to "yes"))), "inputs[0].required"),
+            Triple("a help over 500 characters", listOf(declared(extra = mapOf("help" to "h".repeat(501)))), "inputs[0].help"),
+            Triple("a blank help", listOf(declared(extra = mapOf("help" to ""))), "inputs[0].help"),
+        ).forEach { (reason, inputs, path) ->
+            val bad = definitionWithInputs(inputs)
+            assertThat(errorCode(bad)).describedAs(reason).isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
+            assertThat(errorPath(bad)).describedAs(reason).isEqualTo(path)
+        }
+    }
+
+    @Test
+    fun `rejects a duplicate input name`() {
+        val bad = definitionWithInputs(listOf(declared("ticket"), declared("ticket")))
+        val error = (WorkflowDefinitionValidator.validate(bad) as WorkflowDefinitionValidation.Invalid).error
+        assertThat(error.code).isEqualTo(WorkflowDefinitionErrorCodes.INVALID_VALUE)
+        assertThat(error.path).isEqualTo("inputs[1].name")
+        assertThat(error.details).containsEntry("reason", "duplicate_input")
+    }
 }

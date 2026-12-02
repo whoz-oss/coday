@@ -60,6 +60,13 @@ class ObjectMapperConfiguration {
      * Configured for clean, human-readable output:
      * - No `---` document start marker ([YAMLWriteFeature.WRITE_DOC_START_MARKER] disabled)
      * - Dates as ISO-8601 strings, not numeric arrays ([DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS] disabled)
+     * Built by [yamlExportObjectMapper], configured for clean, human-readable output that re-imports
+     * to exactly the same values:
+     * - Multiline strings as literal block scalars, simple strings unquoted, strings that would read
+     *   back as another type (`true`, `123`, `2024-01-01`...) quoted
+     * - Null as a bare key (`FILES:`), distinct from an empty list (`FILES: []`) and an absent key
+     * - No `---` document start marker, no line folding, list items indented under their key
+     * - Dates as ISO-8601 strings, not numeric arrays
      * - No inclusion policy: each controller's [toExportModel] filters fields
      *   explicitly via `buildMap`, so nulls and empty values are never handed
      *   to Jackson in the first place.
@@ -71,9 +78,5 @@ class ObjectMapperConfiguration {
      */
     @Bean
     @Qualifier("yamlExportMapper")
-    fun yamlExportMapper(): ObjectMapper =
-        YAMLMapper.builder()
-            .disable(YAMLWriteFeature.WRITE_DOC_START_MARKER)
-            .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
-            .build()
+    fun yamlExportMapper(): ObjectMapper = yamlExportObjectMapper()
 }

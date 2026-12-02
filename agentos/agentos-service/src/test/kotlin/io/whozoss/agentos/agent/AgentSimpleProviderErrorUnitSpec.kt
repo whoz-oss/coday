@@ -65,7 +65,7 @@ class AgentSimpleProviderErrorUnitSpec :
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
             every {
-                mockChatClient.prompt(any<Prompt>()).tools(any<List<ToolCallback>>()).stream()
+                mockChatClient.prompt(any<Prompt>()).tools(any<List<ToolCallback>>()).toolContext(any()).stream()
             } returns mockStreamSpec
             every { mockStreamSpec.chatResponse() } returns Flux.error(error)
             return mockChatClient

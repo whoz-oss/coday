@@ -227,8 +227,17 @@ describe('ExchangeDrawerComponent file filters', () => {
       fixture.detectChanges()
       expect(el.querySelectorAll('.exchange-drawer__tree > li')).toHaveLength(3)
       el.querySelector<HTMLButtonElement>('agentos-exchange-item .exchange-item__main')!.click()
-      el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon=download] button')!.click()
-      el.querySelector<HTMLButtonElement>('agentos-exchange-item ds-icon-button[icon=delete] button')!.click()
+      const path = 'other/deep/Guide.md'
+      const chooseItem = (action: string) => {
+        el.querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-menu_${scope.toUpperCase()}:${path}"]`)!.click()
+        fixture.detectChanges()
+        document
+          .querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-${action}_${scope.toUpperCase()}:${path}"]`)!
+          .click()
+        fixture.detectChanges()
+      }
+      chooseItem('download')
+      chooseItem('delete')
       const ref = {
         scope: scope === 'case' ? ExchangeFileEntryScopeEnum.CASE : ExchangeFileEntryScopeEnum.NAMESPACE,
         path: 'other/deep/Guide.md',
@@ -398,9 +407,15 @@ describe('ExchangeDrawerComponent file filters', () => {
       tick(150)
       fixture.detectChanges()
       expect(el.querySelector('ds-icon-button[icon=upload_file]')).toBeNull()
-      expect(el.querySelector('agentos-exchange-item ds-icon-button[icon=delete]')).toBeNull()
       expect(el.querySelector('agentos-exchange-item .exchange-item__main')).not.toBeNull()
-      expect(el.querySelector('agentos-exchange-item ds-icon-button[icon=download]')).not.toBeNull()
+      // A reader's row menu holds Copy and Download, and no write action.
+      el.querySelector<HTMLButtonElement>('agentos-exchange-item [data-track^="ExchangeItem-menu_"]')!.click()
+      fixture.detectChanges()
+      expect(document.querySelector('[data-track^="ExchangeItem-download_"]')).not.toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-copyPath_"]')).not.toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-delete_"]')).toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-rename_"]')).toBeNull()
+      expect(document.querySelector('[data-track^="ExchangeItem-move_"]')).toBeNull()
       fixture.destroy()
     })
   )

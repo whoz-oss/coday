@@ -164,6 +164,13 @@ export interface CostSummary {
    * completeness cannot be established because analytics are unavailable.
    */
   unknownCostCount?: number | null
+  /** Sum of the known run token totals; null when no active run has known tokens. */
+  totalTokens: number | null
+  /**
+   * Number of active runs whose token total is unavailable. When > 0 the aggregated `totalTokens` is a lower
+   * bound; null means no run has known tokens, so the total cannot be stated.
+   */
+  unknownTokenCount: number | null
 }
 
 /* ───── Session ───── */

@@ -731,6 +731,8 @@ export class WorkflowStepEditorState {
         return authored
       }),
     }
+    // Registry status is read-only metadata: it must never reach the authored payload (the backend rejects it).
+    delete definition.registryStatus
     this.saving.set(true)
     this.error.set(null)
     this.api
@@ -746,6 +748,8 @@ export class WorkflowStepEditorState {
             ...definition,
             workflowType: record.workflowType ?? definition.workflowType,
             version: record.version ?? definition.version,
+            // A newly saved version is always active, even when the edited one was archived.
+            registryStatus: 'ACTIVE' as const,
           }
           this.baseline = savedDefinition
           this.definition.set(savedDefinition)

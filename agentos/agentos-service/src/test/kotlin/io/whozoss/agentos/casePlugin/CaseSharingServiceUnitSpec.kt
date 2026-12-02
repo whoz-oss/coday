@@ -8,6 +8,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseAddedNotifier
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -41,7 +42,8 @@ class CaseSharingServiceUnitSpec :
             val caseRepository = mockk<CaseRepository>()
             val permissionService = mockk<PermissionService>()
             val userService = mockk<UserService>()
-            val service = CaseSharingService(caseRepository, permissionService, userService)
+            val caseAddedNotifier = mockk<CaseAddedNotifier>(relaxed = true)
+            val service = CaseSharingService(caseRepository, permissionService, userService, caseAddedNotifier)
 
             /** What `applyShareBatch` received, and what `listUsersWithPermission` answers after it. */
             val applied = mutableListOf<List<Pair<String, PermissionRelation?>>>()
@@ -263,6 +265,64 @@ class CaseSharingServiceUnitSpec :
             f.service.share(f.request(byExternalId(alice, PermissionRelation.ADMIN)))
 
             f.applied.single() shouldBe listOf(alice.id.toString() to PermissionRelation.ADMIN)
+        }
+
+        // -------------------------------------------------------------------------
+        // Notifications of the users newly added
+        // -------------------------------------------------------------------------
+
+        "the users newly added are notified, with their role and the caller as initiator" {
+            val f = Fixture()
+
+            f.service.share(f.request(byId(alice), byId(bob, PermissionRelation.ADMIN)))
+
+            verify(exactly = 1) {
+                f.caseAddedNotifier.notifyAdded(
+                    any(),
+                    caller,
+                    mapOf(alice.id to PermissionRelation.MEMBER, bob.id to PermissionRelation.ADMIN),
+                    any(),
+                )
+            }
+        }
+
+        "a user already on the case is not notified: a role change is not an addition" {
+            val f = Fixture()
+            every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
+                mapOf(alice.id.toString() to PermissionRelation.MEMBER)
+
+            f.service.share(f.request(byId(alice, PermissionRelation.ADMIN), byId(bob)))
+
+            verify(exactly = 1) {
+                f.caseAddedNotifier.notifyAdded(any(), caller, mapOf(bob.id to PermissionRelation.MEMBER), any())
+            }
+        }
+
+        "nobody is notified when everybody was already on the case" {
+            val f = Fixture()
+            every { f.permissionService.listRelationsForUsers(EntityType.CASE, caseId.toString(), any()) } returns
+                mapOf(alice.id.toString() to PermissionRelation.MEMBER)
+
+            f.service.share(f.request(byId(alice, PermissionRelation.ADMIN)))
+
+            verify(exactly = 0) { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "a refused share notifies nobody" {
+            val f = Fixture()
+
+            refusalOf { f.service.share(f.request(byId(alice), byId(outsider))) }
+
+            verify(exactly = 0) { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "a failing notification does not fail the share" {
+            val f = Fixture()
+            every { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) } throws IllegalStateException("inbox down")
+
+            val result = f.service.share(f.request(byId(alice)))
+
+            result.map { it.id } shouldBe listOf(alice.id)
         }
 
         "a user given twice, as MEMBER and as ADMIN, gets ADMIN, once, whichever way they are designated" {

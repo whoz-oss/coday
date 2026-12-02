@@ -8,6 +8,8 @@ export * from './ai-provider-controller.service'
 import { AiProviderControllerService } from './ai-provider-controller.service'
 export * from './auth-setting-controller.service'
 import { AuthSettingControllerService } from './auth-setting-controller.service'
+export * from './case-continuation-controller.service'
+import { CaseContinuationControllerService } from './case-continuation-controller.service'
 export * from './case-controller.service'
 import { CaseControllerService } from './case-controller.service'
 export * from './case-event-rest-controller.service'
@@ -38,12 +40,18 @@ export * from './integration-type-controller.service'
 import { IntegrationTypeControllerService } from './integration-type-controller.service'
 export * from './namespace-controller.service'
 import { NamespaceControllerService } from './namespace-controller.service'
+export * from './namespace-default-agent-controller.service'
+import { NamespaceDefaultAgentControllerService } from './namespace-default-agent-controller.service'
 export * from './namespace-git-controller.service'
 import { NamespaceGitControllerService } from './namespace-git-controller.service'
 export * from './namespace-membership-controller.service'
 import { NamespaceMembershipControllerService } from './namespace-membership-controller.service'
 export * from './namespace-permission-endpoints.service'
 import { NamespacePermissionEndpointsService } from './namespace-permission-endpoints.service'
+export * from './notification-admin.service'
+import { NotificationAdminService } from './notification-admin.service'
+export * from './notifications.service'
+import { NotificationsService } from './notifications.service'
 export * from './o-auth-callback-controller.service'
 import { OAuthCallbackControllerService } from './o-auth-callback-controller.service'
 export * from './plugin-controller.service'
@@ -76,6 +84,7 @@ export const APIS = [
   AiModelControllerService,
   AiProviderControllerService,
   AuthSettingControllerService,
+  CaseContinuationControllerService,
   CaseControllerService,
   CaseEventRestControllerService,
   CaseMembershipControllerService,
@@ -91,9 +100,12 @@ export const APIS = [
   IntegrationConfigControllerService,
   IntegrationTypeControllerService,
   NamespaceControllerService,
+  NamespaceDefaultAgentControllerService,
   NamespaceGitControllerService,
   NamespaceMembershipControllerService,
   NamespacePermissionEndpointsService,
+  NotificationAdminService,
+  NotificationsService,
   OAuthCallbackControllerService,
   PluginControllerService,
   PromptControllerService,

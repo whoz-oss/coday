@@ -52,6 +52,26 @@ object CostCalculator {
         )
     }
 
+    /**
+     * Input / output / cache parts of the estimate of [usage]. Null when the cost was not estimable or the model
+     * has no pricing. By construction `split.total` equals `usage.estimatedCostUsd` when it comes from [extract].
+     */
+    fun split(
+        usage: LlmUsage,
+        pricing: ModelPricing?,
+    ): CostSplit? =
+        when {
+            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> null
+            else ->
+                CostSplit(
+                    input = usage.inputTokens * (pricing.inputMTokens ?: 0.0) / 1_000_000.0,
+                    output = usage.outputTokens * (pricing.outputMTokens ?: 0.0) / 1_000_000.0,
+                    cache =
+                        (usage.cacheReadTokens * (pricing.cacheRead ?: 0.0) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)) /
+                            1_000_000.0,
+                )
+        }
+
     private fun input(
         usage: Usage,
         apiType: AiApiType,
@@ -83,4 +103,25 @@ object CostCalculator {
             ) / 1_000_000.0
         return cost.takeIf { it.isFinite() && it >= 0 }
     }
+
+    /**
+     * [usage] with [writes] of its input tokens counted as cache writes, for a provider that reports them outside the
+     * standard usage (Requesty's `caching_tokens`): the prompt size is unchanged, and the estimate, when there is
+     * one, is computed again with the cache write price.
+     */
+    fun withCacheWrites(
+        usage: LlmUsage,
+        writes: Long,
+        pricing: ModelPricing?,
+    ): LlmUsage {
+        val moved = writes.coerceIn(0, usage.inputTokens)
+        val input = Input(usage.inputTokens - moved, usage.cacheReadTokens, usage.cacheWriteTokens + moved)
+        return usage.copy(
+            inputTokens = input.tokens,
+            cacheWriteTokens = input.write,
+            estimatedCostUsd = usage.estimatedCostUsd?.let { estimate(pricing, input, usage.outputTokens) },
+        )
+    }
+
+    internal fun resetWarnings() = warned.clear()
 }

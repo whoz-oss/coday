@@ -308,7 +308,7 @@ class NeedsResearchRouter(
                 ),
             ),
         )
-        val context = resumptionContextJson(result, additionalContext, evidenceId)
+        val context = resumptionContextJson(result, evidenceId)
         val brief = successorBrief(predecessor, successorId, supplement = researchSupplement(result, additionalContext))
         attempts.registerRetry(
             scope,
@@ -475,12 +475,12 @@ class NeedsResearchRouter(
 
     /**
      * Bounded resumption context of a human resumption, serialized with Jackson
-     * (never hand-escaped). The previous summary is shrunk first when the byte
-     * bound would be exceeded; the engineer text is never silently truncated.
+     * (never hand-escaped). It only carries identifiers and the previous summary, shrunk first when the byte
+     * bound would be exceeded. The engineer text is NOT in this document: it is in the audit evidence
+     * (`resumptionEvidenceId`) and in the successor brief, so its size can never break the byte bound.
      */
     private fun resumptionContextJson(
         result: CapabilityOutcome.AgentNeedsResearch,
-        additionalContext: String,
         resumptionEvidenceId: String,
     ): String {
         fun build(summaryLimit: Int): String = mapper.writeValueAsString(
@@ -489,7 +489,6 @@ class NeedsResearchRouter(
                 "summary" to result.summary.take(summaryLimit),
                 "previousResultId" to result.resultId,
                 "previousAttemptId" to result.attemptId,
-                "additionalContext" to additionalContext,
                 "resumptionEvidenceId" to resumptionEvidenceId,
             ),
         )

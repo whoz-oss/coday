@@ -21,9 +21,11 @@
           controlId="agent-config-name"
           required
           [hint]="nameHint"
+          hintId="agent-config-name-hint"
+          errorId="agent-config-name-error"
           [error]="
-            nameControl.hasError('camelCaseName') && (nameControl.dirty || nameControl.touched)
-              ? 'The name must be CamelCase (e.g. SupportAgent).'
+            nameControl.hasError('agentName') && (nameControl.dirty || nameControl.touched)
+              ? 'Invalid name: use only letters (A-Z, a-z), digits (0-9), hyphen (-) and underscore (_).'
               : null
           "
         >
@@ -31,7 +33,9 @@
             dsControl
             id="agent-config-name"
             type="text"
-            placeholder="e.g. SupportAgent"
+            placeholder="e.g. Support-agent"
+            aria-describedby="agent-config-name-hint agent-config-name-error"
+            [attr.aria-invalid]="nameControl.invalid"
             [formControl]="nameControl"
             autocomplete="off"
           />

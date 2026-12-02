@@ -4,13 +4,16 @@ import io.whozoss.agentos.agent.AdvancedExecutionNotSupportedException
 import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentService
+import io.whozoss.agentos.agent.DefaultAgentResolver
 import io.whozoss.agentos.agentConfig.AgentConfigService
+import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseMentionService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseEvent.lastUserIdOrNull
 import io.whozoss.agentos.caseFlow.CaseServiceImpl.Companion.MAX_DELEGATION_DEPTH
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
@@ -126,6 +129,9 @@ class CaseServiceImpl(
      * simply notifies nobody.
      */
     private val mentionService: CaseMentionService? = null,
+    /** The default agent rule, shared with the composer (see [DefaultAgentResolver]). */
+    private val defaultAgentResolver: DefaultAgentResolver =
+        DefaultAgentResolver(namespaceService, agentService, agentConfigProperties),
 ) : CaseService,
     SubCaseManager {
     /**
@@ -519,16 +525,18 @@ class CaseServiceImpl(
         if (mode != null && getById(caseId).status.isTerminal()) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Reopen the case before posting messages")
         }
+        // After the checks that cost nothing: the comments read the conversation of the case.
+        validateAnnotations(content, answerToEventId, rerunOf) { getCaseRuntime(caseId).conversationSnapshot() }
         if (explicitAgent) {
             val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
             val case = getById(caseId)
-            val targets = userId?.let {
+            val candidates = userId?.let {
                 agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(case.namespaceId, it, agentName)
             }.orEmpty().filter { it.name == agentName }
-            if (targets.size != 1) {
-                throw ResponseStatusException(
+            // A namespace agent shadows a platform agent of the same name, as when the agent runs.
+            val target = shadowedAgentConfig(candidates)
+                ?: throw ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-            }
             caseLaunchGate?.requireAccepting(caseId)
             val runtime = getCaseRuntime(caseId)
             val owner = synchronized(runtime) {
@@ -544,7 +552,7 @@ class CaseServiceImpl(
                 if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return
                 val ready = runtime.addAddressedMessage(actor, content, sessionContext,
                     AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
-                        agentId = targets.single().id, agentName = targets.single().name), owner)
+                        agentId = target.id, agentName = target.name), owner)
                 if (ready && activeRuntimes[caseId] === runtime) launchRun(runtime, owner)
             } catch (error: Exception) {
                 (if (runtime.ownsAdmission(owner)) runtime.claimCancelPending() else null)?.let { status ->
@@ -622,7 +630,10 @@ class CaseServiceImpl(
             } else {
                 content.filterIsInstance<MessageContent.Text>().map { ResolvedCommand(it.content) }
             }
-        val nonTextContent = content.filter { it !is MessageContent.Text }
+        // The comments on passages stay first, as the request posted them; the other parts (audio, images) follow
+        // the text.
+        val annotations = content.filterIsInstance<MessageContent.Annotation>()
+        val otherParts = content.filter { it !is MessageContent.Text && it !is MessageContent.Annotation }
 
         // Cache agentConfigId -> agent name lookups so multiple ResolvedCommands referencing
         // the same agent don't trigger redundant repository calls.
@@ -648,12 +659,12 @@ class CaseServiceImpl(
             }
 
             else -> {
-                // First command goes as the initial user message (with any non-text attachments).
+                // First command goes as the initial user message (with any non-text parts).
                 // Subsequent commands are enqueued: the runtime drains them one-by-one after
                 // each agent turn completes, injecting each as a fresh user message.
                 runtime.addUserMessage(
                     actor,
-                    listOf(MessageContent.Text(resolvedText(resolvedCommands.first()))) + nonTextContent,
+                    annotations + MessageContent.Text(resolvedText(resolvedCommands.first())) + otherParts,
                     answerToEventId,
                     sessionContext,
                     rerunOf,
@@ -674,8 +685,11 @@ class CaseServiceImpl(
 
     /**
      * Validates a re-run of the user message [rerunOf] and returns the content of the new message: the text
-     * [submitted] by the user in place of the text of the replaced message, whose other parts (audio, images)
-     * are kept where they were.
+     * [submitted] by the user in place of the text of the replaced message, whose other parts (audio, images,
+     * comments on passages) are kept where they were.
+     *
+     * The text may be blank only when the replaced message carries comments on passages: they are then what is run
+     * again, and the message has no text part.
      *
      * An answer to a question is an [io.whozoss.agentos.sdk.caseEvent.AnswerEvent], not a message, so it
      * is refused by the same rule as any event that is not a user message.
@@ -692,10 +706,12 @@ class CaseServiceImpl(
         if (target == null || target.actor.role != ActorRole.USER) {
             throw BadRequestException("Message $rerunOf is not a user message of this case")
         }
-        val newText = submitted.filterIsInstance<MessageContent.Text>()
-        if (newText.all { it.content.isBlank() }) {
+        val submittedText = submitted.filterIsInstance<MessageContent.Text>()
+        val blank = submittedText.all { it.content.isBlank() }
+        if (blank && target.content.none { it is MessageContent.Annotation }) {
             throw BadRequestException("The text of a re-run message cannot be empty")
         }
+        val newText = if (blank) emptyList() else submittedText
         // Same author only: the identity of the actor is the user id, for the message as well as for its re-run.
         if (target.actor.id != actor.id) {
             throw AccessDeniedException("Only the author of a message can re-run it")
@@ -854,8 +870,9 @@ class CaseServiceImpl(
         caseId: UUID,
         userId: UUID?,
     ): List<CaseEvent> {
-        val namespaceLevelDefault = namespaceService.findById(namespaceId)?.defaultAgentName
-        val effectiveDefaultName = namespaceLevelDefault ?: agentConfigProperties.agentName
+        val resolution = defaultAgentResolver.resolve(namespaceId, userId)
+        val effectiveDefaultName = resolution.configuredName
+        val resolvedName = resolution.agentName
 
         return when {
             effectiveDefaultName == null -> {
@@ -869,33 +886,23 @@ class CaseServiceImpl(
                 )
             }
 
-            else -> {
-                val resolvedName =
-                    agentService.resolveAgentName(
-                        namePart = effectiveDefaultName,
-                        namespaceId = namespaceId,
-                        userId = userId,
-                    )
-                when {
-                    resolvedName != null -> {
-                        val source = if (namespaceLevelDefault != null) "namespace" else "environment"
-                        logger.info { "Selecting $source default agent: $resolvedName" }
-                        listOf(agentSelectedEvent(resolvedName, namespaceId, caseId))
-                    }
+            resolvedName != null -> {
+                val source = if (resolution.fromNamespace) "namespace" else "environment"
+                logger.info { "Selecting $source default agent: $resolvedName" }
+                listOf(agentSelectedEvent(resolvedName, namespaceId, caseId))
+            }
 
-                    else -> {
-                        logger.warn { "Default agent '$effectiveDefaultName' is not available in namespace $namespaceId" }
-                        listOf(
-                            WarnEvent(
-                                namespaceId = namespaceId,
-                                caseId = caseId,
-                                message =
-                                    "Default agent '$effectiveDefaultName' is not available. " +
-                                        "Use @agentName to address an agent explicitly.",
-                            ),
-                        )
-                    }
-                }
+            else -> {
+                logger.warn { "Default agent '$effectiveDefaultName' is not available in namespace $namespaceId" }
+                listOf(
+                    WarnEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        message =
+                            "Default agent '$effectiveDefaultName' is not available. " +
+                                "Use @agentName to address an agent explicitly.",
+                    ),
+                )
             }
         }
     }
@@ -1085,6 +1092,11 @@ class CaseServiceImpl(
                                     agentConfigId = agent.id,
                                     providerName = agent.llmProvider,
                                     apiModelName = agent.llmModel,
+                                    // Only the priced group carries a cost to attribute; no split recorded = not attributed.
+                                    costSplit =
+                                        usageAccumulator
+                                            .pricedCostSplit()
+                                            .takeIf { group.estimatedCostUsd != null && it != CostSplit.ZERO },
                                 ),
                             )
                         }
@@ -1172,6 +1184,9 @@ class CaseServiceImpl(
                 status = newStatus,
             )
         val savedStatusEvent = caseEventService.create(statusEvent)
+
+        // A sub-case's status is shown in its ancestors' rows of the drawer (#1892): tell the clients to reload their list.
+        if (updated.parentCaseId != null) caseListUpdateBroadcaster.publishCaseUpdated(updated.namespaceId)
 
         // Emit the status event before eviction so SSE clients receive it.
         activeRuntimes[caseId]?.let {

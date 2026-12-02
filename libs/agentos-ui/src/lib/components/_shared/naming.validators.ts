@@ -1,27 +1,26 @@
 import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms'
 
-/** Upper CamelCase (PascalCase), like `Archay`, `PM` or `SupportAgent2`. */
-export const CAMEL_CASE_NAME = /^[A-Z][A-Za-z0-9]*$/
+/**
+ * Agent name: letters `A-Z` and `a-z`, digits, `-` and `_`, nothing else (WZ-36434).
+ * The backend enforces the same pattern (`AgentConfigNameRule`): keep both in sync.
+ */
+export const AGENT_NAME = /^[A-Za-z0-9_-]+$/
 
 /** SCREAMING_UPPER_CASE: uppercase letters and digits, words separated by single underscores. */
 export const SCREAMING_CASE_NAME = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/
 
-export const CAMEL_CASE_NAME_HINT =
-  'CamelCase: starts with an uppercase letter, letters and digits only (e.g. SupportAgent).'
+export const AGENT_NAME_HINT =
+  'Allowed characters: letters A-Z and a-z, digits 0-9, hyphen (-) and underscore (_). No spaces or accents.'
 
 export const SCREAMING_CASE_NAME_HINT =
   'SCREAMING_UPPER_CASE: uppercase letters and digits, words separated by single underscores (e.g. ATLASSIAN_JIRA).'
-
-export function isCamelCaseName(value: string): boolean {
-  return CAMEL_CASE_NAME.test(value)
-}
 
 export function isScreamingCaseName(value: string): boolean {
   return SCREAMING_CASE_NAME.test(value)
 }
 
 /**
- * Shared factory of the two naming validators.
+ * Shared factory of the naming validators.
  *
  * An empty value passes: `Validators.required` keeps reporting it, and some names (the model alias) are optional.
  * [grandfathered] returns the name loaded from the edited entity or from a template (or null). That exact value
@@ -36,9 +35,9 @@ function namingValidator(pattern: RegExp, errorKey: string, grandfathered: () =>
   }
 }
 
-/** Error key: `camelCaseName`. */
-export function camelCaseNameValidator(grandfathered: () => string | null = () => null): ValidatorFn {
-  return namingValidator(CAMEL_CASE_NAME, 'camelCaseName', grandfathered)
+/** Error key: `agentName`. */
+export function agentNameValidator(grandfathered: () => string | null = () => null): ValidatorFn {
+  return namingValidator(AGENT_NAME, 'agentName', grandfathered)
 }
 
 /** Error key: `screamingCaseName`. */

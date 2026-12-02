@@ -6,6 +6,10 @@
       data-track="ExchangeFolderNav-back"
       [title]="'Back to ' + up.label"
       [attr.aria-label]="'Back to ' + up.label"
+      [agentosExchangeDropTarget]="targetOf(up.path)"
+      [canWrite]="canWrite()"
+      (moveDropped)="moveDropped.emit($event)"
+      (filesDropped)="filesDropped.emit($event)"
       (click)="navigated.emit(up.path)"
     >
       <span class="material-icons" aria-hidden="true">arrow_back</span>
@@ -15,7 +19,16 @@
 
   <div class="folder-nav__trail">
     @if (current(); as here) {
-      <button type="button" class="folder-nav__crumb" data-track="ExchangeFolderNav-root" (click)="navigated.emit('')">
+      <button
+        type="button"
+        class="folder-nav__crumb"
+        data-track="ExchangeFolderNav-root"
+        [agentosExchangeDropTarget]="targetOf('')"
+        [canWrite]="canWrite()"
+        (moveDropped)="moveDropped.emit($event)"
+        (filesDropped)="filesDropped.emit($event)"
+        (click)="navigated.emit('')"
+      >
         root
       </button>
       @for (segment of ancestors(); track segment.path) {
@@ -24,6 +37,10 @@
           type="button"
           class="folder-nav__crumb"
           [attr.data-track]="'ExchangeFolderNav-ancestor_' + segment.path"
+          [agentosExchangeDropTarget]="targetOf(segment.path)"
+          [canWrite]="canWrite()"
+          (moveDropped)="moveDropped.emit($event)"
+          (filesDropped)="filesDropped.emit($event)"
           (click)="navigated.emit(segment.path)"
         >
           {{ segment.label }}

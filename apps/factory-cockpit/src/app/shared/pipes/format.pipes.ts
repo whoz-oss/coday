@@ -28,13 +28,24 @@ export class DurationPipe implements PipeTransform {
   }
 }
 
-/** 606500 → "606.5k" */
+/**
+ * 606500 → "606.5k"
+ *
+ * Mirrors {@link UsdPipe} for completeness: a positive `unknownTokenCount` renders a lower bound (`≥`), and a
+ * null one (no run has known tokens) renders an uncertainty marker (`?`).
+ */
 @Pipe({ name: 'tokens' })
 export class TokensPipe implements PipeTransform {
-  transform(n: number | null | undefined): string {
+  transform(n: number | null | undefined, unknownTokenCount: number | null | undefined = 0): string {
     if (n == null) return '—'
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
-    return `${n}`
+    const formatted = formatTokenCount(n)
+    if (unknownTokenCount == null) return `? ${formatted}`
+    return unknownTokenCount > 0 ? `≥ ${formatted}` : formatted
   }
+}
+
+function formatTokenCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  return `${n}`
 }

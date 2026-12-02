@@ -50,7 +50,7 @@ import {
   namedSubAgentKeys,
 } from '../../services/sub-agent-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
-import { CAMEL_CASE_NAME_HINT, camelCaseNameValidator } from '../_shared/naming.validators'
+import { AGENT_NAME_HINT, agentNameValidator } from '../_shared/naming.validators'
 import { CONFIG_AGENT_TYPE, isConfigAgentExposed } from './config-agent-exposure'
 import { buildModelOptions, ModelOptions } from './model-options'
 
@@ -214,17 +214,17 @@ export class AgentConfigFormComponent implements OnInit {
   protected readonly isPlatformMode = !this.namespaceId
 
   /**
-   * Name of the edited agent as stored. It stays valid even when it is not CamelCase, so a legacy agent can be
+   * Name of the edited agent as stored. It stays valid even when it breaks the naming rule, so a legacy agent can be
    * edited without a rename that would break the `subAgents` selectors naming it.
    */
   private grandfatheredName: string | null = null
 
-  protected readonly nameHint = CAMEL_CASE_NAME_HINT
+  protected readonly nameHint = AGENT_NAME_HINT
 
   protected readonly form = new FormGroup({
     name: new FormControl<string>('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.minLength(1), camelCaseNameValidator(() => this.grandfatheredName)],
+      validators: [Validators.required, Validators.minLength(1), agentNameValidator(() => this.grandfatheredName)],
     }),
     description: new FormControl<string | null>(null),
     modelName: new FormControl<string | null>(null, {

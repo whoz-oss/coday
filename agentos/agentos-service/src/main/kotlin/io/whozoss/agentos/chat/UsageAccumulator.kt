@@ -11,6 +11,7 @@ class UsageAccumulator {
     private var unknownCalls = 0L
     private var priced = LlmUsage.ZERO
     private var unpriced = LlmUsage.ZERO
+    private var pricedSplit = CostSplit.ZERO
 
     private var contextTokens: Long? = null
     private var contextWindow: Long? = null
@@ -24,6 +25,7 @@ class UsageAccumulator {
     fun record(
         usage: LlmUsage,
         contextWindow: Long? = null,
+        split: CostSplit? = null,
     ) {
         if (usage.totalTokens == 0L && usage.inputTokens == 0L && usage.outputTokens == 0L &&
             usage.cacheReadTokens == 0L && usage.cacheWriteTokens == 0L &&
@@ -40,6 +42,7 @@ class UsageAccumulator {
         usage.estimatedCostUsd?.let {
             knownCost += it
             priced += usage
+            pricedSplit += split ?: CostSplit.ZERO
         } ?: run {
             unknownCalls++
             unpriced += usage
@@ -64,13 +67,21 @@ class UsageAccumulator {
     @Synchronized
     fun recordGroups(): List<LlmUsage> = listOf(priced, unpriced).filter { it != LlmUsage.ZERO }
 
+    /**
+     * Part of the known cost attributed per category. The remainder of the known cost (calls recorded without
+     * a split) is unattributed: it is never invented.
+     */
     @Synchronized
-    fun snapshot() = Snapshot(accumulated, calls, knownCost, unknownCalls)
+    fun pricedCostSplit(): CostSplit = pricedSplit
+
+    @Synchronized
+    fun snapshot() = Snapshot(accumulated, calls, knownCost, unknownCalls, pricedSplit)
 
     data class Snapshot(
         val usage: LlmUsage,
         val calls: Long,
         val knownCost: Double,
         val unknownCalls: Long,
+        val costSplit: CostSplit = CostSplit.ZERO,
     )
 }

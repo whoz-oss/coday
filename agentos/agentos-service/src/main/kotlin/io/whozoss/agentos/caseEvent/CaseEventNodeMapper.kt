@@ -246,6 +246,10 @@ class CaseEventNodeMapper(
                     node.toolName,
                     node.args,
                     node.enrichmentPhasesJson,
+                    node.roundId,
+                    node.roundText,
+                    node.providerCallId,
+                    node.agentId,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -524,6 +528,10 @@ class CaseEventNodeMapper(
             toolName = n.toolName,
             args = n.args,
             enrichmentPhases = n.enrichmentPhasesJson?.let { serializer.deserializeEnrichmentPhases(it) },
+            roundId = n.roundId,
+            roundText = n.roundText,
+            providerCallId = n.providerCallId,
+            agentId = n.agentId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ToolResponseEventNode) =
@@ -782,6 +790,10 @@ class CaseEventNodeMapper(
             toolName = e.toolName,
             args = e.args,
             enrichmentPhasesJson = e.enrichmentPhases?.let { serializer.serializeEnrichmentPhases(it) },
+            roundId = e.roundId,
+            roundText = e.roundText,
+            providerCallId = e.providerCallId,
+            agentId = e.agentId?.toString(),
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

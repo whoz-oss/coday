@@ -10,6 +10,7 @@ import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateSseController
+import io.whozoss.agentos.notification.NotificationBroadcaster
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -61,6 +62,8 @@ class GlobalCaseEventSseController(
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     /** The mentions of users by their teammates. Optional: without it the stream carries none. */
     private val mentionBroadcaster: CaseMentionBroadcaster? = null,
+    /** The wake-up hints of new inbox notifications. Optional: without it the stream carries none. */
+    private val notificationBroadcaster: NotificationBroadcaster? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
     private val pollIntervalMs get() = caseConfig.globalEventsPollIntervalMs
@@ -85,6 +88,9 @@ class GlobalCaseEventSseController(
                 "It also carries a 'namespace-case-list-updated' event, payload '{\"namespaceId\":\"...\"}', " +
                 "for every namespace the user can read: reload GET /api/cases/by-parentId/{namespaceId}/mine " +
                 "when it arrives, instead of opening a stream per namespace. " +
+                "It also carries a 'notification-created' event, payload '{\"id\":\"...\"}', each time a notification " +
+                "is added to the inbox of the current user: refetch GET /api/notifications/inbox/unread-count. " +
+                "The frame is a wake-up hint only, the inbox is the record. " +
                 "Use the browser EventSource API to consume this endpoint, not a regular HTTP client.",
         responses = [
             ApiResponse(
@@ -115,6 +121,7 @@ class GlobalCaseEventSseController(
 
         startCaseListUpdateJob(scope, userId, authentication, emitter)
         startMentionJob(scope, userId, emitter)
+        startNotificationJob(scope, userId, emitter)
         startReconciliationJob(scope, userId, authentication, emitter, childJobs)
         startHeartbeatJob(scope, emitter, userId)
 
@@ -311,6 +318,43 @@ class GlobalCaseEventSseController(
             }
         }
 
+    /**
+     * Carries a `notification-created` frame each time a notification is added to this user's inbox: `{id}` only.
+     *
+     * A wake-up hint, never the notification itself: the client refetches its inbox, which is the record. Subscribed
+     * before the handler returns (UNDISPATCHED), like the other frames: nothing is replayed, and a client that was not
+     * connected fetches its inbox when it connects.
+     */
+    private fun startNotificationJob(
+        scope: CoroutineScope,
+        userId: UUID,
+        emitter: SseEmitter,
+    ): Job? =
+        notificationBroadcaster?.let { broadcaster ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    broadcaster
+                        .events()
+                        .filter { it.userId == userId }
+                        .collect { signal ->
+                            emitter.send(
+                                SseEmitter
+                                    .event()
+                                    .id(signal.notificationId.toString())
+                                    .name(NOTIFICATION_CREATED_CHANNEL)
+                                    .data(mapOf("id" to signal.notificationId.toString())),
+                            )
+                        }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.debug { "Failed to send a notification signal for user $userId: ${e.message}" }
+                    emitter.completeWithError(e)
+                    scope.cancel()
+                }
+            }
+        }
+
     private fun startCaseCollectorJob(
         scope: CoroutineScope,
         runtime: CaseRuntime,
@@ -380,6 +424,9 @@ class GlobalCaseEventSseController(
 
         /** The frame telling a user that a teammate mentioned them in a message. */
         const val CASE_MENTION_CHANNEL = "case-mention"
+
+        /** The frame telling a user that a notification reached their inbox: a hint to refetch it. */
+        const val NOTIFICATION_CREATED_CHANNEL = "notification-created"
     }
 }
 

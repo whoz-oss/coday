@@ -39,6 +39,8 @@ data class WorkflowProjectionNode(
     val lifecycleState: String,
     /** Exact `workflowType@version` pin for fast deletion checks; null on legacy/unpinned nodes. */
     val pinnedDefinition: String? = null,
+    /** Human-chosen run name (rename); null until a run is renamed. Survives every projection re-publication. */
+    val displayTitle: String? = null,
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
 ) {
@@ -58,6 +60,7 @@ data class WorkflowProjectionNode(
         controllerExecution = objectMapper.readJsonMapOrNull(controllerExecution),
         lifecycleState = lifecycleState,
         createdAt = createdAt,
+        displayTitle = displayTitle,
     )
 
     companion object {
@@ -76,6 +79,7 @@ data class WorkflowProjectionNode(
             objectMapper: ObjectMapper,
             createdAt: Instant = Instant.now(),
             updatedAt: Instant = Instant.now(),
+            displayTitle: String? = record.displayTitle,
         ): WorkflowProjectionNode = WorkflowProjectionNode(
             id = compositeId(scope.organizationId, scope.workstreamId, record.namespaceId, record.workflowId),
             organizationId = scope.organizationId,
@@ -101,6 +105,7 @@ data class WorkflowProjectionNode(
                     ?: (record.instance?.get("definitionVersion") as? String)
                 if (!type.isNullOrBlank() && !version.isNullOrBlank()) "$type@$version" else null
             },
+            displayTitle = displayTitle,
             createdAt = createdAt,
             updatedAt = updatedAt,
         )

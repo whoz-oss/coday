@@ -16,6 +16,8 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
+import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import kotlinx.coroutines.CancellationException
@@ -33,6 +35,7 @@ import kotlinx.coroutines.withContext
 import mu.KLogging
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -170,6 +173,9 @@ class CaseRuntime(
 
     /** Backs [activityCount]. */
     private val activity = AtomicLong(0)
+
+    /** Backs [isToolRunning]: ids of the tool requests emitted by the current agent run and not answered yet. */
+    private val toolsInFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
      * Job of the turn executing inside [run]: from the user's message until the agents hand back to
@@ -424,6 +430,15 @@ class CaseRuntime(
         activity.incrementAndGet()
     }
 
+    /**
+     * True while a tool call of the current agent run has started and not answered yet. A delegation waiting on
+     * this case does not count that time against its inactivity budget: the tool's own timeout bounds it
+     * (a bash command, an MCP or an HTTP call), and a build or a test run legitimately stays silent for minutes.
+     * Agent runs are serial, so whatever is left when a run ends (a cancelled tool, a tool whose cancellation
+     * escaped, never answers) is dropped then, see [runAgentOnConversation].
+     */
+    val isToolRunning: Boolean get() = toolsInFlight.isNotEmpty()
+
     fun pushEvents(events: Collection<CaseEvent>) {
         events.forEach { eventList.add(it) }
     }
@@ -453,6 +468,11 @@ class CaseRuntime(
     /** Every live emission, stored or not, is activity of the case (see [activityCount]). */
     override fun emit(event: CaseEvent) {
         recordActivity()
+        when (event) {
+            is ToolRequestEvent -> toolsInFlight.add(event.toolRequestId)
+            is ToolResponseEvent -> toolsInFlight.remove(event.toolRequestId)
+            else -> Unit
+        }
         emitter.emit(event)
     }
 
@@ -599,6 +619,7 @@ class CaseRuntime(
             }
         } finally {
             turnJob.set(null)
+            toolsInFlight.clear()
             runInFlight.set(false)
             synchronized(this) {
                 if (owner != null && admission === owner && !admissionWriting) admission = null
@@ -765,6 +786,21 @@ class CaseRuntime(
     }
 
     /**
+     * Run [agentName] on the current conversation. Its flow has completed when this returns, so a tool call it left
+     * unanswered (a tool whose cancellation escaped the agent) never will be: it no longer counts as running.
+     */
+    private suspend fun runAgentOnConversation(
+        agentName: String,
+        userId: UUID?,
+    ) {
+        try {
+            runAgent(agentName, conversation(), { conversation() }, userId) { agentMayContinue() }
+        } finally {
+            toolsInFlight.clear()
+        }
+    }
+
+    /**
      * Inspects the event history and executes the next logical step.
      *
      * Scans backward from the most recent event, skipping orchestration events that
@@ -802,12 +838,7 @@ class CaseRuntime(
                 is AgentRunningEvent -> {
                     // Rehydration: agent was running when the case crashed.
                     logger.info { "[CaseRuntime $id] Rehydrating from AgentRunningEvent for agent: ${event.agentName}" }
-                    runAgent(
-                        event.agentName,
-                        conversation(),
-                        { conversation() },
-                        resolveUserId(events),
-                    ) { agentMayContinue() }
+                    runAgentOnConversation(event.agentName, resolveUserId(events))
                     return StepResult.CONTINUE
                 }
 
@@ -865,12 +896,7 @@ class CaseRuntime(
                         )
                         return StepResult.STOP
                     }
-                    runAgent(
-                        event.agentName,
-                        conversation(),
-                        { conversation() },
-                        userId,
-                    ) { agentMayContinue() }
+                    runAgentOnConversation(event.agentName, userId)
                     return if (isKillRequested()) StepResult.STOP else StepResult.CONTINUE
                 }
 

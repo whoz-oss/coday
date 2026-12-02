@@ -2,6 +2,8 @@ package io.whozoss.agentos.agent
 
 import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agent.AgentIntentionGenerator.Companion.ANSWER_TOOL
+import io.whozoss.agentos.caseEvent.promptText
+import io.whozoss.agentos.caseEvent.writtenText
 import io.whozoss.agentos.caseFlow.preferredLanguage
 import io.whozoss.agentos.caseFlow.userDisplayName
 import io.whozoss.agentos.config.LimitsConfigProperties
@@ -424,7 +426,7 @@ class AgentAdvanced(
         if (!shouldContinue()) return GateOutcome.ContinueLoop
 
         val tool = context.tools.firstOrNull { it.name == intention.toolName }
-        val toolCtx = tool?.let { buildToolContext(it.name, namespaceId, toolRequestId) }
+        val toolCtx = tool?.let { buildToolContext(it.name, namespaceId, caseId, toolRequestId) }
         val confirmationMode =
             tool?.getConfirmationMode(parameters.args, toolCtx) ?: ConfirmationMode.NONE
         return when {
@@ -758,13 +760,13 @@ class AgentAdvanced(
                 val eventsAfterPending =
                     if (pendingIndex >= 0) events.subList(pendingIndex + 1, events.size) else emptyList()
 
+                // The comments on passages count as a reply too: a message may carry only them.
                 val freeFormText =
                     eventsAfterPending
                         .filterIsInstance<MessageEvent>()
                         .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
                         ?.content
-                        ?.filterIsInstance<MessageContent.Text>()
-                        ?.joinToString(" ") { it.content }
+                        ?.promptText(" ")
 
                 when {
                     freeFormText.isNullOrBlank() -> {
@@ -833,7 +835,7 @@ class AgentAdvanced(
                                         tool = tool,
                                         confirmed = confirmed,
                                         pending = pending,
-                                        toolCtx = buildToolContext(pending.toolName, namespaceId, pending.toolRequestId),
+                                        toolCtx = buildToolContext(pending.toolName, namespaceId, caseId, pending.toolRequestId),
                                         namespaceId = namespaceId,
                                         caseId = caseId,
                                         emitEvent = emitEvent,
@@ -983,6 +985,7 @@ class AgentAdvanced(
     private fun buildToolContext(
         toolName: String,
         namespaceId: UUID,
+        caseId: UUID,
         toolRequestId: String? = null,
     ): ToolContext =
         ToolContext(
@@ -991,6 +994,9 @@ class AgentAdvanced(
             userExternalId = userExternalId,
             caseEvents = filterEventsByIntegration(toolName, caseEventsProvider()),
             toolRequestId = toolRequestId,
+            // The events are filtered per integration and may be empty on its first call: the case id
+            // is passed explicitly so the tool always knows the case it runs in.
+            runCaseId = caseId,
         )
 
     private fun filterEventsByIntegration(
@@ -1247,11 +1253,8 @@ class AgentAdvanced(
         val collected = mutableListOf<String>()
         var total = 0
         for (message in userMessages) {
-            val text =
-                message.content
-                    .filterIsInstance<MessageContent.Text>()
-                    .joinToString(" ") { it.content.trim() }
-                    .trim()
+            // What the user wrote, their comments on passages included (not the passages, words of an answer).
+            val text = message.content.writtenText().trim()
             if (text.isEmpty()) continue
             collected.add(text)
             total += text.length
@@ -1310,11 +1313,8 @@ class AgentAdvanced(
         val collected = mutableListOf<String>()
         var total = 0
         for (message in userMessages) {
-            val text =
-                message.content
-                    .filterIsInstance<MessageContent.Text>()
-                    .joinToString(" ") { it.content.trim() }
-                    .trim()
+            // What the user wrote, their comments on passages included (not the passages, words of an answer).
+            val text = message.content.writtenText().trim()
             if (text.isEmpty()) continue
             collected.add(text)
             total += text.length
@@ -1342,7 +1342,7 @@ class AgentAdvanced(
         // Enrichment loop for multi-phase parameter preparation
         val enrichmentResult =
             if (tool.getIntermediatePhaseCount() > 0) {
-                runEnrichmentPhases(tool, accumulatedEvents, intentionEvent, namespaceId)
+                runEnrichmentPhases(tool, accumulatedEvents, intentionEvent, namespaceId, caseId)
             } else {
                 null
             }
@@ -1500,6 +1500,7 @@ Output requirements:
         accumulatedEvents: List<CaseEvent>,
         intentionEvent: IntentionGeneratedEvent,
         namespaceId: UUID,
+        caseId: UUID,
     ): EnrichmentPhasesResult {
         var previousContent: String? = null
         val traces =
@@ -1512,6 +1513,7 @@ Output requirements:
                         accumulatedEvents,
                         intentionEvent,
                         namespaceId,
+                        caseId,
                     ).also { trace -> if (trace.success) previousContent = trace.enrichmentContent }
                 },
                 predicate = { phaseIndex, trace ->
@@ -1533,6 +1535,7 @@ Output requirements:
         accumulatedEvents: List<CaseEvent>,
         intentionEvent: IntentionGeneratedEvent,
         namespaceId: UUID,
+        caseId: UUID,
     ): EnrichmentPhaseTrace {
         val descriptor = tool.getIntermediatePhaseDescriptor(phaseIndex, previousContent)
 
@@ -1563,7 +1566,7 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
 
         logger.trace { "[$name] enrichment phase $phaseIndex result for '${tool.name}': $phaseJson" }
 
-        val toolCtx = buildToolContext(tool.name, namespaceId)
+        val toolCtx = buildToolContext(tool.name, namespaceId, caseId)
         val result = tool.enrich(phaseIndex, phaseJson, toolCtx)
 
         return EnrichmentPhaseTrace(
@@ -1630,6 +1633,7 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
                                 userExternalId = userExternalId,
                                 caseEvents = filteredEvents,
                                 toolRequestId = toolRequest.toolRequestId,
+                                runCaseId = caseId,
                             ),
                         )
                     val durationMs =

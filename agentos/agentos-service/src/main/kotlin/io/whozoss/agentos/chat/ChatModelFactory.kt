@@ -51,7 +51,7 @@ data class AnthropicProperties(
 /**
  * Builds the provider-specific [ChatModel] for an [AiApiType].
  *
- * [requestyPromptCache] tells which models get the one-hour prompt cache markers through Requesty.
+ * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty.
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
  * loopback stub in for Requesty.
@@ -158,8 +158,7 @@ class ChatModelFactory internal constructor(
     ): ChatModel {
         // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
         // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
-        val oneHourRequestyCache =
-            promptCacheTtl == PromptCacheTtl.EXTENDED && isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)
+        val oneHourRequestyCache = isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)
         val httpCustomizers =
             buildList {
                 if (oneHourRequestyCache) {

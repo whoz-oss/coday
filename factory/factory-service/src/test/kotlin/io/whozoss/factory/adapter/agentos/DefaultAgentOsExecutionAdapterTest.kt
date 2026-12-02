@@ -141,11 +141,11 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
-    fun `without an explicit title the existing generated title is preserved`() {
+    fun `without an explicit title no title is sent so AgentOS applies its default naming`() {
         val (adapter, server) = build()
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("$baseUrl/api/cases"))
-            .andExpect(jsonPath("$.title").value("Factory session wf-1 · step step-1"))
+            .andExpect(jsonPath("$.title").doesNotExist())
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
 
         adapter.createOrRecoverExecution(
@@ -158,11 +158,11 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
-    fun `a blank explicit title also preserves the existing generated fallback`() {
+    fun `a blank explicit title also sends no title`() {
         val (adapter, server) = build()
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("$baseUrl/api/cases"))
-            .andExpect(jsonPath("$.title").value("Factory session wf-1 · step step-1"))
+            .andExpect(jsonPath("$.title").doesNotExist())
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
 
         adapter.createOrRecoverExecution(

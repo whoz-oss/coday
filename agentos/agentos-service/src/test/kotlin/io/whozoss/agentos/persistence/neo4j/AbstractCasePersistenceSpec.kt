@@ -233,6 +233,20 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             repo.countAncestorDepth(started.id) shouldBe 0
         }
 
+        "continuedFromCaseId round-trips, absent by default, and is not an origin" {
+            val ns = namespaceRepo.save(namespace())
+            val source = repo.save(case(ns.id))
+            val continued = repo.save(case(ns.id).copy(continuedFromCaseId = source.id))
+            val plain = repo.save(case(ns.id))
+
+            val found = repo.findByIds(listOf(continued.id, plain.id)).associateBy { it.id }
+
+            found.getValue(continued.id).continuedFromCaseId shouldBe source.id
+            found.getValue(continued.id).originCaseId.shouldBeNull()
+            found.getValue(continued.id).parentCaseId.shouldBeNull()
+            found.getValue(plain.id).continuedFromCaseId.shouldBeNull()
+        }
+
         "save stamps modified on every write and the value round-trips correctly" {
             val ns = namespaceRepo.save(namespace())
             val first = repo.save(case(ns.id))

@@ -3,3 +3,102 @@
    Injected by Electron into the Angular client on every page load.
    Use this file for all UI tweaks specific to the desktop app.
    ============================================================ */
+
+/* ------------------------------------------------------------
+   Frameless macOS window (no native title bar)
+
+   Electron adds `desktop-frameless` to <body> only for the frameless macOS window, and
+   `desktop-fullscreen` while it is in full screen (no traffic lights then).
+   Every rule below is scoped by body.desktop-frameless:not(.desktop-fullscreen), so the
+   browser version and the other platforms are untouched.
+
+   The geometry is tied to TRAFFIC_LIGHT_POSITION ({ x: 14, y: 13 }, about 70x14px) in
+   libs/desktop-core/src/lib/window-manager.ts: if one changes, change the insets here too.
+   ------------------------------------------------------------ */
+
+/* Drag regions: the top areas of every page move the window. */
+body.desktop-frameless:not(.desktop-fullscreen) .case-chat__header,
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar__top,
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar--compact,
+body.desktop-frameless:not(.desktop-fullscreen) .shell-topbar,
+body.desktop-frameless:not(.desktop-fullscreen) agentos-shell-topbar-mobile,
+body.desktop-frameless:not(.desktop-fullscreen) .welcome {
+  -webkit-app-region: drag;
+}
+
+/* No-drag: a drag region swallows mouse events (clicks and wheel included), so every control,
+   field, scrollable list and popup inside a drag region is punched out. */
+body.desktop-frameless:not(.desktop-fullscreen)
+  :is(
+    .case-chat__header,
+    .shell-sidebar__top,
+    .shell-sidebar--compact,
+    .shell-topbar,
+    agentos-shell-topbar-mobile,
+    .welcome
+  )
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    select,
+    label,
+    [role='button'],
+    [role='menu'],
+    [role='listbox'],
+    [role='dialog'],
+    [role='tooltip'],
+    [contenteditable],
+    ds-icon-button,
+    ds-kebab-menu,
+    agentos-namespace-menu,
+    .shell-sidebar__ns-menu,
+    .shell-sidebar__cases-scroll,
+    .shell-sidebar__compact-ns-menu,
+    .shell-sidebar__compact-search-panel,
+    .shell-sidebar__compact-backdrop,
+    .shell-topbar-mobile__ns-backdrop,
+    .shell-topbar-mobile__ns-menu,
+    .shell-user-menu__backdrop,
+    .shell-user-menu__overlay,
+    .case-drawer-compact__tooltip-fixed,
+    .welcome__card
+  ) {
+  -webkit-app-region: no-drag;
+}
+
+/* Traffic-light insets. */
+
+/* Expanded sidebar: the first row moves below the lights; the strip beside them stays a drag area. */
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar__top {
+  padding-top: 40px;
+}
+
+/* Compact rail: the logo sits below the lights. */
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar--compact {
+  padding-top: 44px;
+}
+
+/* Settings pages: the back link starts right of the lights. */
+body.desktop-frameless:not(.desktop-fullscreen) .shell-topbar {
+  padding-left: 80px;
+}
+
+/* Collapsed sidebar: the expand button (only rendered then) moves right of the lights,
+   and the case title starts after both. */
+body.desktop-frameless:not(.desktop-fullscreen) .case-shell__expand-btn {
+  top: 13px;
+  left: 80px;
+}
+
+body.desktop-frameless:not(.desktop-fullscreen) .case-shell:has(> .case-shell__expand-btn) .case-chat__header {
+  padding-left: 120px;
+}
+
+/* Narrow window: the hamburger of the mobile top bar moves right of the lights. */
+@media (max-width: 900px) {
+  body.desktop-frameless:not(.desktop-fullscreen) agentos-shell-topbar-mobile {
+    padding-left: 80px;
+  }
+}

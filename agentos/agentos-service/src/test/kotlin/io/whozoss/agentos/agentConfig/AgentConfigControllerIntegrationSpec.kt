@@ -41,6 +41,8 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
 
     @Autowired lateinit var agentConfigService: AgentConfigService
 
+    @Autowired lateinit var agentConfigRepository: AgentConfigRepository
+
     private val namespaceId = UUID.randomUUID()
 
     init {
@@ -236,6 +238,63 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
                             """.trimIndent(),
                         ),
                 ).andExpect(status().isOk)
+        }
+
+        // -------------------------------------------------------------------------
+        // Agent name rule (WZ-36434): A-Z a-z 0-9 - _ only, legacy names kept on unchanged update
+        // -------------------------------------------------------------------------
+
+        "POST /api/agent-configs with a name containing a space returns 400 and persists nothing" {
+            mockMvc
+                .perform(
+                    post("/api/agent-configs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{ "namespaceId": "$namespaceId", "name": "my agent", "modelName": "BIG" }"""),
+                ).andExpect(status().isBadRequest)
+
+            agentConfigService.findByNamespace(namespaceId).none { it.name == "my agent" } shouldBe true
+        }
+
+        "PUT /api/agent-configs/{id} renaming to a name with a special character returns 400 and keeps the name" {
+            val created =
+                agentConfigService.create(
+                    AgentConfig(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        namespaceId = namespaceId,
+                        name = "rename-target",
+                        modelName = "BIG",
+                    ),
+                )
+
+            mockMvc
+                .perform(
+                    put("/api/agent-configs/${created.id}")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{ "name": "agent!", "modelName": "BIG" }"""),
+                ).andExpect(status().isBadRequest)
+
+            agentConfigService.findById(created.id)!!.name shouldBe "rename-target"
+        }
+
+        "PUT /api/agent-configs/{id} keeps a legacy non-compliant name editable when the name is unchanged" {
+            val legacy =
+                agentConfigRepository.save(
+                    AgentConfig(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        namespaceId = namespaceId,
+                        name = "Legacy Agent",
+                        modelName = "BIG",
+                    ),
+                )
+
+            mockMvc
+                .perform(
+                    put("/api/agent-configs/${legacy.id}")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{ "name": "Legacy Agent", "modelName": "SMALL" }"""),
+                ).andExpect(status().isOk)
+                .andExpect(jsonPath("$.name").value("Legacy Agent"))
+                .andExpect(jsonPath("$.modelName").value("SMALL"))
         }
 
         // -------------------------------------------------------------------------
