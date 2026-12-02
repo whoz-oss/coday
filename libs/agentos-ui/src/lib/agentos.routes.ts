@@ -62,6 +62,15 @@ export const AGENTOS_ROUTES: Route[] = [
               ),
             children: [
               { path: '', redirectTo: 'users', pathMatch: 'full' },
+              // --- Admin: Notifications (channels, types, defaults) ---
+              {
+                path: 'notifications',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/admin-notifications/admin-notifications.component').then(
+                    (m) => m.AdminNotificationsComponent
+                  ),
+              },
               // --- Admin: Effective configuration (read-only) ---
               {
                 path: 'configuration',

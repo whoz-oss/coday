@@ -11,23 +11,27 @@ import org.springframework.stereotype.Component
  * Decides what a user receives and sees. Pure: no lookup, no write, so that it is the same function for the catalog
  * view and for the delivery.
  *
- * Precedence for a `(type, channel)`: the user's explicit choice, then the instance default (administration lot, no
- * source yet), then the default of the category for that channel. A channel the category does not mention is off.
+ * Precedence for a `(type, channel)`: the user's explicit choice, then the instance default an administrator set for
+ * that pair, then the default of the category for that channel. A channel the category does not mention is off.
+ * Whether the type is enabled and whether the channel is available are not defaults: they are gates, decided by
+ * [io.whozoss.agentos.notification.admin.NotificationPolicySnapshot].
  */
 @Component
 class NotificationPreferenceResolver {
-    /** The default of [category] for [channelId], before any choice of the user. */
+    /** The default for [channelId]: [instanceDefault] when an administrator set one, else that of [category]. */
     fun defaultEnabled(
         category: NotificationCategoryDescriptor,
         channelId: NotificationChannelId,
-    ): Boolean = instanceDefault(category, channelId) ?: (category.defaultPolicyByChannel[channelId] == NotificationDefaultPolicy.OPT_OUT)
+        instanceDefault: Boolean? = null,
+    ): Boolean = instanceDefault ?: (category.defaultPolicyByChannel[channelId] == NotificationDefaultPolicy.OPT_OUT)
 
     /** What applies to the user: [userOverride] when they made a choice, else the default. */
     fun effective(
         category: NotificationCategoryDescriptor,
         channelId: NotificationChannelId,
         userOverride: Boolean?,
-    ): Boolean = userOverride ?: defaultEnabled(category, channelId)
+        instanceDefault: Boolean? = null,
+    ): Boolean = userOverride ?: defaultEnabled(category, channelId, instanceDefault)
 
     /**
      * Whether the user is shown [type] in the catalog. Without a condition it is. `SUPER_ADMIN` is evaluated; any other
@@ -45,13 +49,6 @@ class NotificationPreferenceResolver {
             else -> false
         }
     }
-
-    /** Slot of the administration lot: the instance default of a category for a channel. None yet. */
-    @Suppress("UNUSED_PARAMETER")
-    private fun instanceDefault(
-        category: NotificationCategoryDescriptor,
-        channelId: NotificationChannelId,
-    ): Boolean? = null
 
     private companion object {
         const val SUPER_ADMIN = "SUPER_ADMIN"
