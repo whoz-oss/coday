@@ -71,8 +71,15 @@ describe('WorkflowsPageComponent', () => {
 
   it('loads archived definitions on toggle and marks only archived cards', async () => {
     const api = createApi({
-      getWorkflowDefinitions: jest.fn().mockReturnValueOnce(of([definitions[0]]))
-        .mockReturnValue(of([{ ...definitions[0], status: 'ACTIVE' }, { ...definitions[1], status: 'DEPRECATED' }])),
+      getWorkflowDefinitions: jest
+        .fn()
+        .mockReturnValueOnce(of([definitions[0]]))
+        .mockReturnValue(
+          of([
+            { ...definitions[0], status: 'ACTIVE' },
+            { ...definitions[1], status: 'DEPRECATED' },
+          ])
+        ),
     })
     const { host, fixture } = await setup(api)
     expect(api.getWorkflowDefinitions).toHaveBeenCalledWith(undefined, false)

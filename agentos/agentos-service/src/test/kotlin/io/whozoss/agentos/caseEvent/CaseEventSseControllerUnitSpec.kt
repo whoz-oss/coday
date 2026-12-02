@@ -3,6 +3,7 @@ package io.whozoss.agentos.caseEvent
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -18,10 +19,14 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -64,7 +69,80 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             message = "something happened",
         )
 
+    /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
+    fun SseEmitter.written(): String {
+        val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
+        return (field.get(this) as Collection<*>)
+            .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
+    }
+
+    /** Waits until what the emitter holds satisfies [condition]; fails after two seconds. */
+    suspend fun SseEmitter.writtenWhere(condition: (String) -> Boolean): String =
+        withTimeout(2000) {
+            var text = written()
+            while (!condition(text)) {
+                delay(10)
+                text = written()
+            }
+            text
+        }
+
+    fun collaborativeController(
+        caseId: UUID,
+        registry: CaseHandRaiseRegistry,
+    ): CaseEventSseController {
+        val runtime =
+            mockk<CaseRuntime> {
+                every { events } returns MutableSharedFlow<CaseEvent>()
+                every { deliveryFailureCount } returns MutableStateFlow(0L)
+            }
+        val service =
+            mockk<CaseService> {
+                every { findById(caseId, any()) } returns mockk<Case>()
+                every { getCaseRuntime(caseId) } returns runtime
+            }
+        val events = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
+        return CaseEventSseController(
+            service,
+            events,
+            CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE),
+            handRaiseRegistry = registry,
+        )
+    }
+
     init {
+        "a collaborative stream sends the raised hands at once, then the new list at each change" {
+            val caseId = UUID.randomUUID()
+            val registry = CaseHandRaiseRegistry()
+            registry.replaceAll(caseId, listOf(HandRaise("qa", "flaky test", Instant.parse("2026-01-01T10:00:00Z"))))
+
+            val emitter = collaborativeController(caseId, registry).streamEvents(caseId, collaborative = true)
+
+            val snapshot = emitter.writtenWhere { it.contains("event:case-hand-raises") }
+            snapshot shouldContain "agentName=qa"
+            snapshot shouldContain "reason=flaky test"
+            snapshot shouldContain "raisedAt=2026-01-01T10:00:00Z"
+
+            registry.dismiss(caseId, "qa")
+
+            val afterDismiss = emitter.writtenWhere { it.split("event:case-hand-raises").size == 3 }
+            afterDismiss shouldContain "{handRaises=[]}"
+            emitter.complete()
+        }
+
+        "a collaborative stream of a case where nobody raised a hand starts with an empty list" {
+            val caseId = UUID.randomUUID()
+
+            val emitter = collaborativeController(caseId, CaseHandRaiseRegistry()).streamEvents(caseId, collaborative = true)
+
+            emitter.writtenWhere { it.contains("{handRaises=[]}") } shouldContain "event:case-hand-raises"
+            emitter.complete()
+        }
+
+        "the hand raises channel is the stable case-hand-raises frame" {
+            CaseEventSseController.CASE_HAND_RAISES_CHANNEL shouldBe "case-hand-raises"
+        }
+
         "collaborative subscription rehydrates an idle case for subsequent team messages" {
             val caseId = UUID.randomUUID()
             val runtime = mockk<CaseRuntime> {

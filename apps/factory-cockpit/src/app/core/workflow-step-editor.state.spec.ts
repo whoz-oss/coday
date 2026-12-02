@@ -491,9 +491,9 @@ describe('workflow block composition', () => {
         { kind: 'code', name: 'build' },
         { kind: 'human', name: 'Product owner' },
       ]) {
-        expect(
-          validateStructure(definition([agent('a'), agent('b', ['a'], research(), responsibility)]))
-        ).toContain('b: NEEDS_RESEARCH return requires an agent step.')
+        expect(validateStructure(definition([agent('a'), agent('b', ['a'], research(), responsibility)]))).toContain(
+          'b: NEEDS_RESEARCH return requires an agent step.'
+        )
       }
       // FAIL return on github-pr-checks stays valid: only NEEDS_RESEARCH is agent-only.
       expect(
@@ -957,9 +957,7 @@ describe('workflow definition diagram', () => {
         outcomeTransitions: { needsResearch: { action: 'return', target: 'design', maxCycles: 4 } },
       },
     ])
-    expect(custom.edges.find((edge) => edge.kind === 'research-return')?.label).toBe(
-      'NEEDS_RESEARCH → correction (≤4)'
-    )
+    expect(custom.edges.find((edge) => edge.kind === 'research-return')?.label).toBe('NEEDS_RESEARCH → correction (≤4)')
   })
 
   it('draws no NEEDS_RESEARCH edge for a block or a dangling target', () => {

@@ -9,6 +9,7 @@ api/ai-model-controller.service.ts
 api/ai-provider-controller.service.ts
 api/api.ts
 api/auth-setting-controller.service.ts
+api/case-agent-room-controller.service.ts
 api/case-continuation-controller.service.ts
 api/case-controller.service.ts
 api/case-event-rest-controller.service.ts
@@ -73,6 +74,8 @@ model/bearer-token-auth-setting.ts
 model/case-event.ts
 model/case-guest-candidate.ts
 model/case-guest-invite-request.ts
+model/case-hand-raise-item.ts
+model/case-invited-agent-item.ts
 model/case-model-request.ts
 model/case-reasoning-effort-request.ts
 model/case-status-event.ts
@@ -209,6 +212,7 @@ model/tool-response-event.ts
 model/tool-selected-event.ts
 model/tool-summary.ts
 model/unread-count-response.ts
+model/update-case-agents-request.ts
 model/usage-aggregate-by-key.ts
 model/usage-aggregate.ts
 model/usage-configuration.ts
@@ -224,6 +228,7 @@ model/voice-message-capability-response.ts
 model/voice-message-response.ts
 model/warn-event.ts
 model/workspace-retry-request.ts
+model/yield-floor-request.ts
 param.ts
 provide-api.ts
 variables.ts

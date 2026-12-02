@@ -203,9 +203,7 @@
         @if (step.join) {
           <p>Join: waits for every selected branch of {{ step.join }} to succeed, plus ordinary dependencies.</p>
         }
-        @if (
-          step.outcomeTransitions?.pass || step.outcomeTransitions?.fail || step.outcomeTransitions?.needsResearch
-        ) {
+        @if (step.outcomeTransitions?.pass || step.outcomeTransitions?.fail || step.outcomeTransitions?.needsResearch) {
           <h3>After this step</h3>
           <p>
             PASS: {{ step.outcomeTransitions?.pass?.action ?? 'continue' }}

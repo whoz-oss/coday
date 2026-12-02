@@ -1296,6 +1296,63 @@ paths:
       summary: Count unread cases
       tags:
       - case-controller
+  /api/cases/{caseId}/agents:
+    get:
+      description: "GET /api/cases/{caseId}/agents: the agents invited as silent observers,\
+        \ each with the description of its configuration (null when it has none or\
+        \ is no longer available in the namespace)."
+      operationId: listAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: List the agents invited into a case
+      tags:
+      - case-agent-room-controller
+    put:
+      description: "PUT /api/cases/{caseId}/agents: replaces the invited agents with\
+        \ the given names (an empty list empties the room). Duplicates are ignored.\
+        \ 400 when an agent is not available to the caller in the namespace of the\
+        \ case, or when more than 10 agents are given. The hands of the agents that\
+        \ leave the room are lowered."
+      operationId: updateAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCaseAgentsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: Replace the agents invited into a case
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/config-changes/{questionId}:
     get:
       operationId: viewConfigChange
@@ -1724,6 +1781,89 @@ paths:
           description: OK
       tags:
       - exchange-controller
+  /api/cases/{caseId}/hand-raises:
+    get:
+      description: "GET /api/cases/{caseId}/hand-raises: the invited agents that currently\
+        \ have their hand up, oldest first. The same list is pushed on the `case-hand-raises`\
+        \ frame of the collaborative event stream."
+      operationId: listHandRaisesCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseHandRaiseItem"
+          description: OK
+      summary: List the hands raised in a case
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}:
+    delete:
+      description: "DELETE /api/cases/{caseId}/hand-raises/{agentName}: lowers the\
+        \ hand without hearing the agent. The observer does not raise the same point\
+        \ again unless something new contradicts it. Idempotent: 204 whether the hand\
+        \ was up or not."
+      operationId: dismissHandRaiseCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      summary: Dismiss a raised hand
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:
+    post:
+      description: "POST /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:\
+        \ starts a normal agent turn, under the identity and the cost budget of the\
+        \ caller, on the point the agent raised. The message that opens the turn carries\
+        \ `sessionContext.handRaise` ({agentName, reason, invitedBy, instructions}).\
+        \ Needs Case WRITE (404 otherwise). 409 when the agent has no hand up, when\
+        \ the case is terminated or when a turn is already active (the hand then stays\
+        \ up), 400 when the agent is not available to the caller."
+      operationId: yieldFloorCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/YieldFloorRequest"
+      responses:
+        "202":
+          description: Accepted
+      summary: Give the floor to the agent that raised its hand
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/interrupt:
     post:
       description: "POST /api/cases/{caseId}/interrupt — interrupt the current agent\
@@ -5585,6 +5725,14 @@ components:
         id:
           type: string
           format: uuid
+        invitedAgentNames:
+          type: array
+          description: "Names of the agents invited into the case as silent observers,\
+            \ who raise their hand when they spot a risk. Empty when nobody is invited.\
+            \ Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents\
+            \ only."
+          items:
+            type: string
         lastMessageAt:
           type: string
           format: date-time
@@ -5746,6 +5894,37 @@ components:
       required:
       - acknowledgedNamespaceRisk
       - externalId
+    CaseHandRaiseItem:
+      type: object
+      properties:
+        agentName:
+          type: string
+          description: Exact name of the agent that raised its hand.
+        raisedAt:
+          type: string
+          format: date-time
+          description: When the hand was first raised.
+        reason:
+          type: string
+          description: "One concise sentence, in the language of the conversation,\
+            \ saying why."
+      required:
+      - agentName
+      - raisedAt
+      - reason
+    CaseInvitedAgentItem:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Description of the agent, read from its configuration. Null\
+            \ when the agent has none, or when it is no longer available in the namespace\
+            \ of the case."
+        name:
+          type: string
+          description: "Exact name of the agent, as in its configuration."
+      required:
+      - name
     CaseModelRequest:
       type: object
       properties:
@@ -8613,6 +8792,19 @@ components:
           format: int64
       required:
       - unreadCount
+    UpdateCaseAgentsRequest:
+      type: object
+      properties:
+        agentNames:
+          type: array
+          description: "The complete list of invited agents, by exact name. Replaces\
+            \ the current one: an empty list empties the room. Duplicates are ignored,\
+            \ at most 10 agents, each of them must be available to the caller in the\
+            \ namespace of the case."
+          items:
+            type: string
+      required:
+      - agentNames
     UsageAggregate:
       type: object
       properties:
@@ -8975,3 +9167,10 @@ components:
           type: boolean
       required:
       - acknowledgeSetupReplay
+    YieldFloorRequest:
+      type: object
+      properties:
+        guidance:
+          type: string
+          description: "Optional guidance of the person giving the floor, appended\
+            \ to the message that invites the agent."
