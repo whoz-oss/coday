@@ -562,8 +562,7 @@ class CaseServiceImpl(
             val target = shadowedAgentConfig(candidates)
                 ?: throw ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Agent target is unavailable or ambiguous")
-            }
-            val started = startAddressedTurn(caseId, case, actor, content, postedContext, targets.single())
+            val started = startAddressedTurn(caseId, case, actor, content, postedContext, target)
             // The agent is addressed by the first word; a person named further on is a mention.
             if (started) mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
             return
@@ -575,48 +574,12 @@ class CaseServiceImpl(
             mentionService?.notifyMentions(caseId, runtime.namespaceId, actor, content)
             return
         }
-    caseLaunchGate?.requireAccepting(caseId)
-    val runtime = getCaseRuntime(caseId)
-    val owner = synchronized(runtime) {
-        when {
-            runtime.isRunning() || runtime.statusFlow.value in setOf(CaseStatus.PENDING, CaseStatus.RUNNING) -> null
-            else -> runtime.claimAdmission()
-        }
-    } ?: throw ResponseStatusException(
-        HttpStatus.CONFLICT, "An agent turn is already active")
-    try {
-        if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return
-        runtime.publishStatus(CaseStatus.PENDING)
-        if (!runtime.ownsAdmission(owner) || activeRuntimes[caseId] !== runtime) return
-        val ready = runtime.addAddressedMessage(actor, content, sessionContext,
-            AgentSelectedEvent(namespaceId = case.namespaceId, caseId = caseId,
-                agentId = target.id, agentName = target.name), owner)
-        if (ready && activeRuntimes[caseId] === runtime) launchRun(runtime, owner)
-    } catch (error: Exception) {
-        (if (runtime.ownsAdmission(owner)) runtime.claimCancelPending() else null)?.let { status ->
-            runCatching { runtime.publishStatus(status) }
-                .onFailure { error.addSuppressed(it) }
-        }
-        throw error
-    } finally {
-        runtime.releaseAdmission(owner)
+        caseLaunchGate?.requireAccepting(caseId)
+        val runtime = getCaseRuntime(caseId)
+        val postedContent =
+            if (rerunOf != null) contentForRerun(runtime, caseId, actor, content, rerunOf) else content
+        postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf)
     }
-    // The agent is addressed by the first word; a person named further on is a mention.
-    mentionService?.notifyMentions(caseId, case.namespaceId, actor, content, ignoring = agentName)
-    return
-}
-if (mode == CaseMessageMode.HUMAN) {
-    val runtime = getCaseRuntime(caseId)
-    runtime.addHumanMessage(actor, content, sessionContext)
-    mentionService?.notifyMentions(caseId, runtime.namespaceId, actor, content)
-    return
-}
-caseLaunchGate?.requireAccepting(caseId)
-val runtime = getCaseRuntime(caseId)
-val postedContent =
-    if (rerunOf != null) contentForRerun(runtime, caseId, actor, content, rerunOf) else content
-postMessage(runtime, caseId, actor, postedContent, answerToEventId, sessionContext, rerunOf)
-}
 
     /**
      * Whether a team message of [actor] is worth waking the observer of the room: the case has invited agents, and
@@ -698,12 +661,13 @@ postMessage(runtime, caseId, actor, postedContent, answerToEventId, sessionConte
         val case = findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
         if (case.status.isTerminal()) throw ConflictException("Reopen the case before giving the floor to an agent")
         val userId = runCatching { UUID.fromString(actor.id) }.getOrNull()
-        val target =
+        val candidates =
             userId
                 ?.let { agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(case.namespaceId, it, agentName) }
                 .orEmpty()
                 .filter { it.name == agentName }
-                .singleOrNull()
+        val target =
+            shadowedAgentConfig(candidates)
                 ?: throw BadRequestException("Agent '$agentName' is not available in this namespace")
         val text =
             listOfNotNull(
