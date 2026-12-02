@@ -2989,6 +2989,12 @@ describe('mappers', () => {
       expect(run.status).toBe('working')
     })
 
+    it('maps relaunch context from the instance and request', () => {
+      const run = mapProjectionToFactoryRun({ ...snapshot, relations: {}, controllerRequest,
+        instance: { ticket: 'WZ-1', definitionVersion: '2.0.0', caseTitleExplicit: false, runId: 'parent' } })
+      expect(run).toMatchObject({ ticket: 'WZ-1', definitionVersion: '2.0.0', initialRequest: controllerRequest.text, caseTitleExplicit: false, parentRunId: 'parent' })
+    })
+
     it('leaves namespaceId undefined when the snapshot has none', () => {
       const run = mapProjectionToFactoryRun({ workflowId: 'wf-2', projection: { title: 'No ns', steps: [] } })
       expect(run.namespaceId).toBeUndefined()

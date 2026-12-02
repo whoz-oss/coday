@@ -1,6 +1,7 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, Router, provideRouter } from '@angular/router'
+import { MatDialog } from '@angular/material/dialog'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import { AgentQuestion, FactoryRun, SessionDetail } from '../../core/models'
@@ -91,6 +92,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const store = makeStore(runs, session)
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
         SessionPageState,
         { provide: FactoryStore, useValue: store },
         {
@@ -111,6 +113,16 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
   }
 
   afterEach(() => TestBed.resetTestingModule())
+
+  it('navigates to the new run after relaunch succeeds', () => {
+    const component = makeComponent('wf-1', [runWithNs('ns-1')], sessionBase())
+    const dialog = TestBed.inject(MatDialog)
+    const router = TestBed.inject(Router)
+    jest.spyOn(dialog, 'open').mockReturnValue({ afterClosed: () => of({ workflowId: 'new', namespaceId: 'ns-1' }) } as never)
+    const navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true)
+    component['openRelaunch'](runWithNs('ns-1'))
+    expect(navigate).toHaveBeenCalledWith(['/sessions', 'new'], { queryParams: { namespaceId: 'ns-1' } })
+  })
 
   it('returns run.namespaceId when the run is loaded — primary source', () => {
     const run = runWithNs('ns-uuid-abc')
@@ -201,6 +213,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const store = makeStore([], undefined)
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
         { provide: FactoryStore, useValue: store },
         {
           provide: ActivatedRoute,
@@ -248,6 +261,7 @@ describe('SessionPageComponent — rename', () => {
     }
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
         SessionPageState,
         { provide: FactoryStore, useValue: store },
         {

@@ -205,6 +205,18 @@ describe('RunCardComponent', () => {
     })
   })
 
+  it('offers relaunch only on standalone active cards and keeps Remove last', async () => {
+    await setup()
+    const actions: string[] = []
+    fixture.componentInstance.action.subscribe((action) => actions.push(action))
+    const host = render()
+    host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
+    expect(actions).toEqual(['relaunch'])
+    expect(host.querySelector('.actions .sf-spacer')?.nextElementSibling?.textContent).toContain('Remove')
+    expect(render({ ...run, parentRunId: 'parent' }).querySelector('[data-run-relaunch]')).toBeNull()
+    expect(render({ ...run, status: 'destroyed' }).querySelector('[data-run-relaunch]')).toBeNull()
+  })
+
   describe('lifecycle actions', () => {
     it('renders "Stop" and emits stop when a running run has a resolvable active attempt', async () => {
       await setup('attempt-1')

@@ -18,6 +18,7 @@ import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowTicket
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
+import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.web.WorkflowDataEnvelope
 import io.whozoss.factory.workstream.WorkstreamService
@@ -38,15 +39,15 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Dedicated facade of the conversational `FACTORY_WORKSTREAM` HTTP_API integration.
  *
- * Eight operations replace the former bridge tools: `list_workflows`,
+ * Nine operations replace the former bridge tools: `list_workflows`,
  * `get_workflow`, `get_step_attempts`, `get_blockers`, `get_required_human_actions`,
- * `get_workstream` (read), `start_workflow` and `request_agent_retry` (write).
+ * `get_workstream` (read), `start_workflow`, `relaunch_workflow` and `request_agent_retry` (write).
  *
  * It is an ordinary authenticated API: the caller is whoever the
  * `AuthenticationFilter` admitted (the OS user in local mode, or the user a Factory JWT / proxy header identifies in auth mode), and
  * the tenant is that user's scope. The namespace is resolved from the workstream
  * registry of that organization (a domain rule, not an authorization one). Only
- * launch initializes a missing mapping; reads and retry are lookup-only.
+ * launch initializes a missing mapping; reads, retry and relaunch are lookup-only.
  * Workflow and step identifiers supplied by the model are references.
  *
  * Human validations stay in Factory: this facade lists pending human actions for
@@ -61,6 +62,7 @@ class WorkstreamServiceController(
     private val projectionService: WorkstreamProjectionService,
     private val workstreamService: WorkstreamService,
     private val createWorkflowRunService: CreateWorkflowRunService,
+    private val relaunchWorkflowRunService: RelaunchWorkflowRunService,
     private val sessionProperties: SessionProperties,
 ) {
 
@@ -313,6 +315,34 @@ class WorkstreamServiceController(
             "submissionId" to data["submissionId"],
             "submissionStatus" to data["submissionStatus"],
         )
+        return ResponseEntity.status(result.status).body(WorkflowDataEnvelope(view))
+    }
+
+    @PostMapping("/workflows/{workflowId}/relaunch", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(operationId = "relaunch_workflow", summary = "Relaunch a workflow as a new independent run.")
+    fun relaunchWorkflow(
+        @RequestParam(name = "namespaceId") namespaceId: String,
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Map<String, Any?>>> {
+        val caller = resolveCaller(user, namespaceId)
+        val id = requireWorkflowId(workflowId)
+        val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
+        val request = body ?: emptyMap()
+        if (request.keys.any { it !in setOf("title", "initialRequest") } ||
+            request.values.any { it !is String } || ((request["title"] as? String)?.trim()?.length ?: 0) > MAX_TITLE) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        }
+        val key = idempotencyKey?.trim()?.takeIf { KEY_PATTERN.matches(it) }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(request.containsKey("title"), request["title"] as? String, request.containsKey("initialRequest"), request["initialRequest"] as? String)
+        val plan = relaunchWorkflowRunService.prepare(caller.scope, namespace, id, overrides, "svc:${caller.userId}:$key")
+        assertWorkflowTypeAllowed(caller.scope, plan.workflowType)
+        val result = relaunchWorkflowRunService.execute(caller.scope, namespace, caller.userId, plan, sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() })
+        val data = result.data as? Map<*, *> ?: emptyMap<Any?, Any?>()
+        val view = listOf("workflowId", "sourceWorkflowId", "namespaceId", "title", "revision", "created", "queued", "idempotent", "submissionId", "submissionStatus").associateWith { data[it] }
         return ResponseEntity.status(result.status).body(WorkflowDataEnvelope(view))
     }
 

@@ -608,6 +608,29 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(errorCode(response.body)).isEqualTo("WORKSTREAM_NAMESPACE_MAPPING_INVALID")
     }
 
+    @Test
+    fun `relaunch is independent replayable and enforces the workstream boundary`() {
+        registerDefinition()
+        val original = post("$base/workflows", mapOf("workflowType" to "wf-svc", "title" to "Original"), "source")
+        val source = data(original.body)["workflowId"] as String
+        val first = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(first.body)["workflowId"] as String
+        assertThat(target).isNotEqualTo(source)
+        assertThat(data(first.body)["sourceWorkflowId"]).isEqualTo(source)
+        workflowService.renameWorkflow(scope, namespace, source, "Renamed")
+        val replay = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("idempotent", true)
+        assertThat(errorCode(post("$base/workflows/$source/relaunch", mapOf("title" to "Different"), "relaunch").body)).isEqualTo("WORKFLOW_IDENTITY_CONFLICT")
+        assertThat(post("$base/workflows/$source/relaunch", mapOf("namespaceId" to namespace), "bad").statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "bad/key").statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        workstreamRepository.save(scope, workstreamRepository.findDomain(scope, scope.workstreamId)!!.copy(allowedWorkflowTypes = listOf("other")))
+        val denied = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "denied")
+        assertThat(denied.statusCode).isEqualTo(HttpStatus.FORBIDDEN)
+        assertThat(errorCode(denied.body)).isEqualTo("WORKSTREAM_BOUNDARY_VIOLATION")
+    }
+
     // ----- request_agent_retry --------------------------------------------
 
     @Test

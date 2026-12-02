@@ -7,7 +7,7 @@ info:
     Factory-issued JWT (optional when Factory runs in local security mode, FACTORY_SECURITY_MODE=local). Factory resolves the single AgentOS
     workstream from the explicit namespaceId within the authenticated organization. Every operation requires
     the namespaceId from the assignment. Only start_workflow initializes a missing mapping; reads and
-    request_agent_retry are lookup-only and return WORKFLOW_NOT_FOUND when unmapped. Other identifiers are
+    request_agent_retry and relaunch_workflow are lookup-only and return WORKFLOW_NOT_FOUND when unmapped. Other identifiers are
     references resolved inside that boundary. Human validations are answered in Factory only.
 servers:
   - url: https://factory.example.invalid
@@ -161,6 +161,41 @@ paths:
           schema: { type: string, maxLength: 128 }
       responses:
         '200': { description: Pending human actions. }
+  /api/factory/workstream-service/workflows/{workflowId}/relaunch:
+    parameters:
+      - $ref: '#/components/parameters/NamespaceId'
+    post:
+      operationId: relaunch_workflow
+      summary: Relaunch a workflow as a new independent run.
+      description: >-
+        Inherits the pinned definition, ticket and launch inputs without modifying the source.
+        Omitted title and initialRequest are inherited; blank values clear them. Never initializes a mapping.
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, maxLength: 200 }
+                initialRequest: { type: string, maxLength: 4000 }
+      responses:
+        '200': { description: Identical relaunch replayed. }
+        '201': { description: New independent run created. }
+        '400': { description: Invalid request. }
+        '403': { description: Mapping invalid or workflow type not allowed. }
+        '404': { description: Workflow or definition not found. }
+        '409': { description: Identity, lifecycle, definition or RELAUNCH_INPUTS_INCOMPATIBLE conflict. }
   /api/factory/workstream-service/workflows/{workflowId}/retries:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
@@ -217,7 +252,7 @@ components:
       name: namespaceId
       in: query
       required: true
-      description: AgentOS namespace UUID from the assignment. Resolved inside the authenticated organization; only start_workflow initializes a missing mapping. Reads and retry require an existing mapping.
+      description: AgentOS namespace UUID from the assignment. Resolved inside the authenticated organization; only start_workflow initializes a missing mapping. Reads, retry and relaunch require an existing mapping.
       schema:
         type: string
         format: uuid

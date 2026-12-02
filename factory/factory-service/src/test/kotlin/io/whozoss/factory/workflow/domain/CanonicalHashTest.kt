@@ -52,6 +52,15 @@ class CanonicalHashTest {
     }
 
     @Test
+    fun `relaunch origin is omitted from legacy hashes and participates when present`() {
+        val command = WorkflowStartCommand("wf-canon-1", "bmad-story", "Canonical demo")
+        val definition = WorkflowDefinitionInput("bmad-story", "1.0.0", definitionHash, emptyList())
+        val legacy = CanonicalHash.workflowStartCommandHash(command, definition)
+        assertThat(legacy).isEqualTo("9070d92aa682a093ed923f7a573120f82cd5060e672da8f3bfa1491521f35c09")
+        assertThat(CanonicalHash.workflowStartCommandHash(command.copy(relaunchOrigin = mapOf("sourceWorkflowId" to "old", "requestHash" to "hash")), definition)).isNotEqualTo(legacy)
+    }
+
+    @Test
     fun `workflowStartCommandHash includes the declared execution policy when present`() {
         val command = WorkflowStartCommand(workflowId = "wf-exec", workflowType = "demo", title = "Exec")
         val plain = WorkflowDefinitionInput("demo", "1", definitionHash, emptyList())

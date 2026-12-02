@@ -14,6 +14,11 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
+sealed interface RunIdentity {
+    data object Create : RunIdentity
+    data class Relaunch(val sourceWorkflowId: String) : RunIdentity
+}
+
 /** Single application use case used by every trusted create-run boundary. */
 @Service
 class CreateWorkflowRunService(
@@ -32,7 +37,23 @@ class CreateWorkflowRunService(
         val expectedAmendmentSeq: Long? = null,
         val definitionVersion: String? = null,
         val definitionHash: String? = null,
+        val identity: RunIdentity = RunIdentity.Create,
+        val relaunchOrigin: Map<String, Any?>? = null,
     )
+
+    fun workflowIdFor(scope: TenantScope, namespaceId: String, identity: RunIdentity, idempotencyKey: String): String {
+        val scopeSeed = "${scope.organizationId}|${scope.workstreamId}|$namespaceId"
+        val seed = when (identity) {
+            RunIdentity.Create -> "create-workflow-run|$scopeSeed|$idempotencyKey"
+            is RunIdentity.Relaunch -> {
+                if (!Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").matches(identity.sourceWorkflowId)) {
+                    throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+                }
+                "relaunch-workflow-run|$scopeSeed|${identity.sourceWorkflowId}|$idempotencyKey"
+            }
+        }
+        return UUID.nameUUIDFromBytes(seed.toByteArray(StandardCharsets.UTF_8)).toString()
+    }
 
     fun create(
         scope: TenantScope,
@@ -46,10 +67,7 @@ class CreateWorkflowRunService(
         if (workflowType.isEmpty() || workflowType.length > 128 || command.idempotencyKey.isBlank() || command.idempotencyKey.length > 256) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         }
-        val workflowId = UUID.nameUUIDFromBytes(
-            "create-workflow-run|${scope.organizationId}|${scope.workstreamId}|$namespaceId|${command.idempotencyKey}"
-                .toByteArray(StandardCharsets.UTF_8),
-        ).toString()
+        val workflowId = workflowIdFor(scope, namespaceId, command.identity, command.idempotencyKey)
         val explicitTitle = command.title?.trim()?.takeIf { it.isNotEmpty() }?.also {
             if (it.length > TITLE_MAX) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "title must not exceed $TITLE_MAX characters.")
         }
@@ -88,6 +106,7 @@ class CreateWorkflowRunService(
                 definitionHash = command.definitionHash,
                 caseTitleExplicit = !command.title.isNullOrBlank(),
                 launchInputs = command.parameters,
+                relaunchOrigin = command.relaunchOrigin,
             ),
             ControllerExecutionInput(
                 runtimeId = "factory-control-plane",

@@ -14,10 +14,12 @@ import {
   toArray,
   timer,
   map,
+  throwError,
 } from 'rxjs'
 import {
   FactoryApiError,
   FactoryApiService,
+  RelaunchWorkflowRunResponse,
   MAX_CUMULATIVE_USAGE_CASE_IDS,
   CumulativeUsage,
   NamespaceItem,
@@ -1007,6 +1009,12 @@ export class FactoryStore implements OnDestroy {
     return namespace && (this.selectedNamespaceId() === null || namespace === this.selectedNamespaceId())
       ? namespace
       : undefined
+  }
+
+  relaunchRun(workflowId: string, payload: { title?: string; initialRequest?: string }, idempotencyKey: string, namespaceId?: string): Observable<RelaunchWorkflowRunResponse> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns) return throwError(() => ({ code: 'NAMESPACE_UNAVAILABLE', message: 'Namespace is unavailable.', status: 0, raw: null } satisfies FactoryApiError))
+    return this.api.relaunchWorkflowRun(workflowId, { ...payload, namespaceId: ns }, idempotencyKey).pipe(tap(() => this.refresh()))
   }
 
   /** Reply to a human interaction, then re-fetch the authoritative state. */

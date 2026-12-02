@@ -14,9 +14,11 @@ import {
   WorkstreamView,
 } from '../../core/models'
 import { ConfirmDialogComponent } from '../admin/confirm-dialog.component'
+import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamsPageComponent } from './workstreams-page.component'
 
 interface StoreStub {
+  runs: WritableSignal<FactoryRun[]>
   selectedNamespaceId: WritableSignal<string | null>
   namespaceOptions: WritableSignal<Array<{ namespaceId?: string; id?: string; name?: string }>>
   namespaceOptionsLoading: WritableSignal<boolean>
@@ -83,6 +85,7 @@ function createStore(
     ? ({ id: sessionId, activeAttemptId: overrides.activeAttemptId } as SessionDetail)
     : undefined
   return {
+    runs: signal((overrides.workstreams ?? []).flatMap((group) => group.runs)),
     selectedNamespaceId: signal<string | null>('ns-1'),
     namespaceOptions: signal([{ namespaceId: 'ns-1', name: 'Namespace 1' }]),
     namespaceOptionsLoading: signal(false),
@@ -222,6 +225,14 @@ describe('WorkstreamsPageComponent', () => {
 
     expect(store.stop).toHaveBeenCalledWith('wf-b')
     expect(store.stop).not.toHaveBeenCalledWith('Shared title')
+  })
+
+  it('opens relaunch for the selected run without navigating', async () => {
+    const run = createRun()
+    const store = createStore({ workstreams: [createWorkstream('ns-1', [run])] })
+    const { host, dialog } = await setup(store)
+    host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
+    expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, { width: '560px', data: { run } })
   })
 
   describe('lifecycle actions', () => {

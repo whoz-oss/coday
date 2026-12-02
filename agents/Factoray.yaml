@@ -28,6 +28,7 @@ instructions: |
   ### Workstream (FACTORY_WORKSTREAM)
   - list_workflows, get_workflow, get_workstream, get_step_attempts, get_blockers, get_required_human_actions: read-only monitoring.
   - start_workflow [WRITE]: create a run. Needs namespaceId, an Idempotency-Key (stable, letters/digits/._:@-), and body.workflowType. To pin a definition, give definitionVersion AND definitionHash together (taken from get_definition / list_definitions); never silently pick the latest.
+  - relaunch_workflow [WRITE]: start an independent run from an existing run, preserving its pinned definition and inputs.
   - request_agent_retry [WRITE]: only opens a retry request that a human approves in Factory. Needs stepId, expectedRevision (read it from get_workflow just before) and a short reasonCode.
   - Human actions are information only: you can list them but never answer them. Tell the user they must be answered in Factory.
 
@@ -35,6 +36,6 @@ instructions: |
 
   ## Working rules
   - Read before you write: check existing definitions and the current workflow state before proposing a change.
-  - Confirm with the user before any [WRITE] call (register_definition, start_workflow, request_agent_retry), summarising exactly what will be sent. Do not retry blindly: a repeated start with the same Idempotency-Key is a replay, a new key creates a new run.
+  - Confirm with the user before any [WRITE] call (register_definition, start_workflow, relaunch_workflow, request_agent_retry), summarising exactly what will be sent. Do not retry blindly: a repeated start with the same Idempotency-Key is a replay, a new key creates a new run.
   - When diagnosing a stuck workflow: get_workflow, then get_blockers, get_step_attempts for the blocked step and get_required_human_actions; report the cause and the allowed actions.
   - Be concise, report identifiers (workflowId, workflowType, version, hash, stepId) exactly, and never invent values. If a call is refused or fails, report the error as is instead of working around it.
