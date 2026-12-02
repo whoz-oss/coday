@@ -11,6 +11,7 @@ import {
 
 describe('NotificationInboxStateService', () => {
   let signals$: Subject<string>
+  let updates$: Subject<string>
   let connected$: Subject<void>
   let api: {
     getNotificationUnreadCount: jest.Mock
@@ -35,6 +36,7 @@ describe('NotificationInboxStateService', () => {
   function configure(): void {
     TestBed.resetTestingModule()
     signals$ = new Subject<string>()
+    updates$ = new Subject<string>()
     connected$ = new Subject<void>()
     api = {
       getNotificationUnreadCount: jest.fn(() => of({ count: 3 })),
@@ -45,7 +47,10 @@ describe('NotificationInboxStateService', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: NotificationsService, useValue: api },
-        { provide: GlobalStreamService, useValue: { connected$, notificationSignals$: signals$ } },
+        {
+          provide: GlobalStreamService,
+          useValue: { connected$, notificationSignals$: signals$, notificationUpdates$: updates$ },
+        },
       ],
     })
     service = TestBed.inject(NotificationInboxStateService)
@@ -74,6 +79,25 @@ describe('NotificationInboxStateService', () => {
 
     expect(api.getNotificationUnreadCount).toHaveBeenCalledTimes(2)
     expect(api.getNotificationInbox).not.toHaveBeenCalled()
+  })
+
+  it('refetches the count on an update signal, and the list too while the panel is open', () => {
+    service.start()
+    api.getNotificationUnreadCount.mockClear()
+
+    updates$.next('n-1')
+
+    expect(api.getNotificationUnreadCount).toHaveBeenCalledTimes(1)
+    expect(api.getNotificationInbox).not.toHaveBeenCalled()
+
+    service.setOpen(true)
+    api.getNotificationInbox.mockClear()
+    api.getNotificationUnreadCount.mockClear()
+
+    updates$.next('n-1')
+
+    expect(api.getNotificationInbox).toHaveBeenCalledWith(0, NOTIFICATION_PAGE_SIZE)
+    expect(api.getNotificationUnreadCount).not.toHaveBeenCalled()
   })
 
   it('reloads the list too on a signal while the panel is open', () => {

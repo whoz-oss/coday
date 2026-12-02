@@ -3697,6 +3697,26 @@ paths:
       summary: "Number of unread, unexpired notifications of the caller"
       tags:
       - notifications
+  /api/notifications/inbox/{id}:
+    get:
+      operationId: getNotification
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItem"
+          description: OK
+      summary: One of the caller's notifications; 404 for anyone else's
+      tags:
+      - notifications
   /api/notifications/inbox/{id}/read:
     patch:
       operationId: markNotificationRead
@@ -7609,6 +7629,10 @@ components:
         readAt:
           type: string
           format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          description: Set when the action asked for was done.
         title:
           type: string
           description: Label of the type; the type id when the type is no longer registered.

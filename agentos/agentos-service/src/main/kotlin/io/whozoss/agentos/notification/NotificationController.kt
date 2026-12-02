@@ -72,6 +72,13 @@ class NotificationController(
     @PreAuthorize("isAuthenticated()")
     fun getNotificationUnreadCount(): NotificationUnreadCountDto = inboxService.unreadCount(userService.getCurrentUser())
 
+    @Operation(summary = "One of the caller's notifications; 404 for anyone else's")
+    @GetMapping("/inbox/{id}")
+    @PreAuthorize("isAuthenticated()")
+    fun getNotification(
+        @PathVariable id: UUID,
+    ): NotificationItemDto = inboxService.get(userService.getCurrentUser(), id)
+
     @Operation(summary = "Marks one of the caller's notifications read; 404 for anyone else's")
     @PatchMapping("/inbox/{id}/read")
     @PreAuthorize("isAuthenticated()")

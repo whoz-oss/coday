@@ -145,6 +145,12 @@ class CaseServiceImpl(
      * the room (each look is a model call nobody meters). Optional: without it nobody is taken for a guest.
      */
     private val caseGuestPolicy: CaseGuestPolicy? = null,
+    /**
+     * Turns the stored events that call for an action of the owner of the run (a question, a confirmation, the end of
+     * the turn, an error) into notifications, and closes them once answered. Optional: a service built by hand
+     * without it notifies nobody. Last, so that no positional construction of the service breaks.
+     */
+    private val caseEventNotifier: CaseEventNotifier? = null,
 ) : CaseService,
     SubCaseManager {
     /**
@@ -1245,11 +1251,20 @@ class CaseServiceImpl(
      * that are superseded by the final [io.whozoss.agentos.sdk.caseEvent.MessageEvent].
      * Persisting them would bloat the event store without adding any replay value,
      * so they are returned as-is without being written to the repository.
+     *
+     * Once a durable event is stored, [caseEventNotifier] is told: this is the single persistence path of every case
+     * event, so it sees each question, confirmation, end of turn and error exactly once. The conversation it is given
+     * is the one that stood *before* the event, read before the write, so that it names the owner of the run and the
+     * turn the event belongs to.
      */
     private fun storeEvent(event: CaseEvent): CaseEvent =
         when (event) {
             is TransientCaseEvent -> event
-            else -> caseEventService.create(event)
+            else -> {
+                val notifier = caseEventNotifier?.takeIf { CaseEventNotifier.handles(event) }
+                val before = notifier?.let { activeRuntimes[event.caseId]?.conversationSnapshot() }.orEmpty()
+                caseEventService.create(event).also { saved -> notifier?.onStored(saved, before) }
+            }
         }
 
     // ======================================================

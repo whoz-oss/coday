@@ -59,6 +59,9 @@
               <span class="notification-bell__item-case">{{ view.caseTitle }}</span>
             }
             <span class="notification-bell__item-meta">
+              @if (view.resolved) {
+                Resolved ·
+              }
               @if (view.initiatorName) {
                 by {{ view.initiatorName }} ·
               }

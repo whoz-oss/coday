@@ -61,6 +61,21 @@ class InMemoryNotificationRepository : NotificationRepository {
 
     override fun findDeliveries(notificationId: UUID) = deliveries.values.filter { it.notificationId == notificationId }
 
+    override fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ) = visible(userId, now).firstOrNull { it.id == id }
+
+    override fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification> =
+        notifications.values
+            .filter { it.idempotencyKey == idempotencyKey && it.resolvedAt == null }
+            .map { it.copy(resolvedAt = now, readAt = it.readAt ?: now) }
+            .onEach { notifications[it.id] = it }
+
     override fun findInbox(
         userId: UUID,
         now: Instant,
