@@ -3712,6 +3712,53 @@ paths:
           description: OK
       tags:
       - user-group-controller
+  /api/user-groups/{userGroupId}/members/count:
+    get:
+      description: Counts exactly the members the list walks.
+      operationId: countMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the members of a group
+      tags:
+      - user-group-controller
+  /api/user-groups/{userGroupId}/members/list:
+    post:
+      operationId: listMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CursorPageRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserGroupMembersListResponse"
+          description: OK
+      summary: "List the members of a group, one cursor-paged page at a time"
+      tags:
+      - user-group-controller
   /api/users:
     get:
       operationId: listAllUser
@@ -3807,6 +3854,26 @@ paths:
           description: OK
       tags:
       - user-controller
+  /api/users/count:
+    post:
+      description: Counts exactly the users the list walks for the same filters.
+      operationId: countUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListFilters"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the users matching the filters of the users list
+      tags:
+      - user-controller
   /api/users/groups-by-external-ids:
     post:
       operationId: getGroupsByExternalIdsUser
@@ -3827,6 +3894,25 @@ paths:
                   items:
                     $ref: "#/components/schemas/UserGroupSummary"
           description: OK
+      tags:
+      - user-controller
+  /api/users/list:
+    post:
+      operationId: listUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsersListResponse"
+          description: OK
+      summary: "List users, one cursor-paged page at a time, optionally filtered"
       tags:
       - user-controller
   /api/users/me:
@@ -4623,6 +4709,28 @@ components:
           format: double
       required:
       - expectedThreshold
+    CountResponse:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+      required:
+      - totalCount
+    CursorPageRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     EnrichmentPhaseTrace:
       type: object
       properties:
@@ -5232,6 +5340,12 @@ components:
       required:
       - namespaceExternalId
       - userExternalId
+    ListMetadata:
+      type: object
+      properties:
+        next:
+          type: string
+          description: Cursor of the next page; null on the last page
     LlmUsage:
       type: object
       properties:
@@ -6779,6 +6893,18 @@ components:
       - externalId
       - role
       - userId
+    UserGroupMembersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserGroupMember"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     UserGroupSearchResult:
       type: object
       properties:
@@ -6824,9 +6950,29 @@ components:
         adminExternalIds:
           type: array
           description: "Complete desired set of member external IDs holding the ADMIN\
-            \ role (replace semantics): members not listed are demoted to MEMBER,\
-            \ and an omitted or empty set demotes every current admin. Every listed\
-            \ id must be a member after the update."
+            \ role (replace semantics): members not listed are demoted to MEMBER.\
+            \ Applies only when non-empty: an omitted or empty set changes no role\
+            \ (to demote every admin, send them in adminExternalIdsToRemove). Every\
+            \ listed id must be a member after the update. Must stay empty when a\
+            \ delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToAdd:
+          type: array
+          description: "Delta mode: member external IDs to promote to ADMIN; each\
+            \ must be a member after the update."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToRemove:
+          type: array
+          description: "Delta mode: member external IDs to demote to MEMBER; a non-admin\
+            \ is left unchanged."
           items:
             type: string
           maxItems: 200
@@ -6881,6 +7027,48 @@ components:
           description: Internal user id.
       required:
       - userId
+    UsersListFilters:
+      type: object
+      description: "Filters of the users list, and body of the users count."
+      properties:
+        fullText:
+          type: string
+          description: "externalId contains match (case-sensitive); email contains\
+            \ match (case-sensitive, accent-literal); no first/last name matching.\
+            \ Blank means no filter."
+        namespaceId:
+          type: string
+          format: uuid
+          description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
+            namespace
+    UsersListRequest:
+      type: object
+      properties:
+        filters:
+          $ref: "#/components/schemas/UsersListFilters"
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
+    UsersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     WarnEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
