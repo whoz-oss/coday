@@ -41,10 +41,10 @@ object WorkflowStatuses {
     const val SKIPPED = "skipped"
 
     /**
-     * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
-     * BLOCKED (its dependants are not launched) but the status is NOT terminal
-     * and NEVER sealed as [FAILED]: the engine routes a Searcher attempt then
-     * re-arms the step as a brand-new attempt.
+     * A step whose authoritative result was `NEEDS_RESEARCH`. The step is BLOCKED (its dependants are not
+     * launched) but the status is NOT terminal and NEVER sealed as [FAILED]. Factory spawns no undeclared agent:
+     * the proof is preserved, then either the definition's `outcomeTransitions.needsResearch.return` replays an
+     * upstream region, or the step waits for the governed human `resume_research`.
      */
     const val NEEDS_RESEARCH = "needs_research"
 
