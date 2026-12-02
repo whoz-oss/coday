@@ -41,8 +41,7 @@ Open with `FILES` the documents that match the task, and follow them over this s
 ## OpenAPI and generated client
 
 - The spec `agentos/openapi/agentos-openapi.yaml` is generated from the controllers and never edited by hand; CI
-  fails if it drifts. After changing an endpoint or a DTO, regenerate with
-  `pnpm nx run agentos-service:regenerate` and commit the spec together with the Kotlin change.
+  fails if it drifts.
 - The TypeScript client in `libs/agentos-api-client/src/lib/` is generated: never edit it, and mention that a
   frontend adaptation may be needed instead of doing it yourself.
 
@@ -54,15 +53,13 @@ command**: CI executes the test suite.
 
 ## Verification
 
-Use the `PROJECT_SCRIPTS` tools (`gradle`, `nx`) when available; otherwise the commands below from the repository root:
+When a Gradle tool is available, you may compile without running tests:
 
 ```bash
 cd agentos && ./gradlew :agentos-service:compileKotlin :agentos-service:compileTestKotlin
 cd agentos && ./gradlew :agentos-sdk:compileKotlin :agentos-sdk:compileTestKotlin
-pnpm nx run agentos-service:assemble
-pnpm nx run agentos-service:check-openapi-spec
 ```
 
-Replace `:agentos-service` with `:<plugin-module>` when changing a plugin (for example `:agentos-git-plugin:compileKotlin :agentos-git-plugin:compileTestKotlin`). Never invoke a Gradle `test` or `build` task (in Gradle, `build` runs `test`), an `nx test` target, or `nx build` on a Gradle module (including via `nx run-many` / `nx affected`): tests are run by CI only.
+Replace `:agentos-service` with `:<plugin-module>` when changing a plugin (for example `:agentos-git-plugin:compileKotlin :agentos-git-plugin:compileTestKotlin`). Never invoke a Gradle `test` or `build` task (in Gradle, `build` runs `test`): tests are run by CI only.
 
 Report exactly what you ran and what you could not run (Java 25 is required for the JVM services).
