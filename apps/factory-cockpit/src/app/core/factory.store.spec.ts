@@ -238,6 +238,14 @@ describe('FactoryStore', () => {
       expect(context).toEqual(expect.objectContaining({ workflowId: 'wf-1', title: 'Real workflow', ticket: 'ABC-1' }))
     })
 
+    it('reports a removed source instead of loading an empty context', () => {
+      flushNamespaces()
+      let error: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe({ error: (value) => (error = value) })
+      http.expectOne((r) => r.url === '/api/factory/workflows/wf-1').flush({ data: { state: 'removed' } })
+      expect(error).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
+    })
+
     it('propagates the result and refreshes on success', () => {
       flushInitialWorkflows([snapshot])
       flushEnrichment()

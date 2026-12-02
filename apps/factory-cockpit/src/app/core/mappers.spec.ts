@@ -3010,6 +3010,34 @@ describe('mappers', () => {
       })
     })
 
+    it('maps only governed standalone runs as eligible and reads a parent from relations', () => {
+      expect(mapProjectionToFactoryRun(snapshot).governed).toBe(false)
+      const run = mapProjectionToFactoryRun({
+        ...snapshot,
+        governanceMode: 'governed',
+        instance: { runId: '  ' },
+        relations: { runId: 'parent' },
+      })
+      expect(run.governed).toBe(true)
+      expect(run.parentRunId).toBe('parent')
+    })
+
+    it('uses the relation ticket as a fallback for the relaunch detail', () => {
+      const context = mapSnapshotToRelaunchContext({
+        ...snapshot,
+        controllerRequest,
+        definitionVersion: '1.2.0',
+      })
+      expect(context).toMatchObject({
+        workflowId: 'wf-1',
+        namespaceId: 'ns-1',
+        title: 'My run',
+        ticket: 'ABC-1',
+        definitionVersion: '1.2.0',
+        initialRequest: controllerRequest.text,
+      })
+    })
+
     it('leaves namespaceId undefined when the snapshot has none', () => {
       const run = mapProjectionToFactoryRun({ workflowId: 'wf-2', projection: { title: 'No ns', steps: [] } })
       expect(run.namespaceId).toBeUndefined()

@@ -367,12 +367,26 @@ class WorkstreamServiceController(
         val id = requireWorkflowId(workflowId)
         val caller = resolveCaller(user, namespaceId)
         val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
-        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(request.containsKey("title"), request["title"] as? String, request.containsKey("initialRequest"), request["initialRequest"] as? String)
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(
+            titleSet = request.containsKey("title"),
+            title = request["title"] as? String,
+            initialRequestSet = request.containsKey("initialRequest"),
+            initialRequest = request["initialRequest"] as? String,
+        )
         val plan = relaunchWorkflowRunService.prepare(caller.scope, namespace, id, overrides, "svc:${caller.userId}:$key")
         assertWorkflowTypeAllowed(caller.scope, plan.workflowType)
-        val result = relaunchWorkflowRunService.execute(caller.scope, namespace, caller.userId, plan, sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() })
+        val result = relaunchWorkflowRunService.execute(
+            caller.scope,
+            namespace,
+            caller.userId,
+            plan,
+            sessionProperties.defaultRepoRoot?.takeIf { it.isNotBlank() },
+        )
         val data = result.data as? Map<*, *> ?: emptyMap<Any?, Any?>()
-        val view = listOf("workflowId", "sourceWorkflowId", "namespaceId", "title", "revision", "created", "queued", "idempotent", "submissionId", "submissionStatus").associateWith { data[it] }
+        val view = listOf(
+            "workflowId", "sourceWorkflowId", "namespaceId", "title", "revision", "created", "queued",
+            "idempotent", "submissionId", "submissionStatus",
+        ).associateWith { data[it] }
         return ResponseEntity.status(result.status).body(WorkflowDataEnvelope(view))
     }
 

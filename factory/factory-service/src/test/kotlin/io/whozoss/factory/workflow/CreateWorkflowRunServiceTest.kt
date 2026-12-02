@@ -41,7 +41,8 @@ class CreateWorkflowRunServiceTest {
     @Test
     fun `relaunch refuses a source id containing a seed delimiter`() {
         assertThatThrownBy { service.workflowIdFor(scope, "ns-a", RunIdentity.Relaunch("source|bad"), "k") }
-            .isInstanceOf(WorkflowException::class.java)
-            .satisfies { assertThat((it as WorkflowException).errorCode).isEqualTo(WorkflowErrorCodes.INVALID_START_REQUEST) }
+            .isInstanceOfSatisfying(WorkflowException::class.java) {
+                assertThat(it.errorCode).isEqualTo(WorkflowErrorCodes.INVALID_START_REQUEST)
+            }
     }
 }

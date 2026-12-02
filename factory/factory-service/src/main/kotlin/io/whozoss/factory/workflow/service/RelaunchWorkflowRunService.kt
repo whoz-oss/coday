@@ -17,12 +17,20 @@ class RelaunchWorkflowRunService(
     private val createWorkflowRunService: CreateWorkflowRunService,
 ) {
     data class Inherited(
-        val workflowType: String, val definitionVersion: String, val definitionHash: String,
-        val ticket: String?, val launchInputs: Map<String, Any?>, val explicitTitle: String?, val initialRequest: String?,
+        val workflowType: String,
+        val definitionVersion: String,
+        val definitionHash: String,
+        val ticket: String?,
+        val launchInputs: Map<String, Any?>,
+        val explicitTitle: String?,
+        val initialRequest: String?,
     )
+
     data class RelaunchOverrides(
-        val titleSet: Boolean = false, val title: String? = null,
-        val initialRequestSet: Boolean = false, val initialRequest: String? = null,
+        val titleSet: Boolean = false,
+        val title: String? = null,
+        val initialRequestSet: Boolean = false,
+        val initialRequest: String? = null,
     ) {
         fun validate() {
             if ((title?.trim()?.length ?: 0) > CreateWorkflowRunService.TITLE_MAX) {
@@ -39,9 +47,13 @@ class RelaunchWorkflowRunService(
             }
         }
     }
+
     data class RelaunchPlan(
-        val sourceWorkflowId: String, val targetWorkflowId: String, val replay: Boolean,
-        val workflowType: String, val command: CreateWorkflowRunService.Command,
+        val sourceWorkflowId: String,
+        val targetWorkflowId: String,
+        val replay: Boolean,
+        val workflowType: String,
+        val command: CreateWorkflowRunService.Command,
     )
 
     /**
@@ -68,8 +80,17 @@ class RelaunchWorkflowRunService(
         val origin = mapOf("sourceWorkflowId" to sourceWorkflowId, "requestHash" to requestHash)
         val existing = repository.findInstance(scope, namespaceId, target)
         val inherited = if (existing != null) {
-            if (existing.instance["relaunchOrigin"] != origin) throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
-            if (existing.status != "active") throw WorkflowException(WorkflowErrorCodes.WORKFLOW_REMOVED, "The run created by this relaunch was removed.", 409, mapOf("workflowId" to target))
+            if (existing.instance["relaunchOrigin"] != origin) {
+                throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
+            }
+            if (existing.status != "active") {
+                throw WorkflowException(
+                    WorkflowErrorCodes.WORKFLOW_REMOVED,
+                    "The run created by this relaunch was removed.",
+                    409,
+                    mapOf("workflowId" to target),
+                )
+            }
             readInherited(existing, null, false)
         } else {
             repository.findProjection(scope, namespaceId, target)?.let { projection ->
@@ -78,27 +99,48 @@ class RelaunchWorkflowRunService(
                     "removed" -> WorkflowErrorCodes.WORKFLOW_REMOVED
                     else -> throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
                 }
-                throw WorkflowException(code, "The run created by this relaunch was removed or purged; use a new Idempotency-Key to relaunch again.", 409, mapOf("workflowId" to target))
+                throw WorkflowException(
+                    code,
+                    "The run created by this relaunch was removed or purged; use a new Idempotency-Key to relaunch again.",
+                    409,
+                    mapOf("workflowId" to target),
+                )
             }
             val source = loadSource(scope, namespaceId, sourceWorkflowId)
             source.copy(
-                explicitTitle = if (overrides.titleSet) overrides.title?.trim()?.takeIf { it.isNotEmpty() } else source.explicitTitle,
-                initialRequest = if (overrides.initialRequestSet) overrides.initialRequest?.trim()?.takeIf { it.isNotEmpty() } else source.initialRequest,
+                explicitTitle = if (overrides.titleSet) {
+                    overrides.title?.trim()?.takeIf { it.isNotEmpty() }
+                } else source.explicitTitle,
+                initialRequest = if (overrides.initialRequestSet) {
+                    overrides.initialRequest?.trim()?.takeIf { it.isNotEmpty() }
+                } else source.initialRequest,
             )
         }
         val command = CreateWorkflowRunService.Command(
-            workflowType = inherited.workflowType, title = inherited.explicitTitle, initialRequest = inherited.initialRequest,
-            parameters = parameters(inherited), idempotencyKey = idempotencyKey,
-            definitionVersion = inherited.definitionVersion, definitionHash = inherited.definitionHash,
-            identity = identity, relaunchOrigin = origin,
+            workflowType = inherited.workflowType,
+            title = inherited.explicitTitle,
+            initialRequest = inherited.initialRequest,
+            parameters = parameters(inherited),
+            idempotencyKey = idempotencyKey,
+            definitionVersion = inherited.definitionVersion,
+            definitionHash = inherited.definitionHash,
+            identity = identity,
+            relaunchOrigin = origin,
         )
         return RelaunchPlan(sourceWorkflowId, target, existing != null, inherited.workflowType, command)
     }
 
-    fun execute(scope: TenantScope, namespaceId: String, actorId: String, plan: RelaunchPlan, repoRoot: String?): WorkflowHttpResult {
+    fun execute(
+        scope: TenantScope,
+        namespaceId: String,
+        actorId: String,
+        plan: RelaunchPlan,
+        repoRoot: String?,
+    ): WorkflowHttpResult {
         val result = createWorkflowRunService.create(scope, namespaceId, actorId, null, plan.command, repoRoot)
         @Suppress("UNCHECKED_CAST")
-        return WorkflowHttpResult(result.status, (result.data as Map<String, Any?>) + ("sourceWorkflowId" to plan.sourceWorkflowId))
+        val data = result.data as Map<String, Any?>
+        return WorkflowHttpResult(result.status, data + ("sourceWorkflowId" to plan.sourceWorkflowId))
     }
 
     private fun parameters(inherited: Inherited): Map<String, Any?> =
@@ -107,36 +149,85 @@ class RelaunchWorkflowRunService(
     private fun loadSource(scope: TenantScope, namespaceId: String, sourceId: String): Inherited {
         val projection = repository.findProjection(scope, namespaceId, sourceId)
         val instance = repository.findInstance(scope, namespaceId, sourceId)
-        if (projection?.lifecycleState == "purged") throw WorkflowException(WorkflowErrorCodes.WORKFLOW_PURGED, "The source run was purged.", 409)
-        if (projection?.lifecycleState == "removed" || instance?.status == "removed") throw WorkflowException(WorkflowErrorCodes.WORKFLOW_REMOVED, "The source run was removed.", 409)
+        if (projection?.lifecycleState == "purged") {
+            throw WorkflowException(WorkflowErrorCodes.WORKFLOW_PURGED, "The source run was purged.", 409)
+        }
+        if (projection?.lifecycleState == "removed" || instance?.status == "removed") {
+            throw WorkflowException(WorkflowErrorCodes.WORKFLOW_REMOVED, "The source run was removed.", 409)
+        }
         if (instance == null) {
-            if (projection != null && projection.governanceMode == null) throw WorkflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a governed workflow run can be relaunched.", 409)
+            if (projection != null && projection.governanceMode == null) {
+                throw WorkflowException(
+                    WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                    "Only a governed workflow run can be relaunched.",
+                    409,
+                )
+            }
             throw workflowException(WorkflowErrorCodes.WORKFLOW_NOT_FOUND)
         }
-        if (parentRunIdOf(instance) != null) throw WorkflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "A parent Run fragment cannot be relaunched on its own.", 409)
+        if (parentRunIdOf(instance) != null) {
+            throw WorkflowException(
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                "A parent Run fragment cannot be relaunched on its own.",
+                409,
+            )
+        }
         val inherited = readInherited(instance, projection?.displayTitle, true)
         val definition = repository.findDefinition(scope, inherited.workflowType, inherited.definitionVersion)
             ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND)
-        if (definition.definitionHash != inherited.definitionHash) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_MISMATCH)
-        if (definition.status == WorkflowDefinitionStatuses.DEPRECATED) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED, "The workflow definition '${inherited.workflowType}@${inherited.definitionVersion}' is archived and cannot be used for a new run.")
+        if (definition.definitionHash != inherited.definitionHash) {
+            throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_MISMATCH)
+        }
+        if (definition.status == WorkflowDefinitionStatuses.DEPRECATED) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                "The workflow definition '${inherited.workflowType}@${inherited.definitionVersion}' is archived " +
+                    "and cannot be used for a new run.",
+            )
+        }
         try {
             WorkflowLaunchInputs.validate(WorkflowLaunchInputs.declaredInputs(definition.definition), parameters(inherited))
         } catch (error: WorkflowException) {
             if (error.errorCode != WorkflowErrorCodes.INVALID_START_REQUEST) throw error
-            throw WorkflowException(WorkflowErrorCodes.RELAUNCH_INPUTS_INCOMPATIBLE, "The source run cannot be relaunched: its recorded inputs do not satisfy its pinned definition (${error.message}).", 409, mapOf("sourceWorkflowId" to sourceId, "definitionVersion" to inherited.definitionVersion))
+            throw WorkflowException(
+                WorkflowErrorCodes.RELAUNCH_INPUTS_INCOMPATIBLE,
+                "The source run cannot be relaunched: its recorded inputs do not satisfy its pinned definition " +
+                    "(${error.message}).",
+                409,
+                mapOf("sourceWorkflowId" to sourceId, "definitionVersion" to inherited.definitionVersion),
+            )
         }
         return inherited
     }
 
-    private fun readInherited(record: WorkflowInstanceRecord, displayTitle: String?, useDisplayTitle: Boolean): Inherited {
+    private fun readInherited(
+        record: WorkflowInstanceRecord,
+        displayTitle: String?,
+        useDisplayTitle: Boolean,
+    ): Inherited {
         val instance = record.instance
         fun required(key: String) = (instance[key] as? String)?.takeIf { it.isNotBlank() }
             ?: throw WorkflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "The source run has no $key.", 409)
         val relations = instance["relations"] as? Map<*, *>
-        val ticket = ((instance["ticket"] as? String)?.takeIf { it.isNotBlank() } ?: (relations?.get("ticket") as? String)?.takeIf { it.isNotBlank() })
-        val inputs = (instance["launchInputs"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap()
-        val title = if (useDisplayTitle && !displayTitle.isNullOrBlank()) displayTitle else if (instance["caseTitleExplicit"] == false) null else instance["title"] as? String
-        val text = ((instance["controllerRequest"] as? Map<*, *>)?.get("text") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        return Inherited(required("workflowType"), required("definitionVersion"), required("definitionHash"), ticket, inputs, title, text)
+        val ticket = (instance["ticket"] as? String)?.takeIf { it.isNotBlank() }
+            ?: (relations?.get("ticket") as? String)?.takeIf { it.isNotBlank() }
+        val inputs = (instance["launchInputs"] as? Map<*, *>)?.entries
+            ?.associate { it.key.toString() to it.value } ?: emptyMap()
+        val title = when {
+            useDisplayTitle && !displayTitle.isNullOrBlank() -> displayTitle
+            instance["caseTitleExplicit"] == false -> null
+            else -> instance["title"] as? String
+        }
+        val text = ((instance["controllerRequest"] as? Map<*, *>)?.get("text") as? String)
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        return Inherited(
+            required("workflowType"),
+            required("definitionVersion"),
+            required("definitionHash"),
+            ticket,
+            inputs,
+            title,
+            text,
+        )
     }
 }

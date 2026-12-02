@@ -57,7 +57,9 @@ class CanonicalHashTest {
         val definition = WorkflowDefinitionInput("bmad-story", "1.0.0", definitionHash, emptyList())
         val legacy = CanonicalHash.workflowStartCommandHash(command, definition)
         assertThat(legacy).isEqualTo("9070d92aa682a093ed923f7a573120f82cd5060e672da8f3bfa1491521f35c09")
-        assertThat(CanonicalHash.workflowStartCommandHash(command.copy(relaunchOrigin = mapOf("sourceWorkflowId" to "old", "requestHash" to "hash")), definition)).isNotEqualTo(legacy)
+        assertThat(CanonicalHash.workflowStartCommandHash(command.copy(relaunchOrigin = null), definition)).isEqualTo(legacy)
+        val withOrigin = command.copy(relaunchOrigin = mapOf("sourceWorkflowId" to "old", "requestHash" to "hash"))
+        assertThat(CanonicalHash.workflowStartCommandHash(withOrigin, definition)).isNotEqualTo(legacy)
     }
 
     @Test

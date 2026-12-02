@@ -308,7 +308,12 @@ class WorkflowController(
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The namespace workstream is inactive.")
         }
         val root = resolveRepoRoot(caller.namespaceId, user.userId) ?: sessionProperties.defaultRepoRoot
-        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(request.containsKey("title"), request["title"] as? String, request.containsKey("initialRequest"), request["initialRequest"] as? String)
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(
+            titleSet = request.containsKey("title"),
+            title = request["title"] as? String,
+            initialRequestSet = request.containsKey("initialRequest"),
+            initialRequest = request["initialRequest"] as? String,
+        )
         val plan = relaunchWorkflowRunService.prepare(caller.scope, caller.namespaceId, workflowId, overrides, key)
         return respond(relaunchWorkflowRunService.execute(caller.scope, caller.namespaceId, caller.actorId, plan, root))
     }

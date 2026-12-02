@@ -193,9 +193,9 @@ paths:
         '200': { description: Identical relaunch replayed. }
         '201': { description: New independent run created. }
         '400': { description: Invalid request. }
-        '403': { description: Mapping invalid or workflow type not allowed. }
-        '404': { description: Workflow or definition not found. }
-        '409': { description: Identity, lifecycle, definition or RELAUNCH_INPUTS_INCOMPATIBLE conflict. }
+        '403': { description: 'WORKSTREAM_NAMESPACE_MAPPING_INVALID or WORKSTREAM_BOUNDARY_VIOLATION.' }
+        '404': { description: 'WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.' }
+        '409': { description: 'WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.' }
   /api/factory/workstream-service/workflows/{workflowId}/retries:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'

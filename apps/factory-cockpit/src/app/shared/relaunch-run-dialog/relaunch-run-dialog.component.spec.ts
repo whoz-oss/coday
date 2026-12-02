@@ -105,7 +105,7 @@ describe('RelaunchRunDialogComponent', () => {
     host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'))
     expect(store.relaunchRun.mock.calls[1][2]).toBe(key)
     expect(store.relaunchRun.mock.calls[1][1]).toEqual({ title: 'Edited' })
-    const secondRequest = store.relaunchRun.mock.results[1].value as Subject<never>
+    const secondRequest = store.relaunchRun.mock.results[1]!.value as Subject<never>
     secondRequest.error({ message: 'Retry failed' })
     fixture.detectChanges()
     const instructions = host.querySelector<HTMLTextAreaElement>('[data-relaunch-instructions]')!
