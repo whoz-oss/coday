@@ -319,8 +319,7 @@ class CostCalculatorUnitSpec :
         // -------------------------------------------------------------------------
 
         "split: Anthropic parts add up to the estimate" {
-            val native = anthropicNative(inputTokens = 800, cacheReadInputTokens = 200, cacheCreationInputTokens = 100)
-            val response = makeChatResponse(promptTokens = 800, completionTokens = 150, nativeUsage = native)
+            val response = chatResponse(promptTokens = 800, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
             val model = modelWithPricing(inputRate = 3.0, outputRate = 15.0, cacheReadRate = 0.3, cacheWriteRate = 3.75)
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
 
@@ -333,8 +332,7 @@ class CostCalculatorUnitSpec :
         }
 
         "split: OpenAI cached tokens go to the cache part and the total equals the estimate" {
-            val native = openAiNative(promptTokens = 1000, completionTokens = 200, cachedTokens = 300)
-            val response = makeChatResponse(promptTokens = 1000, completionTokens = 200, nativeUsage = native)
+            val response = chatResponse(promptTokens = 1000, completionTokens = 200, cache = openAiCache(cached = 300))
             val model = modelWithPricing(inputRate = 2.5, outputRate = 10.0, cacheReadRate = 1.25)
             val usage = CostCalculator.extract(response, AiApiType.OpenAI, model)
 
@@ -347,8 +345,7 @@ class CostCalculatorUnitSpec :
         }
 
         "split: a missing rate counts as zero, like the estimate" {
-            val native = anthropicNative(inputTokens = 500, cacheReadInputTokens = 100)
-            val response = makeChatResponse(promptTokens = 500, completionTokens = 100, nativeUsage = native)
+            val response = chatResponse(promptTokens = 500, completionTokens = 100, cache = anthropicCache(read = 100))
             val model = modelWithPricing(inputRate = 3.0)
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
 
@@ -367,7 +364,7 @@ class CostCalculatorUnitSpec :
         }
 
         "split: null when the native counts are unreadable (Gemini, Ollama)" {
-            val response = makeChatResponse(promptTokens = 500, completionTokens = 200, nativeUsage = null)
+            val response = chatResponse(promptTokens = 500, completionTokens = 200, cache = null)
             val model = modelWithPricing(inputRate = 0.075, outputRate = 0.30)
 
             listOf(AiApiType.Gemini, AiApiType.Ollama).forEach { type ->

@@ -192,12 +192,12 @@ class UsageTrackingChatModelSpec :
             val raw = mockk<ChatModel>()
             every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
             val accumulator = UsageAccumulator()
-            val anthropic = AnthropicApi.Usage(4, 5, 3, 0)
+            // Anthropic counts its cache writes in the standard usage: 4 plain input tokens, 3 written to the cache.
             every { raw.call(any<Prompt>()) } answers {
                 reported.reportCacheWrites(6)
                 ChatResponse(
                     listOf(Generation(AssistantMessage("Done"))),
-                    ChatResponseMetadata.builder().usage(DefaultUsage(7, 5, 12, anthropic)).build(),
+                    ChatResponseMetadata.builder().usage(DefaultUsage(4, 5, 12, Any(), 0L, 3L)).build(),
                 )
             }
             UsageTrackingChatModel(raw, accumulator, AiApiType.Anthropic, model, providerCost = reported).call(Prompt("Hello"))

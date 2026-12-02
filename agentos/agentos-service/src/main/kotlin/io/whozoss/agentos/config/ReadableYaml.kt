@@ -136,7 +136,7 @@ internal class ReadableYamlFactory(
  * - Long values are not folded, list items are indented under their key, no `---` marker.
  * - Dates are written as ISO-8601 strings (java.time support is built into Jackson 3).
  */
-fun yamlExportObjectMapper(): ObjectMapper =
+fun yamlExportObjectMapper(): YAMLMapper =
     YAMLMapper
         .builder(
             ReadableYamlFactory(
