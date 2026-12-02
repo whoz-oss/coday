@@ -61,15 +61,24 @@ object CostCalculator {
         pricing: ModelPricing?,
     ): CostSplit? =
         when {
-            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> null
-            else ->
+            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> {
+                null
+            }
+
+            else -> {
                 CostSplit(
                     input = usage.inputTokens * (pricing.inputMTokens ?: 0.0) / 1_000_000.0,
                     output = usage.outputTokens * (pricing.outputMTokens ?: 0.0) / 1_000_000.0,
                     cache =
-                        (usage.cacheReadTokens * (pricing.cacheRead ?: 0.0) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)) /
+                        (
+                            usage.cacheReadTokens * (
+                                pricing.cacheRead
+                                    ?: 0.0
+                            ) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)
+                        ) /
                             1_000_000.0,
                 )
+            }
         }
 
     private fun input(
@@ -122,6 +131,4 @@ object CostCalculator {
             estimatedCostUsd = usage.estimatedCostUsd?.let { estimate(pricing, input, usage.outputTokens) },
         )
     }
-
-    internal fun resetWarnings() = warned.clear()
 }

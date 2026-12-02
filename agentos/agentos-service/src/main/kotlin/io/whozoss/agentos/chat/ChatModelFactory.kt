@@ -5,9 +5,9 @@ import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicCacheOptions
 import org.springframework.ai.anthropic.AnthropicCacheStrategy
-import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.chat.model.ChatModel
@@ -27,7 +27,6 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
 import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
 
 /**
  * Configuration for Anthropic-specific features.
@@ -70,7 +69,13 @@ class ChatModelFactory internal constructor(
         anthropicProperties: AnthropicProperties,
         usageConfig: UsageConfigProperties = UsageConfigProperties(),
         requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
-    ) : this(observationRegistry, anthropicProperties, usageConfig, requestyPromptCache, RequestyPromptCache::isRequesty)
+    ) : this(
+        observationRegistry,
+        anthropicProperties,
+        usageConfig,
+        requestyPromptCache,
+        RequestyPromptCache::isRequesty,
+    )
 
     fun createChatModel(
         apiType: AiApiType,
@@ -163,11 +168,27 @@ class ChatModelFactory internal constructor(
             buildList {
                 if (oneHourRequestyCache) {
                     // Rewrites the outgoing request body.
-                    add(OpenAiHttpClientBuilderCustomizer { it.interceptor(RequestyPromptCache.okHttpInterceptor()) })
+                    add(
+                        OpenAiHttpClientBuilderCustomizer {
+                            it.interceptor(
+                                RequestyPromptCache.okHttpInterceptor(
+                                    promptCacheTtl,
+                                ),
+                            )
+                        },
+                    )
                 }
                 if (providerCost != null) {
                     // Reads the cost the provider reports in the response.
-                    add(OpenAiHttpClientBuilderCustomizer { it.interceptor(ProviderCostCapture.okHttpInterceptor(providerCost)) })
+                    add(
+                        OpenAiHttpClientBuilderCustomizer {
+                            it.interceptor(
+                                ProviderCostCapture.okHttpInterceptor(
+                                    providerCost,
+                                ),
+                            )
+                        },
+                    )
                 }
             }
 

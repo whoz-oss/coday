@@ -1,19 +1,16 @@
 package io.whozoss.agentos.config
 
-import com.fasterxml.jackson.core.ObjectCodec
-import com.fasterxml.jackson.core.io.IOContext
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.SerializationFeature
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactoryBuilder
-import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator
-import com.fasterxml.jackson.dataformat.yaml.util.StringQuotingChecker
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.DumperOptions.ScalarStyle
 import org.yaml.snakeyaml.nodes.NodeId
 import org.yaml.snakeyaml.nodes.Tag
 import org.yaml.snakeyaml.resolver.Resolver
+import tools.jackson.core.io.IOContext
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.dataformat.yaml.YAMLFactory
+import tools.jackson.dataformat.yaml.YAMLFactoryBuilder
+import tools.jackson.dataformat.yaml.YAMLGenerator
+import tools.jackson.dataformat.yaml.util.StringQuotingChecker
 import java.io.Writer
 
 /**
@@ -30,8 +27,7 @@ internal object ReadableYamlQuotingChecker : StringQuotingChecker() {
 
     private fun resolvesToNonString(value: String): Boolean = resolver.resolve(NodeId.scalar, value, true) != Tag.STR
 
-    override fun needToQuoteName(name: String): Boolean =
-        isReservedKeyword(name) || nameHasQuotableChar(name) || resolvesToNonString(name)
+    override fun needToQuoteName(name: String): Boolean = isReservedKeyword(name) || nameHasQuotableChar(name) || resolvesToNonString(name)
 
     override fun needToQuoteValue(value: String): Boolean =
         isReservedKeyword(value) || valueHasQuotableChar(value) || resolvesToNonString(value)
@@ -50,7 +46,16 @@ internal class ReadableYamlGenerator(
     codec: ObjectCodec?,
     out: Writer,
     version: DumperOptions.Version?,
-) : YAMLGenerator(ctxt, jsonFeatures, yamlFeatures, quotingChecker, codec, out, version) {
+) : YAMLGenerator(
+        ctxt,
+        ctxt,
+        jsonFeatures,
+        yamlFeatures,
+        quotingChecker,
+        codec,
+        out,
+        version,
+    ) {
     override fun writeNull() {
         _verifyValueWrite("write null value")
         _writeScalar("", "object", ScalarStyle.PLAIN)
@@ -58,7 +63,10 @@ internal class ReadableYamlGenerator(
 
     override fun writeString(text: String?) {
         when (text) {
-            null -> writeNull()
+            null -> {
+                writeNull()
+            }
+
             else -> {
                 _verifyValueWrite("write String value")
                 _writeScalar(text, "string", styleOf(text))
@@ -69,13 +77,18 @@ internal class ReadableYamlGenerator(
     private fun styleOf(text: String): ScalarStyle =
         when {
             text.isEmpty() -> ScalarStyle.DOUBLE_QUOTED
+
             // A block scalar would normalize these line breaks to LF.
             text.any { it in NON_LF_LINE_BREAKS } -> ScalarStyle.DOUBLE_QUOTED
+
             // The emitter falls back to a quoted style when a literal cannot hold the text.
             text.contains('\n') -> ScalarStyle.LITERAL
+
             // A plain scalar would lose a leading or trailing tab.
             text.contains('\t') -> ScalarStyle.DOUBLE_QUOTED
+
             _quotingChecker.needToQuoteValue(text) -> ScalarStyle.DOUBLE_QUOTED
+
             // The emitter still quotes when plain is not allowed (leading/trailing spaces, leading indicator...).
             else -> ScalarStyle.PLAIN
         }
@@ -93,7 +106,15 @@ internal class ReadableYamlFactory(
         out: Writer,
         ctxt: IOContext,
     ): YAMLGenerator =
-        ReadableYamlGenerator(ctxt, _generatorFeatures, _yamlGeneratorFeatures, _quotingChecker, _objectCodec, out, _version)
+        ReadableYamlGenerator(
+            ctxt,
+            _generatorFeatures,
+            _yamlGeneratorFeatures,
+            _quotingChecker,
+            _objectCodec,
+            out,
+            _version,
+        )
 
     // Required: YAMLFactory.copy() refuses subclasses that do not override it (ObjectMapper.copy() relies on it).
     override fun copy(): YAMLFactory = ReadableYamlFactory(rebuild())
