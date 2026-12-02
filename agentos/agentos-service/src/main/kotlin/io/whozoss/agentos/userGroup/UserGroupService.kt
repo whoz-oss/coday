@@ -24,14 +24,7 @@ interface UserGroupService : EntityService<UserGroup, UUID> {
      */
     fun getMembersByGroupAndAgent(userGroupId: UUID, agentConfigId: UUID): List<UserGroupMember>
 
-    /**
-     * Creates the group described by [request]. When [creatorExternalId] is given, the creator joins the
-     * group as ADMIN, whether or not the request already lists them (no duplicate).
-     */
-    fun createFromRequest(
-        request: UserGroupCreateRequest,
-        creatorExternalId: String? = null,
-    ): UserGroupSearchResult
+    fun createFromRequest(request: UserGroupCreateRequest): UserGroupSearchResult
 
     fun updateFromRequest(
         userGroupId: UUID,

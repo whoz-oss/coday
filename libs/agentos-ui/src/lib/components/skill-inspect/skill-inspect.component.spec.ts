@@ -1,6 +1,5 @@
-import { Directive, input } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { ActivatedRoute, provideRouter, Router } from '@angular/router'
 import { AgentConfig, Skill } from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
@@ -9,13 +8,6 @@ import { downloadTextFile } from '../../utils/download-text-file'
 import { SkillInspectComponent } from './skill-inspect.component'
 
 jest.mock('../../utils/download-text-file', () => ({ downloadTextFile: jest.fn() }))
-
-/** Stands in for RouterLink: these specs do not navigate, and the real one needs a full router. */
-// eslint-disable-next-line @angular-eslint/directive-selector -- must match the selector of the directive it replaces
-@Directive({ selector: 'a[routerLink]' })
-class RouterLinkStubDirective {
-  readonly routerLink = input<unknown>()
-}
 
 /**
  * Focused on the "Used by" list: no endpoint queries agents by selector, so the component
@@ -127,9 +119,9 @@ describe('SkillInspectComponent (used by)', () => {
 })
 
 /**
- * The YAML export follows the edit rights (D1): the button is shown exactly where the "Edit skill" link is, so
- * never for a filesystem-backed `SKILL.md` skill (D2), and a refusal that still happens (rights changed
- * meanwhile) is shown inline.
+ * The YAML export only needs READ on the skill, which loading the view already required: the button is offered for
+ * every skill, filesystem-backed ones included, while the "Edit skill" link stays hidden for those. A failure is
+ * shown inline.
  */
 describe('SkillInspectComponent (YAML export)', () => {
   let skillState: { getById: jest.Mock; exportAsYaml: jest.Mock }
@@ -146,8 +138,8 @@ describe('SkillInspectComponent (YAML export)', () => {
     TestBed.configureTestingModule({
       imports: [SkillInspectComponent],
       providers: [
+        provideRouter([]),
         { provide: ActivatedRoute, useValue: { snapshot: { params: { namespaceId: 'ns-1', skillId: 'skill-1' } } } },
-        { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: SkillStateService, useValue: skillState },
         {
           provide: AgentStateService,
@@ -157,10 +149,6 @@ describe('SkillInspectComponent (YAML export)', () => {
           },
         },
       ],
-    })
-    TestBed.overrideComponent(SkillInspectComponent, {
-      remove: { imports: [RouterLink] },
-      add: { imports: [RouterLinkStubDirective] },
     })
     fixture = TestBed.createComponent(SkillInspectComponent)
     fixture.detectChanges()
@@ -194,34 +182,29 @@ describe('SkillInspectComponent (YAML export)', () => {
     expect(notices(root)).toEqual([])
   })
 
-  it('offers neither the export nor the Edit skill link for a filesystem-backed skill', () => {
+  it('offers the export of a filesystem-backed skill, without the Edit skill link', () => {
     const root = render(filesystemSkill)
 
-    expect(exportButton(root)).toBeUndefined()
+    expect(exportButton(root)).toBeDefined()
     expect(editLink(root)).toBeUndefined()
+
+    exportButton(root)!.click()
+    fixture.detectChanges()
+
+    expect(skillState.exportAsYaml).toHaveBeenCalledWith('skill-1')
+    expect(downloadTextFile).toHaveBeenCalledWith('name: deploy\n', 'deploy.yaml')
   })
 
-  it.each([403, 404])('explains that edit rights are needed when the export is refused with %s', (status) => {
+  it.each([403, 404, 500])('asks to try again when the export fails with %s', (status) => {
     const root = render(databaseSkill)
     skillState.exportAsYaml.mockReturnValue(throwError(() => ({ status })))
 
     exportButton(root)!.click()
     fixture.detectChanges()
 
-    expect(notices(root)).toEqual(['Exporting this skill as YAML requires edit rights on it.'])
-    expect(downloadTextFile).not.toHaveBeenCalled()
-    expect(exportButton(root)!.disabled).toBe(false)
-  })
-
-  it('asks to try again when the export fails for another reason', () => {
-    const root = render(databaseSkill)
-    skillState.exportAsYaml.mockReturnValue(throwError(() => ({ status: 500 })))
-
-    exportButton(root)!.click()
-    fixture.detectChanges()
-
     expect(notices(root)).toEqual(['Exporting this skill as YAML failed. Try again.'])
     expect(downloadTextFile).not.toHaveBeenCalled()
+    expect(exportButton(root)!.disabled).toBe(false)
   })
 
   it('clears the previous failure when the export is retried', () => {

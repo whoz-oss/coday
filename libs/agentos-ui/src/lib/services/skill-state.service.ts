@@ -70,8 +70,8 @@ export class SkillStateService {
 
   /**
    * The skill as a YAML string (name, description, body, resources), ready to be saved as a `.yaml`
-   * file. Requires WRITE on the skill, so only a persisted (database-backed) skill can be exported:
-   * a filesystem-backed `SKILL.md` skill cannot be edited, hence cannot be exported.
+   * file. Requires READ on the skill, so any readable skill can be exported, filesystem-backed
+   * `SKILL.md` skills and platform skills included.
    */
   exportAsYaml(id: string): Observable<string> {
     return this.exportService.exportAsYaml(id)

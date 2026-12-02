@@ -57,7 +57,7 @@ export class SkillInspectComponent implements OnInit {
   protected readonly hasError = signal(false)
   protected readonly skill = signal<Skill | null>(null)
 
-  /** Export state of the YAML download button, and the reason a refused export failed. */
+  /** Export state of the YAML download button, and the reason a failed export is reported. */
   protected readonly isExporting = signal(false)
   protected readonly exportError = signal<string | null>(null)
 
@@ -195,9 +195,9 @@ export class SkillInspectComponent implements OnInit {
   }
 
   /**
-   * Downloads the skill as YAML. The export needs WRITE on the skill and the button is only offered
-   * where the edit link is (never for a filesystem-backed skill), so a refusal here means the rights
-   * changed meanwhile: it is shown inline rather than failing silently.
+   * Downloads the skill as YAML. The export only needs READ on the skill, which loading this view already
+   * required, so it is offered for every skill, filesystem-backed ones included. A failure is shown inline
+   * rather than failing silently.
    */
   protected exportYaml(): void {
     const skill = this.skill()
@@ -213,13 +213,9 @@ export class SkillInspectComponent implements OnInit {
           downloadTextFile(yaml, `${skill.name}.yaml`)
           this.isExporting.set(false)
         },
-        error: (err: { status?: number }) => {
+        error: () => {
           this.isExporting.set(false)
-          this.exportError.set(
-            err.status === 403 || err.status === 404
-              ? 'Exporting this skill as YAML requires edit rights on it.'
-              : 'Exporting this skill as YAML failed. Try again.'
-          )
+          this.exportError.set('Exporting this skill as YAML failed. Try again.')
         },
       })
   }

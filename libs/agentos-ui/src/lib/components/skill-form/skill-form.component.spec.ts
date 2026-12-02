@@ -1,6 +1,5 @@
-import { Directive, input } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { ActivatedRoute, provideRouter, Router } from '@angular/router'
 import { Skill } from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
 import { SkillStateService } from '../../services/skill-state.service'
@@ -9,16 +8,9 @@ import { SkillFormComponent } from './skill-form.component'
 
 jest.mock('../../utils/download-text-file', () => ({ downloadTextFile: jest.fn() }))
 
-/** Stands in for RouterLink: these specs do not navigate, and the real one needs a full router. */
-// eslint-disable-next-line @angular-eslint/directive-selector -- must match the selector of the directive it replaces
-@Directive({ selector: 'a[routerLink]' })
-class RouterLinkStubDirective {
-  readonly routerLink = input<unknown>()
-}
-
 describe('SkillFormComponent', () => {
   let skillState: { getById: jest.Mock; exportAsYaml: jest.Mock; create: jest.Mock; update: jest.Mock }
-  let router: { navigate: jest.Mock }
+  let navigateSpy: jest.SpyInstance
   let fixture: ComponentFixture<SkillFormComponent>
 
   const skill = {
@@ -37,10 +29,10 @@ describe('SkillFormComponent', () => {
       create: jest.fn().mockReturnValue(of({})),
       update: jest.fn().mockReturnValue(of({})),
     }
-    router = { navigate: jest.fn() }
     TestBed.configureTestingModule({
       imports: [SkillFormComponent],
       providers: [
+        provideRouter([]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -50,14 +42,10 @@ describe('SkillFormComponent', () => {
             },
           },
         },
-        { provide: Router, useValue: router },
         { provide: SkillStateService, useValue: skillState },
       ],
     })
-    TestBed.overrideComponent(SkillFormComponent, {
-      remove: { imports: [RouterLink] },
-      add: { imports: [RouterLinkStubDirective] },
-    })
+    navigateSpy = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
     fixture = TestBed.createComponent(SkillFormComponent)
     fixture.detectChanges()
     return fixture.nativeElement as HTMLElement
@@ -136,7 +124,7 @@ describe('SkillFormComponent', () => {
     it('redirects a filesystem-backed skill to its read-only view instead of showing the export', () => {
       const root = render('skill-1', { ...skill, readOnly: true })
 
-      expect(router.navigate).toHaveBeenCalledWith(['/agentos', 'ns-1', 'skills', 'skill-1', 'inspect'])
+      expect(navigateSpy).toHaveBeenCalledWith(['/agentos', 'ns-1', 'skills', 'skill-1', 'inspect'])
       expect(exportButton(root)).toBeUndefined()
     })
   })

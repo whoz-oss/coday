@@ -1,19 +1,11 @@
-import { Directive, input } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { ActivatedRoute, provideRouter } from '@angular/router'
 import { AgentConfigControllerService, AgentConfigExportService, AgentDefinition } from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
 import { downloadTextFile } from '../../utils/download-text-file'
 import { AgentConfigInspectComponent } from './agent-config-inspect.component'
 
 jest.mock('../../utils/download-text-file', () => ({ downloadTextFile: jest.fn() }))
-
-/** Stands in for RouterLink: these specs do not navigate, and the real one needs a full router. */
-// eslint-disable-next-line @angular-eslint/directive-selector -- must match the selector of the directive it replaces
-@Directive({ selector: 'a[routerLink]' })
-class RouterLinkStubDirective {
-  readonly routerLink = input<unknown>()
-}
 
 /**
  * The read-only agent view offers the same YAML export as the edit form. The "Edit config" link is always shown
@@ -39,18 +31,14 @@ describe('AgentConfigInspectComponent (YAML export)', () => {
     TestBed.configureTestingModule({
       imports: [AgentConfigInspectComponent],
       providers: [
+        provideRouter([]),
         {
           provide: ActivatedRoute,
           useValue: { snapshot: { params: { namespaceId: 'ns-1', agentConfigId: 'agent-1' } } },
         },
-        { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: AgentConfigControllerService, useValue: controller },
         { provide: AgentConfigExportService, useValue: exportService },
       ],
-    })
-    TestBed.overrideComponent(AgentConfigInspectComponent, {
-      remove: { imports: [RouterLink] },
-      add: { imports: [RouterLinkStubDirective] },
     })
     fixture = TestBed.createComponent(AgentConfigInspectComponent)
     fixture.detectChanges()

@@ -3944,9 +3944,9 @@ paths:
       - skill-controller
   /api/skills/{id}/export:
     get:
-      description: "Returns the persisted skill as a downloadable YAML file with its\
-        \ name, description, body and resources. Requires WRITE on the skill; filesystem-backed\
-        \ skills are read-only and cannot be exported."
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
       operationId: exportSkill
       parameters:
       - in: path
@@ -4230,8 +4230,6 @@ paths:
       tags:
       - user-group-controller
     post:
-      description: The caller is added to the group as ADMIN; no duplicate when already
-        listed.
       operationId: createUserGroup
       requestBody:
         content:
@@ -4246,7 +4244,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserGroupSearchResult"
           description: Created
-      summary: Create a user group
       tags:
       - user-group-controller
   /api/user-groups/{userGroupId}:

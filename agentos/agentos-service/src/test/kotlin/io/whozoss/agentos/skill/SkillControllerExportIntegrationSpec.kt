@@ -23,8 +23,9 @@ import org.springframework.test.web.servlet.MvcResult
 import io.kotest.matchers.shouldBe
 import java.util.UUID
 import kotlin.io.path.writeText
+
 /**
- * Integration spec for `GET /api/skills/{id}/export`: the YAML descriptor of a persisted skill.
+ * Integration spec for `GET /api/skills/{id}/export`: the YAML descriptor of a skill (persisted or filesystem-backed).
  *
  * Runs as the super-admin caller (see [SuperAdminCallerSpec]), so the permission gate is open and the
  * assertions focus on the HTTP contract and on the lossless YAML descriptor.
@@ -104,7 +105,7 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
             plainReader.readTree(exportBody(created.id)).has("resources") shouldBe false
         }
 
-        "export of a filesystem-backed skill returns 400 even for the super-admin caller" {
+        "export of a filesystem-backed skill returns its YAML descriptor" {
             val configRoot = java.nio.file.Files.createTempDirectory("skill-fs-export-test")
             val skillDir = configRoot.resolve("skills").resolve("fs-export")
             java.nio.file.Files.createDirectories(skillDir)
@@ -128,9 +129,18 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                 )
             val fsSkillId = filesystemEntityId(FilesystemEntityKind.SKILL, fsNamespace.id, "fs-export")
 
-            mockMvc
-                .perform(get("/api/skills/$fsSkillId/export").accept(MediaType.APPLICATION_YAML))
-                .andExpect(status().isBadRequest)
+            val result =
+                mockMvc
+                    .perform(get("/api/skills/$fsSkillId/export").accept(MediaType.APPLICATION_YAML))
+                    .andExpect(status().isOk)
+                    .andExpect(header().string("Content-Type", MediaType.APPLICATION_YAML_VALUE))
+                    .andExpect(header().string("Content-Disposition", "attachment; filename=\"fs-export.yaml\""))
+                    .andReturn()
+
+            val reread = plainReader.readTree(result.response.contentAsString)
+            reread.get("name").asText() shouldBe "fs-export"
+            reread.get("description").asText() shouldBe "Filesystem-backed skill, read-only"
+            reread.get("body").asText() shouldBe "Body content"
         }
 
         "export of an unknown skill returns 404" {
@@ -144,8 +154,11 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
                 skillService.create(
                     Skill(
                         metadata = EntityMetadata(id = UUID.randomUUID()),
-                        namespaceId = namespaceId,
-                        name = "!!!",
+                        namespaceId = UUID.randomUUID(),
+                        // Valid for SkillFileParser.isValidSkillName (dots are allowed) yet without any alphanumeric
+                        // character, so the filename slug is empty and falls back to "skill". A name such as "!!!"
+                        // is refused by SkillService.create before the export is ever reached.
+                        name = "...",
                         description = "d",
                         body = "b",
                     ),

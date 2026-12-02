@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
-import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -199,11 +198,11 @@ class SkillController(
 
     @Operation(
         summary = "Export a Skill as a YAML file",
-        description = "Returns the persisted skill as a downloadable YAML file with its name, description, body and " +
-            "resources. Requires WRITE on the skill; filesystem-backed skills are read-only and cannot be exported.",
+        description = "Returns the skill (persisted or filesystem-backed) as a downloadable YAML file with its name, " +
+            "description, body and resources. Requires READ on the skill.",
     )
     @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
-    @PreAuthorize("hasPermission(#id, 'Skill', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'Skill', 'READ') or @skillAuthorizationService.canRead(authentication.name, #id)")
     @HideOnAccessDenied
     fun export(
         @PathVariable id: UUID,
@@ -211,10 +210,6 @@ class SkillController(
         val entity =
             skillService.findById(id)
                 ?: throw ResourceNotFoundException("Skill not found: $id")
-        // Super-admin bypasses hasPermission(...); filesystem-backed skills are read-only, hence not exportable.
-        if (entity.isFilesystemBacked) {
-            throw BadRequestException("Filesystem-backed skill '${entity.name}' is read-only and cannot be exported as YAML.")
-        }
         val yaml = yamlExportMapper.writeValueAsString(toExportModel(entity))
         val slug = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
         val filename = (slug.ifEmpty { "skill" }) + ".yaml"

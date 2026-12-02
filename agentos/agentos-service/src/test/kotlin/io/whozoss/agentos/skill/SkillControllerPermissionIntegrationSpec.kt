@@ -586,8 +586,8 @@ class SkillControllerPermissionIntegrationSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
-        // GET /api/skills/{id}/export — requires WRITE on the skill; filesystem-backed skills are
-        // read-only and therefore not exportable (decision D2: whoever can edit can export).
+        // GET /api/skills/{id}/export — requires READ on the skill (same gate as GET /{id}), so a namespace
+        // MEMBER can export, filesystem-backed and platform skills included.
         // -------------------------------------------------------------------------
 
         "GET /{id}/export returns 200 for namespace ADMIN on a persisted namespace skill" {
@@ -612,7 +612,7 @@ class SkillControllerPermissionIntegrationSpec : StringSpec() {
                 .andExpect(status().isOk)
         }
 
-        "GET /{id}/export returns 404 for namespace MEMBER on a persisted namespace skill (WRITE denied — hidden via @HideOnAccessDenied)" {
+        "GET /{id}/export returns 200 for namespace MEMBER on a persisted namespace skill (transitive READ via Namespace.MEMBER)" {
             permissionService.grantPermission(
                 alice.id.toString(),
                 EntityType.NAMESPACE,
@@ -631,11 +631,49 @@ class SkillControllerPermissionIntegrationSpec : StringSpec() {
             )
 
             mockMvc.perform(get("/api/skills/${skill.id}/export").accept(MediaType.APPLICATION_YAML))
-                .andExpect(status().isNotFound)
+                .andExpect(status().isOk)
         }
 
-        "GET /{id}/export returns 404 for namespace ADMIN on a REAL filesystem-backed skill (no Neo4j node, WRITE check fails)" {
-            val fsSkillId = createFilesystemSkill("fs-export", grantTo = alice, relation = PermissionRelation.ADMIN)
+        "GET /{id}/export returns 200 for namespace MEMBER on a REAL filesystem-backed skill" {
+            val fsSkillId = createFilesystemSkill("fs-export", grantTo = alice, relation = PermissionRelation.MEMBER)
+
+            mockMvc.perform(get("/api/skills/$fsSkillId/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isOk)
+        }
+
+        "GET /{id}/export returns 200 for authenticated non-admin on a platform skill" {
+            every { userService.getCurrentUser() } returns admin
+            val platformSkill = skillService.create(
+                Skill(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = null,
+                    name = "platform-export-${UUID.randomUUID()}",
+                    description = "platform desc",
+                    body = "platform body",
+                ),
+            )
+
+            every { userService.getCurrentUser() } returns alice
+
+            mockMvc.perform(get("/api/skills/${platformSkill.id}/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isOk)
+        }
+
+        "GET /{id}/export returns 404 for a user with no namespace permission (hidden via @HideOnAccessDenied)" {
+            val skill = skillService.create(
+                Skill(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = namespace.id,
+                    name = "hidden-export-${UUID.randomUUID()}",
+                    description = "desc",
+                    body = "body",
+                ),
+            )
+
+            mockMvc.perform(get("/api/skills/${skill.id}/export").accept(MediaType.APPLICATION_YAML))
+                .andExpect(status().isNotFound)
+
+            val fsSkillId = createFilesystemSkill("fs-export-hidden", grantTo = null, relation = null)
 
             mockMvc.perform(get("/api/skills/$fsSkillId/export").accept(MediaType.APPLICATION_YAML))
                 .andExpect(status().isNotFound)

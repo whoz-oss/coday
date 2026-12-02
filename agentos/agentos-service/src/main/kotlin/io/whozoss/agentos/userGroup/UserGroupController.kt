@@ -1,11 +1,9 @@
 package io.whozoss.agentos.userGroup
 
-import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupApi
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupMember
 import io.whozoss.agentos.sdk.api.userGroup.UserGroupSearchResult
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
-import io.whozoss.agentos.user.UserService
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -30,7 +28,6 @@ import java.util.UUID
 @RequestMapping("/api/user-groups", produces = [MediaType.APPLICATION_JSON_VALUE])
 class UserGroupController(
     private val userGroupService: UserGroupService,
-    private val userService: UserService,
 ) : UserGroupApi {
     @GetMapping
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -54,19 +51,12 @@ class UserGroupController(
         @PathVariable userGroupId: UUID,
     ): List<UserGroupMember> = userGroupService.getMembers(userGroupId).map { it.toDto() }
 
-    @Operation(
-        summary = "Create a user group",
-        description = "The caller is added to the group as ADMIN; no duplicate when already listed.",
-    )
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasPermission(#request.namespaceId, 'Namespace', 'WRITE')")
     override fun create(
         @Valid @RequestBody request: io.whozoss.agentos.sdk.api.userGroup.UserGroupCreateRequest,
-    ): UserGroupSearchResult =
-        userGroupService
-            .createFromRequest(request, userService.getCurrentUser().externalId)
-            .toDto()
+    ): UserGroupSearchResult = userGroupService.createFromRequest(request).toDto()
 
     @PostMapping("/{userGroupId}", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("hasPermission(#userGroupId, 'UserGroup', 'WRITE')")

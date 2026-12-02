@@ -1,3 +1,4 @@
+import { fakeAsync, tick } from '@angular/core/testing'
 import { downloadTextFile } from './download-text-file'
 
 describe('downloadTextFile', () => {
@@ -10,7 +11,6 @@ describe('downloadTextFile', () => {
   let blobs: Blob[]
 
   beforeEach(() => {
-    jest.useFakeTimers()
     anchor = undefined
     attachedWhenClicked = false
     blobs = []
@@ -29,7 +29,6 @@ describe('downloadTextFile', () => {
   })
 
   afterEach(() => {
-    jest.useRealTimers()
     jest.restoreAllMocks()
   })
 
@@ -62,14 +61,14 @@ describe('downloadTextFile', () => {
     expect(document.body.contains(anchor!)).toBe(false)
   })
 
-  it('revokes the object URL on the next tick, not before the download can start', () => {
+  it('revokes the object URL on the next tick, not before the download can start', fakeAsync(() => {
     downloadTextFile('name: deploy\n', 'deploy.yaml')
 
     expect(revokeObjectURL).not.toHaveBeenCalled()
 
-    jest.runAllTimers()
+    tick(0)
 
     expect(revokeObjectURL).toHaveBeenCalledTimes(1)
     expect(revokeObjectURL).toHaveBeenCalledWith(OBJECT_URL)
-  })
+  }))
 })

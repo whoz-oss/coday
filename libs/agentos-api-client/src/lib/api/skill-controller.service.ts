@@ -187,7 +187,7 @@ export class SkillControllerService extends BaseService {
 
   /**
    * Export a Skill as a YAML file
-   * Returns the persisted skill as a downloadable YAML file with its name, description, body and resources. Requires WRITE on the skill; filesystem-backed skills are read-only and cannot be exported.
+   * Returns the skill (persisted or filesystem-backed) as a downloadable YAML file with its name, description, body and resources. Requires READ on the skill.
    * @param id
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
