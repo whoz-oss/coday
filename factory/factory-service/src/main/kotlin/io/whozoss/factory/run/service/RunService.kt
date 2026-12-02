@@ -20,6 +20,7 @@ import io.whozoss.factory.workflow.domain.CanonicalHash
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
@@ -1053,7 +1054,14 @@ class RunService(
             )
         }
         if (matches.isNotEmpty()) {
-            return matches.maxByOrNull { it.version }!!
+            val active = matches.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
+            if (active.isEmpty()) {
+                throw workflowException(
+                    WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                    "Every version of flow '$flowType' is archived and cannot be used for a new run.",
+                )
+            }
+            return active.maxByOrNull { it.version }!!
         }
         val fromCatalog = sessionDefinitionCatalog.load().filter { it.workflowType == flowType }
         if (fromCatalog.isNotEmpty()) {
@@ -1067,8 +1075,10 @@ class RunService(
         )
     }
 
+    /** Latest ACTIVE version of every type: an archived definition is never pinned by a new Run. */
     private fun flowCatalogSnapshot(scope: TenantScope): Map<String, WorkflowDefinitionRecord> =
         workflowRepository.listDefinitions(scope)
+            .filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
             .groupBy { it.workflowType }
             .mapValues { (_, records) -> records.maxBy { it.version } }
 

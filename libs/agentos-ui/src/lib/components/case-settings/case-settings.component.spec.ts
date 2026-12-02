@@ -26,7 +26,12 @@ interface Rendered {
 
 describe('CaseSettingsComponent', () => {
   function render(
-    inputs: { model?: string | null; effort?: ReasoningEffort | null; disabled?: boolean } = {},
+    inputs: {
+      model?: string | null
+      effort?: ReasoningEffort | null
+      disabled?: boolean
+      disabledHint?: string | null
+    } = {},
     gates: { effort?: () => boolean; model?: () => boolean } = {}
   ): Rendered {
     TestBed.configureTestingModule({
@@ -43,6 +48,7 @@ describe('CaseSettingsComponent', () => {
     fixture.componentRef.setInput('model', inputs.model ?? null)
     fixture.componentRef.setInput('effort', inputs.effort ?? null)
     fixture.componentRef.setInput('disabled', inputs.disabled ?? false)
+    fixture.componentRef.setInput('disabledHint', inputs.disabledHint ?? null)
     const models: ModelChoice[] = []
     const efforts: EffortOption[] = []
     fixture.componentInstance.modelSelected.subscribe((choice) => models.push(choice))
@@ -132,6 +138,27 @@ describe('CaseSettingsComponent', () => {
       rendered.settle()
 
       expect(popover(rendered.host)).toBeNull()
+    })
+
+    describe('tooltip', () => {
+      const hint = 'Address an agent with @ to change its model or effort'
+
+      it('says why the chip is inert when the host gives a reason', () => {
+        expect(chip(render({ disabled: true, disabledHint: hint }).host).title).toBe(hint)
+      })
+
+      it('keeps the usual tooltip when it is disabled without a reason', () => {
+        const { host } = render({ disabled: true })
+
+        expect(chip(host).title).toContain('Reasoning effort and AI model of this case')
+      })
+
+      it('keeps the usual tooltip while it is enabled, whatever the reason given', () => {
+        const { host } = render({ disabled: false, disabledHint: hint })
+
+        expect(chip(host).title).toContain('Reasoning effort and AI model of this case')
+        expect(chip(host).title).not.toBe(hint)
+      })
     })
   })
 

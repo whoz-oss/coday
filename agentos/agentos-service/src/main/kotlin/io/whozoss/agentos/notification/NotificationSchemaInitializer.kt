@@ -52,6 +52,18 @@ class NotificationSchemaInitializer(
                 "notification_preference_user" to
                     "CREATE INDEX notification_preference_user IF NOT EXISTS " +
                     "FOR (p:NotificationPreference) ON (p.userId)",
+                "notification_channel_setting_id_unique" to
+                    "CREATE CONSTRAINT notification_channel_setting_id_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationChannelSetting) REQUIRE s.id IS UNIQUE",
+                "notification_channel_setting_channel_unique" to
+                    "CREATE CONSTRAINT notification_channel_setting_channel_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationChannelSetting) REQUIRE s.channelId IS UNIQUE",
+                "notification_type_setting_id_unique" to
+                    "CREATE CONSTRAINT notification_type_setting_id_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationTypeSetting) REQUIRE s.id IS UNIQUE",
+                "notification_type_setting_type_unique" to
+                    "CREATE CONSTRAINT notification_type_setting_type_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationTypeSetting) REQUIRE s.typeId IS UNIQUE",
             )
     }
 }

@@ -191,6 +191,23 @@ class WorkflowController(
         )
     }
 
+    @PutMapping(path = ["/{workflowId}/title"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Rename a run (display title only).")
+    fun renameRun(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): WorkflowDataEnvelope<Any?> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "title") }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Only namespaceId and title are accepted.")
+        }
+        val title = request["title"] as? String
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "title is required.")
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return WorkflowDataEnvelope(service.renameWorkflow(caller.scope, caller.namespaceId, workflowId, title).data)
+    }
+
     // ----- create / compatibility start ---------------------------------
 
     @PostMapping(produces = [MediaType.APPLICATION_JSON_VALUE])

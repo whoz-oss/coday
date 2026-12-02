@@ -133,9 +133,6 @@ export function validateStructure(
         steps.some((candidate) => candidate.decision?.routes.some((route) => route.target === pass.target)))
     )
       return `${step.id}: PASS activation must target a non-conditional direct successor of a non-decision step.`
-    if (fail?.action !== 'return') continue
-    if (step.responsibility?.kind !== 'agent' && !isCiCheckStep(step))
-      return `${step.id}: FAIL return requires an agent step.`
     const isSelfOrAncestor = (target: string): boolean => {
       if (target === step.id) return true
       const visited = new Set<string>()
@@ -146,42 +143,56 @@ export function validateStructure(
       }
       return visit(step.id)
     }
-    if (!fail.target || !ids.has(fail.target) || !isSelfOrAncestor(fail.target))
-      return `${step.id}: FAIL return must target this step or an ancestor.`
-    if (
-      fail.maxCycles !== undefined &&
-      (!Number.isInteger(fail.maxCycles) || fail.maxCycles < 1 || fail.maxCycles > 10)
-    )
-      return `${step.id}: correction budget must be an integer from 1 to 10.`
-    const scope = replayScope(fail.target)
-    for (const decision of steps.filter((candidate) => candidate.decision)) {
-      const region = new Set([
-        decision.id,
-        ...(decision.decision?.routes.map((route) => route.target) ?? []),
-        ...steps.filter((candidate) => candidate.join === decision.id).map((candidate) => candidate.id),
-      ])
-      if ([...region].some((id) => scope.has(id)) && ![...region].every((id) => scope.has(id)))
-        return `${step.id}: FAIL return cannot split a conditional-routing region.`
+    // FAIL and NEEDS_RESEARCH returns share the exact same replay rules and the same region budget.
+    // Only the trigger eligibility differs: the CI-check code step may return on a real red CI, never on NEEDS_RESEARCH.
+    const returns = [
+      { label: 'FAIL', outcome: fail, eligible: step.responsibility?.kind === 'agent' || isCiCheckStep(step) },
+      {
+        label: 'NEEDS_RESEARCH',
+        outcome: transitions?.needsResearch,
+        eligible: step.responsibility?.kind === 'agent',
+      },
+    ]
+    for (const { label, outcome, eligible } of returns) {
+      if (outcome?.action !== 'return') continue
+      if (!eligible) return `${step.id}: ${label} return requires an agent step.`
+      if (!outcome.target || !ids.has(outcome.target) || !isSelfOrAncestor(outcome.target))
+        return `${step.id}: ${label} return must target this step or an ancestor.`
+      if (
+        outcome.maxCycles !== undefined &&
+        (!Number.isInteger(outcome.maxCycles) || outcome.maxCycles < 1 || outcome.maxCycles > 10)
+      )
+        return `${step.id}: correction budget must be an integer from 1 to 10.`
+      const scope = replayScope(outcome.target)
+      for (const decision of steps.filter((candidate) => candidate.decision)) {
+        const region = new Set([
+          decision.id,
+          ...(decision.decision?.routes.map((route) => route.target) ?? []),
+          ...steps.filter((candidate) => candidate.join === decision.id).map((candidate) => candidate.id),
+        ])
+        if ([...region].some((id) => scope.has(id)) && ![...region].every((id) => scope.has(id)))
+          return `${step.id}: ${label} return cannot split a conditional-routing region.`
+      }
+      if (
+        steps.some(
+          (candidate) =>
+            scope.has(candidate.id) && ['Gitay', 'prepare-work-branch'].includes(candidate.responsibility?.name ?? '')
+        )
+      )
+        return `${step.id}: ${label} return cannot replay branch initialization.`
+      const maxCycles = outcome.maxCycles ?? 2
+      if (
+        returnRegions.some(
+          (other) =>
+            [...other.scope].some((id) => scope.has(id)) &&
+            (![...other.scope].every((id) => scope.has(id)) ||
+              ![...scope].every((id) => other.scope.has(id)) ||
+              other.maxCycles !== maxCycles)
+        )
+      )
+        return `${step.id}: ${label} return overlaps an incompatible correction scope.`
+      returnRegions.push({ scope, maxCycles })
     }
-    if (
-      steps.some(
-        (candidate) =>
-          scope.has(candidate.id) && ['Gitay', 'prepare-work-branch'].includes(candidate.responsibility?.name ?? '')
-      )
-    )
-      return `${step.id}: FAIL return cannot replay branch initialization.`
-    const maxCycles = fail.maxCycles ?? 2
-    if (
-      returnRegions.some(
-        (other) =>
-          [...other.scope].some((id) => scope.has(id)) &&
-          (![...other.scope].every((id) => scope.has(id)) ||
-            ![...scope].every((id) => other.scope.has(id)) ||
-            other.maxCycles !== maxCycles)
-      )
-    )
-      return `${step.id}: FAIL return overlaps an incompatible correction scope.`
-    returnRegions.push({ scope, maxCycles })
   }
   return null
 }
@@ -407,6 +418,9 @@ export class WorkflowStepEditorState {
               ...(step.outcomeTransitions.fail?.target === selected.id
                 ? { fail: { ...step.outcomeTransitions.fail, target: id } }
                 : {}),
+              ...(step.outcomeTransitions.needsResearch?.target === selected.id
+                ? { needsResearch: { ...step.outcomeTransitions.needsResearch, target: id } }
+                : {}),
             },
           }
         : {}),
@@ -454,6 +468,11 @@ export class WorkflowStepEditorState {
     return step?.responsibility?.kind === 'agent' || (!!step && isCiCheckStep(step))
   }
 
+  /** Unlike FAIL, the CI-check code step cannot return on NEEDS_RESEARCH: only an agent can report it. */
+  canConfigureNeedsResearchReturn(step: FullWorkflowStep | null = this.selected()): boolean {
+    return step?.responsibility?.kind === 'agent'
+  }
+
   canConfigurePassActivate(step: FullWorkflowStep | null = this.selected()): boolean {
     return !!step && !step.decision && this.passActivationTargets(step).length > 0
   }
@@ -469,11 +488,12 @@ export class WorkflowStepEditorState {
     )
   }
 
-  updateOutcome(action: 'pass' | 'fail', value: 'continue' | 'activate' | 'block' | 'return'): void {
+  updateOutcome(action: 'pass' | 'fail' | 'needsResearch', value: 'continue' | 'activate' | 'block' | 'return'): void {
     const step = this.selected()
     if (
       !step ||
       (action === 'fail' && value === 'return' && !this.canConfigureFailReturn(step)) ||
+      (action === 'needsResearch' && value === 'return' && !this.canConfigureNeedsResearchReturn(step)) ||
       (action === 'pass' && value === 'activate' && !this.canConfigurePassActivate(step))
     )
       return
@@ -486,16 +506,14 @@ export class WorkflowStepEditorState {
         },
       })
     } else {
+      const next = value === 'return' ? { action: 'return' as const, maxCycles: 2 } : { action: 'block' as const }
       this.updateBlock({
-        outcomeTransitions: {
-          ...current,
-          fail: value === 'return' ? { action: 'return', maxCycles: 2 } : { action: 'block' },
-        },
+        outcomeTransitions: action === 'fail' ? { ...current, fail: next } : { ...current, needsResearch: next },
       })
     }
   }
 
-  updateOutcomeTarget(action: 'pass' | 'fail', target: string): void {
+  updateOutcomeTarget(action: 'pass' | 'fail' | 'needsResearch', target: string): void {
     const current = this.selected()?.outcomeTransitions
     if (!current) return
     const branch = current[action]
@@ -504,10 +522,24 @@ export class WorkflowStepEditorState {
   }
 
   updateFailBudget(raw: string): void {
+    this.updateReturnBudget('fail', raw)
+  }
+
+  updateNeedsResearchBudget(raw: string): void {
+    this.updateReturnBudget('needsResearch', raw)
+  }
+
+  private updateReturnBudget(action: 'fail' | 'needsResearch', raw: string): void {
     const current = this.selected()?.outcomeTransitions
-    if (current?.fail?.action !== 'return') return
+    const branch = current?.[action]
+    if (!current || branch?.action !== 'return') return
     const maxCycles = Number(raw)
-    this.updateBlock({ outcomeTransitions: { ...current, fail: { ...current.fail, maxCycles } } })
+    this.updateBlock({
+      outcomeTransitions:
+        action === 'fail'
+          ? { ...current, fail: { ...branch, maxCycles } }
+          : { ...current, needsResearch: { ...branch, maxCycles } },
+    })
   }
 
   updateRoute(index: number, field: 'name' | 'target', value: string): void {
@@ -603,6 +635,11 @@ export class WorkflowStepEditorState {
                     ? { fail: { action: 'block' as const } }
                     : step.outcomeTransitions.fail
                       ? { fail: step.outcomeTransitions.fail }
+                      : {}),
+                  ...(step.outcomeTransitions.needsResearch?.target === selected.id
+                    ? { needsResearch: { action: 'block' as const } }
+                    : step.outcomeTransitions.needsResearch
+                      ? { needsResearch: step.outcomeTransitions.needsResearch }
                       : {}),
                 },
               }
@@ -731,6 +768,8 @@ export class WorkflowStepEditorState {
         return authored
       }),
     }
+    // Registry status is read-only metadata: it must never reach the authored payload (the backend rejects it).
+    delete definition.registryStatus
     this.saving.set(true)
     this.error.set(null)
     this.api
@@ -746,6 +785,8 @@ export class WorkflowStepEditorState {
             ...definition,
             workflowType: record.workflowType ?? definition.workflowType,
             version: record.version ?? definition.version,
+            // A newly saved version is always active, even when the edited one was archived.
+            registryStatus: 'ACTIVE' as const,
           }
           this.baseline = savedDefinition
           this.definition.set(savedDefinition)

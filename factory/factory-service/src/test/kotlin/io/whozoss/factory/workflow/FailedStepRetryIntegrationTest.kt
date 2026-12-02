@@ -15,7 +15,12 @@ import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.capability.NeedsResearchRouter
 import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.workflow.domain.CanonicalHash
+import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowException
+import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
+import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidator
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
@@ -314,6 +319,73 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.attemptId })
             .containsExactlyInAnyOrder(predecessorId, successorId)
         assertThat(occupations.find(resource)!!.generation).isEqualTo(2L)
+    }
+
+    private fun assertNewRunRefused() {
+        val definition = workflowRepository.findDefinition(scope, "wf-retry", "1.0.0")!!
+        assertThatThrownBy {
+            workflowService.start(
+                scope, namespace,
+                WorkflowStartCommand("new-run", "wf-retry", "New run", definitionVersion = "1.0.0", definitionHash = definition.definitionHash),
+                ControllerExecutionInput("factory", "agentos", "factory"),
+            )
+        }.isInstanceOfSatisfying(WorkflowException::class.java) {
+            assertThat(it.errorCode).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
+        }
+        assertThat(workflowRepository.findInstance(scope, namespace, "new-run")).isNull()
+    }
+
+    @Test
+    fun `a failed run remains readable through HTTP after its definition is archived`() {
+        seedFailedRun()
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        val detail = restTemplate.exchange(
+            "/api/factory/workflows/$workflow?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(detail.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(detail.body)["state"]).isEqualTo("existing")
+        val actions = restTemplate.exchange(
+            "/api/factory/workflows/$workflow/actions?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(actions.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(retryActions(data(actions.body))).hasSize(1)
+    }
+
+    @Test
+    fun `a failed run can be retried after its definition is archived but new runs are refused`() {
+        val seed = seedFailedRun()
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        assertNewRunRefused()
+        val response = postRetry(seed.instanceRevision)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(response.body)["queued"]).isEqualTo(true)
+        assertThat(workflowRepository.findInstance(scope, namespace, workflow)!!.instance["status"]).isEqualTo(WorkflowStatuses.PENDING)
+        assertThat(attempts.find(scope, namespace, workflow, step, successorId)).isNotNull()
+        assertNewRunRefused()
+    }
+
+    @Test
+    fun `a removed run can be restored after its definition is archived but new runs are refused`() {
+        seedFailedRun(runStatus = WorkflowStatuses.RUNNING)
+        val instance = workflowRepository.findInstance(scope, namespace, workflow)!!
+        workflowRepository.publishProjection(
+            scope,
+            WorkflowProjectionRecord(
+                namespace, workflow, "2", 0, CanonicalHash.workflowProjectionHash(instance.projection),
+                WorkflowStatuses.RUNNING, instance.projection, instance.instance, "governed", "1.0.0",
+                instance.instance["definitionHash"] as String, null, null, "active",
+            ),
+            0,
+        )
+        workflowService.remove(scope, namespace, workflow)
+        assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
+        assertNewRunRefused()
+        val restored = workflowService.restore(scope, namespace, workflow)
+        assertThat(restored.status).isEqualTo(200)
+        assertThat(workflowRepository.findProjection(scope, namespace, workflow)!!.lifecycleState).isEqualTo("active")
+        assertNewRunRefused()
     }
 
     @Test

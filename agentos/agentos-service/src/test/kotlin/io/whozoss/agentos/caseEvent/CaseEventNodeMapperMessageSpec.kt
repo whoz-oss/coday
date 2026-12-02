@@ -55,6 +55,25 @@ class CaseEventNodeMapperMessageSpec :
             roundTripped.sessionContext shouldBe null
         }
 
+        "MessageEvent with comments on passages survives the round-trip" {
+            val content =
+                listOf(
+                    MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "step 2", comment = "too vague"),
+                    MessageContent.Text("Please fix it."),
+                )
+            val original =
+                MessageEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    actor = userActor,
+                    content = content,
+                )
+
+            val roundTripped = nodeMapper.toDomain(nodeMapper.fromDomain(original)) as MessageEvent
+
+            roundTripped.content shouldBe content
+        }
+
         "MessageEvent with Image content and AGENT actor survives the round-trip" {
             val imageContent = MessageContent.Image(
                 content = "base64encodeddata==",

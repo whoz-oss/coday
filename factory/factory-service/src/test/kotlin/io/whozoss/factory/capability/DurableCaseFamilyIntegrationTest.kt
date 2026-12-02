@@ -97,7 +97,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun agentStep(id: String, dependsOn: List<String> = emptyList()): WorkflowStepDefinition =
         WorkflowStepDefinition(id, "Step $id", WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"), dependsOn)
 
-    private fun startSession(workflowType: String, workflowId: String, steps: List<Map<String, Any?>>, ticket: String? = null, caseTitleExplicit: Boolean? = null, instructions: String? = null) {
+    private fun startSession(workflowType: String, workflowId: String, steps: List<Map<String, Any?>>, ticket: String? = null, caseTitleExplicit: Boolean? = null, instructions: String? = null, inputs: List<Map<String, Any?>>? = null, launchInputs: Map<String, Any?>? = null) {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
             "workflowType" to workflowType,
@@ -105,6 +105,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             "title" to "Session $workflowType",
             "steps" to steps,
         )
+        if (inputs != null) raw["inputs"] = inputs
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflowService.registerDefinition(
             scope,
@@ -118,7 +119,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         workflowService.start(
             scope,
             namespace,
-            WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType", ticket = ticket, caseTitleExplicit = caseTitleExplicit,
+            WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType", ticket = ticket, caseTitleExplicit = caseTitleExplicit, launchInputs = launchInputs,
                 controllerRequest = instructions?.let { io.whozoss.factory.workflow.domain.ControllerRequestInput(it, namespace, "2026-01-01T00:00:00Z", "alice", "test") }),
             ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
         )
@@ -270,6 +271,26 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
                 else listOfNotNull(ticket, instructions).joinToString(" ").ifEmpty { null }
             assertThat(binding.title).isEqualTo(expectedTitle)
         }
+    }
+
+    @Test
+    fun `the agent brief carries the declared launch inputs only when the run has some`() {
+        val withId = isolatedWorkflowId("wf-brief-inputs")
+        startSession(
+            "brief-inputs", withId, listOf(stepJson("A", "agent", "architect", emptyList())),
+            inputs = listOf(mapOf("name" to "area", "label" to "Area", "type" to "text")),
+            launchInputs = mapOf("area" to "billing"),
+        )
+        val withoutId = isolatedWorkflowId("wf-brief-plain")
+        startSession("brief-plain", withoutId, listOf(stepJson("A", "agent", "architect", emptyList())))
+
+        service(CaseFamilyAdapter()).resolveAndRecord(scope, namespace, withId, agentStep("A"), repoRoot)
+        service(CaseFamilyAdapter()).resolveAndRecord(scope, namespace, withoutId, agentStep("A"), repoRoot)
+
+        val briefWith = attempt(withId, "A", CapabilityExecutionService.stableAttemptId(withId, "A"))!!.brief!!
+        val briefWithout = attempt(withoutId, "A", CapabilityExecutionService.stableAttemptId(withoutId, "A"))!!.brief!!
+        assertThat(briefWith).contains("\"launchInputs\":{\"area\":\"billing\"}")
+        assertThat(briefWithout).doesNotContain("launchInputs")
     }
 
     // ----- 2. Crash after reservation ⇒ same root case, no recreation -----

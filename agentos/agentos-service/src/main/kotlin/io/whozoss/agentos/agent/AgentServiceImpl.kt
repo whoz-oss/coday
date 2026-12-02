@@ -198,6 +198,9 @@ class AgentServiceImpl(
      * - Returns null when [candidates] is empty.
      *
      * The precedence order is: namespace > platform.
+     *
+     * Same rule as [io.whozoss.agentos.agentConfig.shadowedAgentConfig], which the explicit `AGENT` message path of
+     * the case service uses without throwing: keep the two aligned.
      */
     private fun resolveWithShadowing(
         candidates: List<AgentConfig>,

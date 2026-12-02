@@ -271,4 +271,20 @@ describe('MessageEditorComponent', () => {
       expect(rerunButton(ref).disabled).toBe(true)
     })
   })
+
+  it('shows the comments of the message read-only, and runs a message of comments only again with no text', () => {
+    const ref = makeComponent('')
+    expect(rerunButton(ref).disabled).toBe(true)
+
+    ref.setInput('annotations', [{ type: 'Annotation', eventId: 'm-1', quote: 'step two', comment: 'why?' }])
+    appRef.tick()
+    const rerun = jest.fn()
+    ref.instance.rerun.subscribe(rerun)
+
+    expect(host(ref).querySelector('.message-editor__annotation-quote')?.textContent).toBe('step two')
+    expect(host(ref).querySelector('.message-editor__annotation-comment')?.textContent).toBe('why?')
+    expect(rerunButton(ref).disabled).toBe(false)
+    rerunButton(ref).click()
+    expect(rerun).toHaveBeenCalledWith('')
+  })
 })

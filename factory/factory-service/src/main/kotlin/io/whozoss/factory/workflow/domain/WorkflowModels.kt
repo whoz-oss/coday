@@ -41,10 +41,10 @@ object WorkflowStatuses {
     const val SKIPPED = "skipped"
 
     /**
-     * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
-     * BLOCKED (its dependants are not launched) but the status is NOT terminal
-     * and NEVER sealed as [FAILED]: the engine routes a Searcher attempt then
-     * re-arms the step as a brand-new attempt.
+     * A step whose authoritative result was `NEEDS_RESEARCH`. The step is BLOCKED (its dependants are not
+     * launched) but the status is NOT terminal and NEVER sealed as [FAILED]. Factory spawns no undeclared agent:
+     * the proof is preserved, then either the definition's `outcomeTransitions.needsResearch.return` replays an
+     * upstream region, or the step waits for the governed human `resume_research`.
      */
     const val NEEDS_RESEARCH = "needs_research"
 
@@ -175,6 +175,15 @@ fun executionPolicyOf(definition: Map<String, Any?>): WorkflowExecutionPolicy? {
     return WorkflowExecutionPolicy(plugin)
 }
 
+/**
+ * Lifecycle status of a registered workflow definition. A definition is `ACTIVE` by default; deleting it archives it
+ * (`DEPRECATED`): it stays readable by type/version for historical runs but can no longer start a new run.
+ */
+object WorkflowDefinitionStatuses {
+    const val ACTIVE = "ACTIVE"
+    const val DEPRECATED = "DEPRECATED"
+}
+
 /** A validated workflow definition aggregate as persisted. */
 data class WorkflowDefinitionRecord(
     val workflowType: String,
@@ -184,6 +193,10 @@ data class WorkflowDefinitionRecord(
     val schemaVersion: String = WORKFLOW_DEFINITION_SCHEMA_VERSION,
     /** Optional execution-plugin selection of the definition (Factory Forge). */
     val executionPolicy: WorkflowExecutionPolicy? = null,
+    /** Lifecycle status; defaults to [WorkflowDefinitionStatuses.ACTIVE]. Not part of the definition hash. */
+    val status: String = WorkflowDefinitionStatuses.ACTIVE,
+    /** When the definition was archived, if it is. */
+    val deprecatedAt: Instant? = null,
 ) {
     /** The optional execution block as a normalized definition fragment. */
     val execution: Map<String, Any?>?
@@ -227,6 +240,12 @@ data class WorkflowStartCommand(
     val definitionHash: String? = null,
     /** Null denotes a workflow created before explicit title tracking. */
     val caseTitleExplicit: Boolean? = null,
+    /**
+     * Raw create-run parameters. `WorkflowService.start` validates them against the pinned definition and replaces
+     * them by the normalized values WITHOUT `ticket` (carried by [ticket]) before hashing and persistence.
+     * `null` = caller without declared-input validation (compatibility start, parent Run fragments).
+     */
+    val launchInputs: Map<String, Any?>? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */
@@ -313,6 +332,11 @@ data class WorkflowProjectionRecord(
      * (e.g. older code paths before this field was added to the domain).
      */
     val createdAt: Instant? = null,
+    /**
+     * Human-chosen run name (rename). Kept apart from [projection] so a sequencer re-publication never wipes it and
+     * the governed instance revision is never touched; when set it overrides `projection.title` in snapshots.
+     */
+    val displayTitle: String? = null,
 )
 
 /** A validated `POST /transitions` / `POST /code-transitions` request. */

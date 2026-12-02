@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   ElementRef,
   input,
@@ -16,7 +17,9 @@ import { MemberMention } from '../composer-autocomplete/member-mention'
  *
  * Receives the filtered list of agent configs to display and emits the selected one. A host in a shared case also
  * passes the people it can mention: they are listed after the agents, in the same keyboard order, and selecting one
- * emits `memberSelected` (a person is mentioned, never called like an agent).
+ * emits `memberSelected` (a person is mentioned, never called like an agent). When there are people, the two kinds
+ * are shown as two groups under an "Agents" and a "People" heading; the headings are not options, so they take no
+ * part in the keyboard navigation. Without people the list has no heading.
  * Keyboard navigation (ArrowUp/Down/Enter/Escape) is delegated from the parent
  * via the `navigate(key)` method — the parent owns the textarea and intercepts keydown.
  *
@@ -40,6 +43,9 @@ export class AgentAutocompleteComponent {
 
   /** Emits the person chosen by the user (click or Enter). */
   readonly memberSelected = output<MemberMention>()
+
+  /** True when agents and people are listed together, so that each group gets its heading. */
+  protected readonly grouped = computed(() => this.members().length > 0)
 
   /** Emits when the user presses Escape — parent should close the dropdown. */
   readonly dismissed = output<void>()

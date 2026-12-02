@@ -1,4 +1,5 @@
 import { fakeAsync, flush, TestBed, tick } from '@angular/core/testing'
+import { By } from '@angular/platform-browser'
 import { BehaviorSubject, of, Subject } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { ExchangeEnvironmentService, ExchangeEnvironment } from '../../services/exchange-environment.service'
@@ -7,6 +8,101 @@ import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { ExchangeDragService } from '../../services/exchange-drag.service'
 import { EXCHANGE_DRAG_TYPE } from '../../services/exchange-drag-drop.utils'
 import { ExchangeDrawerComponent } from './exchange-drawer.component'
+import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
+import { ExchangeFileListComponent } from '../exchange-file-list/exchange-file-list.component'
+
+describe('ExchangeDrawerComponent page mode', () => {
+  const NS = ExchangeFileEntryScopeEnum.NAMESPACE
+  const entry = (path: string) => ({ path, name: path.split('/').pop() as string, directory: false, size: 1 })
+
+  function setup(mode?: 'page') {
+    TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
+    const fixture = TestBed.createComponent(ExchangeDrawerComponent)
+    if (mode) fixture.componentRef.setInput('mode', mode)
+    fixture.componentRef.setInput('caseStatus', 'ready')
+    fixture.componentRef.setInput('caseSectionVisible', true)
+    fixture.componentRef.setInput('caseFiles', [entry('notes.md')])
+    fixture.componentRef.setInput('namespaceStatus', 'ready')
+    fixture.componentRef.setInput('namespaceSectionVisible', true)
+    fixture.componentRef.setInput('namespaceFiles', [entry('readme.md')])
+    fixture.componentRef.setInput('contentStatus', 'ready')
+    fixture.componentRef.setInput('selectedContent', 'hello')
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const open = (path = 'readme.md') => {
+      fixture.componentRef.setInput('activeFile', { scope: NS, path })
+      fixture.detectChanges()
+    }
+    return { fixture, el, open }
+  }
+
+  it('has no header and no case section, even when the case section is visible, but keeps the namespace one', () => {
+    const { el } = setup('page')
+    expect(el.querySelector('.exchange-drawer__header')).toBeNull()
+    expect(el.querySelector('[data-track="ExchangeDrawer-caseSection"]')).toBeNull()
+    expect(el.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
+    expect(el.querySelector('.exchange-drawer--page')).not.toBeNull()
+  })
+
+  it('says no files are available when the namespace section is hidden, whatever the case section', () => {
+    const { fixture, el } = setup('page')
+    fixture.componentRef.setInput('namespaceSectionVisible', false)
+    fixture.detectChanges()
+    expect(el.textContent).toContain('No files available.')
+  })
+
+  it('shows a placeholder in the viewer pane until a file is open', () => {
+    const { fixture, el } = setup('page')
+    expect(el.querySelector('agentos-exchange-content-viewer')).toBeNull()
+    expect(el.querySelector('.exchange-drawer__pane--viewer')?.textContent).toContain('Select a file to preview it')
+    expect(fixture.debugElement.query(By.directive(ExchangeFileListComponent))).not.toBeNull()
+  })
+
+  it('shows the list and the viewer side by side when a file is open', () => {
+    const { fixture, el, open } = setup('page')
+    open()
+    expect(fixture.debugElement.query(By.directive(ExchangeFileListComponent))).not.toBeNull()
+    expect(fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))).not.toBeNull()
+    expect(el.querySelector('.exchange-drawer__pane--list agentos-exchange-file-list')).not.toBeNull()
+    expect(el.querySelector('.exchange-drawer__pane--viewer agentos-exchange-content-viewer')).not.toBeNull()
+    expect(el.querySelector('.exchange-drawer__pane--viewer')?.textContent).not.toContain('Select a file to preview it')
+  })
+
+  it('does not offer the selection composer in the viewer', () => {
+    const { fixture, open } = setup('page')
+    open()
+    const viewer = fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))
+    expect(viewer.componentInstance.selectionActions()).toBe(false)
+  })
+
+  it('closes the viewer pane through the back button, the list staying in place', () => {
+    const { fixture, el, open } = setup('page')
+    const closed = jest.fn()
+    fixture.componentInstance.viewerClosed.subscribe(closed)
+    open()
+    el.querySelector<HTMLButtonElement>('.exchange-content-viewer__header button[title="Back to files"]')!.click()
+    expect(closed).toHaveBeenCalled()
+  })
+
+  describe('drawer mode (default)', () => {
+    it('keeps the header and both sections', () => {
+      const { el } = setup()
+      expect(el.querySelector('.exchange-drawer__header')).not.toBeNull()
+      expect(el.querySelector('[data-track="ExchangeDrawer-caseSection"]')).not.toBeNull()
+      expect(el.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
+      expect(el.querySelector('.exchange-drawer__split')).toBeNull()
+    })
+
+    it('swaps the lists for the viewer, which offers the selection composer', () => {
+      const { fixture, el, open } = setup()
+      open()
+      expect(fixture.debugElement.query(By.directive(ExchangeFileListComponent))).toBeNull()
+      expect(el.querySelector('.exchange-drawer__header')).toBeNull()
+      const viewer = fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))
+      expect(viewer.componentInstance.selectionActions()).toBe(true)
+    })
+  })
+})
 
 describe('ExchangeDrawerComponent namespace filter', () => {
   const manifestFile = (path: string) => ({

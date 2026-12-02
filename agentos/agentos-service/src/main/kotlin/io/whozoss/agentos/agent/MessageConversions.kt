@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -114,6 +115,7 @@ internal fun toolResponseText(
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image ${content.mimeType} ${content.width}x${content.height}]"
             is MessageContent.Audio -> "[audio ${content.mimeType}]"
+            is MessageContent.Annotation -> content.promptText()
         }
     return when {
         response.images.isEmpty() -> text
@@ -144,10 +146,8 @@ internal fun QuestionEvent.toPromptText(): String =
     }
 
 internal fun MessageEvent.toSpringAiMessage(currentAgentId: String): Message {
-    val textContent =
-        content
-            .filterIsInstance<MessageContent.Text>()
-            .joinToString("\n") { it.content }
+    // The comments of the user on passages come first, then the text (see promptText).
+    val textContent = content.promptText()
 
     return when (actor.role) {
         ActorRole.USER -> {

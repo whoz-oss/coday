@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { of, Subject } from 'rxjs'
-import { FactoryApiService } from './factory-api.service'
+import { FactoryApiService, FullWorkflowStep } from './factory-api.service'
 import {
   WorkflowStepEditorState,
   explicitContract,
@@ -357,6 +357,263 @@ describe('workflow block composition', () => {
     expect(state.validation()).toBeNull()
   })
 
+  it('configures NEEDS_RESEARCH return, rewrites its target on rename and resets it when the target is removed', () => {
+    const { state, api } = setup()
+    state.definition.set({
+      workflowType: 'research',
+      title: 'Research',
+      version: '1.0.0',
+      steps: [
+        { id: 'design', name: 'Design', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+        { id: 'build', name: 'Build', responsibility: { kind: 'agent', name: 'Dev' }, dependsOn: ['design'] },
+      ],
+    })
+    state.select('build')
+    expect(state.canConfigureNeedsResearchReturn()).toBe(true)
+    state.updateOutcome('needsResearch', 'return')
+    state.updateOutcomeTarget('needsResearch', 'design')
+    state.updateNeedsResearchBudget('3')
+    expect(state.selected()?.outcomeTransitions?.needsResearch).toEqual({
+      action: 'return',
+      target: 'design',
+      maxCycles: 3,
+    })
+    // FAIL is left untouched by a NEEDS_RESEARCH edit.
+    expect(state.selected()?.outcomeTransitions?.fail).toBeUndefined()
+    expect(state.validation()).toBeNull()
+    state.select('design')
+    state.updateBlock({ id: 'architect' })
+    expect(state.definition()?.steps?.[1]?.outcomeTransitions?.needsResearch).toEqual({
+      action: 'return',
+      target: 'architect',
+      maxCycles: 3,
+    })
+    state.removeBlock()
+    expect(state.definition()?.steps?.[0]?.outcomeTransitions?.needsResearch).toEqual({ action: 'block' })
+    state.targetVersion.set('1.0.1')
+    state.save()
+    expect(api.createWorkflowDefinition.mock.calls[0][0].steps[0].outcomeTransitions.needsResearch).toEqual({
+      action: 'block',
+    })
+  })
+
+  it('keeps the shared budget editable per trigger and switches NEEDS_RESEARCH back to block', () => {
+    const { state } = setup()
+    state.definition.set({
+      workflowType: 'research',
+      title: 'Research',
+      version: '1.0.0',
+      steps: [
+        { id: 'design', name: 'Design', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+        {
+          id: 'build',
+          name: 'Build',
+          responsibility: { kind: 'agent', name: 'Dev' },
+          dependsOn: ['design'],
+          outcomeTransitions: { fail: { action: 'return', target: 'design', maxCycles: 2 } },
+        },
+      ],
+    })
+    state.select('build')
+    // No NEEDS_RESEARCH return yet: a budget edit is a no-op and never touches FAIL.
+    state.updateNeedsResearchBudget('5')
+    expect(state.selected()?.outcomeTransitions).toEqual({
+      fail: { action: 'return', target: 'design', maxCycles: 2 },
+    })
+    state.updateOutcome('needsResearch', 'return')
+    state.updateOutcomeTarget('needsResearch', 'design')
+    state.updateFailBudget('2')
+    expect(state.selected()?.outcomeTransitions).toEqual({
+      fail: { action: 'return', target: 'design', maxCycles: 2 },
+      needsResearch: { action: 'return', target: 'design', maxCycles: 2 },
+    })
+    expect(state.validation()).toBeNull()
+    state.updateOutcome('needsResearch', 'block')
+    expect(state.selected()?.outcomeTransitions?.needsResearch).toEqual({ action: 'block' })
+  })
+
+  it('offers NEEDS_RESEARCH return on agent steps only, never on code (including github-pr-checks) or human steps', () => {
+    const { state } = setup()
+    state.definition.set({
+      workflowType: 'ci',
+      title: 'CI',
+      version: '1.0.0',
+      steps: [
+        { id: 'design', name: 'Design', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+        { id: 'ci', name: 'CI', responsibility: { kind: 'code', name: 'github-pr-checks' }, dependsOn: ['design'] },
+        { id: 'po', name: 'PO', responsibility: { kind: 'human', name: 'Product owner' }, dependsOn: ['design'] },
+      ],
+    })
+    state.select('design')
+    expect(state.canConfigureNeedsResearchReturn()).toBe(true)
+    for (const id of ['ci', 'po']) {
+      state.select(id)
+      expect(state.canConfigureNeedsResearchReturn()).toBe(false)
+      state.updateOutcome('needsResearch', 'return')
+      expect(state.selected()?.outcomeTransitions?.needsResearch).toBeUndefined()
+    }
+    // FAIL return stays available on the CI code step.
+    state.select('ci')
+    expect(state.canConfigureFailReturn()).toBe(true)
+    expect(state.canConfigureNeedsResearchReturn(null)).toBe(false)
+  })
+
+  describe('NEEDS_RESEARCH return validation', () => {
+    const agent = (
+      id: string,
+      dependsOn: string[] = [],
+      outcomeTransitions?: FullWorkflowStep['outcomeTransitions'],
+      responsibility: { kind: string; name: string } = { kind: 'agent', name: 'Dev' }
+    ): FullWorkflowStep => ({
+      id,
+      name: id,
+      dependsOn,
+      responsibility,
+      ...(outcomeTransitions ? { outcomeTransitions } : {}),
+    })
+    const definition = (steps: FullWorkflowStep[]) => ({ workflowType: 'x', title: 'X', steps })
+    const research = (maxCycles?: number, target = 'a') => ({
+      needsResearch: { action: 'return' as const, target, ...(maxCycles !== undefined ? { maxCycles } : {}) },
+    })
+
+    it('accepts an agent step returning to itself or an ancestor, with and without an explicit budget', () => {
+      expect(validateStructure(definition([agent('a'), agent('b', ['a'], research())]))).toBeNull()
+      expect(validateStructure(definition([agent('a'), agent('b', ['a'], research(10))]))).toBeNull()
+      expect(validateStructure(definition([agent('a', [], research(2, 'a'))]))).toBeNull()
+      expect(
+        validateStructure(definition([agent('a'), agent('b', ['a']), agent('c', ['b'], research(2, 'a'))]))
+      ).toBeNull()
+    })
+
+    it('rejects NEEDS_RESEARCH return on code (including github-pr-checks) and human steps', () => {
+      for (const responsibility of [
+        { kind: 'code', name: 'github-pr-checks' },
+        { kind: 'code', name: 'build' },
+        { kind: 'human', name: 'Product owner' },
+      ]) {
+        expect(validateStructure(definition([agent('a'), agent('b', ['a'], research(), responsibility)]))).toContain(
+          'b: NEEDS_RESEARCH return requires an agent step.'
+        )
+      }
+      // FAIL return on github-pr-checks stays valid: only NEEDS_RESEARCH is agent-only.
+      expect(
+        validateStructure(
+          definition([
+            agent('a'),
+            agent(
+              'ci',
+              ['a'],
+              { fail: { action: 'return', target: 'a', maxCycles: 2 } },
+              { kind: 'code', name: 'github-pr-checks' }
+            ),
+          ])
+        )
+      ).toBeNull()
+    })
+
+    it('rejects a missing or non-ancestor target and an invalid budget', () => {
+      expect(validateStructure(definition([agent('a'), agent('b', ['a'], research(2, 'missing'))]))).toContain(
+        'NEEDS_RESEARCH return must target this step or an ancestor.'
+      )
+      expect(
+        validateStructure(definition([agent('a'), agent('b', ['a'], research(2, 'c')), agent('c', ['b'])]))
+      ).toContain('NEEDS_RESEARCH return must target this step or an ancestor.')
+      expect(
+        validateStructure(definition([agent('a'), agent('b', ['a'], { needsResearch: { action: 'return' } })]))
+      ).toContain('NEEDS_RESEARCH return must target this step or an ancestor.')
+      for (const maxCycles of [0, 11, 1.5]) {
+        expect(validateStructure(definition([agent('a'), agent('b', ['a'], research(maxCycles))]))).toContain(
+          'b: correction budget must be an integer from 1 to 10.'
+        )
+      }
+    })
+
+    it('does not validate a NEEDS_RESEARCH block, which needs no target', () => {
+      const human = { kind: 'human', name: 'PO' }
+      const blocked = agent('b', ['a'], { needsResearch: { action: 'block' } }, human)
+      expect(validateStructure(definition([agent('a'), blocked]))).toBeNull()
+    })
+
+    it('cannot replay branch initialization or split a conditional-routing region', () => {
+      const gitay = agent('a', [], undefined, { kind: 'agent', name: 'Gitay' })
+      expect(validateStructure(definition([gitay, agent('b', ['a'], research())]))).toContain(
+        'b: NEEDS_RESEARCH return cannot replay branch initialization.'
+      )
+      const decision = {
+        mode: 'multiple' as const,
+        routes: [
+          { name: 'frontend', target: 'f' },
+          { name: 'backend', target: 'k' },
+        ],
+      }
+      const routed = [
+        agent('a'),
+        { ...agent('d', ['a']), decision },
+        agent('f', ['d']),
+        agent('k', ['d']),
+        { ...agent('j', ['f', 'k']), join: 'd' },
+      ]
+      // Returning to a branch splits the decision region; returning above the decision replays it whole.
+      expect(validateStructure(definition([...routed, agent('z', ['j'], research(2, 'f'))]))).toContain(
+        'z: NEEDS_RESEARCH return cannot split a conditional-routing region.'
+      )
+      expect(validateStructure(definition([...routed, agent('z', ['j'], research(2, 'a'))]))).toBeNull()
+    })
+
+    it('shares one replay region between FAIL and NEEDS_RESEARCH returns with the same budget', () => {
+      expect(
+        validateStructure(
+          definition([
+            agent('a'),
+            agent('b', ['a'], {
+              fail: { action: 'return', target: 'a', maxCycles: 2 },
+              needsResearch: { action: 'return', target: 'a', maxCycles: 2 },
+            }),
+          ])
+        )
+      ).toBeNull()
+      // builder / reviewer / ci all returning to the same design step with the same budget.
+      expect(
+        validateStructure(
+          definition([
+            agent('a'),
+            agent('b', ['a'], research(2)),
+            agent('r', ['b'], { fail: { action: 'return', target: 'a', maxCycles: 2 } }),
+            agent(
+              'ci',
+              ['r'],
+              { fail: { action: 'return', target: 'a', maxCycles: 2 } },
+              { kind: 'code', name: 'github-pr-checks' }
+            ),
+          ])
+        )
+      ).toBeNull()
+    })
+
+    it('rejects FAIL and NEEDS_RESEARCH returns that share a scope with different budgets, in either order', () => {
+      expect(
+        validateStructure(
+          definition([
+            agent('a'),
+            agent('b', ['a'], {
+              fail: { action: 'return', target: 'a', maxCycles: 2 },
+              needsResearch: { action: 'return', target: 'a', maxCycles: 3 },
+            }),
+          ])
+        )
+      ).toContain('b: NEEDS_RESEARCH return overlaps an incompatible correction scope.')
+      expect(
+        validateStructure(
+          definition([
+            agent('a'),
+            agent('b', ['a'], research(3)),
+            agent('r', ['b'], { fail: { action: 'return', target: 'a', maxCycles: 2 } }),
+          ])
+        )
+      ).toContain('r: FAIL return overlaps an incompatible correction scope.')
+    })
+  })
+
   it('invalidates server adoption metadata when the loaded responsibility changes', () => {
     const { state } = setup()
     state.definition.set({
@@ -672,6 +929,77 @@ describe('workflow definition diagram', () => {
       to: 'implement',
       label: 'FAIL → correction (≤2)',
     })
+  })
+
+  it('adds a dashed NEEDS_RESEARCH return edge with its budget label, defaulting to 2 cycles', () => {
+    const layout = layoutDefinition([
+      { id: 'design', name: 'Design', dependsOn: [] },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: { needsResearch: { action: 'return', target: 'design' } },
+      },
+    ])
+    expect(layout.edges.filter((edge) => edge.kind === 'dependency')).toHaveLength(1)
+    expect(layout.edges.filter((edge) => edge.kind === 'fail-return')).toHaveLength(0)
+    expect(layout.edges.find((edge) => edge.kind === 'research-return')).toMatchObject({
+      from: 'build',
+      to: 'design',
+      label: 'NEEDS_RESEARCH → correction (≤2)',
+    })
+    const custom = layoutDefinition([
+      { id: 'design', name: 'Design', dependsOn: [] },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: { needsResearch: { action: 'return', target: 'design', maxCycles: 4 } },
+      },
+    ])
+    expect(custom.edges.find((edge) => edge.kind === 'research-return')?.label).toBe('NEEDS_RESEARCH → correction (≤4)')
+  })
+
+  it('draws no NEEDS_RESEARCH edge for a block or a dangling target', () => {
+    const layout = layoutDefinition([
+      { id: 'design', name: 'Design', dependsOn: [] },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: { needsResearch: { action: 'block' } },
+      },
+      {
+        id: 'review',
+        name: 'Review',
+        dependsOn: ['build'],
+        outcomeTransitions: { needsResearch: { action: 'return', target: 'missing' } },
+      },
+    ])
+    expect(layout.edges.some((edge) => edge.kind === 'research-return')).toBe(false)
+  })
+
+  it('keeps FAIL and NEEDS_RESEARCH return edges to the same target on distinct curves and labels', () => {
+    const layout = layoutDefinition([
+      { id: 'design', name: 'Design', dependsOn: [] },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: {
+          fail: { action: 'return', target: 'design', maxCycles: 2 },
+          needsResearch: { action: 'return', target: 'design', maxCycles: 2 },
+        },
+      },
+    ])
+    const fail = layout.edges.find((edge) => edge.kind === 'fail-return')
+    const research = layout.edges.find((edge) => edge.kind === 'research-return')
+    expect(fail).toBeDefined()
+    expect(research).toBeDefined()
+    expect(fail?.path).not.toBe(research?.path)
+    expect(fail?.y).not.toBe(research?.y)
+    expect(fail?.label).toBe('FAIL → correction (≤2)')
+    expect(research?.label).toBe('NEEDS_RESEARCH → correction (≤2)')
   })
 
   it('represents branching and merging dependencies even when steps are not topologically ordered', () => {

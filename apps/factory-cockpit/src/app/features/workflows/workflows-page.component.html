@@ -5,6 +5,15 @@
       <p class="sf-muted">Registered workflow definitions and their governed steps.</p>
     </div>
     <a mat-flat-button class="sf-primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
+    <mat-slide-toggle
+      class="archived-toggle"
+      data-show-archived
+      [checked]="showArchived()"
+      [disabled]="loading()"
+      (change)="setShowArchived($event.checked)"
+    >
+      Archived workflows
+    </mat-slide-toggle>
     <button mat-stroked-button class="sf-secondary" (click)="load()" [disabled]="loading()">
       <mat-icon>refresh</mat-icon>
       Refresh
@@ -33,6 +42,7 @@
       @for (definition of definitions(); track definitionKey(definition)) {
         <a
           class="wf-card"
+          [class.wf-card--archived]="isArchived(definition)"
           [routerLink]="detailLink(definition)"
           [attr.data-workflow-card]="definitionKey(definition)"
           [attr.data-workflow-card-link]="definitionKey(definition)"
@@ -42,6 +52,9 @@
             <p class="wf-card__subtitle sf-mono" data-workflow-subtitle>
               {{ definition.workflowType }}&#64;{{ definition.version }}
             </p>
+            @if (isArchived(definition)) {
+              <span class="wf-card__archived" data-workflow-archived-badge>Archived</span>
+            }
           </div>
           <span class="wf-card__hash sf-mono" data-workflow-hash [title]="definition.definitionHash ?? ''">
             {{ shortHash(definition) }}

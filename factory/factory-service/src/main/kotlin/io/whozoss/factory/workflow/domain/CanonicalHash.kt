@@ -87,6 +87,8 @@ object CanonicalHash {
             payload["caseTitleExplicit"] = it
             payload["ticket"] = command.ticket
         }
+        // Declared launch inputs are part of the run identity; omitted when absent so every legacy digest holds.
+        if (!command.launchInputs.isNullOrEmpty()) payload["launchInputs"] = command.launchInputs
         // The declared execution plugin is part of the run identity. Omitted when
         // absent so the legacy digest of a definition without `execution` is
         // byte-for-byte preserved.

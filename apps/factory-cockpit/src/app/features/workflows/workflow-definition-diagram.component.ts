@@ -12,7 +12,7 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
     label: string
     x: number
     y: number
-    kind: 'dependency' | 'fail-return'
+    kind: 'dependency' | 'fail-return' | 'research-return'
   }[]
   width: number
   height: number
@@ -59,31 +59,40 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
       ]
     })
   )
-  const failEdges = nodes.flatMap((node) => {
-    const targetId =
-      node.step.outcomeTransitions?.fail?.action === 'return' ? node.step.outcomeTransitions.fail.target : undefined
-    const target = targetId ? positioned.get(targetId) : undefined
-    if (!target) return []
-    const x1 = node.x + 108
-    const y1 = node.y + 80
-    const x2 = target.x + 108
-    const y2 = target.y + 80
-    const budget = node.step.outcomeTransitions?.fail?.maxCycles ?? 2
-    return [
-      {
-        from: node.step.id,
-        to: target.step.id,
-        kind: 'fail-return' as const,
-        label: `FAIL → correction (≤${budget})`,
-        x: (x1 + x2) / 2,
-        y: Math.max(y1, y2) + 26,
-        path: `M ${x1} ${y1} C ${x1} ${y1 + 56}, ${x2} ${y2 + 56}, ${x2} ${y2}`,
-      },
+  const returnEdges = nodes.flatMap((node) => {
+    const fail = node.step.outcomeTransitions?.fail
+    const research = node.step.outcomeTransitions?.needsResearch
+    const specs = [
+      { kind: 'fail-return' as const, outcome: fail, label: 'FAIL', depth: 56 },
+      // Deeper curve and lower label, so a step returning on both triggers keeps two readable edges.
+      { kind: 'research-return' as const, outcome: research, label: 'NEEDS_RESEARCH', depth: 84 },
     ]
+    return specs.flatMap(({ kind, outcome, label, depth }) => {
+      const target = outcome?.action === 'return' && outcome.target ? positioned.get(outcome.target) : undefined
+      if (!target) return []
+      // Offset horizontally too, so the two curves leave and enter the cards at distinct points.
+      const shift = kind === 'research-return' ? 24 : 0
+      const x1 = node.x + 108 + shift
+      const y1 = node.y + 80
+      const x2 = target.x + 108 + shift
+      const y2 = target.y + 80
+      const budget = outcome?.maxCycles ?? 2
+      return [
+        {
+          from: node.step.id,
+          to: target.step.id,
+          kind,
+          label: `${label} → correction (≤${budget})`,
+          x: (x1 + x2) / 2,
+          y: Math.max(y1, y2) + (kind === 'research-return' ? 44 : 26),
+          path: `M ${x1} ${y1} C ${x1} ${y1 + depth}, ${x2} ${y2 + depth}, ${x2} ${y2}`,
+        },
+      ]
+    })
   })
   return {
     nodes,
-    edges: [...edges, ...failEdges],
+    edges: [...edges, ...returnEdges],
     width: Math.max(260, ...nodes.map((node) => node.x + 240)),
     height: Math.max(180, ...nodes.map((node) => node.y + 164)),
   }
@@ -113,6 +122,7 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
             <path
               class="edge"
               [class.edge--fail-return]="edge.kind === 'fail-return'"
+              [class.edge--research-return]="edge.kind === 'research-return'"
               [attr.d]="edge.path"
               marker-end="url(#definition-arrow)"
               [attr.data-dependency]="edge.from + ':' + edge.to"
@@ -147,6 +157,14 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
               <span
                 >FAIL → {{ node.step.outcomeTransitions?.fail?.target }} · ≤{{
                   node.step.outcomeTransitions?.fail?.maxCycles ?? 2
+                }}
+                cycles</span
+              >
+            }
+            @if (node.step.outcomeTransitions?.needsResearch?.action === 'return') {
+              <span
+                >NEEDS_RESEARCH → {{ node.step.outcomeTransitions?.needsResearch?.target }} · ≤{{
+                  node.step.outcomeTransitions?.needsResearch?.maxCycles ?? 2
                 }}
                 cycles</span
               >
@@ -202,6 +220,10 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
     .edge--fail-return {
       stroke: var(--color-error, #b3261e);
       stroke-dasharray: 5 4;
+    }
+    .edge--research-return {
+      stroke: var(--color-warning, #b26a00);
+      stroke-dasharray: 2 4;
     }
     button {
       position: absolute;

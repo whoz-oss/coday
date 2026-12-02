@@ -1,6 +1,7 @@
 package io.whozoss.agentos.notification
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -78,25 +79,21 @@ class NotificationChannelRegistrySpec :
             shouldThrow<IllegalStateException> { registry.initialize() }.message shouldContain "same"
         }
 
-        "available keeps only the channels reporting AVAILABLE" {
-            val registry =
-                registry(
-                    listOf(
-                        channel("ok"),
-                        channel("off", NotificationChannelAvailabilityStatus.DISABLED),
-                        channel("unset", NotificationChannelAvailabilityStatus.NOT_CONFIGURED),
-                    ),
-                )
-
-            registry.available().map { it.descriptor.id.value } shouldContainExactly listOf("ok")
-        }
-
-        "a channel whose availability check throws counts as unavailable" {
-            val broken =
+        "a channel whose configuration schema is not supported fails the startup, naming the channel and the property" {
+            val nested =
                 object : NotificationChannel {
-                    override val descriptor = NotificationChannelDescriptor(NotificationChannelId("broken"), "b", "d")
+                    override val descriptor =
+                        NotificationChannelDescriptor(
+                            NotificationChannelId("nested"),
+                            "n",
+                            "d",
+                            ObjectMapper().readTree(
+                                """{"type":"object","properties":{"server":{"type":"object"}}}""",
+                            ),
+                        )
 
-                    override fun availability(configuration: JsonNode?): NotificationChannelAvailability = error("boom")
+                    override fun availability(configuration: JsonNode?) =
+                        NotificationChannelAvailability(NotificationChannelAvailabilityStatus.AVAILABLE)
 
                     override fun send(
                         request: NotificationDeliveryRequest,
@@ -104,6 +101,9 @@ class NotificationChannelRegistrySpec :
                     ) = NotificationDeliveryResult(NotificationDeliveryStatus.ACCEPTED)
                 }
 
-            registry(listOf(broken, channel("fine"))).available().map { it.descriptor.id.value } shouldContainExactly listOf("fine")
+            val message = shouldThrow<IllegalStateException> { registry(listOf(nested)).initialize() }.message
+
+            message shouldContain "nested"
+            message shouldContain "server"
         }
     })

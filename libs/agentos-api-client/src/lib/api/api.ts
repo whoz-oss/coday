@@ -11,6 +11,7 @@ import { AuthSettingControllerService } from './auth-setting-controller.service'
 export * from './case-agent-room-controller.service'
 import { CaseAgentRoomControllerService } from './case-agent-room-controller.service'
 export * from './case-continuation-controller.service'
+export * from './case-continuation-controller.service'
 import { CaseContinuationControllerService } from './case-continuation-controller.service'
 export * from './case-controller.service'
 import { CaseControllerService } from './case-controller.service'
@@ -50,6 +51,8 @@ export * from './namespace-membership-controller.service'
 import { NamespaceMembershipControllerService } from './namespace-membership-controller.service'
 export * from './namespace-permission-endpoints.service'
 import { NamespacePermissionEndpointsService } from './namespace-permission-endpoints.service'
+export * from './notification-admin.service'
+import { NotificationAdminService } from './notification-admin.service'
 export * from './notifications.service'
 import { NotificationsService } from './notifications.service'
 export * from './o-auth-callback-controller.service'
@@ -105,6 +108,7 @@ export const APIS = [
   NamespaceGitControllerService,
   NamespaceMembershipControllerService,
   NamespacePermissionEndpointsService,
+  NotificationAdminService,
   NotificationsService,
   OAuthCallbackControllerService,
   PluginControllerService,

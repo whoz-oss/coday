@@ -1,7 +1,7 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.notification.admin.NotificationInstancePolicy
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
-import io.whozoss.agentos.notification.channel.NotificationChannelRegistry
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationEvent
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
@@ -17,6 +17,10 @@ import java.util.UUID
  *
  * No channel I/O here: a delivery that is eligible but not accepted yet is stored as a retryable failure with zero
  * attempts, and [NotificationDispatcher] attempts it after the commit.
+ *
+ * The instance policy is read once per notification, with no cache. A notification of a type the administrator turned
+ * off is still recorded (idempotency, and the receipt contract of producers), with every delivery suppressed: nothing
+ * reaches the inbox and nothing is replayed when the type is turned on again.
  */
 @Service
 @ConditionalOnExpression(NOTIFICATION_NEO4J_CONDITION)
@@ -24,7 +28,7 @@ class NotificationRecorder(
     private val repository: NotificationRepository,
     private val preferenceRepository: NotificationPreferenceRepository,
     private val catalog: NotificationCatalogRegistry,
-    private val channelRegistry: NotificationChannelRegistry,
+    private val instancePolicy: NotificationInstancePolicy,
     private val resolver: NotificationPreferenceResolver,
     private val clock: Clock,
 ) {
@@ -65,14 +69,16 @@ class NotificationRecorder(
                 .findByUser(event.recipientUserId)
                 .filter { it.typeId == event.typeId }
                 .associate { it.channelId to it.enabled }
-        val available = channelRegistry.available().map { it.descriptor.id }.toSet()
+        val policy = instancePolicy.snapshot()
 
         val deliveries =
             type.allowedChannels.sortedBy { it.value }.map { channelId ->
                 val (state, reason) =
                     when {
-                        channelId !in available -> NotificationDeliveryState.SUPPRESSED to NotificationReasonCodes.CHANNEL_UNAVAILABLE
-                        !resolver.effective(category, channelId, overrides[channelId]) ->
+                        !policy.isTypeEnabled(type.id) -> NotificationDeliveryState.SUPPRESSED to NotificationReasonCodes.TYPE_DISABLED
+                        !policy.isChannelAvailable(channelId) ->
+                            NotificationDeliveryState.SUPPRESSED to NotificationReasonCodes.CHANNEL_UNAVAILABLE
+                        !resolver.effective(category, channelId, overrides[channelId], policy.instanceDefault(type.id, channelId)) ->
                             NotificationDeliveryState.SUPPRESSED to NotificationReasonCodes.USER_DISABLED
                         channelId == NotificationIds.IN_APP -> NotificationDeliveryState.ACCEPTED to null
                         else -> NotificationDeliveryState.RETRYABLE_FAILURE to null

@@ -264,9 +264,9 @@ class Neo4jAgentStepResultRepository(
             insertSubmitted(scope, capability, submitted.resultId, resultStatus, resultHash, payload, now)
         }
 
-        // A NEEDS_RESEARCH verdict is NOT a terminal failure: the step is blocked
-        // and will be re-armed as a brand-new attempt on the same worktree once a
-        // Searcher attempt has filled the gap. The result-channel attempt is
+        // A NEEDS_RESEARCH verdict is NOT a terminal failure: the step is parked in
+        // `needs_research` (for declarative `outcomeTransitions.needsResearch.return`
+        // or governed human `resume_research`). The result-channel attempt is
         // therefore left non-terminal (the submitted result row is authoritative)
         // and is never sealed as `failed`.
         val attemptTerminalStatus = ATTEMPT_TERMINAL_STATUS[parsed.status]

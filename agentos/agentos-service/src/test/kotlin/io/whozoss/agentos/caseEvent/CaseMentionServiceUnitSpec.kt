@@ -127,6 +127,30 @@ class CaseMentionServiceUnitSpec :
             sent.single().snippet shouldBe "hello @bob, the report is ready"
         }
 
+        "notifies a member named in a comment on a passage, not one named in the quoted passage" {
+            val carol = member("carol@example.com")
+            val broadcaster = CaseMentionBroadcaster()
+            val sent =
+                published(broadcaster) {
+                    service(listOf(alice, bob, carol), broadcaster)
+                        .notifyMentions(
+                            caseId,
+                            namespaceId,
+                            author,
+                            listOf(
+                                MessageContent.Annotation(
+                                    eventId = UUID.randomUUID(),
+                                    quote = "@carol wrote this part",
+                                    comment = "@bob can you check?",
+                                ),
+                            ),
+                        )
+                }
+
+            sent.map { it.userId } shouldBe listOf(bob.id)
+            sent.single().snippet shouldBe "@bob can you check?"
+        }
+
         "never notifies the author of their own message" {
             val broadcaster = CaseMentionBroadcaster()
             val sent =

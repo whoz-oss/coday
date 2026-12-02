@@ -32,6 +32,9 @@ const AGENT_MENTION = /@\w*$/
  * select: the mention in the text is what routes the message.
  *
  * Presentational: it emits the instruction (`sent`) or its closing (`closed`) and knows nothing about the document.
+ *
+ * The case chat also uses it to write a comment on a passage of a message: [agentMentions] is then off (a comment
+ * is not addressed to an agent) and the labels say what the text is for.
  */
 @Component({
   selector: 'agentos-selection-composer',
@@ -49,6 +52,15 @@ export class SelectionComposerComponent {
   readonly initialValue = input<string>('')
   /** Where the agent suggestions open: away from the selection the composer is anchored to. */
   readonly suggestionsPlacement = input<'above' | 'below'>('above')
+  /** Whether typing `@` suggests agents. */
+  readonly agentMentions = input(true)
+  readonly placeholder = input('Ask an agent… (@ to pick one)')
+  /** Accessible name of the text field. */
+  readonly label = input('Ask an agent about the selection')
+  readonly sendTitle = input('Send to the agent')
+  readonly sendIcon = input('send')
+  /** Longest text that can be sent, in characters: a longer one is kept, the send is disabled and the count shown. */
+  readonly maxLength = input<number | null>(null)
 
   readonly sent = output<string>()
   readonly closed = output<void>()
@@ -64,6 +76,11 @@ export class SelectionComposerComponent {
   protected readonly value = signal('')
   /** Whether an instruction is being written: the viewer keeps the composer open on a click elsewhere then. */
   readonly hasText = computed(() => this.value().trim().length > 0)
+  /** Whether the text is longer than [maxLength]. */
+  protected readonly tooLong = computed(() => {
+    const max = this.maxLength()
+    return max !== null && this.value().trim().length > max
+  })
   /** Whether the composer holds the focus. */
   isFocused(): boolean {
     const element = this.textarea()?.nativeElement
@@ -119,7 +136,7 @@ export class SelectionComposerComponent {
   protected onInput(event: Event): void {
     const element = event.target as HTMLTextAreaElement
     // Only an @mention opens a list: slash commands and files are not offered here.
-    if (AGENT_MENTION.test(element.value) && !element.value.startsWith('/')) {
+    if (this.agentMentions() && AGENT_MENTION.test(element.value) && !element.value.startsWith('/')) {
       this.autocomplete.onInput(element.value, this.value)
     } else {
       this.value.set(element.value)
@@ -150,7 +167,7 @@ export class SelectionComposerComponent {
 
   protected send(): void {
     const text = this.value().trim()
-    if (!text) return
+    if (!text || this.tooLong()) return
     this.sent.emit(text)
     this.value.set('')
     this.autocomplete.atSuggestions.set([])

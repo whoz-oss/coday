@@ -1,5 +1,6 @@
 import { SafeHtml } from '@angular/platform-browser'
 import {
+  Annotation,
   AnswerEvent,
   EnrichmentPhaseTrace,
   MessageEvent as CaseMessageEvent,
@@ -50,6 +51,8 @@ export type TimelineItem =
        * in [html] is what comes before them). Only a user message has any.
        */
       files: MentionedFile[]
+      /** The comments on passages of earlier messages that the message carries. Only a user message has any. */
+      annotations: Annotation[]
       isFirstInGroup: boolean
       isLastInGroup: boolean
       /**

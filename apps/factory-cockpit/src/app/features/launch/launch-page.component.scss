@@ -40,6 +40,17 @@ h1 {
 .field--wide {
   grid-column: 1 / -1;
 }
+.version {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.status {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+}
 .form-actions {
   grid-column: 1 / -1;
   display: flex;

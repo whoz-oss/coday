@@ -9,6 +9,7 @@ import {
   output,
   viewChild,
 } from '@angular/core'
+import { Annotation } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective } from '@whoz-oss/design-system'
 import { MentionedFile } from '../composer-attachments/composer-attachments.utils'
 import { FileChipComponent } from '../file-chip/file-chip.component'
@@ -23,6 +24,9 @@ import { FileChipComponent } from '../file-chip/file-chip.component'
  *
  * The files the message carries are shown under the text as read-only chips: they are not edited, the host keeps
  * them and puts them back with the text it receives. A message of files only can therefore be run again with no text.
+ *
+ * The comments on passages the message carries are shown above the text, read-only: the server keeps them on a
+ * re-run. A message of comments only can therefore be run again with no text too.
  *
  * Usage:
  *   <agentos-message-editor [text]="body" [files]="files" [busy]="isRunning()" (rerun)="send($event)" (cancelled)="close()" />
@@ -39,10 +43,12 @@ export class MessageEditorComponent {
   readonly text = input.required<string>()
   /** The files the message carries, shown read-only under the text. */
   readonly files = input<MentionedFile[]>([])
+  /** The comments on passages the message carries, shown read-only above the text. */
+  readonly annotations = input<Annotation[]>([])
   /** The case cannot take a message now (a run is in progress): the text can still be edited, not sent. */
   readonly busy = input(false)
 
-  /** The text to run again, trimmed. Empty only for a message that carries files. */
+  /** The text to run again, trimmed. Empty only for a message that carries files or comments. */
   readonly rerun = output<string>()
   readonly cancelled = output<void>()
 
@@ -51,7 +57,7 @@ export class MessageEditorComponent {
     this.draft().trim() === this.text().trim() ? 'Rerun' : 'Save & Rerun'
   )
   protected readonly canRerun = computed(
-    () => (this.draft().trim().length > 0 || this.files().length > 0) && !this.busy()
+    () => (this.draft().trim().length > 0 || this.files().length > 0 || this.annotations().length > 0) && !this.busy()
   )
 
   private readonly field = viewChild.required<ElementRef<HTMLTextAreaElement>>('field')

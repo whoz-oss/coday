@@ -55,6 +55,7 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
         every { this@mockk.id } returns id
         every { statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
         every { activityCount } returns 0L
+        every { isToolRunning } returns false
     }
     fun tool(manager: SubCaseManager, events: List<CaseEvent>) = DelegationTool(
         manager, parentCaseId, namespaceId, listOf("researcher"), { events }, timeoutMs = 1_000,
@@ -118,6 +119,7 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
             every { this@mockk.id } returns subCaseId
             every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
             every { activityCount } returns 0L
+            every { isToolRunning } returns false
         }
         val manager = RecordingManager(running)
         val outcome = CompletableDeferred<Throwable?>()

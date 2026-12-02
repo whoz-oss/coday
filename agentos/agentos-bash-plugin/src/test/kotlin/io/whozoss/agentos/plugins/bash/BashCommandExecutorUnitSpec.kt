@@ -135,4 +135,16 @@ class BashCommandExecutorUnitSpec : StringSpec({
         val result = run("sleep 10", timeoutSeconds = 1L)
         result.shouldBeInstanceOf<BashExecutionResult.Timeout>().timeoutSeconds shouldBe 1L
     }
+
+    "a command reading stdin should get end of file instead of waiting for the timeout" {
+        // The shape seen in a delegated run: the file list came back empty, so grep read stdin.
+        val result = run("grep -n needle -A2 \$(true) | head -3; echo exit=\${PIPESTATUS[0]}", timeoutSeconds = 5L)
+        val completed = result.shouldBeInstanceOf<BashExecutionResult.Completed>()
+        completed.stdout shouldBe "exit=1\n"
+    }
+
+    "cat without a file should end at once with empty output" {
+        val result = run("cat; echo after", timeoutSeconds = 5L)
+        result.shouldBeInstanceOf<BashExecutionResult.Completed>().stdout shouldBe "after\n"
+    }
 })

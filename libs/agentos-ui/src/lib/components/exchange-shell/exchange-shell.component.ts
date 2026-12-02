@@ -46,8 +46,10 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
 /**
  * ExchangeShellComponent — smart container for the file-exchange drawer panel.
  *
- * Owns the ExchangeStateService lifecycle (initializeForCase / clear from the `?ns`/`?case` query params),
- * loads file content on selection, saves edits of a text file the user may write, relays "ask an agent about
+ * Owns the ExchangeStateService lifecycle. The context comes from one of two sources: the `?ns`/`?case` query params
+ * (initializeForCase / clear, the case drawer hosts), or the `namespaceId` input (namespace-only, the query params
+ * are then ignored: the namespace settings Files page). The `mode` input picks the layout, relayed to the drawer.
+ * Loads file content on selection, saves edits of a text file the user may write, relays "ask an agent about
  * this selection" upward, and routes upload (always CASE) / download / delete
  * (behind ds-confirm-dialog) / retry. Rendered inside the right ds-drawer hosted by
  * case-chat; closing is delegated upward via `closeRequested`.
@@ -61,6 +63,7 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
   templateUrl: './exchange-shell.component.html',
   styleUrl: './exchange-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.exchange-shell--page]': "mode() === 'page'" },
 })
 export class ExchangeShellComponent {
   private readonly route = inject(ActivatedRoute)
@@ -71,6 +74,13 @@ export class ExchangeShellComponent {
   protected readonly request = computed(() => this.selectionRequests.forFile(this.selectedFile()))
 
   readonly active = input(false)
+  /**
+   * Namespace whose files to manage, independently of any case. When set, the shell ignores the `?ns`/`?case` query
+   * params and stays namespace-only (namespace settings Files page). Unset (both case hosts): unchanged behaviour.
+   */
+  readonly namespaceId = input<string | null>(null)
+  /** Layout, relayed to the drawer: 'drawer' (default) or the full-page split view. */
+  readonly mode = input<'drawer' | 'page'>('drawer')
   /** Lets the user check files to put them in the message being written (relayed to the drawer). */
   readonly selectable = input(false)
   /** Files the message references: the drawer checks exactly these. */
@@ -173,6 +183,8 @@ export class ExchangeShellComponent {
     // re-initialises the drawer when the user switches case on the reused component instance.
     // In the constructor injection context, takeUntilDestroyed() needs no explicit DestroyRef.
     this.route.queryParams.pipe(takeUntilDestroyed()).subscribe((params) => {
+      // Input-driven (namespace-only): the query params are none of our business.
+      if (untracked(this.namespaceId)) return
       const namespaceId = params['ns'] as string | undefined
       const caseId = params['case'] as string | undefined
       this.environmentCaseId.set(caseId ?? null)
@@ -201,6 +213,23 @@ export class ExchangeShellComponent {
         this.caseManifest.set(null)
         this.namespaceManifest.set(null)
       }
+    })
+    // Namespace-only, input-driven: initialise (and re-initialise on a namespace switch) without any case.
+    effect(() => {
+      const id = this.namespaceId()
+      untracked(() => {
+        if (!id || (id === this.activeNamespaceId && this.activeCaseId === null)) return
+        this.contextGeneration.update((value) => value + 1)
+        this.namespaceManifest.set(null)
+        this.namespaceManifestStatus.set(this.namespaceQuery() ? 'loading' : 'idle')
+        this.caseManifest.set(null)
+        this.activeCaseId = null
+        this.activeNamespaceId = id
+        this.environmentCaseId.set(null)
+        this.activeNamespace.set(id)
+        this.resetSelection()
+        this.state.initializeForNamespace(id)
+      })
     })
     // A namespace-only drawer borrows the state from its home composer.
     effect((onCleanup) =>

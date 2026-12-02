@@ -364,6 +364,8 @@ export class ExchangeContentViewerComponent {
   readonly namespaceId = input<string>('')
   /** The agent request about this file, if any (from the shared request service, through the shell). */
   readonly request = input<ExchangeSelectionRequest | null>(null)
+  /** Offer the 'ask an agent' composer on a selection. Off where no case can receive the request. */
+  readonly selectionActions = input(true)
 
   readonly closeRequested = output<void>()
   readonly downloadRequested = output<ExchangeFileRef>()
@@ -997,6 +999,7 @@ export class ExchangeContentViewerComponent {
    * The HTML preview does the same from its bridge.
    */
   protected onSelectionSettled(event?: Event): void {
+    if (!this.selectionActions()) return
     if (this.frozen() || this.status() !== 'ready' || !this.canView() || this.format() === 'html') return
     if (event instanceof KeyboardEvent && event.key === 'Escape') return
     if (this.inPopover(event?.target ?? null)) return
@@ -1077,7 +1080,7 @@ export class ExchangeContentViewerComponent {
     if (!data || typeof data.type !== 'string') return
     switch (data.type) {
       case EXCHANGE_SELECTION_MESSAGE_TYPE: {
-        if (typeof data.text !== 'string') return
+        if (!this.selectionActions() || typeof data.text !== 'string') return
         if (this.frozen()) {
           // A click in the page, with nothing written in the composer, lets go of the frozen passage (the page moves
           // its own selection when the composer takes the focus: only a pointer release counts).
@@ -1231,6 +1234,7 @@ export class ExchangeContentViewerComponent {
     () =>
       this.status() === 'ready' &&
       this.canView() &&
+      this.selectionActions() &&
       this.request() === null &&
       this.composerOpen() &&
       this.activeSelection() !== null

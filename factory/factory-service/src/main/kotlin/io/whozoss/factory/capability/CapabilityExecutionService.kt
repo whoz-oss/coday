@@ -674,6 +674,15 @@ class CapabilityExecutionService(
         if (fragmentInputs.isNotEmpty()) {
             inputs["fragmentInputs"] = fragmentInputs
         }
+        // Declared launch inputs other than `ticket`, validated at launch. Absent for runs launched without any, so
+        // the brief (and the frozen envelope) of every other run is unchanged.
+        val launchInputs = (workflowInstance?.instance?.get("launchInputs") as? Map<*, *>)
+            ?.entries
+            ?.associate { it.key.toString() to it.value }
+            .orEmpty()
+        if (launchInputs.isNotEmpty()) {
+            inputs["launchInputs"] = launchInputs
+        }
 
         val (a11yReviewScope, a11yScopeFailure) = if (step.responsibility.name == A11Y_REVIEWER_AGENT) {
             when (val resolved = pullRequestReviewScopeResolver?.resolve(scope, workflowId)) {
