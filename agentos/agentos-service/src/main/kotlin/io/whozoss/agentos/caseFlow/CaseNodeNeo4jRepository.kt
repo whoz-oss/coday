@@ -155,6 +155,27 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findActiveDescendants(caseId: String): List<CaseNode>
 
     /**
+     * Find all non-removed descendants of [caseId] via the [:PARENT_OF] graph edges, whatever their
+     * status, up to a maximum depth of 10 hops.
+     *
+     * Returns descendants leaves-first (deepest paths first). Unlike [findActiveDescendants], cases in a
+     * terminal status (KILLED or ERROR) are included: a deletion must remove the whole subtree.
+     * A descendant reachable through several paths appears once per path; callers deduplicate by id.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH path = (root:Case)
+            WHERE root.id = $caseId
+            WITH root
+            MATCH path = (root)-[:PARENT_OF*1..10]->(descendant:Case)
+            WHERE (descendant.removed IS NULL OR descendant.removed = false)
+            RETURN descendant
+            ORDER BY length(path) DESC
+            """,
+    )
+    fun findDescendants(caseId: String): List<CaseNode>
+
+    /**
      * Creates the [:PARENT_OF] relationship from [parentCaseId] to [childCaseId].
      *
      * Called by [io.whozoss.agentos.caseFlow.Neo4jCaseRepository] after creating a sub-case
