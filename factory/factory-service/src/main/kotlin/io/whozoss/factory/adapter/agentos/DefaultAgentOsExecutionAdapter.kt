@@ -122,6 +122,8 @@ class DefaultAgentOsExecutionAdapter(
         binding.title?.takeIf { it.isNotBlank() }?.let { body["title"] = it }
         body["id"] = binding.caseId
         if (!binding.parentCaseId.isNullOrBlank()) body["parentCaseId"] = binding.parentCaseId
+        // Optional model override: sent only when declared, so a step without one posts exactly the historical body.
+        if (!binding.modelName.isNullOrBlank()) body["modelName"] = binding.modelName
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)

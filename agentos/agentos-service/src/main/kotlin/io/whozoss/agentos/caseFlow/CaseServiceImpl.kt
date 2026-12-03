@@ -1534,6 +1534,7 @@ class CaseServiceImpl(
         agentName: String,
         task: String,
         userId: UUID,
+        modelName: String?,
     ): CaseRuntime {
         val ancestorDepth = caseRepository.countAncestorDepth(parentCaseId)
         check(ancestorDepth < MAX_DELEGATION_DEPTH) {
@@ -1551,6 +1552,7 @@ class CaseServiceImpl(
                     namespaceId = namespaceId,
                     title = "Sub-case: $task".take(MAX_SUBCASE_TITLE_LENGTH),
                     parentCaseId = parentCaseId,
+                    modelName = modelName?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
 

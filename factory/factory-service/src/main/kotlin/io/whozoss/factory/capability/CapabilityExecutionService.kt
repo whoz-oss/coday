@@ -244,7 +244,8 @@ class CapabilityExecutionService(
         val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance))
+            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
     fun resolveAndRecord(
@@ -633,21 +634,8 @@ class CapabilityExecutionService(
                 // Resolve the workflow definition to compute transitive ancestors.
                 val projSteps = (workflowInstance?.projection?.get("steps") as? List<*>)
                     ?.filterIsInstance<Map<*, *>>()
-                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps?.mapNotNull { s ->
-                    val id = s["id"] as? String ?: return@mapNotNull null
-                    val deps = (s["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    val respMap = s["responsibility"] as? Map<*, *>
-                    val kindWire = respMap?.get("kind") as? String
-                    val kind = ResponsibilityKind.fromWire(kindWire) ?: ResponsibilityKind.AGENT
-                    val name = s["name"] as? String ?: id
-                    val respName = respMap?.get("name") as? String
-                    id to WorkflowStepDefinition(
-                        id, name, WorkflowStepResponsibility(kind, respName), deps,
-                        WorkflowStepContract.fromJson(s),
-                        WorkflowDecision.parse(s["decision"]),
-                        s["join"] as? String,
-                    )
-                }?.toMap()
+                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps
+                    ?.mapNotNull(WorkflowStepDefinition::fromProjection)?.associateBy { it.id }
                 if (definitionSteps == null) return@run null
                 val ancestors = transitiveAncestors(step.dependsOn, definitionSteps)
                 // Search ancestor evidence in reverse-insertion order so the most
@@ -1858,21 +1846,7 @@ class CapabilityExecutionService(
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
         val rawSteps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?: return emptyList()
-        return rawSteps.mapNotNull { raw ->
-            val id = raw["id"] as? String ?: return@mapNotNull null
-            val deps = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            val respMap = raw["responsibility"] as? Map<*, *>
-            val kind = ResponsibilityKind.fromWire(respMap?.get("kind") as? String) ?: ResponsibilityKind.AGENT
-            val name = raw["name"] as? String ?: id
-            val respName = respMap?.get("name") as? String
-            WorkflowStepDefinition(
-                id, name, WorkflowStepResponsibility(kind, respName), deps,
-                WorkflowStepContract.fromJson(raw),
-                WorkflowDecision.parse(raw["decision"]),
-                raw["join"] as? String,
-                io.whozoss.factory.workflow.domain.OutcomeTransitions.parse(raw["outcomeTransitions"]),
-            )
-        }
+        return rawSteps.mapNotNull(WorkflowStepDefinition::fromProjection)
     }
 
     /**
@@ -2158,6 +2132,7 @@ class CapabilityExecutionService(
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
             externalUserId = externalUserId,
             scope = scope,
+            modelName = step.responsibility.model,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an

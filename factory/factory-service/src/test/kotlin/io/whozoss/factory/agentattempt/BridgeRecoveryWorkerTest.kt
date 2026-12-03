@@ -58,6 +58,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         val attemptId: String,
         val parentCaseId: String?,
         val title: String? = null,
+        val modelName: String? = null,
     )
 
     private class FakeAdapter(
@@ -75,7 +76,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
 
         override fun createOrRecoverExecution(binding: TrustedCaseBinding, workflowId: String, stepId: String): CaseHandle {
             createCallCount.incrementAndGet()
-            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title))
+            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title, binding.modelName))
             return CaseHandle(binding.caseId, binding.namespaceId, false)
         }
 
@@ -300,6 +301,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         assertThat(adapter.startTurns).hasSize(1)
         assertThat(adapter.startTurns.single().attemptId).isEqualTo("attempt-redrive")
         assertThat(adapter.startTurns.single().brief).isEqualTo("recover me")
+        assertThat(adapter.createCalls.single().modelName).isNull()
     }
 
     @Test
@@ -322,7 +324,20 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         assertThat(create.title).isEqualTo("Technical assessment #2")
     }
 
-    private fun insertAutonomousWorkflow() {
+    @Test
+    fun `redriven creation carries model from its projected step`() {
+        insertAutonomousWorkflow("small")
+        attempts.register(scope, attempt("attempt-model"))
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(emptyMap()) },
+        )
+        val report = BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
+        assertThat(report.redriven).isEqualTo(1)
+        assertThat(adapter.createCalls.single().modelName).isEqualTo("small")
+    }
+
+    private fun insertAutonomousWorkflow(model: String? = null) {
         workflowRepository.insertInstance(
             scope,
             WorkflowInstanceRecord(
@@ -332,7 +347,10 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
                 status = "active",
                 creationCommandHash = "recovery-autonomous",
                 instance = mapOf("workflowId" to "wf-recovery", "workflowType" to "recovery-test"),
-                projection = mapOf("steps" to listOf(mapOf("id" to "step-1", "name" to "Technical assessment"))),
+                projection = mapOf("steps" to listOf(mapOf(
+                    "id" to "step-1", "name" to "Technical assessment",
+                    "responsibility" to (mapOf("kind" to "agent") + (model?.let { mapOf("model" to it) } ?: emptyMap())),
+                ))),
             ),
         )
     }
