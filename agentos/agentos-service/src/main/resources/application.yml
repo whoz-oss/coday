@@ -114,6 +114,9 @@ agentos:
         authorization-urls: ["https://accounts.google.com/o/oauth2/v2/auth"]
         token-urls: ["https://oauth2.googleapis.com/token"]
         allowed-integration-types: [GOOGLE_WORKSPACE]
+        # Any Auth Setting with an endpoint on these domains (or a subdomain) is governed by this policy, whatever its name
+        # and the mode. One provider, one policy: extend this one rather than adding a second Google policy (refused at startup).
+        provider-domains: [google.com, googleapis.com]
         # The only place the Google scopes and origin are written: the plugin reads them from the host, per service.
         # A scope listed here is allowed; the Auth Setting bound to the integration can only narrow it, and a
         # service is offered to the agent only when the setting requests all of its scopes.

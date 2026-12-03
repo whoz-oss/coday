@@ -78,6 +78,7 @@ class ConnectionPolicyUnitSpec : StringSpec({
         val google = ConnectionPolicy(allowedAuthTypes = setOf(AuthType.OAUTH_REGISTERED),
             authorizationUrls = setOf("https://accounts.google.com/o/oauth2/v2/auth"), tokenUrls = setOf("https://oauth2.googleapis.com/token"),
             allowedIntegrationTypes = setOf("GOOGLE_WORKSPACE"), resourceOrigins = setOf("https://www.googleapis.com"),
+            providerDomains = setOf("google.com", "googleapis.com"),
             serviceScopes = mapOf(
                 "DRIVE" to setOf("https://www.googleapis.com/auth/drive.readonly"),
                 "CALENDAR" to setOf("https://www.googleapis.com/auth/calendar.readonly"),
@@ -95,6 +96,9 @@ class ConnectionPolicyUnitSpec : StringSpec({
         registry.serviceScopes(compose).keys shouldBe setOf("GMAIL_DRAFTS")
         // A scope the policy does not list, such as full Gmail access, is still refused.
         shouldThrow<IllegalStateException> { registry.requireSetting(compose.copy(scopes = "https://mail.google.com/")) }
+        // A legacy Google endpoint is governed by domain, so a generic HTTP_API on it is refused, whatever its name.
+        shouldThrow<IllegalStateException> { registry.requireIntegration(read.copy(
+            authorizationUrl = "https://accounts.google.com/o/oauth2/auth", tokenUrl = "https://accounts.google.com/o/oauth2/token"), "HTTP_API") }
     }
     "an ungoverned setting exposes no service and no origin" {
         val setting = OAuthRegisteredAuthSetting(name = "free", scopes = "anything")
