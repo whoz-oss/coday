@@ -49,7 +49,7 @@ The server listens on the loopback interface, without authentication: any proces
 
 All named `kotlin_lsp_*`, prefixed with `<configName>__` when the integration has a name.
 
-18 tools. Each one requires `timeoutSeconds` (1 to 270), which is not repeated in the tables.
+17 tools. Each one requires `timeoutSeconds` (1 to 270), which is not repeated in the tables.
 
 **Navigation** by symbol name. Parameters: `symbol` (required, e.g. `AgentLoader`, or `AgentLoader.load` to tell apart
 homonyms), optional `file` and optional 1-based `line` (requires `file`) to target the symbol as used there. Answers carry
@@ -90,7 +90,6 @@ it is applied.
 | `kotlin_lsp_diagnostics` | Errors, warnings and hints of a file, with severity and 1-based `line:column`. A file with errors is answered as `KOTLIN_FAILURE`. | `file` (required) |
 | `kotlin_lsp_code_actions` | Titles of the quick fixes and refactorings available on a range. Lists them, applies nothing. | `file`, `startLine`, `startCharacter`, `endLine`, `endCharacter` (required) |
 | `kotlin_lsp_formatting` | Formatting edits of a whole file, listed and not applied. The server formats like IntelliJ, which is not necessarily the ktlint style of a project. | `file` (required), `tabSize` (default 4), `insertSpaces` (default true) |
-| `kotlin_lsp_inlay_hints` | Inferred types, parameter names and return types of a range. Returned no hint in the checks made so far: see [Known limits](#known-limits). | `file`, `startLine`, `startCharacter`, `endLine`, `endCharacter` (required) |
 
 Every path stays under `projectDirectory` (symbolic links resolved) and a sensitive file or `.git` is refused, in the
 edits the server sends back as well, also when it is reached through a symbolic link. The edits of the server are applied
@@ -114,10 +113,6 @@ Checked against `intellij-server` ILS-271.2085.0 (Alpha), through the shared ser
 - `type_hierarchy`, `rename` (dry run) and `workspace_symbols` answered in the checks made on this build; the failures that
   were reported for the previous implementation (in-process stdio server) were not reproduced. Which change removed them
   is not established.
-- `inlay_hints` failed with "Internal error" until the client answered the `workspace/configuration` request the server
-  makes while computing hints (`LspLanguageClient`: a null per requested item, i.e. the server defaults). It now answers
-  without error but returned no hint on the files tried, whose code has plenty of inferred types. Whether the server has
-  them off by default or does not produce them in this build is not established: do not rely on it.
 - An unqualified common name can time out in `workspace_symbols`. Pass `file` and `line` for common names.
 - The first call on a project can come back empty while the server indexes it: retry with a larger `timeoutSeconds`.
 - The server of a project is shared by the conversations of the service, and joined by a second service on the same project.

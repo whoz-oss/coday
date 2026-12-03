@@ -109,9 +109,9 @@ relative or nonexistent `projectDirectory` registers no tool and logs an error.
 
 ## Kotlin Plugin
 
-`agentos-kotlin-plugin` exposes a Kotlin language server (JetBrains `intellij-server`, over LSP) as 18 tools named
+`agentos-kotlin-plugin` exposes a Kotlin language server (JetBrains `intellij-server`, over LSP) as 17 tools named
 `kotlin_lsp_*`: navigation by symbol name (hover, definition, references, implementations, call and type hierarchy),
-symbol search, diagnostics, completion, signature help, code actions, formatting edits, inlay hints, and two
+symbol search, diagnostics, completion, signature help, code actions, formatting edits, and two
 refactorings that write on disk (`kotlin_lsp_rename`, `kotlin_lsp_rename_file`). lsp4j is bundled into the plugin JAR.
 
 ```yaml
