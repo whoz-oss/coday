@@ -264,6 +264,13 @@
     opacity: 0.7;
   }
 
+  // Click-outside catcher of the expanded namespace menu: covers the viewport, just under the menu.
+  &__ns-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 99;
+  }
+
   &__ns-menu {
     position: absolute;
     left: 0;
