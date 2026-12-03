@@ -6130,7 +6130,17 @@ describe('CaseChatComponent — submit with attachments', () => {
           const pending = ref.instance['timeline']().filter((item) => item.kind === 'message' && item.pending)
           expect(pending).toHaveLength(0)
           // The log only grew.
-          expect(ref.instance['events']().map((event) => event.id)).toEqual(['u1', 't1', 'a1', 'u2', 'a2', 'u3'])
+          expect(ref.instance['events']().map((event) => event.id)).toEqual([
+            'u1',
+            't1',
+            'a1',
+            'u2',
+            'a2',
+            'TextChunkEvent',
+            'AgentFinishedEvent',
+            'CaseStatusEvent',
+            'u3',
+          ])
         } finally {
           ref.destroy()
           globalThis.EventSource = original

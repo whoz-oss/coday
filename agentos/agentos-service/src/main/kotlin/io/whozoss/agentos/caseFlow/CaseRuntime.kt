@@ -344,7 +344,7 @@ class CaseRuntime(
 
     // Lock order: editLock, turnBoundaryLock, admission monitor. Only the first two may span I/O.
     internal val editLock = ReentrantLock()
-    private val turnBoundaryLock = ReentrantLock()
+    internal val turnBoundaryLock = ReentrantLock()
     private var scheduledRestart: RestartRequest? = null
     private var scheduledRestartArmed = false
     private var restartMessageId: UUID? = null

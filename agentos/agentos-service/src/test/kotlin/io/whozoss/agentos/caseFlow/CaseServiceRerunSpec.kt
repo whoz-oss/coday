@@ -409,6 +409,7 @@ class CaseServiceRerunSpec :
                     try {
                         val child = f.service.startSubCase(f.caseId, f.namespaceId, f.agentName, "task", f.userId)
                         testScheduler.runCurrent()
+                        val subscriber = async(start = CoroutineStart.UNDISPATCHED) { child.events.first { false } }
                         val original = f.userMessages(child.id).single()
                         f.service.resumeSubCase(child.id, f.caseId, f.agentName, "queued", f.userId, listOf(f.agentName))
                         f.edit(original.id, "edited", child.id)
@@ -423,24 +424,30 @@ class CaseServiceRerunSpec :
                             }
                             sending.await(5, TimeUnit.SECONDS) shouldBe true
                             if (mode != null) {
-                                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-                                while (f.service.getById(child.id).status != CaseStatus.PENDING && System.nanoTime() < deadline) {
+                                val statusDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                                while (f.service.getById(child.id).status != CaseStatus.PENDING && System.nanoTime() < statusDeadline) {
                                     Thread.sleep(5)
                                 }
                                 f.service.getById(child.id).status shouldBe CaseStatus.PENDING
                             }
+                            val lockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                            while (!child.turnBoundaryLock.hasQueuedThreads() && !newer.isCompleted && System.nanoTime() < lockDeadline) {
+                                Thread.sleep(5)
+                            }
+                            child.turnBoundaryLock.hasQueuedThreads() shouldBe true
                             release.countDown()
                             stop.await()
                             newer.await()
                         } finally {
+                            subscriber.cancel()
                             release.countDown()
                         }
+                        testScheduler.runCurrent()
                         val afterEdit = events.findByParent(child.id).dropWhile { it !is MessageEvent || it.rerunOf == null }
                         val closed = afterEdit.indexOfFirst { it is AgentFinishedEvent }
                         val next = afterEdit.indexOfFirst { it is MessageEvent && it.content == listOf(MessageContent.Text("three")) }
                         (closed in 1 until next) shouldBe true
                         (afterEdit.indexOf(f.stopWarnings(child.id).single()) > closed) shouldBe true
-                        testScheduler.runCurrent()
                         f.eventsSeenByRuns.size shouldBe 2
                         f.eventsSeenByRuns.last().texts().last() shouldBe "three"
                         f.service.getById(child.id).status shouldBe CaseStatus.IDLE
@@ -563,7 +570,7 @@ class CaseServiceRerunSpec :
             runTest {
                 val reached = CountDownLatch(1)
                 val release = CountDownLatch(1)
-                val block = AtomicBoolean(true)
+                val block = AtomicBoolean(false)
                 val inner = InMemoryCaseRepository()
                 val repository = object : CaseRepository by inner {
                     override fun findActiveDescendants(caseId: UUID): List<Case> {
@@ -580,11 +587,18 @@ class CaseServiceRerunSpec :
                     f.sendWithoutWaiting("one")
                     testScheduler.runCurrent()
                     val original = f.userMessages().single()
+                    val idleObserved = async(start = CoroutineStart.UNDISPATCHED) {
+                        withTimeout(5_000) {
+                            f.service.getCaseRuntime(f.caseId).events.filterIsInstance<CaseStatusEvent>().first { it.status == CaseStatus.IDLE }
+                        }
+                    }
+                    block.set(true)
                     val edit = async(Dispatchers.IO) { f.edit(original.id, "edited") }
                     try {
                         reached.await(5, TimeUnit.SECONDS) shouldBe true
                         f.release()
                         testScheduler.runCurrent()
+                        idleObserved.await()
                         f.eventsSeenByRuns.size shouldBe 1
                         f.userMessages().single().id shouldBe original.id
                         f.service.getById(f.caseId).status shouldBe CaseStatus.IDLE
@@ -609,7 +623,7 @@ class CaseServiceRerunSpec :
                     val reached = CountDownLatch(1)
                     val release = CountDownLatch(1)
                     val secondStarted = CountDownLatch(1)
-                    val firstLookup = AtomicBoolean(true)
+                    val firstLookup = AtomicBoolean(false)
                     val store = InMemoryCaseRepository()
                     val repository = object : CaseRepository by store {
                         override fun findActiveDescendants(caseId: UUID): List<Case> {
@@ -626,6 +640,7 @@ class CaseServiceRerunSpec :
                         f.sendWithoutWaiting("one")
                         testScheduler.runCurrent()
                         val target = f.userMessages().single().id
+                        firstLookup.set(true)
                         val first = async(Dispatchers.IO) { f.edit(target, "A") }
                         try {
                             reached.await(5, TimeUnit.SECONDS) shouldBe true
