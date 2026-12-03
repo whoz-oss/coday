@@ -1,16 +1,14 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import java.time.Instant
 
 /**
- * [LumisdataSignature]: the authentication of the bridge, in both directions. Pure functions, no Spring context.
- *
- * The test vector is the one of the "Product API integration guide" of the bridge: the signature of that exact body,
- * with that secret and that timestamp, must come out byte for byte.
+ * [ChatBridgeSignature]. The test vector is the one of the bridge's integration guide: that exact body, secret and
+ * timestamp.
  */
-class LumisdataSignatureUnitSpec :
+class ChatBridgeSignatureUnitSpec :
     StringSpec({
         val secret = "my-signing-secret"
         val timestamp = "1762171200"
@@ -26,18 +24,14 @@ class LumisdataSignatureUnitSpec :
             signatureHeader: String? = expected,
             rawBody: ByteArray = body.toByteArray(Charsets.UTF_8),
             now: Instant = Instant.ofEpochSecond(1762171200),
-        ) = LumisdataSignature.verify(secret, timestampHeader, signatureHeader, rawBody, now, toleranceSeconds = 300)
-
-        // -------------------------------------------------------------------------
-        // sign
-        // -------------------------------------------------------------------------
+        ) = ChatBridgeSignature.verify(secret, timestampHeader, signatureHeader, rawBody, now, toleranceSeconds = 300)
 
         "the signature of the guide's test vector is the one the guide gives" {
-            LumisdataSignature.sign(secret, timestamp, rawBody) shouldBe expected
+            ChatBridgeSignature.sign(secret, timestamp, rawBody) shouldBe expected
         }
 
         "the signature is v0= followed by 64 lowercase hex characters" {
-            val signature = LumisdataSignature.sign(secret, timestamp, rawBody)
+            val signature = ChatBridgeSignature.sign(secret, timestamp, rawBody)
 
             signature.startsWith("v0=") shouldBe true
             Regex("^v0=[0-9a-f]{64}$").matches(signature) shouldBe true
@@ -46,15 +40,11 @@ class LumisdataSignatureUnitSpec :
         "the body is signed as bytes, not as a string: a multi-byte character changes the signature of its bytes" {
             val accented = """{"eventId":"e","text":"résumé"}""".toByteArray(Charsets.UTF_8)
 
-            val signature = LumisdataSignature.sign(secret, timestamp, accented)
+            val signature = ChatBridgeSignature.sign(secret, timestamp, accented)
 
-            LumisdataSignature.verify(secret, timestamp, signature, accented, now, 300) shouldBe true
-            LumisdataSignature.verify(secret, timestamp, signature, accented.copyOf(accented.size - 1), now, 300) shouldBe false
+            ChatBridgeSignature.verify(secret, timestamp, signature, accented, now, 300) shouldBe true
+            ChatBridgeSignature.verify(secret, timestamp, signature, accented.copyOf(accented.size - 1), now, 300) shouldBe false
         }
-
-        // -------------------------------------------------------------------------
-        // verify
-        // -------------------------------------------------------------------------
 
         "the test vector verifies" {
             verify() shouldBe true
@@ -111,9 +101,9 @@ class LumisdataSignatureUnitSpec :
 
         "a stale or a future timestamp does not verify, even with a signature that matches it" {
             val staleTimestamp = "1762170000"
-            val staleSignature = LumisdataSignature.sign(secret, staleTimestamp, rawBody)
+            val staleSignature = ChatBridgeSignature.sign(secret, staleTimestamp, rawBody)
             val futureTimestamp = "1762172400"
-            val futureSignature = LumisdataSignature.sign(secret, futureTimestamp, rawBody)
+            val futureSignature = ChatBridgeSignature.sign(secret, futureTimestamp, rawBody)
 
             verify(timestampHeader = staleTimestamp, signatureHeader = staleSignature) shouldBe false
             verify(timestampHeader = futureTimestamp, signatureHeader = futureSignature) shouldBe false
@@ -123,33 +113,29 @@ class LumisdataSignatureUnitSpec :
             verify(timestampHeader = " $timestamp ", signatureHeader = " $expected ") shouldBe true
         }
 
-        // -------------------------------------------------------------------------
-        // tokenMatches
-        // -------------------------------------------------------------------------
-
         "the bearer token matches only itself" {
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer s3cret-token") shouldBe true
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer s3cret-tokeN") shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer s3cret-token-and-more") shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer s3cret") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer s3cret-token") shouldBe true
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer s3cret-tokeN") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer s3cret-token-and-more") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer s3cret") shouldBe false
         }
 
         "a token without the Bearer scheme does not match" {
-            LumisdataSignature.tokenMatches("s3cret-token", "s3cret-token") shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "Basic s3cret-token") shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "s3cret-token") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Basic s3cret-token") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer") shouldBe false
         }
 
         "a missing or empty authorization header does not match" {
-            LumisdataSignature.tokenMatches("s3cret-token", null) shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "") shouldBe false
-            LumisdataSignature.tokenMatches("s3cret-token", "Bearer ") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", null) shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "") shouldBe false
+            ChatBridgeSignature.tokenMatches("s3cret-token", "Bearer ") shouldBe false
         }
 
         "a blank expected token never matches: an unconfigured token cannot be guessed by sending nothing" {
-            LumisdataSignature.tokenMatches("", "Bearer ") shouldBe false
-            LumisdataSignature.tokenMatches("", "Bearer") shouldBe false
-            LumisdataSignature.tokenMatches("", null) shouldBe false
-            LumisdataSignature.tokenMatches("   ", "Bearer    ") shouldBe false
+            ChatBridgeSignature.tokenMatches("", "Bearer ") shouldBe false
+            ChatBridgeSignature.tokenMatches("", "Bearer") shouldBe false
+            ChatBridgeSignature.tokenMatches("", null) shouldBe false
+            ChatBridgeSignature.tokenMatches("   ", "Bearer    ") shouldBe false
         }
     })

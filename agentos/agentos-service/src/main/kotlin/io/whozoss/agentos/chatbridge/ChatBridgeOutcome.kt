@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -11,40 +11,34 @@ import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 
-/**
- * What a case ended up with, once its first turn handed back: the one thing posted to the bridge for the event.
- */
+/** What a case ended up with once its first turn handed back: the one thing posted for the event. */
 sealed interface Outcome {
-    /** The agent answered: its final message, as written. */
     data class Answer(
         val markdown: String,
     ) : Outcome
 
-    /** The agent waits for the user: a question, or a confirmation. Never answered through the bridge. */
+    /** The agent waits for the user. Never answered through the bridge. */
     data class Question(
         val markdown: String,
     ) : Outcome
 
-    /** The case ended in error, was killed, or ended without any message of the agent. */
+    /** Error, killed, or ended without any message of the agent. */
     data object Failed : Outcome
 
-    /** The run reached its cost threshold and waits for a human decision on the web. */
+    /** Held at its cost threshold, waiting for a human decision on the web. */
     data object CostLimit : Outcome
 
-    /** The watch ended while the agent was still working. The case goes on, on the web. */
+    /** The watch ended while the agent was still working; the case goes on, on the web. */
     data object StillRunning : Outcome
 }
 
 /**
- * Decides the [Outcome] of a case from its [status] and its [events]. Pure: no clock, no I/O, no coroutine.
+ * Decides the [Outcome] of a case from its [status] and [events]. Pure.
  *
- * - A terminal status (ERROR, KILLED) is [Outcome.Failed].
- * - IDLE means the turn handed back: the events after the last user message are read, in this order:
- *   1. a [PendingConfirmationEvent] nobody resolved is a question, worded by the agent message that follows it;
- *   2. a [QuestionEvent] nobody answered, asked after the last agent message, is a question, its options listed;
- *   3. otherwise the last agent message that has text is the answer, its text parts only (never a tool call, a chunk or an event);
- *   4. and with no agent message at all, the case [Outcome.Failed]: the user is never left without a word.
- * - Any other status is still running: [Outcome.CostLimit] when [costPaused], [Outcome.StillRunning] otherwise.
+ * ERROR and KILLED are [Outcome.Failed]. IDLE means the turn handed back, and the events after the last user message
+ * decide, in this order: an unresolved confirmation, then an unanswered question (both are questions), then the last
+ * agent message with text, and with none the case is [Outcome.Failed]: the user is never left without a word. Any other
+ * status is still running: [Outcome.CostLimit] if [costPaused], else [Outcome.StillRunning].
  */
 internal fun decideOutcome(
     status: CaseStatus,
@@ -77,7 +71,7 @@ private fun outcomeOfHandedBackTurn(events: List<CaseEvent>): Outcome {
     return when {
         pendingAt >= 0 -> {
             val wording = turn.drop(pendingAt + 1).firstOrNull { it.isAgentMessage() }?.let(::textOf)
-            Outcome.Question(wording ?: LumisdataTexts.CONFIRMATION_FALLBACK)
+            Outcome.Question(wording ?: ChatBridgeTexts.CONFIRMATION_FALLBACK)
         }
 
         question != null -> Outcome.Question(renderQuestion(question))
@@ -94,7 +88,7 @@ private fun outcomeOfHandedBackTurn(events: List<CaseEvent>): Outcome {
 
 private fun CaseEvent.isAgentMessage(): Boolean = this is MessageEvent && actor.role == ActorRole.AGENT
 
-/** The text parts of a message joined by a line break, or null when it has none: audio, images and comments are not sent. */
+/** The text parts of a message, or null when it has none: audio, images and comments are not sent. */
 private fun textOf(event: CaseEvent): String? =
     (event as? MessageEvent)
         ?.content

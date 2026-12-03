@@ -77,9 +77,8 @@ interface UserNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     ): List<UserNode>
 
     /**
-     * Non-removed users whose email equals [email], case-insensitively, at most 2: enough to tell a unique match from an
-     * ambiguous one. [email] must already be trimmed, lower-cased and non-blank by the caller: the property is
-     * lower-cased here. A user without an email never matches.
+     * Non-removed users whose email equals [email], case-insensitively; at most 2, enough to tell a unique match from
+     * an ambiguous one. [email] must already be trimmed, lower-cased and non-blank.
      */
     @Query(
         $$"""

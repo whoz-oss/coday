@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import com.ninjasquad.springmockk.MockkBean
 import io.kotest.core.spec.style.StringSpec
@@ -25,32 +25,27 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
 
 /**
- * The endpoint of the Lumisdata bridge through the whole web stack: the security chain, the authentication filter, the
- * controller. The processor is a mock, so what is asserted is what the endpoint decides before any case exists:
- * who is let in, what is acknowledged with which status, and what reaches the processor.
+ * The endpoint of the chat bridge through the whole web stack (security chain, authentication filter, controller), with
+ * the processor mocked: who is let in, what is acknowledged with which status, and what reaches the processor.
  *
- * The bridge is switched on for this context only, with test credentials that are not secrets.
- *
- * **No user is created by a request to the bridge** (AC-sec1): the application resolves, and auto-creates, the user of
- * every other request, in local mode from the OS user and in auth mode from `X-External-User-Id`. The specs count the
- * users in the database around a bridge request, and prove the count can move with a control request to another
- * endpoint, so that "no user" is not the vacuous result of a counter that never changes.
+ * A bridge request must not create a user. A control request to another endpoint shows the user count can move, so that
+ * "no user" is not the vacuous result of a counter that never changes.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = [
-        "agentos.lumisdata.enabled=true",
-        "agentos.lumisdata.inbound-token=test-inbound-token",
-        "agentos.lumisdata.signing-secret=test-signing-secret-0123456789abcdef",
-        "agentos.lumisdata.answer-url=http://localhost:9/product/answers",
-        "agentos.lumisdata.namespace-id=10000000-0000-0000-0000-000000000001",
-        "agentos.lumisdata.agent-name=Astra",
+        "agentos.chat-bridge.enabled=true",
+        "agentos.chat-bridge.inbound-token=test-inbound-token",
+        "agentos.chat-bridge.signing-secret=test-signing-secret-0123456789abcdef",
+        "agentos.chat-bridge.answer-url=http://localhost:9/product/answers",
+        "agentos.chat-bridge.namespace-id=10000000-0000-0000-0000-000000000001",
+        "agentos.chat-bridge.agent-name=Astra",
     ],
 )
 @AutoConfigureMockMvc
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
-class LumisdataControllerMvcIntegrationSpec : StringSpec() {
+class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
 
     @Autowired lateinit var mockMvc: MockMvc
@@ -59,7 +54,7 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
 
     @Autowired lateinit var driver: Driver
 
-    @MockkBean lateinit var processor: LumisdataEventProcessor
+    @MockkBean lateinit var processor: ChatBridgeEventProcessor
 
     private val token = "test-inbound-token"
     private val secret = "test-signing-secret-0123456789abcdef"
@@ -78,16 +73,16 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
         authorization: String? = "Bearer $token",
         timestamp: String? = now(),
         signatureSecret: String = secret,
-        signature: String? = LumisdataSignature.sign(signatureSecret, timestamp ?: "0", body.toByteArray(Charsets.UTF_8)),
+        signature: String? = ChatBridgeSignature.sign(signatureSecret, timestamp ?: "0", body.toByteArray(Charsets.UTF_8)),
         extraHeaders: Map<String, String> = emptyMap(),
     ) = mockMvc.perform(
-        post(LumisdataPaths.EVENTS_PATH)
+        post(ChatBridgePaths.EVENTS_PATH)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body.toByteArray(Charsets.UTF_8))
             .apply {
                 authorization?.let { header("Authorization", it) }
-                timestamp?.let { header(LumisdataSignature.TIMESTAMP_HEADER, it) }
-                signature?.let { header(LumisdataSignature.SIGNATURE_HEADER, it) }
+                timestamp?.let { header(ChatBridgeSignature.TIMESTAMP_HEADER, it) }
+                signature?.let { header(ChatBridgeSignature.SIGNATURE_HEADER, it) }
                 extraHeaders.forEach { (name, value) -> header(name, value) }
             },
     )
@@ -98,10 +93,6 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
             clearMocks(processor)
             every { processor.accept(any()) } returns true
         }
-
-        // -------------------------------------------------------------------------
-        // AC9: unauthenticated
-        // -------------------------------------------------------------------------
 
         "a request without any authentication is refused with 401 and reaches nobody" {
             val body = message()
@@ -136,7 +127,7 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
         "a body altered after it was signed is refused with 401" {
             val timestamp = now()
             val signed = message(eventId = "signed")
-            val signature = LumisdataSignature.sign(secret, timestamp, signed.toByteArray(Charsets.UTF_8))
+            val signature = ChatBridgeSignature.sign(secret, timestamp, signed.toByteArray(Charsets.UTF_8))
 
             send(message(eventId = "altered"), timestamp = timestamp, signature = signature).andExpect(status().isUnauthorized)
 
@@ -152,6 +143,16 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
             verify(exactly = 0) { processor.accept(any()) }
         }
 
+        "a body over the cap is refused with 401 and reaches nobody, even when it is properly signed" {
+            val padding = "x".repeat(ChatBridgeController.MAX_BODY_BYTES)
+            val oversized = message(extra = ""","padding":"$padding"""")
+
+            (oversized.toByteArray(Charsets.UTF_8).size > ChatBridgeController.MAX_BODY_BYTES) shouldBe true
+            send(oversized).andExpect(status().isUnauthorized)
+
+            verify(exactly = 0) { processor.accept(any()) }
+        }
+
         "a request that is refused says nothing: an empty body" {
             val body = send(message(), authorization = "Bearer nope").andReturn().response.contentAsString
 
@@ -159,15 +160,11 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
         }
 
         "an empty request is refused with 401, not an error" {
-            mockMvc.perform(post(LumisdataPaths.EVENTS_PATH)).andExpect(status().isUnauthorized)
+            mockMvc.perform(post(ChatBridgePaths.EVENTS_PATH)).andExpect(status().isUnauthorized)
         }
 
-        // -------------------------------------------------------------------------
-        // Acknowledgements
-        // -------------------------------------------------------------------------
-
         "a valid signed message is acknowledged with 202 and handed to the processor" {
-            val event = slot<LumisdataEvent>()
+            val event = slot<ChatBridgeEvent>()
             every { processor.accept(capture(event)) } returns true
 
             send(message(eventId = "event-42")).andExpect(status().isAccepted)
@@ -218,12 +215,8 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(status().isAccepted)
         }
 
-        // -------------------------------------------------------------------------
-        // AC-sec2: the request does not choose where things go
-        // -------------------------------------------------------------------------
-
         "a callback URL, a namespace or an agent in the body is accepted and never read" {
-            val event = slot<LumisdataEvent>()
+            val event = slot<ChatBridgeEvent>()
             every { processor.accept(capture(event)) } returns true
             val hostile =
                 message(
@@ -235,15 +228,11 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
             send(hostile).andExpect(status().isAccepted)
 
             // The event type has no field for any of them, so the processor cannot see them.
-            LumisdataEvent::class.java.declaredFields.map { it.name }.toSet().intersect(
+            ChatBridgeEvent::class.java.declaredFields.map { it.name }.toSet().intersect(
                 setOf("answerUrl", "callbackUrl", "namespaceId", "agentName"),
             ) shouldBe emptySet()
             event.captured.eventId shouldBe "event-1"
         }
-
-        // -------------------------------------------------------------------------
-        // AC-sec1: no user is resolved or created for the bridge
-        // -------------------------------------------------------------------------
 
         "a request to another endpoint resolves, and creates, the caller: the control that makes the next checks mean something" {
             userRepository.count() shouldBe 0L
@@ -279,13 +268,35 @@ class LumisdataControllerMvcIntegrationSpec : StringSpec() {
             userRepository.count() shouldBe 0L
         }
 
+        "the events URL is the chat-bridge one, and the earlier vendor-named URL is not mapped" {
+            ChatBridgePaths.EVENTS_PATH shouldBe "/api/integrations/chat-bridge/events"
+
+            val body = message()
+            val timestamp = now()
+            val status =
+                mockMvc
+                    .perform(
+                        post("/api/integrations/lumisdata/events")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.toByteArray(Charsets.UTF_8))
+                            .header("Authorization", "Bearer $token")
+                            .header(ChatBridgeSignature.TIMESTAMP_HEADER, timestamp)
+                            .header(ChatBridgeSignature.SIGNATURE_HEADER, ChatBridgeSignature.sign(secret, timestamp, body.toByteArray(Charsets.UTF_8))),
+                    ).andReturn()
+                    .response
+                    .status
+
+            (status in setOf(202, 204, 401)) shouldBe false
+            verify(exactly = 0) { processor.accept(any()) }
+        }
+
         "the path of the bridge is the one of the exemption of the authentication filter" {
-            LumisdataPaths.EVENTS_PATH shouldBe "/api/integrations/lumisdata/events"
-            LumisdataPaths.EVENTS_PATH.startsWith(LumisdataPaths.BASE_PATH_PREFIX) shouldBe true
+            ChatBridgePaths.EVENTS_PATH shouldBe "/api/integrations/chat-bridge/events"
+            ChatBridgePaths.EVENTS_PATH.startsWith(ChatBridgePaths.BASE_PATH_PREFIX) shouldBe true
         }
 
         "no id of user is invented: the processor receives the event as the bridge sent it, nothing else" {
-            val event = slot<LumisdataEvent>()
+            val event = slot<ChatBridgeEvent>()
             every { processor.accept(capture(event)) } returns true
 
             send(message(), extraHeaders = mapOf("X-External-User-Id" to "intruder@example.com")).andExpect(status().isAccepted)

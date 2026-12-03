@@ -17,11 +17,8 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
 
 /**
- * [UserRepository.findActiveByEmail] against the embedded Neo4j harness: the lookup of the Lumisdata bridge, which finds
- * a person by their email and nothing else.
- *
- * It must be case-insensitive, ignore removed users, tell a unique match from an ambiguous one (at most two results),
- * match the whole email and not a part of it, and never match a user without an email.
+ * [UserRepository.findActiveByEmail] against the embedded Neo4j harness: case-insensitive, ignores removed users, at
+ * most two results, whole-email match only, and never matches a user without an email.
  */
 @SpringBootTest
 @ActiveProfiles("test", "embedded-neo4j")

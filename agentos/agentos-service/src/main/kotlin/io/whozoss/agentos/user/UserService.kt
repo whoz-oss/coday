@@ -45,11 +45,8 @@ interface UserService : EntityService<User, String> {
     ): List<User>
 
     /**
-     * Non-removed users whose email equals [email], ignoring case and surrounding whitespace; at most 2, which is
-     * enough to tell a unique match from an ambiguous one. A blank [email] matches nobody.
-     *
-     * Never creates a user. Reserved to the Lumisdata bridge, which acts for a person it only knows by email: it is
-     * exposed by no controller.
+     * Non-removed users whose email equals [email], ignoring case and whitespace; at most 2, enough to tell a unique
+     * match from an ambiguous one. Never creates a user. Reserved to the chat bridge: exposed by no controller.
      */
     fun findActiveByEmail(email: String): List<User>
 

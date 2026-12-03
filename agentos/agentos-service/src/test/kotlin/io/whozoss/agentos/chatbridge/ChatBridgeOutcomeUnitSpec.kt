@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -24,12 +24,10 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.util.UUID
 
 /**
- * [decideOutcome]: what is said to the Slack user once the first turn of a case handed back. Pure, no coroutine.
- *
- * The events are built the way a real turn records them: the user message, the agent selection, the running and
- * finished markers around what the agent said and did.
+ * [decideOutcome]: what is said once the first turn of a case handed back. Events are built the way a real turn records
+ * them.
  */
-class LumisdataOutcomeUnitSpec :
+class ChatBridgeOutcomeUnitSpec :
     StringSpec({
         val namespaceId = UUID.randomUUID()
         val caseId = UUID.randomUUID()
@@ -62,10 +60,6 @@ class LumisdataOutcomeUnitSpec :
             )
 
         fun idle(vararg events: CaseEvent): Outcome = decideOutcome(CaseStatus.IDLE, events.toList())
-
-        // -------------------------------------------------------------------------
-        // AC2: the answer is the final agent message, and only it
-        // -------------------------------------------------------------------------
 
         "the answer is the final agent message, with none of the steps that led to it" {
             val outcome =
@@ -147,10 +141,6 @@ class LumisdataOutcomeUnitSpec :
             outcome shouldBe Outcome.Failed
         }
 
-        // -------------------------------------------------------------------------
-        // AC7: the agent waits for the user
-        // -------------------------------------------------------------------------
-
         "an unresolved pending confirmation is a question, worded by the agent message that follows it" {
             val outcome =
                 idle(
@@ -168,7 +158,7 @@ class LumisdataOutcomeUnitSpec :
         "a pending confirmation with no agent text still asks, with a fixed sentence" {
             val outcome = idle(userMessage("delete the report"), selected, pending(), finished)
 
-            outcome shouldBe Outcome.Question(LumisdataTexts.CONFIRMATION_FALLBACK)
+            outcome shouldBe Outcome.Question(ChatBridgeTexts.CONFIRMATION_FALLBACK)
         }
 
         "a resolved confirmation is not a question" {
@@ -239,19 +229,16 @@ class LumisdataOutcomeUnitSpec :
             outcome shouldBe Outcome.Answer("No answer needed, I picked Room A.")
         }
 
-        "the invitation to the web follows a question, with the link of the case when there is one" {
+        "the invitation to the web follows a question after a blank line, and the link only after the full sentence" {
             val outcome = Outcome.Question("Which room?")
+            val link = "https://astra.example.com/agentos/home?ns=n&case=c"
+            val sentence =
+                "Which room?\n\nAstra needs your answer to continue. You'll find this conversation in Astra on Whoz.\n" +
+                    "Conversation history isn't available in chat yet: each message starts a new conversation."
 
-            LumisdataTexts.render(outcome, link = null) shouldBe
-                "Which room?\n\nAstra is waiting for your answer: please continue in Astra on the web."
-            LumisdataTexts.render(outcome, link = "https://astra.example.com/agentos/home?ns=n&case=c") shouldBe
-                "Which room?\n\nAstra is waiting for your answer: please continue in Astra on the web: " +
-                "https://astra.example.com/agentos/home?ns=n&case=c"
+            ChatBridgeTexts.render(outcome, link = null) shouldBe sentence
+            ChatBridgeTexts.render(outcome, link = link) shouldBe "$sentence\n$link"
         }
-
-        // -------------------------------------------------------------------------
-        // AC8: an error is never silenced
-        // -------------------------------------------------------------------------
 
         "a case in error or killed is a failure, whatever it recorded" {
             val events = listOf(userMessage("hi"), selected, agentSays("almost there"))
@@ -292,15 +279,55 @@ class LumisdataOutcomeUnitSpec :
                     Outcome.StillRunning,
                 )
 
-            outcomes.forEach { LumisdataTexts.render(it, link = null).isNotBlank() shouldBe true }
+            outcomes.forEach { ChatBridgeTexts.render(it, link = null).isNotBlank() shouldBe true }
         }
 
-        "the texts that point to the web end with the link of the case, or with a full stop without one" {
+        "a failure and a cost limit render the error sentence exactly, with the link on its own line after it" {
             val link = "https://astra.example.com/agentos/home?ns=n&case=c"
+            val sentence = "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz."
 
-            listOf(Outcome.Failed, Outcome.CostLimit, Outcome.StillRunning).forEach { outcome ->
-                LumisdataTexts.render(outcome, link = null).endsWith("on the web.") shouldBe true
-                LumisdataTexts.render(outcome, link = link).endsWith("on the web: $link") shouldBe true
+            listOf(Outcome.Failed, Outcome.CostLimit).forEach { outcome ->
+                ChatBridgeTexts.render(outcome, link = null) shouldBe sentence
+                ChatBridgeTexts.render(outcome, link = link) shouldBe "$sentence\n$link"
             }
+        }
+
+        "a case still running renders the derived still-running sentence exactly, with the link on its own line after it" {
+            val link = "https://astra.example.com/agentos/home?ns=n&case=c"
+            val sentence = "Astra is still working on your request. You'll find the answer in Astra on Whoz."
+
+            ChatBridgeTexts.render(Outcome.StillRunning, link = null) shouldBe sentence
+            ChatBridgeTexts.render(Outcome.StillRunning, link = link) shouldBe "$sentence\n$link"
+        }
+
+        "the answer of the agent is posted as written, never with a link" {
+            ChatBridgeTexts.render(Outcome.Answer("You have 3 missions."), link = "https://astra.example.com/x") shouldBe
+                "You have 3 missions."
+        }
+
+        "the confirmation fallback is derived, and is followed by the invitation to continue" {
+            ChatBridgeTexts.render(Outcome.Question(ChatBridgeTexts.CONFIRMATION_FALLBACK), link = null) shouldBe
+                "Astra needs your confirmation to continue.\n\n" +
+                "Astra needs your answer to continue. You'll find this conversation in Astra on Whoz.\n" +
+                "Conversation history isn't available in chat yet: each message starts a new conversation."
+        }
+
+        "the work-in-progress notice is a derived constant, and only a question carries it" {
+            ChatBridgeTexts.WIP_NOTICE shouldBe "Conversation history isn't available in chat yet: each message starts a new conversation."
+            listOf(Outcome.Answer("a"), Outcome.Failed, Outcome.CostLimit, Outcome.StillRunning).forEach {
+                ChatBridgeTexts.render(it, link = "https://astra.example.com/x").contains(ChatBridgeTexts.WIP_NOTICE) shouldBe false
+            }
+        }
+
+        // Literal copies of the sentences of WZ-36398: rewording one of them must fail the build, not pass silently.
+        "the four sentences of the ticket are unchanged, character for character" {
+            ChatBridgeTexts.ACCOUNT_NOT_FOUND shouldBe
+                "I couldn't find a Whoz account matching your email address. Open Astra in Whoz once, or contact your Whoz administrator."
+            ChatBridgeTexts.ACCESS_DENIED shouldBe
+                "You don't have access to Astra in this Whoz workspace. Please contact your Whoz administrator."
+            ChatBridgeTexts.CONTINUE_ON_WEB shouldBe
+                "Astra needs your answer to continue. You'll find this conversation in Astra on Whoz."
+            ChatBridgeTexts.ERROR shouldBe
+                "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz."
         }
     })

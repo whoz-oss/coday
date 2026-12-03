@@ -32,8 +32,8 @@ interface UserRepository : EntityRepository<User, String> {
     ): List<User>
 
     /**
-     * Non-removed users whose email equals [email], ignoring case and surrounding whitespace; at most 2, which is
-     * enough to tell a unique match from an ambiguous one. A blank [email] matches nobody.
+     * Non-removed users whose email equals [email], ignoring case and whitespace; at most 2, enough to tell a unique
+     * match from an ambiguous one. A blank [email] matches nobody.
      */
     fun findActiveByEmail(email: String): List<User>
 

@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import mu.KLogging
@@ -12,30 +12,23 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
-/**
- * Posts an answer to the Lumisdata bridge. A seam of its own so that the processor is tested without any network.
- *
- * An implementation never throws: whether the bridge received the answer must not change what happens to the case.
- */
-fun interface LumisdataAnswerClient {
+/** Posts an answer to the bridge. Never throws: whether the bridge got it must not change what happens to the case. */
+fun interface ChatBridgeAnswerClient {
     fun post(callback: AnswerCallback)
 }
 
 /**
- * [LumisdataAnswerClient] over `java.net.http`, signing each body like the bridge signs its own requests (same secret,
- * same two headers, see [LumisdataSignature]).
- *
- * **One attempt, no retry**, bounded by [LumisdataProperties.answerTimeoutMs]. A failure is logged with the event id and
- * a status or an exception class: never the body, the markdown or an email. Redirects are not followed, so a signed body
- * never goes anywhere but the configured URL.
+ * Signs each body like the bridge signs its own requests ([ChatBridgeSignature]). One attempt, no retry. A failure logs
+ * the event id and a status or exception class, never the body or an email. Redirects are not followed, so a signed
+ * body goes nowhere but the configured URL.
  */
 @Component
-@ConditionalOnProperty(prefix = "agentos.lumisdata", name = ["enabled"], havingValue = "true")
-class HttpLumisdataAnswerClient(
-    private val properties: LumisdataProperties,
+@ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
+class HttpChatBridgeAnswerClient(
+    private val properties: ChatBridgeProperties,
     private val objectMapper: ObjectMapper,
     private val clock: Clock,
-) : LumisdataAnswerClient {
+) : ChatBridgeAnswerClient {
     private val httpClient: HttpClient =
         HttpClient
             .newBuilder()
@@ -53,8 +46,8 @@ class HttpLumisdataAnswerClient(
                         .newBuilder(URI.create(properties.answerUrl.trim()))
                         .timeout(Duration.ofMillis(properties.answerTimeoutMs))
                         .header("Content-Type", "application/json; charset=UTF-8")
-                        .header(LumisdataSignature.TIMESTAMP_HEADER, timestamp)
-                        .header(LumisdataSignature.SIGNATURE_HEADER, LumisdataSignature.sign(properties.signingSecret, timestamp, body))
+                        .header(ChatBridgeSignature.TIMESTAMP_HEADER, timestamp)
+                        .header(ChatBridgeSignature.SIGNATURE_HEADER, ChatBridgeSignature.sign(properties.signingSecret, timestamp, body))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                         .build()
                 val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
@@ -66,7 +59,7 @@ class HttpLumisdataAnswerClient(
                 e::class.java.simpleName
             }
         if (outcome != null) {
-            logger.warn { "[Lumisdata] answer for event ${loggableId(callback.eventId)} not delivered: $outcome" }
+            logger.warn { "[ChatBridge] answer for event ${loggableId(callback.eventId)} not delivered: $outcome" }
         }
     }
 

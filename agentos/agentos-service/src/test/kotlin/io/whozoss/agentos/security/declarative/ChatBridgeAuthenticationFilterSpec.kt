@@ -6,7 +6,7 @@ import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.whozoss.agentos.lumisdata.LumisdataPaths
+import io.whozoss.agentos.chatbridge.ChatBridgePaths
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -17,14 +17,10 @@ import org.springframework.security.core.context.SecurityContextHolder
 import java.util.UUID
 
 /**
- * The paths [AgentOsAuthenticationFilter] resolves a user for, and the ones it does not.
- *
- * Resolving the user is not harmless: [UserService.getCurrentUser] auto-creates a user. The Lumisdata bridge endpoint is
- * therefore exempted, so that a request to it (which authenticates the bridge, not a user) never resolves nor creates
- * one, whatever identity header it carries. The exemption is narrow: every other path, the neighbours of the bridge
- * path included, still resolves its user as before.
+ * The paths [AgentOsAuthenticationFilter] resolves a user for, and the ones it does not. The bridge endpoint is exempt,
+ * since resolving a user auto-creates one; the exemption is narrow, so its neighbours still resolve theirs.
  */
-class LumisdataAuthenticationFilterSpec :
+class ChatBridgeAuthenticationFilterSpec :
     StringSpec({
         val userService = mockk<UserService>()
         val filter = AgentOsAuthenticationFilter(userService)
@@ -52,34 +48,61 @@ class LumisdataAuthenticationFilterSpec :
         }
 
         "a request to the bridge endpoint resolves no user, and still reaches the controller" {
-            call(LumisdataPaths.EVENTS_PATH)
+            call(ChatBridgePaths.EVENTS_PATH)
 
             verify(exactly = 0) { userService.getCurrentUser() }
             chainReached shouldBe true
         }
 
         "an identity header on the bridge endpoint changes nothing: no user is resolved" {
-            call(LumisdataPaths.EVENTS_PATH, identityHeader = "intruder@example.com")
+            call(ChatBridgePaths.EVENTS_PATH, identityHeader = "intruder@example.com")
 
             verify(exactly = 0) { userService.getCurrentUser() }
             SecurityContextHolder.getContext().authentication shouldBe null
             chainReached shouldBe true
         }
 
+        "the literal URL of the bridge is exempted, and the URL of the previous vendor-named path is not" {
+            call("/api/integrations/chat-bridge/events")
+            verify(exactly = 0) { userService.getCurrentUser() }
+
+            call("/api/integrations/lumisdata/events")
+            verify(exactly = 1) { userService.getCurrentUser() }
+        }
+
         "everything below the bridge path is exempted, and the path itself" {
-            call(LumisdataPaths.BASE_PATH)
-            call("${LumisdataPaths.BASE_PATH}/")
-            call("${LumisdataPaths.BASE_PATH}/anything/else")
+            call(ChatBridgePaths.BASE_PATH)
+            call("${ChatBridgePaths.BASE_PATH}/")
+            call("${ChatBridgePaths.BASE_PATH}/anything/else")
 
             verify(exactly = 0) { userService.getCurrentUser() }
         }
 
         "a sibling of the bridge path is not exempted: the prefix is a directory, not a string" {
-            call("/api/integrations/lumisdata-evil/events")
-            call("/api/integrations/lumisdataX")
+            call("/api/integrations/chat-bridge-evil/events")
+            call("/api/integrations/chat-bridgeX")
             call("/api/integrations")
 
             verify(exactly = 3) { userService.getCurrentUser() }
+        }
+
+        // MVC maps the decoded path, so the filter must compare that one; ChatBridgePathEncodingIntegrationSpec is the
+        // real-container twin.
+        "the bridge path written with percent-encoded characters is exempted like the plain one" {
+            call("/api/integrations/%63hat-bridge/events", identityHeader = "intruder@example.com")
+            call("/api/integrations/chat%2Dbridge/events")
+            call("/api/%69ntegrations/chat-bridge/events")
+            call("/api/integrations/chat-bridge/%65vents")
+            call("/%6Danagement/health")
+
+            verify(exactly = 0) { userService.getCurrentUser() }
+        }
+
+        "an encoded sibling of the bridge path is still not exempted" {
+            call("/api/integrations/%63hat-bridge-evil/events")
+            call("/API/integrations/chat-bridge/events")
+
+            verify(exactly = 2) { userService.getCurrentUser() }
         }
 
         "another endpoint still resolves its user, as before" {
@@ -105,6 +128,6 @@ class LumisdataAuthenticationFilterSpec :
             }
 
             (authenticationSeenOn("/api/cases") is AgentOsAuthentication) shouldBe true
-            authenticationSeenOn(LumisdataPaths.EVENTS_PATH) shouldBe null
+            authenticationSeenOn(ChatBridgePaths.EVENTS_PATH) shouldBe null
         }
     })

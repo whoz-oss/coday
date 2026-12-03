@@ -120,12 +120,10 @@ interface CaseService : EntityService<Case, UUID> {
     fun hasRunningExecutions(caseIds: Collection<UUID>): Boolean = caseIds.any { findActiveRuntime(it)?.isRunning() == true }
 
     /**
-     * Whether the run of [caseId] is held at its cost threshold, waiting for a human decision. False when usage
-     * tracking is off. The status of such a run stays RUNNING, so this is the only way to tell it from a busy one.
-     *
-     * [CaseServiceImpl] answers it, as the implementation of the same operation of
-     * [io.whozoss.agentos.delegation.SubCaseManager]; it is declared here too so that a caller that watches a case
-     * (the Lumisdata bridge) needs no second collaborator. The default keeps every other implementation compiling.
+     * Whether the run of [caseId] is held at its cost threshold, waiting for a human decision. Its status stays RUNNING,
+     * so this is the only way to tell it from a busy one. Declared here as well as on
+     * [io.whozoss.agentos.delegation.SubCaseManager] so that a caller that watches a case needs no second collaborator;
+     * the default keeps other implementations compiling.
      */
     fun isCostPaused(caseId: UUID): Boolean = false
 

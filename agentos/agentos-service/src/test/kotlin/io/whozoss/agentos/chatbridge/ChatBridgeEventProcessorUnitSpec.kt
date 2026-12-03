@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -17,6 +17,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.caseFlow.SessionContextKeys
+import io.whozoss.agentos.config.ObjectMapperConfiguration
 import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.permissions.Action
@@ -45,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -53,19 +55,13 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Unit tests for [LumisdataEventProcessor], driven through [LumisdataEventProcessor.process] (the work of one accepted
- * event) and [LumisdataEventProcessor.accept] (the claim of its id). No Spring context, no network, no Neo4j.
- *
- * **The world of a test** (`Fixture`): one user, `jane@acme.com`, who reads the namespace and has the agent `Astra`
- * deployed; a case service that creates cases, remembers what it was asked, and whose cases are IDLE with an answer of
- * the agent; no context provider; and a client that records the answers instead of posting them. A test changes only
- * what it is about. The user service is strict on purpose: it knows `findActiveByEmail` and nothing else, so a call to
- * anything that could resolve or create a user by another way fails the event.
- *
- * `process` is called inside `runTest`, so the waits of the watch run on virtual time.
+ * Unit tests for [ChatBridgeEventProcessor], through `process` (the work of one event) and `accept` (the claim of its
+ * id). No Spring context, no network. `Fixture` is the default world: one user who reads the namespace and has the
+ * agent deployed, cases that end IDLE with an answer, and a client that records instead of posting. The user service
+ * knows `findActiveByEmail` only, so any other way to resolve or create a user fails the event.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class LumisdataEventProcessorUnitSpec :
+class ChatBridgeEventProcessorUnitSpec :
     StringSpec({
         val namespaceId: UUID = UUID.randomUUID()
         val jane = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "jane-ext", email = "jane@acme.com", firstname = "Jane", lastname = "Doe")
@@ -100,7 +96,7 @@ class LumisdataEventProcessorUnitSpec :
         }
 
         /** Records what would have been posted to the bridge. */
-        class RecordingClient : LumisdataAnswerClient {
+        class RecordingClient : ChatBridgeAnswerClient {
             val posted = CopyOnWriteArrayList<AnswerCallback>()
             var failure: Throwable? = null
 
@@ -113,8 +109,8 @@ class LumisdataEventProcessorUnitSpec :
         }
 
         class Fixture(
-            val properties: LumisdataProperties =
-                LumisdataProperties(
+            val properties: ChatBridgeProperties =
+                ChatBridgeProperties(
                     enabled = true,
                     inboundToken = "token",
                     signingSecret = "secret",
@@ -180,7 +176,7 @@ class LumisdataEventProcessorUnitSpec :
                 }
             val broadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
             val processor =
-                LumisdataEventProcessor(
+                ChatBridgeEventProcessor(
                     userService = userService,
                     permissionService = permissionService,
                     agentConfigService = agentConfigService,
@@ -201,16 +197,12 @@ class LumisdataEventProcessorUnitSpec :
             eventId: String = "event-1",
             email: String? = "jane@acme.com",
             text: String = "What are my missions?",
-        ) = LumisdataEvent(
+        ) = ChatBridgeEvent(
             eventId = eventId,
             type = "MESSAGE",
-            identity = LumisdataEvent.Identity(email = email),
-            input = LumisdataEvent.Input(type = "TEXT", text = text),
+            identity = ChatBridgeEvent.Identity(email = email),
+            input = ChatBridgeEvent.Input(type = "TEXT", text = text),
         )
-
-        // -------------------------------------------------------------------------
-        // AC1 / AC2: a case for the user, and its answer
-        // -------------------------------------------------------------------------
 
         "a message of a known user creates a case in the configured namespace, addressed to the agent, as that user" {
             runTest {
@@ -329,7 +321,7 @@ class LumisdataEventProcessorUnitSpec :
                 val f =
                     Fixture(
                         properties =
-                            LumisdataProperties(
+                            ChatBridgeProperties(
                                 enabled = true,
                                 inboundToken = "t",
                                 signingSecret = "s",
@@ -349,10 +341,6 @@ class LumisdataEventProcessorUnitSpec :
             }
         }
 
-        // -------------------------------------------------------------------------
-        // AC3: one message, one case
-        // -------------------------------------------------------------------------
-
         "two events create two distinct cases and get two answers" {
             runTest {
                 val f = Fixture()
@@ -370,10 +358,6 @@ class LumisdataEventProcessorUnitSpec :
             }
         }
 
-        // -------------------------------------------------------------------------
-        // AC4: unknown user
-        // -------------------------------------------------------------------------
-
         "an email that matches no user gets the account-not-found text, no case, and no user is created" {
             runTest {
                 val f = Fixture()
@@ -382,7 +366,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.ACCOUNT_NOT_FOUND
+                f.markdown() shouldBe ChatBridgeTexts.ACCOUNT_NOT_FOUND
                 f.client.posted.single().answers.single().answerId shouldBe null
                 verify(exactly = 0) { f.userService.resolveOrCreateByExternalId(any()) }
                 verify(exactly = 0) { f.userService.createByExternalIds(any()) }
@@ -399,7 +383,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.ACCOUNT_NOT_FOUND
+                f.markdown() shouldBe ChatBridgeTexts.ACCOUNT_NOT_FOUND
             }
         }
 
@@ -412,15 +396,11 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event(eventId = "e3").copy(identity = null))
 
                 f.created shouldContainExactly emptyList()
-                f.client.posted.map { it.answers.single().markdown }.toSet() shouldBe setOf(LumisdataTexts.ACCOUNT_NOT_FOUND)
+                f.client.posted.map { it.answers.single().markdown }.toSet() shouldBe setOf(ChatBridgeTexts.ACCOUNT_NOT_FOUND)
                 f.client.posted.size shouldBe 3
                 verify(exactly = 0) { f.userService.findActiveByEmail(any()) }
             }
         }
-
-        // -------------------------------------------------------------------------
-        // AC5: no access
-        // -------------------------------------------------------------------------
 
         "a user who cannot read the namespace gets the access-denied text and no case" {
             runTest {
@@ -430,7 +410,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.ACCESS_DENIED
+                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
                 verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
             }
         }
@@ -443,7 +423,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.ACCESS_DENIED
+                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
             }
         }
 
@@ -455,13 +435,9 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.ACCESS_DENIED
+                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
             }
         }
-
-        // -------------------------------------------------------------------------
-        // AC10: duplicates
-        // -------------------------------------------------------------------------
 
         "an event id already accepted is acknowledged again but processed once" {
             val f = Fixture()
@@ -526,10 +502,6 @@ class LumisdataEventProcessorUnitSpec :
             f.processor.accept(event(eventId = "a")) shouldBe true
         }
 
-        // -------------------------------------------------------------------------
-        // AC11: the bridge is down
-        // -------------------------------------------------------------------------
-
         "a client that fails leaves the case created and does not break the next event" {
             val f = Fixture()
             f.client.failure = RuntimeException("bridge down")
@@ -543,10 +515,6 @@ class LumisdataEventProcessorUnitSpec :
             f.client.posted.map { it.eventId } shouldContainExactly listOf("e1", "e2")
         }
 
-        // -------------------------------------------------------------------------
-        // Failures before or while the case starts
-        // -------------------------------------------------------------------------
-
         "a context that cannot be resolved creates no case, and the user is told" {
             runTest {
                 listOf<UserContextResult>(
@@ -559,7 +527,7 @@ class LumisdataEventProcessorUnitSpec :
                     f.processor.process(event())
 
                     f.created shouldContainExactly emptyList()
-                    f.markdown() shouldBe LumisdataTexts.error(null)
+                    f.markdown() shouldBe ChatBridgeTexts.ERROR
                     f.markdown() shouldNotContain "secret"
                 }
             }
@@ -573,7 +541,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -586,7 +554,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.deleted shouldContainExactly listOf(f.created.single().id)
                 verify(exactly = 0) { f.caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any()) }
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -598,7 +566,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.deleted shouldContainExactly listOf(f.created.single().id)
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -610,7 +578,7 @@ class LumisdataEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.deleted shouldContainExactly emptyList()
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -621,14 +589,10 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
                 f.markdown() shouldNotContain "jane@acme.com"
             }
         }
-
-        // -------------------------------------------------------------------------
-        // Watching the case (virtual time)
-        // -------------------------------------------------------------------------
 
         "a case that ended in error is a failure text, with the case id" {
             runTest {
@@ -637,7 +601,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
                 f.client.posted.single().answers.single().answerId shouldBe f.created.single().id.toString()
             }
         }
@@ -649,7 +613,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -661,7 +625,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -673,7 +637,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.error(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
             }
         }
 
@@ -704,7 +668,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.stillRunning(null)
+                f.markdown() shouldBe ChatBridgeTexts.STILL_RUNNING
                 f.created.size shouldBe 1
             }
         }
@@ -717,7 +681,7 @@ class LumisdataEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe LumisdataTexts.costLimit(null)
+                f.markdown() shouldBe ChatBridgeTexts.ERROR
                 verify(exactly = 1) { f.caseService.isCostPaused(f.created.single().id) }
             }
         }
@@ -745,13 +709,109 @@ class LumisdataEventProcessorUnitSpec :
 
                 val caseId = f.created.single().id
                 f.markdown() shouldBe
-                    "Which room?\n\nAstra is waiting for your answer: please continue in Astra on the web: " +
+                    "Which room?\n\nAstra needs your answer to continue. You'll find this conversation in Astra on Whoz.\n" +
+                    "Conversation history isn't available in chat yet: each message starts a new conversation.\n" +
                     "https://astra.example.com/agentos/home?ns=$namespaceId&case=$caseId"
             }
         }
 
+        "an event body that carries a callback URL, a namespace and an agent is processed with the configured ones only" {
+            runTest {
+                val f = Fixture()
+                val hostile =
+                    """
+                    {"eventId":"hostile-1","type":"MESSAGE",
+                     "answerUrl":"https://evil.example.com/steal","callbackUrl":"https://evil.example.com",
+                     "namespaceId":"99999999-9999-9999-9999-999999999999","agentName":"Evil",
+                     "identity":{"email":"jane@acme.com","namespaceId":"99999999-9999-9999-9999-999999999999"},
+                     "input":{"type":"TEXT","text":"What are my missions?","agentName":"Evil"}}
+                    """.trimIndent()
+                val appObjectMapper = ObjectMapperConfiguration().jacksonObjectMapper(Jackson2ObjectMapperBuilder())
+                val contentSlot = slot<List<MessageContent>>()
+
+                f.processor.process(appObjectMapper.readValue(hostile, ChatBridgeEvent::class.java))
+
+                f.created.single().namespaceId shouldBe namespaceId
+                verify(exactly = 1) { f.caseService.addMessage(caseId = f.created.single().id, actor = any(), content = capture(contentSlot)) }
+                contentSlot.captured shouldBe listOf(MessageContent.Text("@Astra What are my missions?"))
+                verify(exactly = 0) { f.agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(not(namespaceId), any(), any()) }
+                verify(exactly = 0) { f.agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(any(), any(), not("Astra")) }
+                f.client.posted.single().eventId shouldBe "hostile-1"
+                f.markdown() shouldBe "You have 3 missions."
+            }
+        }
+
+        "a runtime already IDLE with its answer when the watch starts posts that answer, once" {
+            runTest {
+                val f = Fixture()
+                f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.IDLE) }
+
+                f.processor.process(event())
+
+                f.client.posted.size shouldBe 1
+                f.markdown() shouldBe "You have 3 missions."
+                f.client.posted.single().answers.single().answerId shouldBe f.created.single().id.toString()
+            }
+        }
+
+        "a runtime still CREATED or PENDING when the watch starts is waited for: nothing is posted before it is IDLE, and the answer is read after" {
+            listOf(CaseStatus.CREATED, CaseStatus.PENDING).forEach { initial ->
+                runTest {
+                    val f = Fixture()
+                    val status = MutableStateFlow(initial)
+                    f.runtime = mockk { every { statusFlow } returns status }
+                    // Before the turn hands back the log holds the user message only, so an early read finds no answer.
+                    f.events = { id ->
+                        when (status.value) {
+                            CaseStatus.IDLE -> turn(id, "You have 3 missions.")
+                            else -> turn(id, "unused").take(1)
+                        }
+                    }
+                    launch {
+                        delay(1_500)
+                        status.value = CaseStatus.RUNNING
+                        delay(1_000)
+                        f.client.posted.size shouldBe 0
+                        status.value = CaseStatus.IDLE
+                    }
+
+                    f.processor.process(event())
+
+                    f.client.posted.size shouldBe 1
+                    f.markdown() shouldBe "You have 3 missions."
+                }
+            }
+        }
+
+        "a watch that ends by timeout posts the still-running sentence and the link of the case on its own line, never silence" {
+            runTest {
+                val f = Fixture(properties = Fixture().properties.copy(webBaseUrl = "https://astra.example.com"))
+                f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING) }
+
+                f.processor.process(event())
+
+                f.client.posted.size shouldBe 1
+                f.markdown() shouldBe
+                    "Astra is still working on your request. You'll find the answer in Astra on Whoz.\n" +
+                    "https://astra.example.com/agentos/home?ns=$namespaceId&case=${f.created.single().id}"
+            }
+        }
+
+        "a failure after the case exists posts the error sentence with the link of the case on its own line" {
+            runTest {
+                val f = Fixture(properties = Fixture().properties.copy(webBaseUrl = "https://astra.example.com"))
+                f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.ERROR) }
+
+                f.processor.process(event())
+
+                f.markdown() shouldBe
+                    "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz.\n" +
+                    "https://astra.example.com/agentos/home?ns=$namespaceId&case=${f.created.single().id}"
+            }
+        }
+
         "an enabled bridge that is not configured refuses to start" {
-            val f = Fixture(properties = LumisdataProperties(enabled = true))
+            val f = Fixture(properties = ChatBridgeProperties(enabled = true))
 
             shouldThrow<IllegalStateException> { f.processor.validateConfiguration() }.message shouldContain "inbound-token"
         }

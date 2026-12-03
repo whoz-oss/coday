@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import java.security.MessageDigest
 import java.time.Instant
@@ -7,15 +7,12 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Authentication of the Lumisdata bridge, in both directions: pure functions, no state.
- *
- * A request is signed `v0=` followed by the lowercase hex of `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`,
- * with the timestamp in epoch seconds and the body exactly as sent. The answers AgentOS posts back are signed the same
- * way with the same secret.
- *
- * Every comparison of a secret goes through [MessageDigest.isEqual], and an empty secret never matches (fail closed).
+ * Authentication of the chat bridge in both directions: a request or an answer is signed `v0=` + lowercase hex of
+ * `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`, over the body exactly as sent. All secret comparisons are
+ * constant-time ([MessageDigest.isEqual]) and a blank secret never matches (fail closed).
  */
-object LumisdataSignature {
+object ChatBridgeSignature {
+    /** Wire names of the third-party bridge: its contract, not ours; they never change with our naming. */
     const val TIMESTAMP_HEADER = "X-Lumisdata-Timestamp"
     const val SIGNATURE_HEADER = "X-Lumisdata-Signature"
 
@@ -37,9 +34,8 @@ object LumisdataSignature {
     }
 
     /**
-     * Whether [signatureHeader] is the signature of [rawBody] at the time [timestampHeader] says, and that time is within
-     * [toleranceSeconds] of [now], in either direction. A missing, blank or non-numeric header, a missing `v0=` prefix
-     * and an empty [secret] all give false.
+     * Whether [signatureHeader] signs [rawBody] at [timestampHeader], which must be within [toleranceSeconds] of [now]
+     * either way. Any missing or malformed input gives false.
      */
     fun verify(
         secret: String,
@@ -64,8 +60,8 @@ object LumisdataSignature {
     }
 
     /**
-     * Whether [authorizationHeader] is `Bearer ` followed by the [expected] token. A blank [expected] token never
-     * matches, so an unconfigured token cannot be guessed by sending nothing.
+     * Whether [authorizationHeader] is `Bearer ` + [expected]. A blank [expected] never matches, so an unset token
+     * cannot be guessed.
      */
     fun tokenMatches(
         expected: String,

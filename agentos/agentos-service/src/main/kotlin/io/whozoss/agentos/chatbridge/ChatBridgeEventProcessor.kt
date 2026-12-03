@@ -1,4 +1,4 @@
-package io.whozoss.agentos.lumisdata
+package io.whozoss.agentos.chatbridge
 
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventService
@@ -39,34 +39,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Turns an event of the Lumisdata bridge into a new case and posts its outcome back to the bridge.
+ * Turns an event of the chat bridge into a new case as the user found by email, and posts the outcome back. Nobody is
+ * ever created: the email must match exactly one user. Every refusal or failure ends in a message, never in silence.
  *
- * [accept] is what the controller calls once the request is authenticated: it claims the event id and launches the
- * work in a scope of its own, so the bridge gets its acknowledgement at once. [process] is that work:
- *
- * 1. find the user **by email only**, among the users that exist: nobody is ever created here, and an email that
- *    matches no user or several is refused;
- * 2. check that the user reads the configured namespace and has the configured agent deployed;
- * 3. resolve the usual context of the user ([UserSessionContextResolver]);
- * 4. create the case in the configured namespace, give the user ADMIN on it (so that it is listed in their
- *    conversations on the web), and send their message addressed to the agent, as the same user: the pattern of
- *    [io.whozoss.agentos.scheduledPrompt.ScheduledPromptExecutor];
- * 5. watch the case, bounded by [LumisdataProperties.watchTimeoutSeconds], then post one [Outcome].
- *
- * Every refusal and every failure ends in a message to the user, never in silence, and none of them leaves this class:
- * the scope is supervised, so one event cannot affect another, and a bridge that is down never affects a case.
- *
- * **Deduplication.** The bridge may send an event again (and says so: same `eventId`). The ids are remembered in
- * memory for [LumisdataProperties.dedupTtlMinutes], at most [LumisdataProperties.dedupMaxEntries] of them, and a
- * repeat is acknowledged and dropped. Known limit: the memory is lost on restart and not shared between instances, so a
- * repeat that crosses a restart, or reaches another instance, starts another case. A durable store is a follow-up.
- *
- * **Privacy.** Logs carry event ids and case ids only: never the text of a message, an email, an answer, or the reason
- * a collaborator failed with, which may quote one.
+ * Known limits. Deduplication on `eventId` is in memory: lost on restart, not shared between instances. A case still
+ * running when the watch ends gets the still-running text; its real answer is never posted (the bridge closes the event
+ * after 5 minutes) and stays on the web. Logs carry ids only: never message text, an email or a secret.
  */
 @Service
-@ConditionalOnProperty(prefix = "agentos.lumisdata", name = ["enabled"], havingValue = "true")
-class LumisdataEventProcessor(
+@ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
+class ChatBridgeEventProcessor(
     private val userService: UserService,
     private val permissionService: PermissionService,
     private val agentConfigService: AgentConfigService,
@@ -74,8 +56,8 @@ class LumisdataEventProcessor(
     private val caseService: CaseService,
     private val caseEventService: CaseEventService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
-    private val answerClient: LumisdataAnswerClient,
-    private val properties: LumisdataProperties,
+    private val answerClient: ChatBridgeAnswerClient,
+    private val properties: ChatBridgeProperties,
     private val clock: Clock,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -88,7 +70,7 @@ class LumisdataEventProcessor(
     @PostConstruct
     fun validateConfiguration() {
         properties.requireConfigured()
-        logger.info { "[Lumisdata] bridge enabled: $properties" }
+        logger.info { "[ChatBridge] bridge enabled: $properties" }
     }
 
     @PreDestroy
@@ -99,9 +81,9 @@ class LumisdataEventProcessor(
     /**
      * Claims [event] and starts its processing in the background.
      *
-     * @return true when the event is new, false when its id was already accepted (a repeat, which is not processed again)
+     * @return false when the id was already accepted: a repeat is not processed again
      */
-    fun accept(event: LumisdataEvent): Boolean {
+    fun accept(event: ChatBridgeEvent): Boolean {
         val eventId = event.eventId?.takeIf { it.isNotBlank() }
         val isNew = eventId != null && claim(eventId)
         if (isNew) {
@@ -110,10 +92,7 @@ class LumisdataEventProcessor(
         return isNew
     }
 
-    /**
-     * Remembers [eventId] and tells whether it was new. What is too old is dropped first, and when the bound is exceeded
-     * the oldest ids go, never the one just remembered. A repeat changes nothing.
-     */
+    /** Remembers [eventId] and tells whether it was new. Expired ids go first, then the oldest beyond the bound. */
     private fun claim(eventId: String): Boolean {
         val now = Instant.now(clock)
         forgetExpired(now)
@@ -138,28 +117,24 @@ class LumisdataEventProcessor(
         }
     }
 
-    /**
-     * Does the work of one accepted event, and posts exactly one answer for it.
-     *
-     * Exposed as `internal` so that unit tests drive it directly, without the launch.
-     */
-    internal suspend fun process(event: LumisdataEvent) {
+    /** Does the work of one accepted event and posts exactly one answer. `internal` so that tests skip the launch. */
+    internal suspend fun process(event: ChatBridgeEvent) {
         val eventId = event.eventId.orEmpty()
         var startedCaseId: UUID? = null
         try {
             val user = findUsers(event).singleOrNull()
             val agentName = user?.takeIf { readsNamespace(it) }?.let { deployedAgentName(it) }
             when {
-                user == null -> post(eventId, null, LumisdataTexts.ACCOUNT_NOT_FOUND)
-                agentName == null -> post(eventId, null, LumisdataTexts.ACCESS_DENIED)
+                user == null -> post(eventId, null, ChatBridgeTexts.ACCOUNT_NOT_FOUND)
+                agentName == null -> post(eventId, null, ChatBridgeTexts.ACCESS_DENIED)
                 else -> {
                     val context = resolveContext(user)
                     when {
-                        context == null -> post(eventId, null, LumisdataTexts.error(null))
+                        context == null -> post(eventId, null, ChatBridgeTexts.ERROR)
                         else -> {
                             val case = createAndSend(user, agentName, event.input?.text.orEmpty(), context.sessionContext)
                             startedCaseId = case.id
-                            post(eventId, case.id, LumisdataTexts.render(awaitOutcome(case.id), linkTo(case.id)))
+                            post(eventId, case.id, ChatBridgeTexts.render(awaitOutcome(case.id), linkTo(case.id)))
                         }
                     }
                 }
@@ -167,13 +142,13 @@ class LumisdataEventProcessor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error { "[Lumisdata] event ${loggableId(eventId)} failed (${e::class.java.simpleName}), case=$startedCaseId" }
-            post(eventId, startedCaseId, LumisdataTexts.error(startedCaseId?.let { linkTo(it) }))
+            logger.error { "[ChatBridge] event ${loggableId(eventId)} failed (${e::class.java.simpleName}), case=$startedCaseId" }
+            post(eventId, startedCaseId, ChatBridgeTexts.withLink(ChatBridgeTexts.ERROR, startedCaseId?.let { linkTo(it) }))
         }
     }
 
-    /** The users the email of [event] designates: none when it has no email. Never creates one. */
-    private fun findUsers(event: LumisdataEvent): List<User> =
+    /** The users the email of [event] designates: none without an email. Never creates one. */
+    private fun findUsers(event: ChatBridgeEvent): List<User> =
         event.identity
             ?.email
             ?.trim()
@@ -190,8 +165,8 @@ class LumisdataEventProcessor(
         )
 
     /**
-     * The canonical name of the configured agent when it is deployed to [user] in the namespace, null otherwise. The
-     * lookup is a prefix match, so the result is narrowed to the agent whose name is the configured one in full.
+     * The canonical name of the configured agent when it is deployed to [user]. The lookup is a prefix match, hence the
+     * exact filter.
      */
     private fun deployedAgentName(user: User): String? =
         agentConfigService
@@ -202,7 +177,7 @@ class LumisdataEventProcessor(
             ).firstOrNull { it.name.equals(properties.agentName, ignoreCase = true) }
             ?.name
 
-    /** What [UserSessionContextResolver] gives for the user, or null when it failed: no case is created then. */
+    /** The session context of the user, or null on failure: no case is created then. */
     private fun resolveContext(user: User): ResolvedContext? =
         when (val result = userSessionContextResolver.resolve(user.externalId, namespaceId())) {
             is UserContextResult.Success ->
@@ -213,11 +188,11 @@ class LumisdataEventProcessor(
                     ),
                 )
 
-            // The reason is kept out of the log: it may carry the body of an upstream error.
+            // The reason stays out of the log: it may quote an upstream error body.
             is UserContextResult.PermanentFailure,
             is UserContextResult.TransientFailure,
             -> {
-                logger.warn { "[Lumisdata] the context of user ${user.id} could not be resolved, no case created" }
+                logger.warn { "[ChatBridge] the context of user ${user.id} could not be resolved, no case created" }
                 null
             }
         }
@@ -227,10 +202,8 @@ class LumisdataEventProcessor(
     )
 
     /**
-     * Creates the case and sends the message.
-     *
-     * The case exists before its ADMIN grant and its first message: a failure of either soft-deletes it, so that no empty
-     * conversation shows up, and is rethrown for [process] to report.
+     * Creates the case and sends the message. If the grant or the message fails the case is soft-deleted, so that no
+     * empty conversation shows up.
      */
     private fun createAndSend(
         user: User,
@@ -238,7 +211,7 @@ class LumisdataEventProcessor(
         text: String,
         sessionContext: Map<String, Any?>?,
     ): Case {
-        // Always explicit: null would leave it to the namespace's automation, which a chat message must not inherit.
+        // Explicit: null would inherit the namespace's worktree automation, which a chat message must not.
         val case = caseService.create(Case(namespaceId = namespaceId(), title = titleOf(text)), worktree = false)
         try {
             permissionService.grantPermission(user.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
@@ -250,34 +223,28 @@ class LumisdataEventProcessor(
                 sessionContext = sessionContext,
             )
         } catch (e: Exception) {
-            logger.warn { "[Lumisdata] starting case ${case.id} failed (${e::class.java.simpleName}), deleting it" }
+            logger.warn { "[ChatBridge] starting case ${case.id} failed (${e::class.java.simpleName}), deleting it" }
             runCatching { caseService.delete(case.id) }
-                .onFailure { logger.warn { "[Lumisdata] could not delete the half-started case ${case.id}" } }
+                .onFailure { logger.warn { "[ChatBridge] could not delete the half-started case ${case.id}" } }
             throw e
         }
-        logger.info { "[Lumisdata] case ${case.id} started for user ${user.id}" }
+        logger.info { "[ChatBridge] case ${case.id} started for user ${user.id}" }
         return case
     }
 
     private fun titleOf(text: String): String = text.trim().replace(WHITESPACE, " ").take(MAX_TITLE_LENGTH)
 
-    // -------------------------------------------------------------------------
-    // Watching the case
-    // -------------------------------------------------------------------------
-
     /**
-     * Waits for the first turn of [caseId] to hand back, for at most [LumisdataProperties.watchTimeoutSeconds], then
-     * decides what to say ([decideOutcome]).
+     * Waits for the first turn of [caseId] to hand back, then decides what to say ([decideOutcome]).
      *
-     * Only IDLE or a terminal status ends the wait: a case that is still CREATED or PENDING has not started its turn
-     * yet, since the run is launched asynchronously. A turn already IDLE when the wait begins is a turn that finished
-     * fast: the message was sent first. While the wait lasts, a run held at its cost threshold ends it at once.
+     * Only IDLE or a terminal status ends the wait: CREATED and PENDING mean the turn has not started yet, since the
+     * run is launched asynchronously. A run held at its cost threshold ends the wait at once.
      */
     private suspend fun awaitOutcome(caseId: UUID): Outcome {
         val runtime = caseService.findActiveRuntime(caseId)
         val (status, costPaused) =
             when (runtime) {
-                // No live runtime: it ended and was evicted, so the persisted status is the last word.
+                // No live runtime: it ended and was evicted, so the persisted status is final.
                 null -> (caseService.findById(caseId)?.status ?: CaseStatus.ERROR) to false
                 else -> waitForHandBack(caseId, runtime)
             }
@@ -285,7 +252,7 @@ class LumisdataEventProcessor(
         return decideOutcome(status, events, costPaused)
     }
 
-    /** The status the turn ended in (or the last one seen when the budget ran out), and whether the run is cost-paused. */
+    /** The status the turn ended in (the last seen if the budget ran out), and whether the run is cost-paused. */
     private suspend fun waitForHandBack(
         caseId: UUID,
         runtime: CaseRuntime,
@@ -302,11 +269,7 @@ class LumisdataEventProcessor(
         return (handedBack ?: runtime.statusFlow.value) to costPaused
     }
 
-    // -------------------------------------------------------------------------
-    // Posting
-    // -------------------------------------------------------------------------
-
-    /** The link of the case on the web, or null when no web base URL is configured. */
+    /** The link of the case on the web, or null without a web base URL. */
     private fun linkTo(caseId: UUID): String? =
         properties.webBaseUrl
             .trim()
@@ -314,7 +277,7 @@ class LumisdataEventProcessor(
             .takeIf { it.isNotEmpty() }
             ?.let { "$it/agentos/home?ns=${namespaceId()}&case=$caseId" }
 
-    /** Posts one answer. Never throws: the client logs a failure, and a failure never reaches the case. */
+    /** Posts one answer. Never throws: a failure of the bridge never reaches the case. */
     private fun post(
         eventId: String,
         caseId: UUID?,
@@ -325,17 +288,17 @@ class LumisdataEventProcessor(
                 AnswerCallback(eventId = eventId, answers = listOf(AnswerCallback.Answer(answerId = caseId?.toString(), markdown = markdown))),
             )
         } catch (e: Exception) {
-            logger.warn { "[Lumisdata] answer for event ${loggableId(eventId)} not delivered: ${e::class.java.simpleName}" }
+            logger.warn { "[ChatBridge] answer for event ${loggableId(eventId)} not delivered: ${e::class.java.simpleName}" }
         }
     }
 
     /** Validated at startup: an enabled bridge always has one. */
-    private fun namespaceId(): UUID = checkNotNull(properties.namespaceId) { "agentos.lumisdata.namespace-id is not set" }
+    private fun namespaceId(): UUID = checkNotNull(properties.namespaceId) { "agentos.chat-bridge.namespace-id is not set" }
 
     companion object : KLogging() {
         private const val MAX_TITLE_LENGTH = 80
 
-        /** The watch looks at the cost pause this often while the case runs. */
+        /** The watch checks the cost pause this often. */
         private const val WATCH_SLICE_MS = 2_000L
 
         private val WHITESPACE = Regex("\\s+")
