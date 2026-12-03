@@ -88,7 +88,7 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseSharingService.share(match { it.caseId == caseId && it.callerUserId == userId }) }
         }
 
-        "the plugin it produces is the CASE integration, with its six tools" {
+        "the plugin it produces is the CASE integration, with its seven tools" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -100,6 +100,7 @@ class CasePluginConfigurationUnitSpec :
                     "ShareCase",
                     "ClearContext",
                     "CompactContext",
+                    "CurrentCase",
                 )
         }
     })
