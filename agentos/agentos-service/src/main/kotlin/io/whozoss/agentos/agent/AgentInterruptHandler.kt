@@ -10,6 +10,8 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.util.unwrapToProviderAiException
+import io.whozoss.agentos.util.sanitizeProviderBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.FlowCollector
 import mu.KLogger
 import org.springframework.ai.retry.NonTransientAiException
@@ -25,7 +27,7 @@ private fun providerErrorMessage(
     headline: String,
     detail: String?,
     summary: ProviderRequestSummary,
-): String = "$headline: $detail — request: ${summary.render()}"
+): String = "$headline: ${sanitizeProviderBody(detail.orEmpty())} — request: ${summary.render()}"
 
 /**
  * Emits an [ErrorEvent] and [AgentFinishedEvent] when the LLM provider rejects a request
@@ -47,6 +49,7 @@ suspend fun FlowCollector<CaseEvent>.emitProviderErrorAndFinishEvents(
     requestSummary: ProviderRequestSummary = ProviderRequestSummary(agent.llmProvider, agent.llmModel),
 ) {
     logger.error(e) { "LLM provider rejected request for case $caseId" }
+    val classification = ProviderErrorClassifier.classify(e)
     emit(
         ErrorEvent(
             namespaceId = namespaceId,
@@ -57,6 +60,8 @@ suspend fun FlowCollector<CaseEvent>.emitProviderErrorAndFinishEvents(
                     e.message,
                     requestSummary,
                 ),
+            errorCode = classification.code,
+            httpStatus = classification.httpStatus,
         ),
     )
     emit(
@@ -132,13 +137,16 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
         )
         return
     }
-    when (val providerException = e.unwrapToProviderAiException(exposeResponseBody)) {
+    val cancelled = generateSequence<Throwable>(e) { it.cause }.take(10).any { it is CancellationException }
+    val provider = if (cancelled) null else e.unwrapToProviderAiException(exposeResponseBody) ?: e.springAiProviderExceptionInChain()
+    when (val providerException = provider) {
         is NonTransientAiException ->
             emitProviderErrorAndFinishEvents(agent, providerException, namespaceId, caseId, logger, requestSummary)
         is TransientAiException -> {
             // 5xx — provider-side failure, potentially transient.
             // Emit ErrorEvent (same lifecycle termination) but log at WARN since a retry may succeed.
             logger.warn(e) { "LLM provider returned a transient error for case $caseId" }
+            val classification = ProviderErrorClassifier.classify(providerException)
             emit(
                 ErrorEvent(
                     namespaceId = namespaceId,
@@ -149,6 +157,8 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
                             providerException.message,
                             requestSummary,
                         ),
+                    errorCode = classification.code,
+                    httpStatus = classification.httpStatus,
                 ),
             )
             emit(
@@ -184,6 +194,12 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
             )
         }
     }
+}
+
+private fun Throwable.springAiProviderExceptionInChain(): Exception? {
+    val chain = generateSequence(this) { it.cause }.take(10).toList()
+    return if (chain.any { it is CancellationException }) null else
+        chain.firstOrNull { it is TransientAiException || it is NonTransientAiException } as? Exception
 }
 
 /**

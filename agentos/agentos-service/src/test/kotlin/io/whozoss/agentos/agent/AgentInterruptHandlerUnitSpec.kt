@@ -8,7 +8,16 @@ import io.mockk.mockk
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
+import io.whozoss.agentos.sdk.caseEvent.ErrorEventCodes
+import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
+import org.springframework.ai.retry.NonTransientAiException
+import org.springframework.ai.retry.TransientAiException
+import org.springframework.http.HttpHeaders
+import org.springframework.web.reactive.function.client.WebClientResponseException
+import kotlinx.coroutines.CancellationException
+import java.nio.charset.StandardCharsets
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import kotlinx.coroutines.flow.FlowCollector
@@ -40,6 +49,44 @@ class AgentInterruptHandlerUnitSpec : StringSpec({
             every { llmProvider } returns "anthropic"
             every { llmModel } returns "claude-3"
         }
+
+    fun http(status: Int, body: String) = WebClientResponseException(status, "error", HttpHeaders.EMPTY, body.toByteArray(), StandardCharsets.UTF_8)
+
+    "provider failures emit coded error and finish, masking blocking messages" {
+        val emitted = mutableListOf<CaseEvent>()
+        val collector = FlowCollector<CaseEvent> { emitted.add(it) }
+        collector.emitProviderErrorAndFinishEvents(buildAgent(), NonTransientAiException("400 - prompt is too long sk-abcdef1234567890"), namespaceId, caseId, logger)
+        val error = emitted[0] as ErrorEvent
+        error.errorCode shouldBe ErrorEventCodes.CONTEXT_TOO_LARGE
+        error.httpStatus shouldBe 400
+        error.message.contains("abcdef1234567890") shouldBe false
+        emitted[1].shouldBeInstanceOf<AgentFinishedEvent>()
+    }
+
+    "streaming and blocking provider errors are classified, untyped errors are not" {
+        val cases = listOf(
+            RuntimeException("reactor", http(503, "down")) to (ErrorEventCodes.PROVIDER_SERVER_ERROR to 503),
+            RuntimeException("reactor", http(400, "prompt is too long")) to (ErrorEventCodes.CONTEXT_TOO_LARGE to 400),
+            TransientAiException("HTTP 503 - upstream overloaded") to (ErrorEventCodes.PROVIDER_SERVER_ERROR to 503),
+            RuntimeException("wrapper", TransientAiException("retries exhausted")) to (ErrorEventCodes.PROVIDER_SERVER_ERROR to null),
+            RuntimeException("wrapper", NonTransientAiException("HTTP 400 - prompt is too long")) to (ErrorEventCodes.CONTEXT_TOO_LARGE to 400),
+        )
+        cases.forEach { (exception, expected) ->
+            val emitted = mutableListOf<CaseEvent>()
+            FlowCollector<CaseEvent> { emitted.add(it) }.handleGenericAgentException(buildAgent(), exception, namespaceId, caseId, logger)
+            val error = emitted[0] as ErrorEvent
+            error.errorCode shouldBe expected.first
+            error.httpStatus shouldBe expected.second
+            emitted[1].shouldBeInstanceOf<AgentFinishedEvent>()
+        }
+        listOf(RuntimeException("500 Internal Server Error"), RuntimeException("x", CancellationException())).forEach { exception ->
+            val emitted = mutableListOf<CaseEvent>()
+            FlowCollector<CaseEvent> { emitted.add(it) }.handleGenericAgentException(buildAgent(), exception, namespaceId, caseId, logger)
+            emitted[0].shouldBeInstanceOf<WarnEvent>()
+            emitted[1].shouldBeInstanceOf<AgentFinishedEvent>()
+            emitted.filterIsInstance<ErrorEvent>().size shouldBe 0
+        }
+    }
 
     // -----------------------------------------------------------------------
     // AwaitAnswer: QuestionEvent fields

@@ -26,6 +26,14 @@ data class CaseEventView(
     val status: String?
         get() = if (type == CASE_STATUS_EVENT) raw["status"] as? String else null
 
+    /** Fields of a provider ErrorEvent, null for other event types. */
+    val errorMessage: String?
+        get() = if (type == ERROR_EVENT) raw["message"] as? String else null
+    val errorCode: String?
+        get() = if (type == ERROR_EVENT) raw["errorCode"] as? String else null
+    val errorHttpStatus: Int?
+        get() = if (type == ERROR_EVENT) (raw["httpStatus"] as? Number)?.toInt() else null
+
     /** Question text carried by a `QuestionEvent`, null otherwise. */
     val questionText: String?
         get() = if (type == QUESTION_EVENT) raw["question"] as? String else null
@@ -110,6 +118,11 @@ data class CaseEventView(
 
     companion object {
         const val CASE_STATUS_EVENT = "CaseStatusEvent"
+        const val ERROR_EVENT = "ErrorEvent"
+        /** Mirrors AgentOS ErrorEventCodes across the HTTP boundary. */
+        const val PROVIDER_CONTEXT_TOO_LARGE = "CONTEXT_TOO_LARGE"
+        const val PROVIDER_CLIENT_ERROR = "PROVIDER_CLIENT_ERROR"
+        const val PROVIDER_SERVER_ERROR = "PROVIDER_SERVER_ERROR"
         const val MESSAGE_EVENT = "MessageEvent"
         const val QUESTION_EVENT = "QuestionEvent"
         const val ANSWER_EVENT = "AnswerEvent"

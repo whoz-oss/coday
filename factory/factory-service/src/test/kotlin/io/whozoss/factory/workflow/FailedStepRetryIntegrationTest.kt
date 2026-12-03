@@ -133,7 +133,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
      * A governed run with ONE agent step `A` that failed, its failed attempt #1 (frozen context, case family and,
      * optionally, the physical-worktree occupation it kept because no result was accepted) and the step state.
      */
-    private fun seedFailedRun(runStatus: String = WorkflowStatuses.FAILED, withOccupancy: Boolean = true): Seed {
+    private fun seedFailedRun(runStatus: String = WorkflowStatuses.FAILED, withOccupancy: Boolean = true, failureCode: String = "FACTORY_STEP_RESULT_FAILED"): Seed {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
             "workflowType" to "wf-retry",
@@ -178,10 +178,10 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
                 mapOf("startedAt" to "2026-01-01T00:00:00Z", "completedAt" to "2026-01-01T00:01:00Z"),
             ),
         )
-        return Seed(instance.revision, seedFailedPredecessor(withOccupancy))
+        return Seed(instance.revision, seedFailedPredecessor(withOccupancy, failureCode))
     }
 
-    private fun seedFailedPredecessor(withOccupancy: Boolean): DurableAgentAttempt {
+    private fun seedFailedPredecessor(withOccupancy: Boolean, failureCode: String): DurableAgentAttempt {
         val brief = "Use Factory attemptId '$predecessorId' and Idempotency-Key 'factory:$predecessorId:result'."
         var attempt = attempts.register(
             scope,
@@ -208,7 +208,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         }
         return attempts.finalize(
             scope, namespace, workflow, step, predecessorId, "lease-owner", AgentAttemptStatus.FAILED,
-            failureCode = "FACTORY_STEP_RESULT_FAILED",
+            failureCode = failureCode,
         )
     }
 
@@ -319,6 +319,23 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.attemptId })
             .containsExactlyInAnyOrder(predecessorId, successorId)
         assertThat(occupations.find(resource)!!.generation).isEqualTo(2L)
+    }
+
+    @Test
+    fun `context overflow retry transfers the retained occupation without an accepted result`() {
+        val seed = seedFailedRun(failureCode = "CONTEXT_TOO_LARGE")
+        val action = retryActions(getActions()).single()
+        val response = postRetry(action["expectedRevision"] as Int)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val successor = attempts.find(scope, namespace, workflow, step, successorId)!!
+        val occupation = occupations.find(resource)!!
+        assertThat(occupation.status).isEqualTo(WorktreeExecutionOccupancyStatus.ACTIVE)
+        assertThat(occupation.ownerId).isEqualTo(successorOwner)
+        assertThat(occupation.generation).isEqualTo(2L)
+        assertThat(successor.occupancyResourceIdentity).isEqualTo(resource)
+        assertThat(successor.occupancyOwnerId).isEqualTo(successorOwner)
+        assertThat(successor.occupancyGeneration).isEqualTo(2L)
+        assertThat(attempts.find(scope, namespace, workflow, step, predecessorId)).isEqualTo(seed.predecessor)
     }
 
     private fun assertNewRunRefused() {

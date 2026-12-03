@@ -185,6 +185,33 @@ class WorkflowActionsServiceTest {
     }
 
     @Test
+    fun `provider failure blocker carries the code and evidence message while retry remains available`() {
+        val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(failureCode = "CONTEXT_TOO_LARGE", resultEvidenceId = "ev")
+        stubBaseline(steps = listOf(mapOf("id" to failed.stepId, "status" to "failed", "responsibility" to mapOf("kind" to "agent"))),
+            workflowAttempts = listOf(failed), instance = runWithStatus("failed"))
+        every { proxy.getRunCost(any(), reader) } returns null
+        every { evidenceRepository.list(scope, namespace, workflowId) } returns listOf(WorkflowEvidenceItem(
+            evidenceId = "ev", namespaceId = namespace, workflowId = workflowId, stepId = failed.stepId,
+            kind = "agent-result", outcome = "fail", source = null, facts = mapOf("message" to "context overflow"), idempotencyKey = null, createdAt = null,
+        ))
+        val result = service.workflowActions(scope, namespace, workflowId, true, reader)
+        val blocker = result.blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED }
+        assertThat(blocker.message).contains("CONTEXT_TOO_LARGE", "context overflow")
+        assertThat(blocker.details).isEqualTo("CONTEXT_TOO_LARGE")
+        assertThat(result.allowedActions.any { it.type == WorkflowActionTypes.RETRY }).isTrue()
+    }
+
+    @Test
+    fun `non provider failure retains the generic step blocker`() {
+        val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(failureCode = "FACTORY_STEP_RESULT_FAILED")
+        stubBaseline(steps = listOf(mapOf("id" to failed.stepId, "status" to "failed")), workflowAttempts = listOf(failed))
+        every { proxy.getRunCost(any(), reader) } returns null
+        val blocker = service.workflowActions(scope, namespace, workflowId, true, reader).blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED }
+        assertThat(blocker.message).isEqualTo("Step '${failed.stepId}' failed.")
+        assertThat(blocker.details).isNull()
+    }
+
+    @Test
     fun `an active durable attempt yields a cancel action fenced on the attempt revision`() {
         stubBaseline(
             workflowAttempts = listOf(attempt("case-9", AgentAttemptStatus.RUNNING, revision = 7)),

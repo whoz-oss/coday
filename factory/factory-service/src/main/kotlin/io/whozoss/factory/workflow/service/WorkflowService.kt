@@ -2200,6 +2200,12 @@ class WorkflowService(
         }
 
         val latestAttempts = attempts.groupBy { it.stepId }.mapValues { (_, values) -> values.maxByOrNull { it.attemptNumber } }
+        val providerFailures = latestAttempts.mapNotNull { (stepId, attempt) ->
+            val code = attempt?.failureCode
+            if (attempt?.status == AgentAttemptStatus.FAILED && code != null && code in VerdictDeriver.PROVIDER_FAILURE_CODES) {
+                stepId to (code to (evidence.firstOrNull { it.evidenceId == attempt.resultEvidenceId }?.facts?.get("message") as? String))
+            } else null
+        }.toMap()
 
         // A blocked descendant is consequence, not a retry target. Retry belongs
         // only to authoritative root failures; blocked descendants stay blockers.
@@ -2241,7 +2247,13 @@ class WorkflowService(
                 }
 
                 WorkflowStatuses.FAILED -> {
-                    blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed.")
+                    val providerFailure = providerFailures[stepId]
+                    if (providerFailure != null) {
+                        val (code, message) = providerFailure
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed ($code)" + (message?.let { ": $it" } ?: ""), code)
+                    } else {
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed.")
+                    }
                     // The retry command compares the INSTANCE revision (like resume_research), never the projection
                     // row revision. It needs an agent step whose latest durable attempt is finished.
                     val latestAttempt = latestAttempts[stepId]
@@ -2340,11 +2352,17 @@ class WorkflowService(
                     "The agent is waiting for a human answer on step '${attempt.stepId}'.",
                 )
 
-                AgentAttemptStatus.FAILED -> if (!pinnedToPreviousExecution(attempt)) blocker(
-                    WorkflowBlockerCodes.ATTEMPT_FAILED,
-                    attempt.stepId,
-                    "Execution attempt '${attempt.attemptId}' failed (${attempt.failureCode ?: "unknown"}).",
-                )
+                AgentAttemptStatus.FAILED -> if (!pinnedToPreviousExecution(attempt)) {
+                    val providerFailure = providerFailures[attempt.stepId]
+                    if (providerFailure != null) {
+                        val (code, message) = providerFailure
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, attempt.stepId,
+                            "Execution attempt '${attempt.attemptId}' failed ($code)" + (message?.let { ": $it" } ?: ""), code)
+                    } else {
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, attempt.stepId,
+                            "Execution attempt '${attempt.attemptId}' failed (${attempt.failureCode ?: "unknown"}).")
+                    }
+                }
 
                 AgentAttemptStatus.INDETERMINATE -> if (attempt.failureCode == "AGENT_NEEDS_RESEARCH") {
                     // After a `needsResearch.return` replay, the rejected attempt stays the latest one until the

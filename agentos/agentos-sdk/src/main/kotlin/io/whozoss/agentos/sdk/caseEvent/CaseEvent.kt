@@ -144,8 +144,21 @@ data class ErrorEvent(
     override val caseId: UUID,
     override val timestamp: Instant = Instant.now(),
     val message: String,
+    /** Machine code of the failure, one of [ErrorEventCodes]; null for a free-text error. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val errorCode: String? = null,
+    /** HTTP status returned by the provider when known. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val httpStatus: Int? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.ERROR
+}
+
+/** Stable string values of [ErrorEvent.errorCode], extensible without breaking consumers. */
+object ErrorEventCodes {
+    const val CONTEXT_TOO_LARGE = "CONTEXT_TOO_LARGE"
+    const val PROVIDER_CLIENT_ERROR = "PROVIDER_CLIENT_ERROR"
+    const val PROVIDER_SERVER_ERROR = "PROVIDER_SERVER_ERROR"
 }
 
 /**
