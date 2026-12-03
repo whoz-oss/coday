@@ -313,6 +313,20 @@
   width: calc(100% - 1.5rem);
 }
 
+// An image of rendered markdown whose source was on another host: the renderer removed its src (no request may leave
+// the browser without a click, see renderSanitizedMarkdown) and the alt text shows in a dashed frame instead.
+img[data-blocked] {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.1em 0.4em;
+  border: 1px dashed var(--color-divider, rgba(29, 31, 32, 0.16));
+  border-radius: var(--radius-sm, 0);
+  color: var(--color-text-secondary, #5c5c5f);
+  font-size: 0.85em;
+  font-style: italic;
+  vertical-align: middle;
+}
+
 .ds-control--narrow {
   max-width: 8rem;
 }
