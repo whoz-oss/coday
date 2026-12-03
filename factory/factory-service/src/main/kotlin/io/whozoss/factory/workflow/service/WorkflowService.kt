@@ -2,7 +2,9 @@ package io.whozoss.factory.workflow.service
 
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
@@ -83,8 +85,11 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClientException
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /** An HTTP-shaped service result: status + payload. */
 data class WorkflowHttpResult(val status: Int, val data: Any?)
@@ -886,38 +891,156 @@ class WorkflowService(
         )
     }
 
-    fun continueAgent(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String,
-                      pauseEventId: String, expectedRevision: Int, message: String?, actorId: String,
-                      idempotencyKey: String): WorkflowHttpResult {
-        val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
-        val mapper = objectMapper ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
-        val normalized = message?.trim()?.takeIf { it.isNotEmpty() } ?: "Continue"
-        val key = "agent-continuation:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
-        val hash = CanonicalHash.sha256Hex(mapper.writeValueAsString(linkedMapOf("workflowId" to workflowId,
-            "namespaceId" to namespaceId, "stepId" to stepId, "pauseEventId" to pauseEventId,
-            "expectedRevision" to expectedRevision, "message" to normalized, "actorId" to actorId)))
-        idempotency.find(scope, key)?.let { cached ->
-            if (cached.requestHash != hash) throw IdempotencyKeyCollisionException()
-            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
-            return WorkflowHttpResult(200, response + ("idempotent" to true))
+    /**
+     * Continues an agent paused at its iteration limit by posting a plain message to its AgentOS case.
+     *
+     * The command is authenticated ([actorId]), carries an `Idempotency-Key` and is fenced on [pauseEventId] and on
+     * the attempt [expectedRevision]. It posts **at most one** Continue per pause: a process-local lock per step
+     * serialises concurrent requests whatever their keys, and the durable AgentOS history (a resume of the pause)
+     * catches a retry after a crash or a failed save. AgentOS persists the user message before answering the POST.
+     *
+     * Not `@Transactional`: it calls AgentOS, which must never run inside a Neo4j transaction.
+     *
+     * Answers: 202 `accepted`; 200 for an idempotent replay or for a pause already continued (`already_continued`);
+     * 409 stale / not allowed / revision conflict; 503 when AgentOS cannot be reached (nothing is saved).
+     */
+    fun continueAgent(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        pauseEventId: String,
+        expectedRevision: Int,
+        message: String?,
+        actorId: String,
+        idempotencyKey: String,
+    ): WorkflowHttpResult {
+        val idempotency = idempotencyRepository
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation idempotency store is unavailable.")
+        val mapper = objectMapper
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation serialization is unavailable.")
+        val attempts = durableAgentAttemptService
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        val adapter = agentOsExecutionAdapter
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        if (actorId.isBlank()) {
+            throw workflowException(WorkflowErrorCodes.AGENT_ACTOR_REQUIRED, "An authenticated user is required to continue an agent.")
         }
-        if (actorId.isBlank()) throw workflowException("AGENT_ANSWER_IDENTITY_REQUIRED")
-        if (normalized.length > MAX_AGENT_ANSWER_LENGTH) throw workflowException("INVALID_AGENT_ANSWER")
-        assertNotSealed(activeInstance(scope, namespaceId, workflowId))
-        val attempt = durableAgentAttemptService?.findLatestForStep(scope, namespaceId, workflowId, stepId)
-            ?: throw workflowException("AGENT_ATTEMPT_NOT_FOUND")
-        if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) throw workflowException("AGENT_CONTINUATION_STALE")
-        if (attempt.revision != expectedRevision) throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT)
-        val adapter = agentOsExecutionAdapter ?: throw workflowException("AGENT_ANSWER_UNAVAILABLE")
-        val wait = VerdictDeriver.pendingHumanWait(adapter.persistedEvents(attempt.caseId))
-        if (wait == null || wait.ref != pauseEventId) throw workflowException("AGENT_CONTINUATION_STALE", "The agent pause is no longer active.")
-        if (wait.waitKind != VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) throw workflowException("AGENT_CONTINUATION_NOT_ALLOWED", "Review the pending interaction in AgentOS.")
-        refreshResultCapabilityForAgentAnswer(scope, attempt, pauseEventId)
-        adapter.postContinuation(attempt.caseId, normalized, attempt.attemptId, actorId)
-        val response = mapOf("workflowId" to workflowId, "stepId" to stepId, "attemptId" to attempt.attemptId,
-            "pauseEventId" to pauseEventId, "status" to "accepted", "idempotent" to false)
-        idempotency.save(scope, key, hash, mapper.writeValueAsString(response))
-        return WorkflowHttpResult(202, response)
+        val normalized = message?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONTINUATION_MESSAGE
+        if (normalized.length > MAX_AGENT_ANSWER_LENGTH) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_AGENT_CONTINUATION,
+                "message must contain at most $MAX_AGENT_ANSWER_LENGTH characters.",
+            )
+        }
+        val scopedKey = "agent-continuation:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "stepId" to stepId,
+                    "pauseEventId" to pauseEventId,
+                    "expectedRevision" to expectedRevision,
+                    "message" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        val lockKey = "continuation|${scope.organizationId}|${scope.workstreamId}|$namespaceId|$workflowId|$stepId"
+        val lock = continuationLocks.computeIfAbsent(lockKey) { ReentrantLock() }
+        lock.lock()
+        try {
+            idempotency.find(scope, scopedKey)?.let { cached ->
+                if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+                val response = mapper.readValue(cached.responsePayload, Map::class.java)
+                    .entries.associate { it.key.toString() to it.value }
+                return WorkflowHttpResult(200, response + ("idempotent" to true))
+            }
+            assertNotSealed(activeInstance(scope, namespaceId, workflowId))
+            val attempt = attempts.findLatestForStep(scope, namespaceId, workflowId, stepId)
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_ATTEMPT_NOT_FOUND,
+                    "No AgentOS attempt belongs to this workflow step.",
+                )
+            if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The AgentOS attempt is not paused.")
+            }
+            if (attempt.revision != expectedRevision) {
+                throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
+            }
+            val events = persistedTurnEventsOf(adapter, TurnToken.unbaselined(attempt.caseId, attempt.attemptId, scope))
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_STALE,
+                    "The agent pause cannot be verified for this attempt.",
+                )
+            val identity = linkedMapOf<String, Any?>(
+                "workflowId" to workflowId,
+                "stepId" to stepId,
+                "attemptId" to attempt.attemptId,
+                "pauseEventId" to pauseEventId,
+            )
+            // A Continue (from any key, from AgentOS, or from a request that crashed after its post) already resumed
+            // this pause: never post a second one.
+            if (VerdictDeriver.resumeOf(events, pauseEventId, VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) != null) {
+                val response = identity + mapOf("status" to ALREADY_CONTINUED, "idempotent" to true)
+                idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+                return WorkflowHttpResult(200, response)
+            }
+            val wait = VerdictDeriver.pendingHumanWait(events)
+            if (wait == null || wait.ref != pauseEventId) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The agent pause is no longer active.")
+            }
+            when (wait.waitKind) {
+                VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> Unit
+                VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "A pending tool confirmation must be reviewed in AgentOS.",
+                )
+                else -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "Answer the agent question instead.",
+                )
+            }
+            refreshResultCapabilityForAgentAnswer(scope, attempt, pauseEventId)
+            try {
+                adapter.postContinuation(attempt.caseId, normalized, actorId)
+            } catch (error: RestClientException) {
+                if (isThreadInterruption(error)) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+                throw continuationUnavailable(error)
+            }
+            val response = identity + mapOf("status" to "accepted", "idempotent" to false)
+            idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+            return WorkflowHttpResult(202, response)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * The events of the attempt's own turn, null when no baseline scopes it. AgentOS being unreachable is a 503
+     * (`AGENT_CONTINUATION_UNAVAILABLE`), never a guess; an interruption keeps propagating.
+     */
+    private fun persistedTurnEventsOf(adapter: AgentOsExecutionAdapter, turn: TurnToken): List<CaseEventView>? =
+        try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            throw continuationUnavailable(error)
+        }
+
+    private fun continuationUnavailable(error: RestClientException): WorkflowException {
+        logger.warn { "AgentOS unavailable for an agent continuation (${error.javaClass.simpleName})" }
+        return workflowException(
+            WorkflowErrorCodes.AGENT_CONTINUATION_UNAVAILABLE,
+            "AgentOS could not be reached; the agent was not continued. Retry later.",
+        )
     }
 
     private fun refreshResultCapabilityForAgentAnswer(
@@ -2196,10 +2319,19 @@ class WorkflowService(
             val waiting = (steps.firstOrNull { it["id"] == attempt.stepId }?.get("waitingQuestion") as? Map<*, *>)
             val pauseRef = (waiting?.get("questionRef") as? String)?.takeIf { it.isNotBlank() }
             if (!runSealed && attempt.status == AgentAttemptStatus.WAITING_HUMAN &&
-                waiting?.get("waitKind") == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS && pauseRef != null) {
-                actions.add(AllowedActionDto(type = WorkflowActionTypes.CONTINUE_AGENT, stepId = attempt.stepId,
-                    attemptId = attempt.attemptId, caseId = attempt.caseId, questionEventId = pauseRef,
-                    expectedRevision = attempt.revision, label = "Continue agent '${waiting["agentName"] ?: "agent"}'"))
+                waiting?.get("waitKind") == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS && pauseRef != null
+            ) {
+                actions.add(
+                    AllowedActionDto(
+                        type = WorkflowActionTypes.CONTINUE_AGENT,
+                        stepId = attempt.stepId,
+                        attemptId = attempt.attemptId,
+                        caseId = attempt.caseId,
+                        pauseEventId = pauseRef,
+                        expectedRevision = attempt.revision,
+                        label = "Continue agent '${waiting["agentName"] ?: "agent"}'",
+                    ),
+                )
             }
             when (attempt.status) {
                 AgentAttemptStatus.WAITING_HUMAN -> blocker(
@@ -2469,6 +2601,14 @@ class WorkflowService(
         /** Interaction type of a DAG-owned human checkpoint (opened by the capability resolver). */
         const val CHECKPOINT_INTERACTION_TYPE = "checkpoint"
         const val MAX_AGENT_ANSWER_LENGTH = 2_000
+        const val DEFAULT_CONTINUATION_MESSAGE = "Continue"
+        const val ALREADY_CONTINUED = "already_continued"
+
+        /**
+         * Process-local locks serialising the continuation of one agent step. Factory runs as a single process, as
+         * the reservation and run locks of the sequencer already assume.
+         */
+        val continuationLocks = ConcurrentHashMap<String, ReentrantLock>()
         const val MAX_RESEARCH_CONTEXT_LENGTH = 4_000
         const val MAX_RETRY_CONTEXT_LENGTH = 4_000
         const val MAX_RUN_TITLE_LENGTH = 200

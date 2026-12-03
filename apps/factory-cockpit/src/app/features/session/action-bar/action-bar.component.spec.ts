@@ -6,6 +6,7 @@ import { AgentQuestion, AllowedAction, HumanInteraction, WorkflowBlocker } from 
 import {
   ActionBarComponent,
   CancelIntent,
+  ContinueAgentIntent,
   ReplyIntent,
   ResearchResumptionIntent,
   RetryIntent,
@@ -57,17 +58,162 @@ describe('ActionBarComponent', () => {
     expect(buttons(host)).toHaveLength(0)
   })
 
-  it('renders and emits only an authorized agent continuation', () => {
-    const emitted: unknown[] = []
-    fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
-    fixture.componentRef.setInput('namespaceId', 'ns-1')
-    const host = render([{ type: 'continue_agent', stepId: 'build', questionEventId: 'pause', expectedRevision: 7, caseId: 'case-1' }])
-    expect(host.querySelector('a')?.getAttribute('href')).toBe('/agentos/home?ns=ns-1&case=case-1')
-    buttons(host)[0]?.click()
-    expect(emitted).toEqual([{ stepId: 'build', pauseEventId: 'pause', expectedRevision: 7 }])
-    fixture.componentRef.setInput('continuingAgentStepId', 'build')
-    fixture.detectChanges()
-    expect(buttons(host)[0]?.disabled).toBe(true)
+  describe('agent continuation', () => {
+    const limitBlocker: WorkflowBlocker = {
+      code: 'WAITING_HUMAN_INTERACTION',
+      stepId: 'build',
+      label: "Agent 'Builder' reached its tool-call limit (50 iterations) on step 'build'. Continue execution.",
+      details: 'MAX_ITERATIONS_REACHED',
+    }
+    const continueAction: AllowedAction = {
+      type: 'continue_agent',
+      stepId: 'build',
+      attemptId: 'a-1',
+      caseId: 'case-1',
+      pauseEventId: 'pause-1',
+      expectedRevision: 7,
+      label: "Continue agent 'Builder'",
+    }
+
+    function card(host: HTMLElement): HTMLElement | null {
+      return host.querySelector('.continue-agent')
+    }
+
+    it('renders the continue card only when the continue_agent action is present', () => {
+      const host = render([continueAction], [limitBlocker])
+
+      expect(card(host)).not.toBeNull()
+      expect(card(host)?.textContent).toContain("Continue agent 'Builder'")
+      expect(buttons(host)[0]?.textContent?.trim()).toBe('Continue')
+    })
+
+    it('renders nothing from a blocker alone, whatever its kind', () => {
+      const confirmation: WorkflowBlocker = {
+        code: 'WAITING_HUMAN_INTERACTION',
+        stepId: 'build',
+        label: "Agent 'Builder' is waiting for confirmation to run tool 'rm' on step 'build'.",
+        details: 'TOOL_CONFIRMATION_PENDING',
+      }
+      const host = render([], [confirmation, limitBlocker])
+
+      expect(card(host)).toBeNull()
+      expect(host.querySelector('.actions')).toBeNull()
+      expect(buttons(host)).toHaveLength(0)
+      // The blockers stay descriptive: the operator still sees why the agent paused.
+      expect(host.querySelector('.blockers')?.textContent).toContain('waiting for confirmation')
+    })
+
+    it('takes the explanation from the MAX_ITERATIONS_REACHED blocker of the same step', () => {
+      const otherStep: WorkflowBlocker = { ...limitBlocker, stepId: 'deploy', label: 'Deploy agent hit its limit.' }
+      const confirmation: WorkflowBlocker = {
+        ...limitBlocker,
+        label: 'A confirmation is pending.',
+        details: 'TOOL_CONFIRMATION_PENDING',
+      }
+      const host = render([continueAction], [otherStep, confirmation, limitBlocker])
+
+      const prompt = card(host)?.querySelector('.action-prompt')?.textContent ?? ''
+      expect(prompt).toContain('reached its tool-call limit (50 iterations)')
+      expect(prompt).not.toContain('Deploy agent')
+      expect(prompt).not.toContain('confirmation is pending')
+    })
+
+    it('falls back to a generic explanation when the backend sent no matching blocker', () => {
+      const host = render([continueAction], [{ ...limitBlocker, stepId: 'another-step' }])
+
+      expect(card(host)?.querySelector('.action-prompt')?.textContent).toContain('The agent is paused.')
+      expect(card(host)?.textContent).not.toContain('tool-call limit')
+    })
+
+    it('links to the case of the paused attempt', () => {
+      fixture.componentRef.setInput('namespaceId', 'ns-1')
+      const host = render([continueAction], [limitBlocker])
+
+      const link = card(host)?.querySelector('a')
+      expect(link?.textContent).toContain('Open Case')
+      expect(link?.getAttribute('href')).toBe('/agentos/home?ns=ns-1&case=case-1')
+    })
+
+    it('omits the Open Case link when the action carries no case', () => {
+      const host = render([{ ...continueAction, caseId: undefined }], [limitBlocker])
+
+      expect(card(host)?.querySelector('a')).toBeNull()
+    })
+
+    it('emits an intent carrying the pauseEventId and the expected revision', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render([continueAction], [limitBlocker])
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([{ stepId: 'build', pauseEventId: 'pause-1', expectedRevision: 7 }])
+    })
+
+    it('never reads the queryUser questionEventId as the pause to continue', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render(
+        [{ ...continueAction, pauseEventId: undefined, questionEventId: 'question-1' }],
+        [limitBlocker]
+      )
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([])
+    })
+
+    it.each<[string, Partial<AllowedAction>]>([
+      ['stepId', { stepId: undefined }],
+      ['pauseEventId', { pauseEventId: undefined }],
+      ['expectedRevision', { expectedRevision: undefined }],
+    ])('emits nothing when the action has no %s', (_field, missing) => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render([{ ...continueAction, ...missing }], [limitBlocker])
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([])
+    })
+
+    it('disables Continue while that step is in flight, and only that step', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      fixture.componentRef.setInput('continuingAgentStepIds', new Set(['build']))
+      const host = render(
+        [continueAction, { ...continueAction, stepId: 'deploy', pauseEventId: 'pause-d' }],
+        [limitBlocker]
+      )
+
+      const [build, deploy] = buttons(host)
+      expect(build?.disabled).toBe(true)
+      expect(build?.textContent).toContain('Continuing')
+      expect(deploy?.disabled).toBe(false)
+      expect(deploy?.textContent?.trim()).toBe('Continue')
+
+      build?.click()
+      expect(emitted).toEqual([])
+      deploy?.click()
+      expect(emitted).toEqual([{ stepId: 'deploy', pauseEventId: 'pause-d', expectedRevision: 7 }])
+    })
+
+    it('shows the continuation feedback only on the matching step', () => {
+      fixture.componentRef.setInput('continueAgentFeedback', {
+        stepId: 'build',
+        kind: 'conflict',
+        message: 'The workflow has changed.',
+      })
+      const host = render(
+        [continueAction, { ...continueAction, stepId: 'deploy', pauseEventId: 'pause-d' }],
+        [limitBlocker]
+      )
+
+      const cards = Array.from(host.querySelectorAll('.continue-agent'))
+      expect(cards).toHaveLength(2)
+      expect(cards[0]?.textContent).toContain('The workflow has changed.')
+      expect(cards[1]?.textContent).not.toContain('The workflow has changed.')
+    })
   })
 
   it('renders ONLY the actions present in allowedActions', () => {

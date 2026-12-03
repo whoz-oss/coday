@@ -50,7 +50,7 @@ object WorkflowBlockerCodes {
  * to [type]:
  *  * `reply` -> [interactionId] (+ [stepId], [questionEventId] when projected),
  *  * `retry` -> [stepId],
- *  * `continue_agent` -> [stepId], [attemptId], [caseId], [questionEventId] (pause id), with the attempt revision,
+ *  * `continue_agent` -> [stepId], [attemptId], [caseId], [pauseEventId], with the attempt revision,
  *  * `cancel_attempt` -> [attemptId] (+ [stepId], [caseId]),
  *  * `continue_cost` / `stop_cost` -> [caseId].
  *
@@ -67,6 +67,11 @@ data class AllowedActionDto(
     val questionEventId: String? = null,
     val expectedRevision: Int,
     val label: String? = null,
+    /**
+     * Id of the agent pause a `continue_agent` action continues (the `AgentFinishedEvent` that hit the iteration
+     * limit). The continuation command is fenced on it. Null for every other action type.
+     */
+    val pauseEventId: String? = null,
 )
 
 /**

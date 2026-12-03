@@ -97,6 +97,9 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      * to the historical three-argument contract so existing adapters remain
      * source-compatible; the production AgentOS adapter overrides this overload
      * to keep the logical observation alive across WAITING_HUMAN.
+     *
+     * [onAnswerObserved] is called for each `AnswerEvent` (the answer to a `queryUser` question), and only for
+     * those.
      */
     fun observeTurn(
         caseId: String,
@@ -114,15 +117,31 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      */
     fun reconcile(caseId: String): AgentOsExecutionVerdict
 
+    /**
+     * [observeTurn] of a [TurnToken], plus the runtime termination proof read from the AgentOS history. The
+     * callbacks are those of [observeTurn]: [onAnswerObserved] for an answer, [onPauseResumed] for the resume of a
+     * held pause.
+     */
     fun observeTurnResult(
         turn: TurnToken,
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit = {},
         onAnswerObserved: (CaseEventView) -> Unit = {},
+        onPauseResumed: (CaseEventView) -> Unit = {},
     ): AgentOsObservationResult = AgentOsObservationResult(
-        observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved),
+        observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved, onPauseResumed),
         null,
     )
+
+    /**
+     * The durable events of the turn of [turn], or null when they cannot be scoped.
+     *
+     * The events are those after the per-attempt baseline captured before the turn was dispatched, so an older
+     * attempt's events never drive the current one. When no positioned baseline exists the answer is null (fail
+     * closed: no pause, no refresh). The default is null. An implementation lets a transport failure propagate
+     * (`RestClientException`); callers catch it.
+     */
+    fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? = null
 
     fun reconcileResult(turn: TurnToken): AgentOsObservationResult =
         AgentOsObservationResult(reconcile(turn), null)
@@ -156,6 +175,7 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
+        onPauseResumed: (CaseEventView) -> Unit,
     ): AgentOsExecutionVerdict = observeTurn(turn.caseId, turn.attemptId, timeoutMs, onIntermediateVerdict, onAnswerObserved)
 
     override fun reconcile(turn: TurnToken): AgentOsExecutionVerdict = reconcile(turn.caseId)
@@ -164,10 +184,6 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      * Forward a bounded human answer to AgentOS. This command only requests the
      * answer; callers must confirm it from the persisted correlated AnswerEvent.
      */
-    fun postContinuation(caseId: String, content: String, attemptId: String, actingUserId: String): Unit {
-        throw UnsupportedOperationException("AgentOS continuation is not supported by this adapter")
-    }
-
     fun answerQuestion(caseId: String, questionEventId: String, answer: String, attemptId: String): Unit {
         throw UnsupportedOperationException("AgentOS answer forwarding requires an authenticated answering identity")
     }
@@ -181,5 +197,14 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
     ): Unit {
         require(answeringUserId.isNotBlank()) { "answeringUserId must not be blank" }
         throw UnsupportedOperationException("AgentOS answer forwarding with identity is not supported by this adapter")
+    }
+
+    /**
+     * Post a plain `Continue` message to the case, as [actingUserId]: only the message and the
+     * `X-External-User-Id` header, with no `answerToEventId` and no persona. It resumes an agent paused at its
+     * iteration limit. Callers confirm the resume from the persisted history, never from this call.
+     */
+    fun postContinuation(caseId: String, content: String, actingUserId: String): Unit {
+        throw UnsupportedOperationException("AgentOS continuation is not supported by this adapter")
     }
 }

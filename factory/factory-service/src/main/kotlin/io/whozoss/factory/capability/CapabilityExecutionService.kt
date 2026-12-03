@@ -20,6 +20,7 @@ import io.whozoss.factory.sdk.spi.NewFinding
 import io.whozoss.factory.sdk.spi.FindingSeverity
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.workflow.service.codeVerificationFacts
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
@@ -75,12 +76,14 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClientException
 
 /**
  * A resolved capability plus the ids of the facts it recorded (if any).
@@ -345,12 +348,32 @@ class CapabilityExecutionService(
      * A waiting step may resume a completed turn, a standard queryUser turn returned to
      * RUNNING, or the fresh pending N+1 registered by a legacy question answer.
      * A pending first attempt or an unanswered WAITING_HUMAN attempt is not resumable.
+     *
+     * A `WAITING_HUMAN` attempt with an accepted result is resumable only when its step is held on an agent
+     * **pause** (iteration limit or tool confirmation): the agent was resumed outside Factory and submitted its
+     * result. A question wait keeps its historical rule.
      */
     fun canResumeWaitingAgentStep(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String): Boolean {
         val attempt = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
         return attempt.status.terminal || attempt.status == AgentAttemptStatus.RUNNING ||
-            (attempt.status == AgentAttemptStatus.WAITING_HUMAN && agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, stepId, attempt.attemptId) != null) ||
+            (attempt.status == AgentAttemptStatus.WAITING_HUMAN && hasAcceptedResultOfPausedStep(scope, namespaceId, workflowId, attempt)) ||
             (attempt.attemptNumber > 1 && attempt.status == AgentAttemptStatus.PENDING)
+    }
+
+    /** True when the step of [attempt] is projected as paused and the attempt already has an accepted result. */
+    private fun hasAcceptedResultOfPausedStep(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        attempt: DurableAgentAttempt,
+    ): Boolean {
+        val waitKind = (
+            workflowRepository.findStepStates(scope, namespaceId, workflowId)
+                .firstOrNull { it.stepId == attempt.stepId }
+                ?.payload?.get("waitingQuestion") as? Map<*, *>
+            )?.get("waitKind") as? String
+        if (waitKind == null || waitKind !in VerdictDeriver.PAUSE_WAIT_KINDS) return false
+        return agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, attempt.stepId, attempt.attemptId) != null
     }
 
     /** Recovery uses the same validators for every workflow, never a raw PASS shortcut. */
@@ -1478,6 +1501,14 @@ class CapabilityExecutionService(
         }
     }
 
+    /** The wait an AgentOS observation is currently holding the attempt on. */
+    private data class ActiveWait(
+        /** Id of the event that opened the wait (question, pending confirmation or iteration-limit finish). */
+        val ref: String,
+        /** One of the [VerdictDeriver] wait kinds. */
+        val waitKind: String,
+    )
+
     /** The durable attempt ids produced by the claim phase of the bridge. */
     private data class AgentReservation(
         val attemptId: String,
@@ -2223,56 +2254,72 @@ class CapabilityExecutionService(
             attempts.transition(scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken, AgentAttemptStatus.RUNNING)
         }
         onAgentObservation(AgentObservationUpdate(status = "running"))
-        var waitingQuestion: String? = null
-        var waitingKind: String? = null
+        val activeWait = AtomicReference<ActiveWait?>(null)
+        val turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope)
+
+        /**
+         * Moves the attempt from `WAITING_HUMAN` back to `RUNNING` once the wait [wait] was resumed by [resumeEvent],
+         * refreshes the result capability for [generation] and projects `running`. A no-op when the attempt is no
+         * longer `WAITING_HUMAN`.
+         */
+        fun resumeFromWait(resumeEvent: CaseEventView, generation: String) {
+            newTransaction {
+                val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+                if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
+                    val running = attempts.transition(
+                        scope, namespaceId, workflowId, step.id, reservation.attemptId,
+                        reservation.ownerToken, AgentAttemptStatus.RUNNING,
+                        lastObservedEventId = resumeEvent.eventId,
+                    )
+                    refreshCapabilityAfterHumanWait(scope, attempts, running, generation)
+                    onAgentObservation(AgentObservationUpdate(status = "running"))
+                }
+            }
+        }
         val observed = try {
             adapter.observeTurnResult(
-                turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope),
+                turn = turn,
                 timeoutMs = agentObservationTimeoutMs ?: agentOsAdapterProperties.observationTimeoutMs,
                 onIntermediateVerdict = { waiting ->
-                if (waitingQuestion != waiting.questionRef) {
-                    waitingQuestion = waiting.questionRef
-                    waitingKind = waiting.waitKind
-                    newTransaction {
-                        attempts.transition(
-                            scope, namespaceId, workflowId, step.id, reservation.attemptId,
-                            reservation.ownerToken, AgentAttemptStatus.WAITING_HUMAN,
+                    if (activeWait.get()?.ref != waiting.questionRef) {
+                        activeWait.set(ActiveWait(waiting.questionRef, waiting.waitKind))
+                        newTransaction {
+                            attempts.transition(
+                                scope, namespaceId, workflowId, step.id, reservation.attemptId,
+                                reservation.ownerToken, AgentAttemptStatus.WAITING_HUMAN,
+                            )
+                        }
+                        onAgentObservation(
+                            AgentObservationUpdate(
+                                status = "waiting_human",
+                                questionRef = waiting.questionRef,
+                                text = waiting.questionText?.take(MAX_QUESTION_TEXT),
+                                type = waiting.evidence["questionType"]?.toString()?.take(MAX_QUESTION_TYPE),
+                                waitKind = waiting.waitKind,
+                                agentName = waiting.evidence["agentName"] as? String,
+                                maxIterationsReached = (waiting.evidence["maxIterationsReached"] as? Number)?.toInt(),
+                                toolName = waiting.evidence["toolName"] as? String,
+                                options = (waiting.evidence["options"] as? List<*>)
+                                    .orEmpty().mapNotNull { it?.toString()?.take(MAX_QUESTION_OPTION) }.take(MAX_QUESTION_OPTIONS),
+                            ),
                         )
                     }
-                    onAgentObservation(
-                        AgentObservationUpdate(
-                            status = "waiting_human",
-                            questionRef = waiting.questionRef,
-                            text = waiting.questionText?.take(MAX_QUESTION_TEXT),
-                            type = waiting.evidence["questionType"]?.toString()?.take(MAX_QUESTION_TYPE),
-                            waitKind = waiting.waitKind,
-                            agentName = waiting.evidence["agentName"] as? String,
-                            maxIterationsReached = (waiting.evidence["maxIterationsReached"] as? Number)?.toInt(),
-                            toolName = waiting.evidence["toolName"] as? String,
-                            options = (waiting.evidence["options"] as? List<*>)
-                                .orEmpty().mapNotNull { it?.toString()?.take(MAX_QUESTION_OPTION) }.take(MAX_QUESTION_OPTIONS),
-                        ),
-                    )
-                }
                 },
                 onAnswerObserved = { answer ->
-                    val question = waitingQuestion
-                    if (question != null && (if (waitingKind == null || waitingKind == VerdictDeriver.WAIT_KIND_QUESTION)
-                            answer.answeredQuestionId == question else VerdictDeriver.isResumeEvent(answer, question, waitingKind!!))) {
-                        newTransaction {
-                            val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
-                            if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                                val running = attempts.transition(
-                                    scope, namespaceId, workflowId, step.id, reservation.attemptId,
-                                    reservation.ownerToken, AgentAttemptStatus.RUNNING,
-                                    lastObservedEventId = answer.eventId,
-                                )
-                                refreshCapabilityAfterHumanWait(scope, attempts, running, VerdictDeriver.pauseGeneration(question, waitingKind ?: VerdictDeriver.WAIT_KIND_QUESTION, answer))
-                                onAgentObservation(AgentObservationUpdate(status = "running"))
-                                waitingQuestion = null
-                                waitingKind = null
-                            }
-                        }
+                    val wait = activeWait.get()
+                    if (wait != null && wait.waitKind == VerdictDeriver.WAIT_KIND_QUESTION &&
+                        answer.answeredQuestionId == wait.ref
+                    ) {
+                        resumeFromWait(answer, VerdictDeriver.pauseGeneration(wait.ref, wait.waitKind, answer))
+                        activeWait.set(null)
+                    }
+                },
+                onPauseResumed = { resumeEvent ->
+                    val wait = activeWait.get()
+                    if (wait != null && wait.waitKind in VerdictDeriver.PAUSE_WAIT_KINDS) {
+                        resumeFromWait(resumeEvent, VerdictDeriver.pauseGeneration(wait.ref, wait.waitKind, resumeEvent))
+                        // Reset so that an AMBIGUOUS confirmation pausing again on the same ref is a new wait.
+                        activeWait.set(null)
                     }
                 },
             )
@@ -2285,22 +2332,22 @@ class CapabilityExecutionService(
             }
         }
         val parked = VerdictDeriver.parkedPause(observed.verdict)
-        if (waitingQuestion != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman && parked == null) {
+        val pendingWait = activeWait.get()
+        if (pendingWait != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman && parked == null) {
             newTransaction {
                 val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                 if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                    val ref = waitingQuestion ?: return@newTransaction
-                    val kind = waitingKind ?: VerdictDeriver.WAIT_KIND_QUESTION
-                    val persistedAnswer = if (kind == VerdictDeriver.WAIT_KIND_QUESTION) {
-                        adapter.persistedEvents(caseId).lastOrNull { it.type == CaseEventView.ANSWER_EVENT && it.answeredQuestionId == ref }
-                    } else runCatching { VerdictDeriver.resumeOf(adapter.persistedEvents(caseId), ref, kind) }.getOrNull()
-                    if (persistedAnswer != null) {
+                    val resumeEvent = persistedResumeOf(adapter, turn, caseId, pendingWait)
+                    if (resumeEvent != null) {
                         val running = attempts.transition(
                             scope, namespaceId, workflowId, step.id, reservation.attemptId,
                             reservation.ownerToken, AgentAttemptStatus.RUNNING,
-                            lastObservedEventId = persistedAnswer.eventId,
+                            lastObservedEventId = resumeEvent.eventId,
                         )
-                        refreshCapabilityAfterHumanWait(scope, attempts, running, VerdictDeriver.pauseGeneration(ref, kind, persistedAnswer))
+                        refreshCapabilityAfterHumanWait(
+                            scope, attempts, running,
+                            VerdictDeriver.pauseGeneration(pendingWait.ref, pendingWait.waitKind, resumeEvent),
+                        )
                         onAgentObservation(AgentObservationUpdate(status = "running"))
                     }
                 }
@@ -2375,6 +2422,38 @@ class CapabilityExecutionService(
             val escalation = observationEscalation.escalate(adapter, caseId, reservation.attemptId, observed.verdict)
             AgentOsObservationResult(escalation.verdict, escalation.runtimeProof)
         } else observed
+    }
+
+    /**
+     * The persisted event that resumed [wait], read from the durable history after an observation that ended
+     * without a verdict for it, or null when it was not resumed (or cannot be read).
+     *
+     * A question reads the whole case history for its `AnswerEvent`, as it always did. A pause reads only the events
+     * of the current attempt's turn ([AgentOsExecutionAdapter.persistedTurnEvents]): a missing baseline or an
+     * unreachable AgentOS means "not resumed", never a guess. Interruptions propagate.
+     */
+    private fun persistedResumeOf(
+        adapter: AgentOsExecutionAdapter,
+        turn: TurnToken,
+        caseId: String,
+        wait: ActiveWait,
+    ): CaseEventView? {
+        if (wait.waitKind == VerdictDeriver.WAIT_KIND_QUESTION) {
+            return adapter.persistedEvents(caseId).lastOrNull {
+                it.type == CaseEventView.ANSWER_EVENT && it.answeredQuestionId == wait.ref
+            }
+        }
+        val events = try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            logger.warn { "AgentOS history unavailable while checking whether pause '${wait.ref}' was resumed: ${error.javaClass.simpleName}" }
+            null
+        } ?: return null
+        return VerdictDeriver.resumeOf(events, wait.ref, wait.waitKind)
     }
 
     /**
@@ -2722,10 +2801,17 @@ class CapabilityExecutionService(
                         "evidence" to verdict.evidence,
                     ),
                 )
-                durableAgentAttemptService.transition(
-                    scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
-                    AgentAttemptStatus.WAITING_HUMAN,
-                )
+                // A paused observation that timed out is parked by the same observer lease: the attempt may
+                // already be WAITING_HUMAN. The self-transition is skipped, never refused.
+                val alreadyWaiting = durableAgentAttemptService
+                    .find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+                    ?.status == AgentAttemptStatus.WAITING_HUMAN
+                if (!alreadyWaiting) {
+                    durableAgentAttemptService.transition(
+                        scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
+                        AgentAttemptStatus.WAITING_HUMAN,
+                    )
+                }
                 CapabilityExecution(
                     CapabilityOutcome.HumanCheckpointRequired(step.id, step.responsibility.name),
                     attemptId = reservation.attemptId,

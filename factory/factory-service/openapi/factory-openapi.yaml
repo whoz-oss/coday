@@ -726,40 +726,59 @@ paths:
           type: string
       - name: Idempotency-Key
         in: header
-        required: false
+        description: Client-chosen key making the command replay-safe (1 to 128 characters).
+        required: true
         schema:
           type: string
       requestBody:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: {}
+              $ref: "#/components/schemas/AgentContinuationRequestDto"
+        required: true
       responses:
         "202":
-          description: Continuation accepted
+          description: "Continuation accepted: the message was posted to the agent."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "200":
-          description: Idempotent replay
+          description: "Idempotent replay of an identical continuation (`idempotent:\
+            \ true`), or the pause was already continued (`status: already_continued`):\
+            \ nothing was posted."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "400":
-          description: Invalid request
+          description: "INVALID_REQUEST (unknown field, missing field or Idempotency-Key)\
+            \ or INVALID_AGENT_CONTINUATION (message over 2000 characters)"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "AGENT_ACTOR_REQUIRED or UNAUTHENTICATED: no authenticated\
+            \ actor"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: Stale or disallowed continuation
+          description: "AGENT_CONTINUATION_STALE, AGENT_CONTINUATION_NOT_ALLOWED,\
+            \ REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, WORKFLOW_SEALED or AGENT_ATTEMPT_NOT_FOUND"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: "AGENT_CONTINUATION_UNAVAILABLE: AgentOS could not be reached;\
+            \ nothing was saved"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/start:
     post:
       tags:
@@ -3016,6 +3035,32 @@ components:
       required:
       - expectedRevision
       - namespaceId
+    AgentContinuationRequestDto:
+      type: object
+      description: Continuation of an agent paused at its iteration limit. No other
+        field is accepted.
+      properties:
+        namespaceId:
+          type: string
+          description: Namespace of the workflow.
+        pauseEventId:
+          type: string
+          description: "Id of the paused agent event to continue, as advertised by\
+            \ the `continue_agent` allowed action."
+        expectedRevision:
+          type: integer
+          format: int32
+          description: "Attempt revision the continuation is fenced on, as advertised\
+            \ by the `continue_agent` allowed action."
+        message:
+          type: string
+          description: "Optional message posted to the agent. Absent, null and blank\
+            \ all mean `Continue`. At most 2000 characters after trimming."
+          maxLength: 2000
+      required:
+      - expectedRevision
+      - namespaceId
+      - pauseEventId
     ReleaseEnvironmentRequest:
       type: object
       properties:
@@ -3938,6 +3983,8 @@ components:
           type: integer
           format: int32
         label:
+          type: string
+        pauseEventId:
           type: string
       required:
       - expectedRevision

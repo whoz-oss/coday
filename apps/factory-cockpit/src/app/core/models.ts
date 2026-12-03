@@ -472,7 +472,14 @@ export interface HumanInteraction {
 /* ───── Governed actions & blockers (backend authority) ───── */
 
 /** Stable `type` values of an {@link AllowedAction} (backend `WorkflowActionTypes`). */
-export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_attempt' | 'continue_cost' | 'stop_cost' | 'continue_agent'
+export type AllowedActionType =
+  | 'reply'
+  | 'retry'
+  | 'resume_research'
+  | 'cancel_attempt'
+  | 'continue_cost'
+  | 'stop_cost'
+  | 'continue_agent'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current
@@ -488,6 +495,11 @@ export interface AllowedAction {
   attemptId?: string
   caseId?: string
   questionEventId?: string
+  /**
+   * Id of the agent pause event a `continue_agent` action resumes (the command is fenced on it). It is never
+   * carried by `questionEventId`, which only identifies an AgentOS queryUser question.
+   */
+  pauseEventId?: string
   /** Revision the executing command must carry (interaction/attempt/workflow). */
   expectedRevision?: number
 }

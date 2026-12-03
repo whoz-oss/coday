@@ -10,6 +10,7 @@ import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptClaimConflictException
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
@@ -27,6 +28,8 @@ import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import java.util.UUID
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
+import org.springframework.web.client.RestClientException
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.capability.CapabilityExecutionService
@@ -107,6 +110,9 @@ class BridgeRecoveryWorker(
     private val terminalReleaseLock = Any()
 
     private enum class Outcome { FINALIZED, WAITING, RESUMED, REDRIVEN, SKIPPED, CONFLICTED }
+
+    /** The pause an observation is currently holding the attempt on: its opening event id and wait kind. */
+    private data class PausedWait(val ref: String, val waitKind: String)
 
     @EventListener(ApplicationReadyEvent::class)
     fun onApplicationReady() {
@@ -245,13 +251,15 @@ class BridgeRecoveryWorker(
         // A durable business result remains authoritative even if runtime reconciliation
         // reports failure or a stale human wait instead of an indeterminate observation.
         val authoritative = resolveAuthoritativeObservation(candidate, snapshot)
-        return when (authoritative.verdict) {
+        // A timed-out pause is a wait, never a failure.
+        val verdict = VerdictDeriver.parkedPause(authoritative.verdict) ?: authoritative.verdict
+        return when (verdict) {
             is AgentOsExecutionVerdict.Succeeded,
             is AgentOsExecutionVerdict.Failed,
             is AgentOsExecutionVerdict.Interrupted,
             -> finalizeWithFreshLease(candidate, authoritative)
 
-            is AgentOsExecutionVerdict.WaitingHuman -> reconcileWaitingHuman(candidate, authoritative.verdict)
+            is AgentOsExecutionVerdict.WaitingHuman -> reconcileWaitingHuman(candidate, verdict)
 
             is AgentOsExecutionVerdict.Indeterminate -> when {
                 // Never claimed ⇒ `startTurn` could not have been accepted: the
@@ -413,14 +421,53 @@ class BridgeRecoveryWorker(
         val attempt = candidate.attempt
         val owner = claimFresh(attempt, candidate.scope) ?: return Outcome.CONFLICTED
         attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.STARTING)
-        val resumed = if (attempt.status == AgentAttemptStatus.WAITING_HUMAN) runCatching {
-            VerdictDeriver.lastResumedPause(adapter.persistedEvents(attempt.caseId))
-        }.getOrNull() else null
-        val running = attempts.transition(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner, AgentAttemptStatus.RUNNING, lastObservedEventId = resumed?.resumeEvent?.eventId)
-        if (resumed != null) refreshCapabilityAfterHumanWait(candidate.scope, running, VerdictDeriver.pauseGeneration(resumed.ref, resumed.waitKind, resumed.resumeEvent))
+        val turn = TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope)
+        val resumed = if (attempt.status == AgentAttemptStatus.WAITING_HUMAN) lastResumedPauseOf(turn) else null
+        val running = attempts.transition(
+            candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId, owner,
+            AgentAttemptStatus.RUNNING, lastObservedEventId = resumed?.resumeEvent?.eventId,
+        )
+        if (resumed != null) {
+            refreshCapabilityAfterHumanWait(
+                candidate.scope, running, VerdictDeriver.pauseGeneration(resumed.ref, resumed.waitKind, resumed.resumeEvent),
+            )
+        }
+        val activeWait = AtomicReference<PausedWait?>(null)
         val observation = runCatching {
-            adapter.observeTurnResult(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, candidate.scope), effectiveObservationTimeoutMs)
+            adapter.observeTurnResult(
+                turn = turn,
+                timeoutMs = effectiveObservationTimeoutMs,
+                // A question keeps the historical recovery behaviour: only a pause is tracked here.
+                onIntermediateVerdict = { waiting ->
+                    if (waiting.waitKind in VerdictDeriver.PAUSE_WAIT_KINDS && activeWait.get()?.ref != waiting.questionRef) {
+                        attempts.transition(
+                            candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId,
+                            owner, AgentAttemptStatus.WAITING_HUMAN,
+                        )
+                        activeWait.set(PausedWait(waiting.questionRef, waiting.waitKind))
+                    }
+                },
+                onPauseResumed = { resumeEvent ->
+                    val wait = activeWait.get()
+                    if (wait != null) {
+                        val resumedAttempt = attempts.transition(
+                            candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId,
+                            owner, AgentAttemptStatus.RUNNING, lastObservedEventId = resumeEvent.eventId,
+                        )
+                        refreshCapabilityAfterHumanWait(
+                            candidate.scope, resumedAttempt,
+                            VerdictDeriver.pauseGeneration(wait.ref, wait.waitKind, resumeEvent),
+                        )
+                        // Reset so that an AMBIGUOUS confirmation pausing again on the same ref is a new wait.
+                        activeWait.set(null)
+                    }
+                },
+            )
         }.getOrElse {
+            if (isThreadInterruption(it)) {
+                Thread.currentThread().interrupt()
+                throw it
+            }
             AgentOsObservationResult(
                 AgentOsExecutionVerdict.Indeterminate(
                     reason = "AGENT_OBSERVATION_ERROR: ${it.message ?: it.toString()}",
@@ -430,6 +477,24 @@ class BridgeRecoveryWorker(
         }
         applyResumedVerdict(candidate, owner, resolveAuthoritativeObservation(candidate, observation))
         return Outcome.RESUMED
+    }
+
+    /**
+     * The latest resumed pause of the attempt's own turn, or null when none, when no baseline scopes the turn, or
+     * when AgentOS cannot be read (only a transport failure is tolerated; an interruption propagates).
+     */
+    private fun lastResumedPauseOf(turn: TurnToken): VerdictDeriver.ResumedPause? {
+        val events = try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            logger.warn { "AgentOS history unavailable while checking the pause of attempt '${turn.attemptId}'" }
+            null
+        } ?: return null
+        return VerdictDeriver.lastResumedPause(events)
     }
 
     private fun redrive(candidate: ScopedDurableAgentAttempt): Outcome {

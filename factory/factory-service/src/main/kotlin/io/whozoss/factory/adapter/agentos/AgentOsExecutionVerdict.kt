@@ -23,7 +23,13 @@ sealed interface AgentOsExecutionVerdict {
         val evidence: Map<String, Any?> = emptyMap(),
     ) : AgentOsExecutionVerdict
 
-    /** The case is IDLE waiting for a human answer to a pending question. */
+    /**
+     * The case is IDLE waiting for a human: an answer to a pending question, or the end of an agent pause.
+     *
+     * [waitKind] tells which: `QUESTION` (default, a `queryUser` question), `MAX_ITERATIONS_REACHED` (the agent
+     * stopped at its iteration limit) or `TOOL_CONFIRMATION_PENDING` (a tool waits for confirmation). For a pause,
+     * [questionRef] is the id of the event that opened it.
+     */
     data class WaitingHuman(
         val questionRef: String,
         val questionText: String? = null,

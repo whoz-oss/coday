@@ -329,7 +329,8 @@ export class SessionPageComponent implements OnDestroy {
 
   protected onContinueAgent(intent: ContinueAgentIntent): void {
     const id = this.effectiveRunId()
-    if (id) this.store.continueAgent(id, intent, this.currentNamespaceId())
+    if (!id) return
+    this.store.continueAgent(id, intent, this.currentNamespaceId())
   }
 
   protected onCancelAttempt(intent: CancelIntent): void {

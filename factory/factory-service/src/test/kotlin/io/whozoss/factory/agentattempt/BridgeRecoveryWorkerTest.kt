@@ -15,6 +15,9 @@ import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.agentattempt.domain.IssuedCapability
+import io.whozoss.factory.agentattempt.service.AgentStepResultService
+import java.util.concurrent.atomic.AtomicReference
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptLeaseFencingException
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
@@ -66,6 +69,14 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         private val history: List<CaseEventView> = emptyList(),
         private val reconcileProof: VerdictDeriver.RuntimeCaseTerminationProof? = null,
         private val observeProof: VerdictDeriver.RuntimeCaseTerminationProof? = null,
+        /** The durable events of the attempt's own turn; null means no positioned baseline. */
+        private val turnEvents: () -> List<CaseEventView>? = { null },
+        /** Runs at the start of every observation, with the callbacks the worker hands to the adapter. */
+        private val onObserve: (
+            TurnToken,
+            (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
+            (CaseEventView) -> Unit,
+        ) -> Unit = { _, _, _ -> },
     ) : AgentOsExecutionAdapter {
         val startTurns = CopyOnWriteArrayList<StartTurn>()
         val createCalls = CopyOnWriteArrayList<CreateCall>()
@@ -123,10 +134,16 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
             timeoutMs: Long,
             onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
             onAnswerObserved: (CaseEventView) -> Unit,
-        ): AgentOsObservationResult = AgentOsObservationResult(
-            observeTurn(turn.caseId, turn.attemptId, timeoutMs),
-            observeProof,
-        )
+            onPauseResumed: (CaseEventView) -> Unit,
+        ): AgentOsObservationResult {
+            onObserve(turn, onIntermediateVerdict, onPauseResumed)
+            return AgentOsObservationResult(
+                observeTurn(turn.caseId, turn.attemptId, timeoutMs),
+                observeProof,
+            )
+        }
+
+        override fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? = turnEvents()
 
         override fun persistedEvents(caseId: String): List<CaseEventView> = history
 
@@ -616,6 +633,255 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `accepted PASS overrides stale runtime human wait during recovery`() {
         assertAcceptedRecovery(AgentOsExecutionVerdict.WaitingHuman("stale-question"))
+    }
+
+    // ---- agent pauses (iteration limit / tool confirmation) ----
+
+    private fun pauseEvent(id: String, type: String, caseId: String, fields: Map<String, Any?> = emptyMap()) =
+        CaseEventView(id, type, caseId, null, mapOf<String, Any?>("id" to id, "type" to type, "caseId" to caseId) + fields)
+
+    private fun statusEvent(id: String, caseId: String, status: String) =
+        pauseEvent(id, CaseEventView.CASE_STATUS_EVENT, caseId, mapOf("status" to status))
+
+    private fun limitEvent(id: String, caseId: String) = pauseEvent(
+        id, CaseEventView.AGENT_FINISHED_EVENT, caseId, mapOf("agentName" to "architect", "maxIterationsReached" to 50),
+    )
+
+    private fun agentRunningEvent(id: String, caseId: String) =
+        pauseEvent(id, CaseEventView.AGENT_RUNNING_EVENT, caseId, mapOf("agentName" to "architect"))
+
+    private fun pendingEvent(id: String, caseId: String) =
+        pauseEvent(id, CaseEventView.PENDING_CONFIRMATION_EVENT, caseId, mapOf("toolName" to "deploy"))
+
+    private fun userMessageEvent(id: String, caseId: String) = pauseEvent(
+        id, CaseEventView.MESSAGE_EVENT, caseId, mapOf("actor" to mapOf("role" to "USER"), "content" to "Continue"),
+    )
+
+    /** Result-channel stub recording the refresh key of every capability rotation. */
+    private class RefreshRecorder {
+        val keys = CopyOnWriteArrayList<String>()
+        val service: AgentStepResultService = mockk()
+
+        init {
+            every { service.acceptedResult(any(), any(), any(), any(), any()) } returns null
+            every { service.resolveCapability(any(), any()) } returns null
+            every { service.refresh(any(), any(), any(), any(), any(), any()) } answers {
+                keys.add(arg<String>(3))
+                IssuedCapability("token-${keys.size}", "2030-01-01T00:00:00Z")
+            }
+        }
+    }
+
+    private fun claimToWaiting(attemptId: String) {
+        claimToRunning(attemptId, "crashed-worker", leaseTtlMs = 0)
+        attempts.transition(scope, namespace, "wf-recovery", "step-1", attemptId, "crashed-worker", AgentAttemptStatus.WAITING_HUMAN)
+    }
+
+    private fun registerPausedAttempt(attemptId: String) {
+        attempts.register(scope, attempt(attemptId).copy(capabilityToken = "old-token"))
+        claimToWaiting(attemptId)
+    }
+
+    private fun stored(attemptId: String) = attempts.find(scope, namespace, "wf-recovery", "step-1", attemptId)!!
+
+    private fun assertUnresolvedPauseStaysWaiting(attemptId: String, waitKind: String) {
+        attempts.register(scope, attempt(attemptId))
+        claimToWaiting(attemptId)
+        val adapter = FakeAdapter(
+            reconcileVerdict = {
+                AgentOsExecutionVerdict.WaitingHuman("pause-1", "partial work", mapOf("waitKind" to waitKind), waitKind)
+            },
+            observeVerdict = { error("an unresolved pause must not be observed again") },
+        )
+
+        val report = BridgeRecoveryWorker(attempts, adapter).recover()
+
+        assertThat(report.finalized).isEqualTo(1)
+        assertThat(report.skipped).isZero()
+        assertThat(status(attemptId)).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(adapter.observeCalls.get()).isZero()
+        assertThat(adapter.startTurns).isEmpty()
+    }
+
+    @Test
+    fun `an unresolved iteration-limit pause stays in waiting human`() {
+        assertUnresolvedPauseStaysWaiting("attempt-pause-limit", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+    }
+
+    @Test
+    fun `an unresolved tool-confirmation pause stays in waiting human`() {
+        assertUnresolvedPauseStaysWaiting("attempt-pause-confirmation", VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION)
+    }
+
+    @Test
+    fun `a resumed iteration-limit pause goes back to RUNNING and refreshes the capability before observing`() {
+        val id = "attempt-pause-resumed"
+        registerPausedAttempt(id)
+        val caseId = caseIdFor(id)
+        val refresh = RefreshRecorder()
+        val atObservation = AtomicReference<DurableAgentAttempt>()
+        val keysAtObservation = AtomicReference<List<String>>(emptyList())
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("the agent runs again") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "finished")) },
+            turnEvents = {
+                listOf(
+                    statusEvent("r0", caseId, "RUNNING"),
+                    limitEvent("limit-1", caseId),
+                    statusEvent("idle-1", caseId, "IDLE"),
+                    userMessageEvent("resume-1", caseId),
+                )
+            },
+            onObserve = { _, _, _ ->
+                atObservation.set(stored(id))
+                keysAtObservation.set(refresh.keys.toList())
+            },
+        )
+
+        val report = BridgeRecoveryWorker(attempts, adapter, resultService = refresh.service).recover()
+
+        assertThat(report.resumed).isEqualTo(1)
+        // Before the observation starts, the attempt is RUNNING again with the resume event and a rotated capability.
+        assertThat(atObservation.get().status).isEqualTo(AgentAttemptStatus.RUNNING)
+        assertThat(atObservation.get().lastObservedEventId).isEqualTo("resume-1")
+        assertThat(atObservation.get().capabilityToken).isEqualTo("token-1")
+        // An iteration limit is resumed at most once: its generation is the pause ref.
+        assertThat(keysAtObservation.get()).containsExactly("agentos-query-user:$id:limit-1")
+        assertThat(status(id)).isEqualTo(AgentAttemptStatus.SUCCEEDED)
+        assertThat(adapter.startTurns).isEmpty()
+    }
+
+    @Test
+    fun `a confirmation resumed twice in the history refreshes with the second resume event`() {
+        val id = "attempt-pause-ambiguous"
+        registerPausedAttempt(id)
+        val caseId = caseIdFor(id)
+        val refresh = RefreshRecorder()
+        val atObservation = AtomicReference<DurableAgentAttempt>()
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("the agent runs again") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(emptyMap()) },
+            turnEvents = {
+                listOf(
+                    agentRunningEvent("ar-1", caseId),
+                    pendingEvent("p-1", caseId),
+                    statusEvent("idle-1", caseId, "IDLE"),
+                    userMessageEvent("u-1", caseId),
+                    statusEvent("run-1", caseId, "RUNNING"),
+                    statusEvent("idle-2", caseId, "IDLE"),
+                    userMessageEvent("u-2", caseId),
+                )
+            },
+            onObserve = { _, _, _ -> atObservation.set(stored(id)) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, resultService = refresh.service).recover()
+
+        // One refresh only, keyed on the SECOND resume event (one generation per AMBIGUOUS round).
+        assertThat(refresh.keys).containsExactly("agentos-query-user:$id:u-2")
+        assertThat(atObservation.get().lastObservedEventId).isEqualTo("u-2")
+        assertThat(atObservation.get().status).isEqualTo(AgentAttemptStatus.RUNNING)
+    }
+
+    @Test
+    fun `a confirmation resumed twice during the recovered observation refreshes with each resume event`() {
+        val id = "attempt-pause-live-twice"
+        attempts.register(scope, attempt(id).copy(capabilityToken = "old-token"))
+        claimToRunning(id, "crashed-worker", leaseTtlMs = 0)
+        val caseId = caseIdFor(id)
+        val refresh = RefreshRecorder()
+        val confirmation = AgentOsExecutionVerdict.WaitingHuman(
+            "p-1",
+            "about to deploy",
+            mapOf("waitKind" to VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION),
+            VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION,
+        )
+        val statuses = CopyOnWriteArrayList<AgentAttemptStatus>()
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("still running") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(emptyMap()) },
+            onObserve = { _, onIntermediate, onResumed ->
+                onIntermediate(confirmation)
+                statuses.add(status(id))
+                onResumed(userMessageEvent("u-1", caseId))
+                statuses.add(status(id))
+                // AMBIGUOUS answer: the same confirmation pauses again.
+                onIntermediate(confirmation)
+                statuses.add(status(id))
+                onResumed(userMessageEvent("u-2", caseId))
+                statuses.add(status(id))
+            },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, resultService = refresh.service).recover()
+
+        assertThat(statuses).containsExactly(
+            AgentAttemptStatus.WAITING_HUMAN,
+            AgentAttemptStatus.RUNNING,
+            AgentAttemptStatus.WAITING_HUMAN,
+            AgentAttemptStatus.RUNNING,
+        )
+        assertThat(refresh.keys).containsExactly("agentos-query-user:$id:u-1", "agentos-query-user:$id:u-2")
+        assertThat(refresh.keys.toSet()).hasSize(2)
+        assertThat(status(id)).isEqualTo(AgentAttemptStatus.SUCCEEDED)
+    }
+
+    private fun timeoutOf(waitKind: String) = AgentOsExecutionVerdict.Indeterminate(
+        VerdictDeriver.HUMAN_WAIT_TIMEOUT,
+        mapOf("questionRef" to "pause-1", "waitKind" to waitKind, "humanWaitTimeoutMs" to 1_000L),
+    )
+
+    @Test
+    fun `a timed out pause seen by the snapshot is parked in waiting human and never failed`() {
+        val id = "attempt-pause-parked-snapshot"
+        attempts.register(scope, attempt(id))
+        claimToRunning(id, "crashed-worker", leaseTtlMs = 0)
+        val adapter = FakeAdapter(
+            reconcileVerdict = { timeoutOf(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) },
+            observeVerdict = { error("a parked pause must not be observed again") },
+        )
+
+        val report = BridgeRecoveryWorker(attempts, adapter, evidenceRepository).recover()
+
+        assertThat(report.finalized).isEqualTo(1)
+        assertThat(status(id)).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(stored(id).failureCode).isNull()
+        assertThat(adapter.observeCalls.get()).isZero()
+    }
+
+    @Test
+    fun `a timed out pause seen by the observation is parked in waiting human instead of indeterminate`() {
+        val id = "attempt-pause-parked-observed"
+        attempts.register(scope, attempt(id))
+        claimToRunning(id, "crashed-worker", leaseTtlMs = 0)
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("still running") },
+            observeVerdict = { timeoutOf(VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION) },
+        )
+
+        val report = BridgeRecoveryWorker(attempts, adapter, evidenceRepository).recover()
+
+        assertThat(report.resumed).isEqualTo(1)
+        assertThat(status(id)).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(stored(id).failureCode).isNull()
+        // No failure evidence is recorded for a parked pause.
+        assertThat(evidenceRepository.list(scope, namespace, "wf-recovery", "step-1").filter { it.facts["attemptId"] == id })
+            .isEmpty()
+    }
+
+    @Test
+    fun `a timed out question wait is still indeterminate - the question path is unchanged`() {
+        val id = "attempt-question-timeout"
+        attempts.register(scope, attempt(id))
+        claimToRunning(id, "crashed-worker", leaseTtlMs = 0)
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("still running") },
+            observeVerdict = { timeoutOf(VerdictDeriver.WAIT_KIND_QUESTION) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter).recover()
+
+        assertThat(status(id)).isEqualTo(AgentAttemptStatus.INDETERMINATE)
     }
 
     private fun assertAcceptedRecovery(runtimeVerdict: AgentOsExecutionVerdict) {
