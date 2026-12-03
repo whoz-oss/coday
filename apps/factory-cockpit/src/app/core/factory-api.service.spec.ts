@@ -753,6 +753,33 @@ describe('FactoryApiService', () => {
   })
 
   describe('workflow definitions', () => {
+    it('requests archived definitions only when explicitly enabled', () => {
+      service.getWorkflowDefinitions().subscribe()
+      const defaultRequest = http.expectOne('/api/factory/workflow-definitions')
+      expect(defaultRequest.request.params.has('includeDeprecated')).toBe(false)
+      defaultRequest.flush({ data: { items: [] } })
+
+      service.getWorkflowDefinitions(undefined, true).subscribe()
+      const archivedRequest = http.expectOne('/api/factory/workflow-definitions?includeDeprecated=true')
+      expect(archivedRequest.request.params.get('includeDeprecated')).toBe('true')
+      archivedRequest.flush({ data: { items: [] } })
+    })
+
+    it('exposes registry status only when returned by the registry', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let archived: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (archived = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({
+        data: { definition, status: 'DEPRECATED' },
+      })
+      expect(archived?.registryStatus).toBe('DEPRECATED')
+
+      let legacy: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (legacy = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition } })
+      expect(legacy?.registryStatus).toBeUndefined()
+    })
+
     it('attaches backend legacy metadata without changing the canonical definition', () => {
       const definition = { workflowType: 'legacy', version: '1.0.0', steps: [{ id: 'plan', name: 'Plan' }] }
       const contract = {
@@ -942,6 +969,15 @@ describe('FactoryApiService', () => {
     })
   })
 
+  it('posts an encoded relaunch with namespace and idempotency key', () => {
+    service.relaunchWorkflowRun('wf/1', { namespaceId: 'ns-1', title: 'New' }, 'key-1').subscribe()
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/relaunch')
+    expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'New' })
+    expect(request.request.headers.get('Idempotency-Key')).toBe('key-1')
+    expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+    request.flush({ data: { workflowId: 'new', namespaceId: 'ns-1', sourceWorkflowId: 'wf/1' } })
+  })
+
   describe('workflow launch', () => {
     it('creates and durably submits through the canonical collection endpoint', () => {
       service
@@ -981,6 +1017,54 @@ describe('FactoryApiService', () => {
           revision: 1,
         },
       })
+    })
+
+    it('sends a numeric launch parameter and no title when the definition declares an integer input', () => {
+      service
+        .createWorkflowRun(
+          {
+            namespaceId: '0d4bd471-df37-43d8-a8f7-c989f95e71d7',
+            workflowType: 'delivery',
+            definitionVersion: '1.4.0',
+            definitionHash: 'a'.repeat(64),
+            parameters: { ticket: 1912 },
+          },
+          'request-2'
+        )
+        .subscribe()
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows' && r.method === 'POST')
+      expect(request.request.body.parameters).toEqual({ ticket: 1912 })
+      expect(request.request.body.title).toBeUndefined()
+      request.flush({ data: { workflowId: 'generated' } })
+    })
+
+    it('renames a run through PUT /title with the namespace, encoding the id and unwrapping the envelope', () => {
+      let result: unknown
+      service.renameWorkflow('wf/1 2', 'Fix the login redirect', '  ns-1  ').subscribe((value) => (result = value))
+
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1%202/title')
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'Fix the login redirect' })
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.headers.get('X-Correlation-Id')).toBeTruthy()
+      request.flush({ data: { workflowId: 'wf/1 2', namespaceId: 'ns-1', title: 'Fix the login redirect' } })
+
+      expect(result).toEqual({ workflowId: 'wf/1 2', namespaceId: 'ns-1', title: 'Fix the login redirect' })
+    })
+
+    it('refuses to rename without a namespace and normalizes a rename failure', () => {
+      expect(() => service.renameWorkflow('wf-1', 'Name', '  ')).toThrow('requires namespaceId')
+
+      let error: FactoryApiError | undefined
+      service.renameWorkflow('wf-1', 'Name', 'ns-1').subscribe({ error: (value: FactoryApiError) => (error = value) })
+      http
+        .expectOne((r) => r.url === '/api/factory/workflows/wf-1/title')
+        .flush(
+          { error: { code: 'INVALID_LIFECYCLE_TRANSITION', message: 'removed' } },
+          { status: 400, statusText: 'Bad Request' }
+        )
+      expect(error).toEqual(expect.objectContaining({ code: 'INVALID_LIFECYCLE_TRANSITION', status: 400 }))
     })
 
     const startPayload = {

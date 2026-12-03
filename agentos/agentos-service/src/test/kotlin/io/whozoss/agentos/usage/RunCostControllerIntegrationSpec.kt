@@ -8,6 +8,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -142,6 +143,48 @@ class RunCostControllerIntegrationSpec : StringSpec() {
                 costs.stop(case.id)
                 nextRegistration.finish {}
             }
+        }
+
+        "the run cost exposes the cost breakdown, live then persisted, delegated sub-case included" {
+            val child = createChild(100.0)
+            val parentUsage = UsageAccumulator()
+            val childUsage = UsageAccumulator()
+            val parentRegistration = costs.register(case.id, parentUsage)
+            val childRegistration = costs.register(child.id, childUsage)
+            parentUsage.record(LlmUsage(totalTokens = 10, estimatedCostUsd = 2.0), split = CostSplit(1.0, 0.5, 0.25))
+            childUsage.record(LlmUsage(totalTokens = 10, estimatedCostUsd = 4.0), split = CostSplit(2.0, 1.0, 0.5))
+            mvc
+                .perform(get("/api/cases/${case.id}/run-cost"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.cost").value(6.0))
+                .andExpect(jsonPath("$.costBreakdown.input").value(3.0))
+                .andExpect(jsonPath("$.costBreakdown.output").value(1.5))
+                .andExpect(jsonPath("$.costBreakdown.cache").value(0.75))
+            childRegistration.finish {
+                records.create(
+                    UsageRecord.fromLlmUsage(
+                        childUsage.recordGroups().single(), case.namespaceId, child.id, "test", UsageOutcome.COMPLETED,
+                        costSplit = childUsage.pricedCostSplit(),
+                    ),
+                )
+            }
+            parentRegistration.finish {
+                records.create(
+                    UsageRecord.fromLlmUsage(
+                        parentUsage.recordGroups().single(), case.namespaceId, case.id, "test", UsageOutcome.COMPLETED,
+                        costSplit = parentUsage.pricedCostSplit(),
+                    ),
+                )
+            }
+            // Read back from the persisted records, in a fresh session.
+            mvc
+                .perform(get("/api/cases/${case.id}/run-cost"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.cost").value(6.0))
+                .andExpect(jsonPath("$.active").value(false))
+                .andExpect(jsonPath("$.costBreakdown.input").value(3.0))
+                .andExpect(jsonPath("$.costBreakdown.output").value(1.5))
+                .andExpect(jsonPath("$.costBreakdown.cache").value(0.75))
         }
 
         "a child editor can read the blocking parent pause but needs parent write permission to continue" {

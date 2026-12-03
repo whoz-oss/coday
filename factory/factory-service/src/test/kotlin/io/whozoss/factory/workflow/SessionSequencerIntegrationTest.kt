@@ -5,6 +5,13 @@ import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.CaseHandle
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
+import io.whozoss.factory.agentattempt.domain.AgentStepResultClaim
+import io.whozoss.factory.agentattempt.domain.AgentStepResultFinding
+import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
+import io.whozoss.factory.agentattempt.domain.AgentStepResultSubmitted
+import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
+import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
+import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.agentattempt.service.AgentStepQuestionService
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.Neo4jDomainIntegrationTest
@@ -37,7 +44,9 @@ import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
+import io.whozoss.factory.workflow.service.OutcomeTransitionService
 import io.whozoss.factory.workflow.service.SessionRunService
+import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import io.mockk.every
@@ -197,42 +206,41 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
         )
 
     /**
-     * Lot E end-to-end: a `NEEDS_RESEARCH` verdict blocks the step (its dependants
-     * are not launched), automatically runs a Searcher attempt, then re-arms the
-     * step as a new attempt on the same worktree — WITHOUT sealing the run as a
-     * terminal `FAILED`.
+     * #1929: an authoritative `NEEDS_RESEARCH` verdict BLOCKS the step (its dependants are not launched) and is never
+     * sealed as a terminal `FAILED`, but Factory spawns NO undeclared agent: the append-only proof is preserved and the
+     * step is parked in `needs_research` for the governed human `resume_research`.
      */
     @Test
-    fun `NEEDS_RESEARCH routes a Searcher then re-arms without sealing the run`() {
+    fun `NEEDS_RESEARCH without outcomeTransitions preserves proof and parks in needs_research without spawning Searcher`() {
         val workflowId = "wf-needs-research"
-        startSession("nr-dag", workflowId, listOf(stepJson("s1", "agent", "architect", emptyList())))
+        startSession(
+            "nr-dag",
+            workflowId,
+            listOf(
+                stepJson("s1", "agent", "architect", emptyList()),
+                stepJson("s2", "agent", "builder", listOf("s1")),
+            ),
+        )
 
         val observedStepIds = mutableListOf<String>()
-        val firstCall = AtomicBoolean(true)
         val capability = mockk<CapabilityExecutionService>()
         every { capability.attemptsOf(any(), any(), any()) } returns emptyList()
         every { capability.userCancelledAttemptId(any(), any(), any(), any(), any()) } returns null
+        every { capability.hasAcceptedFinalResult(any(), any(), any(), any()) } returns false
         every { capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } answers {
             val step = invocation.args[3] as WorkflowStepDefinition
             observedStepIds += step.id
-            if (step.id == "s1" && firstCall.getAndSet(false)) {
-                CapabilityExecution(
-                    outcome = CapabilityOutcome.AgentNeedsResearch(
-                        stepId = "s1",
-                        persona = "architect",
-                        attemptId = "attempt-1",
-                        resultId = "result-1",
-                        summary = "missing upstream contract",
-                        findings = listOf(mapOf("severity" to "blocking", "code" to "MISSING")),
-                    ),
+            CapabilityExecution(
+                outcome = CapabilityOutcome.AgentNeedsResearch(
+                    stepId = step.id,
+                    persona = "architect",
                     attemptId = "attempt-1",
-                )
-            } else {
-                CapabilityExecution(
-                    outcome = CapabilityOutcome.AgentCompleted(step.id, step.responsibility.name, "PASS", emptyMap()),
-                    attemptId = "attempt-${step.id}",
-                )
-            }
+                    resultId = "result-1",
+                    summary = "missing upstream contract",
+                    findings = listOf(mapOf("severity" to "blocking", "code" to "MISSING")),
+                ),
+                attemptId = "attempt-1",
+            )
         }
         val router = NeedsResearchRouter(mockk<DurableAgentAttemptService>(relaxed = true), evidenceRepository)
         val service = SessionRunService(
@@ -249,17 +257,141 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
 
         val result = service.runSession(scope, namespace, workflowId, repoRoot)
 
-        // The run is NOT sealed as a terminal failure.
-        assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        assertThat(statusOf(workflowId, "s1")).isEqualTo(WorkflowStatuses.COMPLETED)
-        // A Searcher attempt ran, and the initial step was re-executed.
-        assertThat(observedStepIds).contains("s1", NeedsResearchRouter.searcherStepId("s1"))
-        assertThat(observedStepIds.count { it == "s1" }).isGreaterThanOrEqualTo(2)
-        // The original NEEDS_RESEARCH proof is preserved.
+        // The run waits for a human: neither completed, nor sealed as a terminal failure.
+        assertThat(result.status).isEqualTo(WorkflowStatuses.NEEDS_RESEARCH)
+        assertThat(statusOf(workflowId, "s1")).isEqualTo(WorkflowStatuses.NEEDS_RESEARCH)
+        // The dependant is blocked by the parked step and never ran, and no implicit Searcher step was ever dispatched.
+        assertThat(statusOf(workflowId, "s2")).isEqualTo(WorkflowStatuses.BLOCKED)
+        assertThat(observedStepIds).containsExactly("s1")
+        assertThat(observedStepIds).noneMatch { it.endsWith("--searcher") }
+        // The original NEEDS_RESEARCH proof is preserved, append-only.
         val proof = evidenceRepository.list(scope, namespace, workflowId, "s1")
             .filter { it.kind == NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND }
         assertThat(proof).hasSize(1)
         assertThat(proof.single().outcome).isEqualTo(NeedsResearchRouter.NEEDS_RESEARCH_OUTCOME)
+        assertThat(proof.single().facts["resultId"]).isEqualTo("result-1")
+        assertThat(proof.single().facts["summary"]).isEqualTo("missing upstream contract")
+
+        // A second pass neither re-dispatches the parked step nor duplicates the proof.
+        assertThat(service.runSession(scope, namespace, workflowId, repoRoot).status).isEqualTo(WorkflowStatuses.NEEDS_RESEARCH)
+        assertThat(observedStepIds).containsExactly("s1")
+        assertThat(
+            evidenceRepository.list(scope, namespace, workflowId, "s1")
+                .filter { it.kind == NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND },
+        ).hasSize(1)
+    }
+
+    /**
+     * #1929 end to end: `builder` declares `needsResearch.return -> architect`. Its first NEEDS_RESEARCH makes the
+     * sequencer replay `architect` (carrying the correction context) then `builder` in the SAME run, which completes.
+     */
+    @Test
+    fun `builder NEEDS_RESEARCH declaratively returns to architect then both pass and the run completes`() {
+        val workflowId = "wf-needs-research-return"
+        startSession(
+            "nr-return-dag",
+            workflowId,
+            listOf(
+                stepJson("architect", "agent", "Architect", emptyList()),
+                stepJson("builder", "agent", "Builder", listOf("architect")) + (
+                    "outcomeTransitions" to mapOf(
+                        "needsResearch" to mapOf("action" to "return", "target" to "architect", "maxCycles" to 2),
+                    )
+                    ),
+            ),
+        )
+
+        // The ledger needs the attempt and result a real bridge would have persisted for the first builder execution.
+        var researchExecutionId: String? = null
+        val attemptsMock = mockk<DurableAgentAttemptService>(relaxed = true)
+        every { attemptsMock.findByWorkflow(any(), any(), any()) } returns emptyList()
+        // Only the builder ever has a durable attempt: any other step has none (a relaxed mock must not invent one).
+        every { attemptsMock.findLatestForStep(any(), any(), any(), any()) } returns null
+        every { attemptsMock.findLatestForStep(any(), any(), any(), "builder") } answers {
+            researchExecutionId?.let { executionId ->
+                DurableAgentAttempt(
+                    "attempt-builder-1", "case", namespace, workflowId, "builder", 1, "Builder",
+                    status = AgentAttemptStatus.INDETERMINATE, failureCode = "AGENT_NEEDS_RESEARCH",
+                    contextEnvelope = AttemptContextEnvelope(
+                        organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+                        workflowId = workflowId, stepId = "builder", attemptNumber = 1, agentName = "Builder",
+                        briefHash = "brief", inputs = mapOf("stepExecutionId" to executionId),
+                    ).toJson(),
+                )
+            }
+        }
+        val resultsMock = mockk<AgentStepResultService>(relaxed = true)
+        every { resultsMock.acceptedResult(any(), any(), any(), "builder", "attempt-builder-1") } returns AgentStepResultSubmitted(
+            "result-submitted", "research-result", "attempt-builder-1", workflowId, "builder", namespace, "case", "Builder",
+            "brief", AgentStepResultStatus.NEEDS_RESEARCH, "The plan misses the persistence contract", emptyList(),
+            AgentStepResultClaim(emptyList()),
+            listOf(AgentStepResultFinding("blocking", "PLAN_GAP", "Which store owns the entity?")),
+            "2026-01-01T00:00:00Z", "hash",
+        )
+        val outcomes = OutcomeTransitionService(
+            workflowRepository, evidenceRepository, interactionRepository, attemptsMock, resultsMock,
+            mockk<SessionRunSubmissionService>(relaxed = true),
+        )
+
+        val executed = mutableListOf<String>()
+        var architectBriefContext: Map<*, *>? = null
+        var builderCalls = 0
+        val capability = mockk<CapabilityExecutionService>()
+        every { capability.attemptsOf(any(), any(), any()) } returns emptyList()
+        every { capability.userCancelledAttemptId(any(), any(), any(), any(), any()) } returns null
+        every { capability.hasAcceptedFinalResult(any(), any(), any(), any()) } returns false
+        every { capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } answers {
+            val step = invocation.args[3] as WorkflowStepDefinition
+            executed += step.id
+            val instance = workflowRepository.findInstance(scope, namespace, workflowId)!!
+            if (step.id == "architect" && architectBriefContext == null) {
+                architectBriefContext = instance.projection["correctionContext"] as? Map<*, *>
+            }
+            if (step.id == "builder" && ++builderCalls == 1) {
+                val execution = workflowRepository.findStepStates(scope, namespace, workflowId)
+                    .first { it.stepId == "builder" }.payload["execution"] as Map<*, *>
+                researchExecutionId = execution["executionId"] as String
+                CapabilityExecution(
+                    outcome = CapabilityOutcome.AgentNeedsResearch(
+                        stepId = "builder", persona = "Builder", attemptId = "attempt-builder-1", resultId = "research-result",
+                        summary = "The plan misses the persistence contract",
+                    ),
+                    attemptId = "attempt-builder-1",
+                )
+            } else {
+                CapabilityExecution(CapabilityOutcome.AgentCompleted(step.id, step.responsibility.name, "PASS", emptyMap()))
+            }
+        }
+        val router = NeedsResearchRouter(mockk<DurableAgentAttemptService>(relaxed = true), evidenceRepository)
+        val service = SessionRunService(
+            workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
+            needsResearchRouter = router, outcomeTransitionService = outcomes,
+        )
+
+        val result = service.runSession(scope, namespace, workflowId, repoRoot)
+
+        assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(statusOf(workflowId, "architect")).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(statusOf(workflowId, "builder")).isEqualTo(WorkflowStatuses.COMPLETED)
+        // architect, builder (NEEDS_RESEARCH), then the replayed architect and builder: no Searcher, one return cycle.
+        assertThat(executed).containsExactly("architect", "builder", "architect", "builder")
+        assertThat(executed).noneMatch { it.endsWith("--searcher") }
+        // The replayed architect saw the correction context built from the builder's research verdict.
+        assertThat(architectBriefContext).isNotNull()
+        assertThat(architectBriefContext!!["summary"]).isEqualTo("The plan misses the persistence contract")
+        assertThat(architectBriefContext!!["instruction"] as String).contains("research questions or plan discrepancies reported by 'builder'")
+
+        val projection = workflowRepository.findInstance(scope, namespace, workflowId)!!.projection
+        assertThat((projection["correction"] as Map<*, *>)["status"]).isEqualTo("completed")
+        assertThat((projection["correction"] as Map<*, *>)["cycleNumber"]).isEqualTo(1)
+        val history = (projection["stepExecutions"] as List<*>).map { it as Map<*, *> }
+        assertThat(history).hasSize(4)
+        assertThat(history.filter { it["stepId"] == "builder" }.map { it["status"] }).containsExactly("needs_research", "completed")
+        // The original proof of the verdict stays preserved.
+        assertThat(
+            evidenceRepository.list(scope, namespace, workflowId, "builder")
+                .filter { it.kind == NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND },
+        ).hasSize(1)
     }
 
     @Test

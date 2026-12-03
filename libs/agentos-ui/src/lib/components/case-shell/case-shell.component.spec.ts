@@ -1,6 +1,6 @@
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
-import { ElementRef, signal } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
+import { Component, ElementRef, input, NO_ERRORS_SCHEMA, OnDestroy, output, signal } from '@angular/core'
+import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   AdminCaseListing,
@@ -15,6 +15,27 @@ import { CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { UserStateService } from '../../services/user-state.service'
 import { THEME_PORT } from '../../services/theme.service'
+
+/** Stands in for the chat in the rendered tests: it only counts how many instances the shell built and destroyed. */
+@Component({ selector: 'agentos-case-chat', template: '' })
+class StubCaseChatComponent implements OnDestroy {
+  static constructed = 0
+  static destroyed = 0
+  readonly showToolCallsOverride = input(true)
+  readonly canContinue = input(false)
+  readonly starToggled = output<unknown>()
+  readonly deleteRequested = output<string>()
+  readonly continueRequested = output<string>()
+  readonly updateRequested = output<unknown>()
+
+  constructor() {
+    StubCaseChatComponent.constructed++
+  }
+
+  ngOnDestroy(): void {
+    StubCaseChatComponent.destroyed++
+  }
+}
 
 describe('CaseShellComponent', () => {
   const NS_ID = 'ns-1'
@@ -35,7 +56,7 @@ describe('CaseShellComponent', () => {
     setListMode: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
-  let namespaceControllerMock: { listAllNamespace: jest.Mock }
+  let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
   let caseListUpdates$: Subject<string>
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
@@ -56,6 +77,8 @@ describe('CaseShellComponent', () => {
         name: string
         role: NamespaceListItemRoleEnum
         adminCaseListingEffective?: AdminCaseListing
+        favorite?: boolean
+        personal?: boolean
       }>
     } = {}
   ): CaseShellComponent {
@@ -97,6 +120,8 @@ describe('CaseShellComponent', () => {
                   : [])
             )
       ),
+      starNamespace: jest.fn().mockReturnValue(of(undefined)),
+      unstarNamespace: jest.fn().mockReturnValue(of(undefined)),
     }
     themeMock = {
       theme: jest.fn().mockReturnValue('light'),
@@ -415,6 +440,168 @@ describe('CaseShellComponent', () => {
     })
   })
 
+  describe('Continue in…', () => {
+    const R = NamespaceListItemRoleEnum
+    const two = [
+      { id: NS_ID, name: 'Source', role: R.ADMIN },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+    ]
+    const adminOfCase = [{ ...caseWith('c-1'), role: CaseRoleEnum.ADMIN } as Case]
+
+    it('is offered to who can write the case when another namespace exists, with the personal one first', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [
+          ...two,
+          { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+          { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+        ],
+      })
+
+      expect(component['canContinueActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual(['ns-me', 'ns-a', 'ns-z'])
+    })
+
+    it('is not offered when the case cannot be written', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, [{ ...caseWith('c-1'), role: CaseRoleEnum.MEMBER }], {
+        namespaces: [
+          { id: NS_ID, name: 'Source', role: R.MEMBER },
+          { id: 'ns-me', name: 'Me', role: R.MEMBER, personal: true },
+        ],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(false)
+      expect(component['canContinueActiveCase']()).toBe(false)
+    })
+
+    it('is not offered when the namespace of the case is the only one', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']()).toEqual([])
+      expect(component['canContinueActiveCase']()).toBe(false)
+    })
+
+    it('opens the dialog on the case the chat asks for, and closes it on cancel', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+      expect(component['continueSourceId']()).toBeNull()
+
+      component['continueSourceId'].set('c-1')
+      expect(component['continueSourceId']()).toBe('c-1')
+
+      component['continueSourceId'].set(null)
+      expect(component['continueSourceId']()).toBeNull()
+    })
+
+    it('opens the new case in its namespace, and closes the dialog, once the case is created', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: two })
+      component['continueSourceId'].set('c-1')
+
+      component['onCaseContinued']({ id: 'new-1', namespaceId: 'ns-me' } as unknown as Case)
+
+      expect(component['continueSourceId']()).toBeNull()
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me', case: 'new-1' },
+      })
+    })
+  })
+
+  /**
+   * The chat reads its namespace once (autocomplete, /model, # files, members), so a case of another namespace, which
+   * "Continue in…" opens, needs a new chat; a case of the same namespace keeps the instance (#1887).
+   */
+  describe('chat keyed on the namespace', () => {
+    const R = NamespaceListItemRoleEnum
+
+    function render(): {
+      fixture: ComponentFixture<CaseShellComponent>
+      open: (params: Record<string, string>) => void
+    } {
+      StubCaseChatComponent.constructed = 0
+      StubCaseChatComponent.destroyed = 0
+      const params$ = new Subject<Record<string, string>>()
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: CaseWorkspaceService, useValue: { byRoot: signal({}), watchNamespace: () => EMPTY } },
+          { provide: Router, useValue: { navigate: jest.fn(), events: EMPTY } },
+          { provide: ActivatedRoute, useValue: { queryParams: params$.asObservable(), snapshot: { params: {} } } },
+          {
+            provide: CaseStateService,
+            useValue: {
+              cases: signal<Case[]>([]),
+              loadCases: jest.fn(),
+              refreshCases: jest.fn(),
+              listMode: signal<'mine' | 'all'>('mine'),
+              setListMode: jest.fn(),
+            },
+          },
+          {
+            provide: UserStateService,
+            useValue: { currentUser: jest.fn().mockReturnValue(null), loadMe: () => EMPTY, avatarUrl: signal(null) },
+          },
+          {
+            provide: NamespaceControllerService,
+            useValue: {
+              listAllNamespace: () =>
+                of([
+                  { id: 'ns-a', name: 'Alpha', role: R.ADMIN },
+                  { id: 'ns-b', name: 'Bravo', role: R.ADMIN },
+                ]),
+            },
+          },
+          { provide: GlobalStreamService, useValue: { caseListInvalidations$: EMPTY, connected$: EMPTY } },
+          {
+            provide: THEME_PORT,
+            useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
+          },
+        ],
+      })
+      // Every other child of the shell is out of the picture: only the chat is counted.
+      TestBed.overrideComponent(CaseShellComponent, {
+        set: { imports: [StubCaseChatComponent], schemas: [NO_ERRORS_SCHEMA] },
+      })
+      const fixture = TestBed.createComponent(CaseShellComponent)
+      return {
+        fixture,
+        open: (params) => {
+          params$.next(params)
+          fixture.detectChanges()
+        },
+      }
+    }
+
+    it('builds one chat, keeps it from case to case in the same namespace, and builds another for another namespace', () => {
+      const { fixture, open } = render()
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+      expect(StubCaseChatComponent.destroyed).toBe(0)
+
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+      expect(StubCaseChatComponent.destroyed).toBe(0)
+
+      open({ ns: 'ns-b', case: 'c-3' })
+      expect(StubCaseChatComponent.constructed).toBe(2)
+      expect(StubCaseChatComponent.destroyed).toBe(1)
+
+      fixture.destroy()
+    })
+
+    it('builds no chat on the home of a namespace, and one when a case opens', () => {
+      const { fixture, open } = render()
+
+      open({ ns: 'ns-a' })
+      expect(StubCaseChatComponent.constructed).toBe(0)
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(StubCaseChatComponent.constructed).toBe(1)
+
+      fixture.destroy()
+    })
+  })
+
   describe('new case button state', () => {
     it('is on the new case composer on the home of a namespace (no case, no parent case)', () => {
       const component = makeComponent({ ns: NS_ID })
@@ -565,6 +752,117 @@ describe('CaseShellComponent', () => {
 
       expect(errorSpy).toHaveBeenCalled()
       expect(alertSpy).toHaveBeenCalled()
+    })
+  })
+
+  describe('namespace star', () => {
+    const R = NamespaceListItemRoleEnum
+    const twoNamespaces = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: false },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+    ]
+    const favoriteOf = (component: CaseShellComponent, id: string): boolean | undefined =>
+      component['namespaces']().find((item) => item.id === id)?.favorite
+
+    it('stars at once and calls starNamespace', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+
+      expect(namespaceControllerMock.starNamespace).toHaveBeenCalledWith('ns-a')
+      expect(namespaceControllerMock.unstarNamespace).not.toHaveBeenCalled()
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+      expect(favoriteOf(component, 'ns-b')).toBe(true)
+    })
+
+    it('unstars and calls unstarNamespace', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+
+      component['onNamespaceStarToggled']({ id: 'ns-b', starred: false })
+
+      expect(namespaceControllerMock.unstarNamespace).toHaveBeenCalledWith('ns-b')
+      expect(namespaceControllerMock.starNamespace).not.toHaveBeenCalled()
+      expect(favoriteOf(component, 'ns-b')).toBe(false)
+    })
+
+    it('applies the star before the server answers', () => {
+      const answer$ = new Subject<void>()
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      namespaceControllerMock.starNamespace.mockReturnValue(answer$)
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+      answer$.complete()
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+    })
+
+    it.each([
+      { starred: true, id: 'ns-a', before: false },
+      { starred: false, id: 'ns-b', before: true },
+    ])('reverts and alerts when the server refuses (starred=$starred)', ({ starred, id, before }) => {
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      const failing = throwError(() => new Error('boom'))
+      namespaceControllerMock.starNamespace.mockReturnValue(failing)
+      namespaceControllerMock.unstarNamespace.mockReturnValue(failing)
+
+      component['onNamespaceStarToggled']({ id, starred })
+
+      expect(favoriteOf(component, id)).toBe(before)
+      expect(errorSpy).toHaveBeenCalled()
+      expect(alertSpy).toHaveBeenCalled()
+    })
+
+    it('keeps the selected namespace object when a star patches the list', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
+      const before = component['selectedNamespace']()
+
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+      TestBed.flushEffects()
+
+      expect(component['selectedNamespace']()).toBe(before)
+    })
+  })
+
+  describe('namespace opened when the URL has none', () => {
+    const R = NamespaceListItemRoleEnum
+    const list = [
+      { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+    ]
+
+    it('opens the personal namespace when there is one', () => {
+      makeComponent({}, [], { namespaces: list })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me' },
+        replaceUrl: true,
+      })
+    })
+
+    it('opens the first namespace by name, not the first the server sent, when there is no personal one', () => {
+      makeComponent({}, [], { namespaces: list.filter((item) => !item.personal) })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-a' },
+        replaceUrl: true,
+      })
+    })
+
+    it('falls back to the same default when the ns of the URL is unknown', () => {
+      const component = makeComponent({ ns: 'ns-gone' }, [], { namespaces: list })
+
+      expect(component['selectedNamespace']()?.id).toBe('ns-me')
+    })
+
+    it('keeps the namespace of the URL when it exists', () => {
+      const component = makeComponent({ ns: 'ns-z' }, [], { namespaces: list })
+
+      expect(component['selectedNamespace']()?.id).toBe('ns-z')
+      expect(routerMock.navigate).not.toHaveBeenCalled()
     })
   })
 

@@ -167,7 +167,7 @@ class ScheduledPromptBatchScenarioSpec : StringSpec() {
         val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
         val caseMap = mutableMapOf<UUID, Case>()
         return mockk<CaseService>(relaxed = true).also { svc ->
-            every { svc.create(any()) } answers {
+            every { svc.create(any(), any()) } answers {
                 val id = UUID.randomUUID()
                 val flow = MutableStateFlow(CaseStatus.IDLE)
                 val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }

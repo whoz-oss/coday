@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router'
 import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
+import { MatSlideToggleModule } from '@angular/material/slide-toggle'
 import { WorkflowDefinition } from '../../core/factory-api.service'
 import { ShellState } from '../../core/shell-state'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
@@ -16,7 +17,7 @@ import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions
  */
 @Component({
   selector: 'sf-workflows-page',
-  imports: [RouterLink, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
+  imports: [RouterLink, MatButtonModule, MatIconModule, MatProgressSpinnerModule, MatSlideToggleModule],
   templateUrl: './workflows-page.component.html',
   styleUrl: './workflows-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,6 +28,7 @@ export class WorkflowsPageComponent {
 
   protected readonly definitions = this.state.definitions
   protected readonly loading = this.state.loading
+  protected readonly showArchived = this.state.showArchived
   protected readonly error = computed(
     () => this.state.error()?.message?.trim() || (this.state.error() ? 'Unable to load workflow definitions.' : null)
   )
@@ -39,6 +41,15 @@ export class WorkflowsPageComponent {
   /** Load the registry of workflow definitions. */
   protected load(): void {
     this.state.load()
+  }
+
+  /** Toggle the display of archived definitions; the list is reloaded from the backend. */
+  protected setShowArchived(value: boolean): void {
+    this.state.setShowArchived(value)
+  }
+
+  protected isArchived(definition: WorkflowDefinition): boolean {
+    return definition.status === 'DEPRECATED'
   }
 
   protected definitionKey(definition: WorkflowDefinition): string {

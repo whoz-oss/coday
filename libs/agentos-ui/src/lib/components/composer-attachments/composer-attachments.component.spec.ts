@@ -269,6 +269,30 @@ describe('ComposerAttachmentsComponent — referenced exchange files', () => {
     expect(host.querySelectorAll('agentos-file-chip')).toHaveLength(1)
     expect(host.querySelector('agentos-file-chip button')).not.toBeNull()
   })
+
+  it('has no open button on a reference by default', () => {
+    const ref = makeComponent([])
+    ref.setInput('references', [namespaceFile])
+    ref.changeDetectorRef.detectChanges()
+
+    expect((ref.location.nativeElement as HTMLElement).querySelector('.file-chip__open')).toBeNull()
+  })
+
+  it('emits referenceOpened with the file when its chip is clicked, and not referenceRemoved', () => {
+    const ref = makeComponent([])
+    ref.setInput('references', [namespaceFile, caseFile])
+    ref.setInput('referencesOpenable', true)
+    ref.changeDetectorRef.detectChanges()
+    const opened: unknown[] = []
+    const removed = jest.fn()
+    ref.instance.referenceOpened.subscribe((file) => opened.push(file))
+    ref.instance.referenceRemoved.subscribe(removed)
+
+    chipsOf(ref)[1]!.querySelector<HTMLButtonElement>('.file-chip__open')!.click()
+
+    expect(opened).toEqual([caseFile])
+    expect(removed).not.toHaveBeenCalled()
+  })
 })
 
 describe('ComposerAttachmentsComponent — status rendering', () => {

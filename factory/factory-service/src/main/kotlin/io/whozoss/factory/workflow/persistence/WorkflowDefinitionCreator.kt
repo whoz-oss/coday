@@ -3,6 +3,7 @@ package io.whozoss.factory.workflow.persistence
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import org.springframework.data.neo4j.core.Neo4jClient
 import org.springframework.stereotype.Repository
 import java.time.ZoneOffset
@@ -25,7 +26,8 @@ class WorkflowDefinitionCreator(
                           d.definition = ${'$'}definition,
                           d.schemaVersion = ${'$'}schemaVersion,
                           d.createdAt = ${'$'}createdAt,
-                          d.updatedAt = ${'$'}createdAt
+                          d.updatedAt = ${'$'}createdAt,
+                          d.status = ${'$'}status
             """.trimIndent(),
         ).bindAll(
             mapOf(
@@ -37,6 +39,7 @@ class WorkflowDefinitionCreator(
                 "definition" to node.definition,
                 "schemaVersion" to node.schemaVersion,
                 "createdAt" to node.createdAt.atZone(ZoneOffset.UTC),
+                "status" to WorkflowDefinitionStatuses.ACTIVE,
             ),
         ).run()
         return summary.counters().nodesCreated() == 1

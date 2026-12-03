@@ -13,6 +13,7 @@ import {
   ReasoningEffort,
 } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
+import { SCREAMING_CASE_NAME_HINT, screamingCaseNameValidator } from '../_shared/naming.validators'
 
 /**
  * AiModelFormComponent — full-page create / edit form for an AI model.
@@ -76,6 +77,14 @@ export class AiModelFormComponent implements OnInit {
     { initialValue: [] as AiProvider[] }
   )
 
+  /**
+   * Alias of the edited model as stored. It stays valid even when it is not SCREAMING_UPPER_CASE, so a legacy
+   * model can be edited without a rename that would break the agents naming it.
+   */
+  private grandfatheredAlias: string | null = null
+
+  protected readonly aliasHint = `Optional. ${SCREAMING_CASE_NAME_HINT}`
+
   protected readonly form = new FormGroup({
     aiProviderId: new FormControl<string>('', {
       nonNullable: true,
@@ -86,7 +95,10 @@ export class AiModelFormComponent implements OnInit {
       validators: [Validators.required, Validators.minLength(1)],
     }),
     description: new FormControl<string | null>(null),
-    alias: new FormControl<string>('', { nonNullable: true }),
+    alias: new FormControl<string>('', {
+      nonNullable: true,
+      validators: [screamingCaseNameValidator(() => this.grandfatheredAlias)],
+    }),
     priority: new FormControl<number>(0, { nonNullable: true }),
     temperature: new FormControl<number | null>(null),
     contextWindow: new FormControl<number | null>(null),
@@ -225,6 +237,7 @@ export class AiModelFormComponent implements OnInit {
           this.aiProviderIdControl.disable()
           this.apiModelNameControl.setValue(model.apiModelName)
           this.descriptionControl.setValue(model.description ?? null)
+          this.grandfatheredAlias = model.alias ?? null
           this.aliasControl.setValue(model.alias ?? '')
           this.priorityControl.setValue(model.priority ?? 0)
           this.temperatureControl.setValue(model.temperature ?? null)

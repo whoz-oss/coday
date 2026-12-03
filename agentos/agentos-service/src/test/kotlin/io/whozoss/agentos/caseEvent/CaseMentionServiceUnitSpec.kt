@@ -1,9 +1,13 @@
 package io.whozoss.agentos.caseEvent
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -12,11 +16,11 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.notification.NotificationEvent
+import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
+import io.whozoss.agentos.sdk.notification.NotificationPublishReceipt
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import java.util.UUID
 
 class CaseMentionServiceUnitSpec :
@@ -68,9 +72,22 @@ class CaseMentionServiceUnitSpec :
         val bob = member("bob@example.com")
         val author = Actor(id = alice.id.toString(), displayName = "Alice", role = ActorRole.USER)
 
+        /** Records what is published, and can be told to fail for some recipients. */
+        class FakePublisher(
+            private val failFor: Set<UUID> = emptySet(),
+        ) : NotificationEventPublisher {
+            val events = mutableListOf<NotificationEvent>()
+
+            override fun publish(event: NotificationEvent): NotificationPublishReceipt {
+                check(event.recipientUserId !in failFor) { "store down" }
+                events += event
+                return NotificationPublishReceipt(UUID.randomUUID(), duplicate = false)
+            }
+        }
+
         fun service(
             members: List<MemberItem>,
-            broadcaster: CaseMentionBroadcaster,
+            publisher: NotificationEventPublisher,
         ): CaseMentionService {
             val permissions =
                 mockk<PermissionService> {
@@ -92,89 +109,124 @@ class CaseMentionServiceUnitSpec :
                             )
                         }
                 }
-            return CaseMentionService(permissions, users, broadcaster)
+            val cases =
+                mockk<CaseRepository> {
+                    every { findByIds(listOf(caseId), any()) } returns
+                        listOf(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId, title = "Roadmap"))
+                }
+            return CaseMentionService(permissions, users, publisher, cases, ObjectMapper())
         }
 
-        /** The mentions published while [block] runs. */
-        suspend fun published(
-            broadcaster: CaseMentionBroadcaster,
-            block: () -> Unit,
-        ): List<CaseMention> =
-            coroutineScope {
-                val received = mutableListOf<CaseMention>()
-                val job =
-                    launch(start = CoroutineStart.UNDISPATCHED) {
-                        broadcaster.events().collect { received += it }
-                    }
-                block()
-                // The broadcaster buffers: give the collector time to drain it before it is cancelled.
-                kotlinx.coroutines.delay(200)
-                job.cancel()
-                received
-            }
-
         "notifies the member a team message names, with who wrote it and the start of the message" {
-            val broadcaster = CaseMentionBroadcaster()
-            val sent =
-                published(broadcaster) {
-                    service(listOf(alice, bob), broadcaster)
-                        .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("hello @bob, the report is ready")))
-                }
+            val publisher = FakePublisher()
 
-            sent.map { it.userId } shouldBe listOf(bob.id)
-            sent.single().byName shouldBe "Alice"
-            sent.single().caseId shouldBe caseId
-            sent.single().snippet shouldBe "hello @bob, the report is ready"
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("hello @bob, the report is ready")))
+
+            val event = publisher.events.single()
+            event.typeId shouldBe NotificationIds.CASE_MENTION
+            event.recipientUserId shouldBe bob.id
+            event.entity?.type shouldBe "Case"
+            event.entity?.id shouldBe caseId
+            event.variables["byName"].asText() shouldBe "Alice"
+            event.variables["initiatorName"].asText() shouldBe "Alice"
+            event.variables["byUserId"].asText() shouldBe alice.id.toString()
+            event.variables["caseId"].asText() shouldBe caseId.toString()
+            event.variables["namespaceId"].asText() shouldBe namespaceId.toString()
+            event.variables["caseTitle"].asText() shouldBe "Roadmap"
+            event.variables["rootCaseId"].asText() shouldBe caseId.toString()
+            event.variables["rootCaseTitle"].asText() shouldBe "Roadmap"
+            event.variables["snippet"].asText() shouldBe "hello @bob, the report is ready"
+            event.idempotencyKey.startsWith("case.mention:$caseId:${bob.id}:") shouldBe true
+        }
+
+        "two messages naming the same member are two notifications" {
+            val publisher = FakePublisher()
+            val service = service(listOf(alice, bob), publisher)
+
+            service.notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob first")))
+            service.notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob second")))
+
+            publisher.events.map { it.idempotencyKey }.toSet().size shouldBe 2
+        }
+
+        "notifies a member named in a comment on a passage, not one named in the quoted passage" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(
+                        MessageContent.Annotation(
+                            eventId = UUID.randomUUID(),
+                            quote = "@carol wrote this part",
+                            comment = "@bob can you check?",
+                        ),
+                    ),
+                )
+
+            publisher.events.map { it.recipientUserId } shouldBe listOf(bob.id)
+            publisher.events.single().variables["snippet"].asText() shouldBe "@bob can you check?"
         }
 
         "never notifies the author of their own message" {
-            val broadcaster = CaseMentionBroadcaster()
-            val sent =
-                published(broadcaster) {
-                    service(listOf(alice, bob), broadcaster)
-                        .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("note to self @alice")))
-                }
+            val publisher = FakePublisher()
 
-            sent shouldBe emptyList()
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("note to self @alice")))
+
+            publisher.events shouldBe emptyList()
         }
 
         "does not notify anybody for a name that is not a member of the case" {
-            val broadcaster = CaseMentionBroadcaster()
-            val sent =
-                published(broadcaster) {
-                    service(listOf(alice, bob), broadcaster)
-                        .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@carol are you there")))
-                }
+            val publisher = FakePublisher()
 
-            sent shouldBe emptyList()
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@carol are you there")))
+
+            publisher.events shouldBe emptyList()
         }
 
         "leaves out the agent a message is addressed to, even when a member has the same handle" {
-            val broadcaster = CaseMentionBroadcaster()
-            val sent =
-                published(broadcaster) {
-                    service(listOf(alice, bob), broadcaster)
-                        .notifyMentions(
-                            caseId,
-                            namespaceId,
-                            author,
-                            listOf(MessageContent.Text("@bob please review")),
-                            ignoring = "Bob",
-                        )
-                }
+            val publisher = FakePublisher()
 
-            sent shouldBe emptyList()
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Text("@bob please review")),
+                    ignoring = "Bob",
+                )
+
+            publisher.events shouldBe emptyList()
+        }
+
+        "a member whose notification fails does not stop the others" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher(failFor = setOf(bob.id))
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob and @carol")))
+
+            publisher.events.map { it.recipientUserId } shouldBe listOf(carol.id)
         }
 
         "a failure to resolve the members never fails the message" {
-            val broadcaster = CaseMentionBroadcaster()
             val permissions =
                 mockk<PermissionService> {
                     every { listUsersWithPermission(any(), any(), any()) } throws IllegalStateException("store down")
                 }
             val users = mockk<UserService>()
+            val cases = mockk<CaseRepository>(relaxed = true)
+            val publisher = FakePublisher()
 
-            CaseMentionService(permissions, users, broadcaster)
+            CaseMentionService(permissions, users, publisher, cases, ObjectMapper())
                 .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob")))
+
+            publisher.events shouldBe emptyList()
         }
     })

@@ -14,10 +14,12 @@ import {
   toArray,
   timer,
   map,
+  throwError,
 } from 'rxjs'
 import {
   FactoryApiError,
   FactoryApiService,
+  RelaunchWorkflowRunResponse,
   MAX_CUMULATIVE_USAGE_CASE_IDS,
   CumulativeUsage,
   NamespaceItem,
@@ -27,6 +29,8 @@ import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
   extractAttempts,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
+  RelaunchContext,
   mapProjectionToSessionDetail,
   mapSessionDetailToRunSummary,
   namespaceOf,
@@ -49,6 +53,7 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
+import { aggregateRuns } from './cost-aggregation'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -129,6 +134,9 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  /** Run currently being renamed, and the last rename that failed (shown under the rename field). */
+  readonly renamingRunId = signal<string | null>(null)
+  readonly renameFeedback = signal<{ workflowId: string; message: string } | null>(null)
 
   /** @deprecated Use {@link runs}. Kept as an alias for compatibility. */
   readonly sandboxes = computed(() => this.runs())
@@ -187,19 +195,17 @@ export class FactoryStore implements OnDestroy {
 
   readonly costs = computed<CostSummary>(
     () => {
-      const active = this.activeRuns()
-      // Do not turn unavailable analytics into a false zero or fall back to a
-      // legacy snapshot/budget cost. A wholly empty dashboard legitimately totals 0.
-      const realCostOf = (run: FactoryRun): number | null => (run.run ? run.run.costUsd : run.costUsd)
-      const hasUnavailableAnalytics = active.some((run) => realCostOf(run) === null)
-      const hasUnknownCompleteness = active.some((run) => run.run?.unknownCostCount == null)
-      const workflowsUsd = hasUnavailableAnalytics
-        ? null
-        : active.reduce<number>((sum, run) => sum + (realCostOf(run) ?? 0), 0)
-      const unknownCostCount = hasUnknownCompleteness
-        ? null
-        : active.reduce<number>((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
-      return { active: active.length, workflowsUsd, totalUsd: workflowsUsd, unknownCostCount }
+      // Each run contributes its own known figure: one unavailable run is a lower bound, never a collapse of the
+      // whole dashboard into —. A wholly empty dashboard legitimately totals 0.
+      const aggregate = aggregateRuns(this.activeRuns())
+      return {
+        active: this.activeRuns().length,
+        workflowsUsd: aggregate.workflowsUsd,
+        totalUsd: aggregate.workflowsUsd,
+        unknownCostCount: aggregate.unknownCostCount,
+        totalTokens: aggregate.totalTokens,
+        unknownTokenCount: aggregate.unknownTokenCount,
+      }
     },
     { equal: sameCardData }
   )
@@ -283,8 +289,11 @@ export class FactoryStore implements OnDestroy {
     this.sse.close()
   }
 
-  selectNamespace(namespaceId: string | null): void {
+  selectNamespace(namespaceId: string | null, options: { remember?: boolean } = {}): void {
     const namespace = namespaceId?.trim() || null
+    // The Workstreams selector is the only caller that remembers the choice, so a programmatic selection
+    // (a launch, a deep link) never overwrites what the user picked.
+    if (options.remember) writeStoredNamespace(namespace)
     if (namespace === this.selectedNamespaceId()) return
     this.namespaceGeneration += 1
     this.cancelNamespaceRequests()
@@ -312,6 +321,17 @@ export class FactoryStore implements OnDestroy {
           this.namespaceOptions.set(items)
           this.applyNamespaces(items)
           this.namespaceOptionsLoading.set(false)
+          // Restore the remembered selection when it is still accessible; a stale id is forgotten.
+          // The restore is only a default: it never overrides an explicit choice, so it is skipped (and the
+          // stored value kept) when a deep link has already selected a run, whose detail request it would cancel.
+          const stored = readStoredNamespace()
+          if (stored && this.selectedNamespaceId() === null && this.selectedWorkflowId === null) {
+            if (extractNamespaceOptions(items).some((option) => option.id === stored)) {
+              this.selectNamespace(stored)
+              return
+            }
+            writeStoredNamespace(null)
+          }
           this.load()
         },
         error: (error: FactoryApiError) => this.namespaceOptionsError.set(error),
@@ -993,6 +1013,58 @@ export class FactoryStore implements OnDestroy {
       : undefined
   }
 
+  loadRelaunchContext(workflowId: string, namespaceId?: string): Observable<RelaunchContext> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api.getWorkflow(workflowId, ns).pipe(
+      map((snapshot) => {
+        const state = (snapshot as { state?: unknown } | null)?.state
+        if (state !== 'existing') {
+          const code =
+            state === 'removed' ? 'WORKFLOW_REMOVED' : state === 'purged' ? 'WORKFLOW_PURGED' : 'WORKFLOW_NOT_FOUND'
+          throw {
+            code,
+            message: 'The source run is no longer available.',
+            status: 0,
+            raw: snapshot,
+          } satisfies FactoryApiError
+        }
+        return mapSnapshotToRelaunchContext(snapshot)
+      })
+    )
+  }
+
+  relaunchRun(
+    workflowId: string,
+    payload: { title?: string; initialRequest?: string },
+    idempotencyKey: string,
+    namespaceId?: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api
+      .relaunchWorkflowRun(workflowId, { ...payload, namespaceId: ns }, idempotencyKey)
+      .pipe(tap(() => this.refresh()))
+  }
+
   /** Reply to a human interaction, then re-fetch the authoritative state. */
   replyInteraction(
     workflowId: string,
@@ -1212,6 +1284,29 @@ export class FactoryStore implements OnDestroy {
       .subscribe({ next: () => this.refreshAfterAction(workflowId), error: () => undefined })
   }
 
+  /**
+   * Rename a run (display title only). On success the authoritative state is re-fetched, so the new name reaches
+   * the run list and the run view through `projection.title`; a failure is kept under the rename field.
+   */
+  renameRun(workflowId: string, title: string, namespaceId?: string): void {
+    if (this.renamingRunId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const name = title.trim()
+    if (!ns || !name) return
+    this.renamingRunId.set(workflowId)
+    this.renameFeedback.set(null)
+    this.api.renameWorkflow(workflowId, name, ns).subscribe({
+      next: () => {
+        this.renamingRunId.set(null)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.renamingRunId.set(null)
+        this.renameFeedback.set({ workflowId, message: error.message })
+      },
+    })
+  }
+
   /** Restore a removed workflow, then re-fetch the authoritative state. */
   restore(workflowId: string, namespaceId?: string): void {
     const ns = namespaceId ?? this.namespaceFor(workflowId)
@@ -1299,6 +1394,28 @@ function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
     tokens: summary.tokens,
     phases: summary.phases,
     ...(mainCaseId ? { mainCaseId } : {}),
+  }
+}
+
+/** localStorage key of the workstream the user picked in the Workstreams selector. */
+export const SELECTED_NAMESPACE_STORAGE_KEY = 'factory-cockpit.selected-namespace'
+
+/** The remembered workstream, or `null` when none is stored or the storage is unavailable. */
+function readStoredNamespace(): string | null {
+  try {
+    return localStorage.getItem(SELECTED_NAMESPACE_STORAGE_KEY)?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** Remembers the workstream, or forgets it for `null` ("All workstreams"). Never throws. */
+function writeStoredNamespace(namespaceId: string | null): void {
+  try {
+    if (namespaceId) localStorage.setItem(SELECTED_NAMESPACE_STORAGE_KEY, namespaceId)
+    else localStorage.removeItem(SELECTED_NAMESPACE_STORAGE_KEY)
+  } catch {
+    // localStorage unavailable or quota exceeded: the selection simply is not remembered.
   }
 }
 

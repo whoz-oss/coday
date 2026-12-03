@@ -15,7 +15,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 data class ExchangeDirectoryListing(
     @field:Schema(description = "Directory being listed, relative to the exchange root. Empty string for the root itself.")
     val path: String,
-    @field:Schema(description = "Entries in this page: sub-directories first, then files, each alphabetically.")
+    @field:Schema(description = "Entries in this page: sub-directories first, then files, in the requested order (by name by default).")
     val entries: List<ExchangeDirectoryEntry>,
     @field:Schema(description = "Total number of entries in this directory, across all pages.")
     val totalEntries: Int,

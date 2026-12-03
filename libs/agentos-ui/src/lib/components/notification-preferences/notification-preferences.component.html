@@ -1,0 +1,61 @@
+<ds-page framed>
+  <ds-section-header title="Notifications" description="Choose what you are notified of, and where." />
+
+  @if (error(); as message) {
+    <ds-notice tone="error">{{ message }}</ds-notice>
+  }
+
+  @if (loading() && !catalog()) {
+    <p class="ds-hint">Loading…</p>
+  } @else if (catalog()) {
+    @for (category of categories(); track category.id) {
+      <ds-group [heading]="category.title">
+        @if (category.subgroup) {
+          <span class="ds-micro">{{ category.subgroup }}</span>
+        }
+        <p class="ds-hint">{{ category.description }}</p>
+        <p class="ds-hint">{{ policySentence(category) }}</p>
+
+        <div class="settings-table__wrap">
+          <table dsTable role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Notification</th>
+                @for (channel of channels(); track channel.id) {
+                  <th scope="col" role="columnheader">{{ channel.title }}</th>
+                }
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              @for (type of category.types; track type.id) {
+                <tr role="row">
+                  <td role="cell" data-title>
+                    <span class="settings-table__name settings-table__stacked">{{ type.title }}</span>
+                    <span class="ds-hint settings-table__stacked">{{ type.description }}</span>
+                  </td>
+                  @for (channel of channels(); track channel.id) {
+                    <td role="cell" [attr.data-label]="channel.title">
+                      @if (cell(category, type.id, channel.id); as state) {
+                        <label dsCheck>
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            [checked]="state.enabled"
+                            [attr.aria-label]="type.title + ' — ' + channel.title"
+                            (change)="onToggle(type.id, channel.id, $event)"
+                          />
+                        </label>
+                      }
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </ds-group>
+    } @empty {
+      <p class="ds-hint">There is nothing to configure yet.</p>
+    }
+  }
+</ds-page>

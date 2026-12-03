@@ -19,6 +19,9 @@ import java.util.UUID
  * save based on a stale read is refused, and so is the creation of a case whose id already exists.
  *
  * [reasoningEffort] is stored as its enum name string and round-tripped via [ReasoningEffort.valueOf].
+ *
+ * [invitedAgentNames] is stored as a list property only when it is not empty, so that the nodes of cases without a
+ * room carry no extra property.
  */
 @Node("Case")
 data class CaseNode(
@@ -30,11 +33,13 @@ data class CaseNode(
     val parentCaseId: String? = null,
     val scheduledPromptId: String? = null,
     val originCaseId: String? = null,
+    val continuedFromCaseId: String? = null,
     val runCostThreshold: Double? = null,
     val reasoningEffort: String? = null,
     val modelName: String? = null,
     val summary: String? = null,
     val summaryMessageCount: Int? = null,
+    val invitedAgentNames: List<String>? = null,
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
     val modified: Instant = Instant.now(),
@@ -62,11 +67,13 @@ data class CaseNode(
             parentCaseId = parentCaseId?.let { UUID.fromString(it) },
             scheduledPromptId = scheduledPromptId?.let { UUID.fromString(it) },
             originCaseId = originCaseId?.let { UUID.fromString(it) },
+            continuedFromCaseId = continuedFromCaseId?.let { UUID.fromString(it) },
             runCostThreshold = runCostThreshold,
             reasoningEffort = reasoningEffort?.let(ReasoningEffort::valueOf),
             modelName = modelName,
             summary = summary,
             summaryMessageCount = summaryMessageCount,
+            invitedAgentNames = invitedAgentNames.orEmpty(),
         )
 
     companion object {
@@ -79,11 +86,13 @@ data class CaseNode(
                 parentCaseId = case.parentCaseId?.toString(),
                 scheduledPromptId = case.scheduledPromptId?.toString(),
                 originCaseId = case.originCaseId?.toString(),
+                continuedFromCaseId = case.continuedFromCaseId?.toString(),
                 runCostThreshold = case.runCostThreshold,
                 reasoningEffort = case.reasoningEffort?.name,
                 modelName = case.modelName,
                 summary = case.summary,
                 summaryMessageCount = case.summaryMessageCount,
+                invitedAgentNames = case.invitedAgentNames.takeIf { it.isNotEmpty() },
                 created = case.metadata.created,
                 createdBy = case.metadata.createdBy,
                 modified = case.metadata.modified,

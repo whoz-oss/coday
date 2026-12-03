@@ -3,6 +3,7 @@ import { Subject } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { SelectionComposerComponent } from './selection-composer.component'
 
 describe('SelectionComposerComponent', () => {
@@ -75,5 +76,52 @@ describe('SelectionComposerComponent', () => {
     expect(sent).toHaveBeenCalledWith('@Writer fix')
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     expect(closed).toHaveBeenCalledTimes(1)
+  })
+
+  it('looks for agents on @ only while agent mentions are on', () => {
+    const autocomplete = fixture.debugElement.injector.get(ComposerAutocompleteService)
+    const lookup = jest.spyOn(autocomplete, 'onInput')
+    write('ask @Wri')
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    fixture.componentRef.setInput('agentMentions', false)
+    fixture.detectChanges()
+    write('ask @Writ')
+
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(fixture.componentInstance['value']()).toBe('ask @Writ')
+  })
+
+  it('takes its labels and its send icon from its inputs', () => {
+    fixture.componentRef.setInput('placeholder', 'Comment on this passage…')
+    fixture.componentRef.setInput('label', 'Comment on the selected passage')
+    fixture.componentRef.setInput('sendTitle', 'Add the comment')
+    fixture.componentRef.setInput('sendIcon', 'add_comment')
+    fixture.detectChanges()
+
+    expect(input().placeholder).toBe('Comment on this passage…')
+    expect(input().getAttribute('aria-label')).toBe('Comment on the selected passage')
+    expect(el().querySelector('.selection-composer__send button')?.getAttribute('title')).toBe('Add the comment')
+    expect(el().querySelector('.selection-composer__send mat-icon')?.textContent?.trim()).toBe('add_comment')
+  })
+
+  it('keeps a text longer than its maximum and does not send it, saying why', () => {
+    const sent = jest.fn()
+    fixture.componentInstance.sent.subscribe(sent)
+    fixture.componentRef.setInput('maxLength', 5)
+    write('123456')
+
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    fixture.detectChanges()
+
+    expect(sent).not.toHaveBeenCalled()
+    expect(input().value).toBe('123456')
+    expect(el().querySelector('.selection-composer__limit')?.textContent).toContain('6 / 5 characters')
+    expect(el().querySelector('.selection-composer__send button')?.hasAttribute('disabled')).toBe(true)
+
+    write('12345')
+    expect(el().querySelector('.selection-composer__limit')).toBeNull()
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    expect(sent).toHaveBeenCalledWith('12345')
   })
 })

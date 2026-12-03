@@ -94,6 +94,28 @@ class CaseEventNodeMapperAgentLifecycleSpec :
             roundTripped.llmProvider shouldBe "anthropic"
             roundTripped.llmModel shouldBe "claude-sonnet-4-20250514"
             roundTripped.maxIterationsReached shouldBe null
+            roundTripped.contextTokens shouldBe null
+            roundTripped.contextWindow shouldBe null
+        }
+
+        "AgentFinishedEvent keeps its context figures, also through a soft delete" {
+            val original =
+                AgentFinishedEvent(
+                    namespaceId = UUID.randomUUID(),
+                    caseId = UUID.randomUUID(),
+                    agentId = UUID.randomUUID(),
+                    agentName = "WorkerAgent",
+                    contextTokens = 42_000,
+                    contextWindow = 200_000,
+                )
+
+            val node = nodeMapper.fromDomain(original)
+            val removed = nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as AgentFinishedEvent
+
+            (nodeMapper.toDomain(node) as AgentFinishedEvent).contextTokens shouldBe 42_000L
+            (nodeMapper.toDomain(node) as AgentFinishedEvent).contextWindow shouldBe 200_000L
+            removed.contextTokens shouldBe 42_000L
+            removed.contextWindow shouldBe 200_000L
         }
 
         "AgentFinishedEvent keeps the iteration limit it reached, also through a soft delete" {

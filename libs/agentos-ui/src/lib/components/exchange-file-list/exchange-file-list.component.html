@@ -6,12 +6,17 @@
         [scope]="scope()"
         [active]="isActive(row)"
         [canWrite]="canWrite()"
+        [canRename]="true"
+        [movable]="true"
         [selectable]="selectable()"
         [selected]="selectedPaths().has(row.path)"
         (selectionToggled)="onToggle(row)"
         (viewRequested)="onView(row)"
         (downloadRequested)="onDownload(row)"
         (deleteRequested)="onDelete(row)"
+        (renameRequested)="onRename(row)"
+        (moveRequested)="onMove(row)"
+        (dragRefused)="dragRefused.emit($event)"
         (diffRequested)="onDiff(row)"
       />
     </li>

@@ -1,9 +1,25 @@
 <div class="file-chip" [class.file-chip--readonly]="!removable()">
-  <span class="file-chip__icon material-icons" aria-hidden="true">{{ icon() }}</span>
-  <span class="file-chip__name" [title]="fullPath()">{{ shownName() }}</span>
-  <span class="file-chip__kind">{{ kind() }}</span>
-  <span class="file-chip__badge">{{ scopeWord() }}</span>
+  @if (openable()) {
+    <button
+      type="button"
+      class="file-chip__open"
+      [title]="openTitle()"
+      [attr.aria-label]="openTitle()"
+      (click)="opened.emit()"
+    >
+      <ng-container *ngTemplateOutlet="content" />
+    </button>
+  } @else {
+    <ng-container *ngTemplateOutlet="content" />
+  }
   @if (removable()) {
     <ds-icon-button icon="close" [title]="'Remove ' + name()" [disabled]="disabled()" (action)="removed.emit()" />
   }
 </div>
+
+<ng-template #content>
+  <span class="file-chip__icon material-icons" aria-hidden="true">{{ icon() }}</span>
+  <span class="file-chip__name" [title]="fullPath()">{{ shownName() }}</span>
+  <span class="file-chip__kind">{{ kind() }}</span>
+  <span class="file-chip__badge">{{ scopeWord() }}</span>
+</ng-template>

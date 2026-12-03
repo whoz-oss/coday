@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.namespace.NamespaceDto
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -24,7 +25,13 @@ import java.util.UUID
 class NamespaceControllerSharedExchangePathSpec : StringSpec({
     val namespaceService = mockk<NamespaceService>()
     val userService = mockk<UserService>()
-    val controller = NamespaceController(namespaceService, userService, mockk<PermissionService>(relaxed = true))
+    val controller =
+        NamespaceController(
+            namespaceService,
+            userService,
+            mockk<PermissionService>(relaxed = true),
+            mockk<FavoriteService>(relaxed = true),
+        )
 
     fun user(isAdmin: Boolean) = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "u", email = "u@example.com", isAdmin = isAdmin)
 

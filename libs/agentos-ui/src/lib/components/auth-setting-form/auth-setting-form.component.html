@@ -33,12 +33,22 @@
         </select>
       </ds-form-field>
 
-      <ds-form-field label="Name" controlId="as-name" required>
+      <ds-form-field
+        label="Name"
+        controlId="as-name"
+        required
+        [hint]="nameHint"
+        [error]="
+          nameControl.hasError('screamingCaseName') && (nameControl.dirty || nameControl.touched)
+            ? 'The name must be SCREAMING_UPPER_CASE (e.g. GITHUB_OAUTH).'
+            : null
+        "
+      >
         <input
           dsControl
           id="as-name"
           type="text"
-          placeholder="e.g. GitHub OAuth App"
+          placeholder="e.g. GITHUB_OAUTH"
           [formControl]="nameControl"
           autocomplete="off"
         />

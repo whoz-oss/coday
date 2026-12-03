@@ -12,10 +12,13 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AdminCaseListing, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
+import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
+import { continueTargets } from '../continue-case-dialog/continue-case-targets'
+import { compareNamespaceNames } from './namespace-menu/namespace-menu'
 import {
   isThemeVariant,
   prefersDarkScheme,
@@ -55,6 +58,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseWorkspaceComponent,
     CaseChatComponent,
     CaseHomeComponent,
+    ContinueCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -171,19 +175,13 @@ export class CaseShellComponent {
   protected readonly cases = this.caseState.cases
 
   /**
-   * A toSignal over a source that errors makes the signal THROW on read, and the template reads it: one failed
-   * request (AgentOS booting, a 401/502 through the proxy) would abort the whole shell render, i.e. a blank page.
+   * Writable (not a toSignal) so that a star can be applied at once, before the server answers.
+   *
+   * A source that errors would make a toSignal THROW on read, and the template reads it: one failed request
+   * (AgentOS booting, a 401/502 through the proxy) would abort the whole shell render, i.e. a blank page.
    * Degrade to an empty list instead (the home composer still renders).
    */
-  protected readonly namespaces = toSignal(
-    this.namespaceController.listAllNamespace().pipe(
-      catchError((err) => {
-        console.error('[CaseShell] Failed to load namespaces', err)
-        return of([] as NamespaceListItem[])
-      })
-    ),
-    { initialValue: [] as NamespaceListItem[] }
-  )
+  protected readonly namespaces = signal<NamespaceListItem[]>([])
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
@@ -234,7 +232,29 @@ export class CaseShellComponent {
     return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
 
+  /** The namespaces the open case can be continued in: personal first, the namespace of the case left out. */
+  protected readonly continueTargets = computed(() => continueTargets(this.namespaces(), this.namespaceId()))
+
+  /** "Continue in…" is offered to who can write the case, when there is another namespace to go to. */
+  protected readonly canContinueActiveCase = computed(
+    () => this.canWriteActiveCase() && this.continueTargets().length > 0
+  )
+
+  /** The case the "Continue in…" dialog is open on, or null when it is closed. */
+  protected readonly continueSourceId = signal<string | null>(null)
+
   constructor() {
+    this.namespaceController
+      .listAllNamespace()
+      .pipe(
+        catchError((err) => {
+          console.error('[CaseShell] Failed to load namespaces', err)
+          return of([] as NamespaceListItem[])
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((list) => this.namespaces.set(list))
+
     effect((cleanup) => {
       const namespaceId = this.selectedNamespace()?.id
       if (!namespaceId) return
@@ -253,23 +273,26 @@ export class CaseShellComponent {
       .subscribe((width) => localStorage.setItem('agentos.sidebar.width', String(width)))
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
-    // When no ?ns is present, auto-select the first namespace and update the URL.
+    // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
+      const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
-        this.selectedNamespace.set(found ?? nsList[0] ?? null)
+        const next = found ?? defaultNamespace ?? null
+        // Keep the current object when the namespace did not change: a star patches the list, and a new object here
+        // would restart the effects that follow the selected namespace (the workspace watch).
+        this.selectedNamespace.update((current) => (current?.id === next?.id ? current : next))
         // Sync into the shared service so other parts of the app (e.g. ShellTopbarComponent)
         // can read the current namespace without needing the query param.
         this.namespaceState.selectNamespace(nsId)
       } else {
-        const first = nsList[0]
-        if (first?.id) {
-          this.router.navigate(['/agentos/home'], { queryParams: { ns: first.id }, replaceUrl: true })
+        if (defaultNamespace?.id) {
+          this.router.navigate(['/agentos/home'], { queryParams: { ns: defaultNamespace.id }, replaceUrl: true })
         }
       }
     })
@@ -330,6 +353,26 @@ export class CaseShellComponent {
     void this.router.navigate(['/agentos', nsId, 'edit'])
   }
 
+  /**
+   * Star or unstar a namespace for the current user. The list is patched at once and put back if the server refuses,
+   * so the star never lags behind the click.
+   */
+  protected onNamespaceStarToggled(event: { id: string; starred: boolean }): void {
+    const patch = (favorite: boolean): void =>
+      this.namespaces.update((list) => list.map((ns) => (ns.id === event.id ? { ...ns, favorite } : ns)))
+    patch(event.starred)
+    const request = event.starred
+      ? this.namespaceController.starNamespace(event.id)
+      : this.namespaceController.unstarNamespace(event.id)
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      error: (err) => {
+        patch(!event.starred)
+        console.error(`[CaseShell] Failed to update star for namespace ${event.id}:`, err)
+        alert('Could not update the favorite namespace. Please try again.')
+      },
+    })
+  }
+
   protected toggleNsMenu(event?: Event): void {
     event?.stopPropagation()
     event?.preventDefault()
@@ -384,6 +427,15 @@ export class CaseShellComponent {
           console.error(`[CaseShell] Failed to delete case ${caseId}:`, err)
         },
       })
+  }
+
+  /**
+   * The "Continue in…" dialog created the new case: close it and open that case, in its namespace. The list of the
+   * target namespace is loaded by the shell on the navigation, like for any other namespace switch.
+   */
+  protected onCaseContinued(created: Case): void {
+    this.continueSourceId.set(null)
+    void this.router.navigate(['/agentos/home'], { queryParams: { ns: created.namespaceId, case: created.id } })
   }
 
   /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */

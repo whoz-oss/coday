@@ -42,8 +42,8 @@ data class AgentConfigProperties(
     val agentName: String? = null,
     /**
      * Default inactivity budget for each outgoing delegation, in seconds: how long it waits without activity
-     * from its sub-case, or from the sub-case's own delegations, before stopping it. Cost confirmation does
-     * not count.
+     * from its sub-case, or from the sub-case's own delegations, before stopping it. Neither cost confirmation
+     * nor a tool call in progress counts: a tool is bounded by its own timeout.
      */
     val delegationTimeoutSeconds: Int = 600,
     /**

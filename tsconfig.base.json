@@ -20,6 +20,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "paths": {
+      "@coday/desktop-core": ["libs/desktop-core/src/index.ts"],
       "@whoz-oss/agentos-api-client": ["libs/agentos-api-client/src/index.ts"],
       "@whoz-oss/agentos-dataflow": ["libs/agentos-dataflow/src/index.ts"],
       "@whoz-oss/agentos-ui": ["libs/agentos-ui/src/index.ts"],

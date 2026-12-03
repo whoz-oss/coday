@@ -28,6 +28,33 @@ object WorkflowTicket {
 
     fun isTrustedTicket(value: String?): Boolean = value != null && PATTERN.matches(value)
 
+    private val GITHUB_ISSUE_URL = Regex(
+        "^https?://(?:www\\.)?github\\.com/([A-Za-z0-9][A-Za-z0-9._-]{0,38})/([A-Za-z0-9._-]{1,48})/(?:issues|pull)/([1-9][0-9]{0,11})/?(?:[?#].*)?$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val JIRA_KEY_IN_TEXT = Regex("(?<![A-Za-z0-9._-])[A-Z][A-Z0-9]{1,15}-[1-9][0-9]{0,11}(?![A-Za-z0-9])")
+
+    /**
+     * Normalized, display-only reference of a ticket / issue input, used as a case title prefix.
+     *
+     * - a Jira key (`ABC-123`) and `#123` / `owner/repo#123` are returned as is, a bare `123` becomes `#123`;
+     * - a GitHub issue or pull request URL becomes `owner/repo#123`;
+     * - otherwise a Jira key found in the text (this covers Jira browse URLs) is returned;
+     * - anything else (blank, legacy slug) yields `null`: arbitrary text is never injected into a title.
+     *
+     * It never influences identity or branch naming (see [branchName]).
+     */
+    fun displayReference(raw: String?): String? {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            value == null -> null
+            PATTERN.matches(value) -> if (value.all { it.isDigit() }) "#$value" else value
+            else -> GITHUB_ISSUE_URL.find(value)?.destructured?.let { (owner, repo, number) -> "$owner/$repo#$number" }
+                ?: JIRA_KEY_IN_TEXT.find(value)?.value
+        }
+    }
+
     /**
      * Computes the authoritative Factory branch name (`work/forge/<sanitized-component>`)
      * from a trusted ticket or the fallback [workflowId].

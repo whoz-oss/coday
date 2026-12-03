@@ -35,6 +35,7 @@ import io.whozoss.factory.sdk.spi.NewFinding
 import io.whozoss.factory.sdk.spi.RunUpdate
 import io.whozoss.factory.sdk.spi.RunView
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
+import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -47,6 +48,7 @@ import io.whozoss.factory.workspace.WorkEnvironmentWorkspaceStateAdapter
 import io.whozoss.factory.workspace.WorkspaceProperties
 import io.whozoss.factory.workspace.WorkspaceStateWaiter
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.pf4j.PluginManager
@@ -454,6 +456,11 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
             pluginManager = pluginManager,
         )
 
+        // The parent catalog seeder must preserve an archived bundled latest version.
+        val archived = catalog.load().first { it.workflowType == "accessibility-ticket" && it.version == "1.3.0" }
+        workflowRepository.saveDefinition(scope, archived)
+        assertThat(workflowRepository.archiveDefinition(scope, archived.workflowType, archived.version)).isTrue()
+
         // 1. Start the parent Run (and verify startRun idempotency on replay)
         val started = runService.startRun(
             actorId = "test-user",
@@ -482,6 +489,15 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(replayedStart.fragments).hasSize(1)
         assertThat(started.rootCaseId).isEqualTo(expectedRootCaseId)
         assertThat(started.domainRevision).isEqualTo(1L)
+        assertThat(started.flowVersions["accessibility-ticket"]).isEqualTo("1.2.0")
+        assertThat(workflowRepository.findDefinition(scope, archived.workflowType, archived.version)!!.status).isEqualTo("DEPRECATED")
+        // This type is only in the frozen catalog, not used by any fragment; retaining its pin protects future decisions.
+        assertThat(started.fragments.map { it.flowType }).doesNotContain("accessibility-ticket")
+        assertThatThrownBy { workflowRepository.archiveDefinition(scope, "accessibility-ticket", "1.2.0") }
+            .isInstanceOfSatisfying(WorkflowException::class.java) {
+                assertThat(it.errorCode).isEqualTo("WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN")
+                assertThat(it.message).contains("frozen catalog")
+            }
 
         val fragment1Id = started.fragments.single().fragmentId
         assertThat(fragment1Id).isEqualTo("${runId}__f1")

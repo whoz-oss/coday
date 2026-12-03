@@ -52,6 +52,17 @@ class CanonicalHashTest {
     }
 
     @Test
+    fun `relaunch origin is omitted from legacy hashes and participates when present`() {
+        val command = WorkflowStartCommand("wf-canon-1", "bmad-story", "Canonical demo")
+        val definition = WorkflowDefinitionInput("bmad-story", "1.0.0", definitionHash, emptyList())
+        val legacy = CanonicalHash.workflowStartCommandHash(command, definition)
+        assertThat(legacy).isEqualTo("9070d92aa682a093ed923f7a573120f82cd5060e672da8f3bfa1491521f35c09")
+        assertThat(CanonicalHash.workflowStartCommandHash(command.copy(relaunchOrigin = null), definition)).isEqualTo(legacy)
+        val withOrigin = command.copy(relaunchOrigin = mapOf("sourceWorkflowId" to "old", "requestHash" to "hash"))
+        assertThat(CanonicalHash.workflowStartCommandHash(withOrigin, definition)).isNotEqualTo(legacy)
+    }
+
+    @Test
     fun `workflowStartCommandHash includes the declared execution policy when present`() {
         val command = WorkflowStartCommand(workflowId = "wf-exec", workflowType = "demo", title = "Exec")
         val plain = WorkflowDefinitionInput("demo", "1", definitionHash, emptyList())
@@ -80,6 +91,19 @@ class CanonicalHashTest {
         assertThat(CanonicalHash.workflowStartCommandHash(first, definition))
             .isEqualTo(CanonicalHash.workflowStartCommandHash(retry, definition))
             .isNotEqualTo(CanonicalHash.workflowStartCommandHash(changed, definition))
+    }
+
+    @Test
+    fun `workflowStartCommandHash is unchanged when launchInputs is null or empty and changes with real inputs`() {
+        val definition = WorkflowDefinitionInput("demo", "1", definitionHash, emptyList())
+        val base = WorkflowStartCommand(workflowId = "wf", workflowType = "demo", title = "Title")
+        val legacy = CanonicalHash.workflowStartCommandHash(base, definition)
+
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = emptyMap()), definition)).isEqualTo(legacy)
+        val area = CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "billing")), definition)
+        assertThat(area).isNotEqualTo(legacy)
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "billing")), definition)).isEqualTo(area)
+        assertThat(CanonicalHash.workflowStartCommandHash(base.copy(launchInputs = mapOf("area" to "sales")), definition)).isNotEqualTo(area)
     }
 
     @Test
@@ -131,6 +155,47 @@ class CanonicalHashTest {
         val second = WorkflowDefinitionValidator.validate(input) as WorkflowDefinitionValidation.Valid
         assertThat(hashWorkflowDefinition(first.definition)).isEqualTo(hashWorkflowDefinition(second.definition))
         assertThat(canonicalizeWorkflowDefinition(first.definition)).contains("\"workflowType\":\"bmad-story\"")
+    }
+
+    @Test
+    fun `a step responsibility without a model keeps the same digest as the legacy shape and a model changes it`() {
+        val legacy = linkedMapOf<String, Any?>(
+            "schemaVersion" to "1",
+            "workflowType" to "wf",
+            "version" to "1.0.0",
+            "title" to "T",
+            "steps" to listOf(
+                linkedMapOf<String, Any?>(
+                    "id" to "s1",
+                    "name" to "S",
+                    "responsibility" to linkedMapOf("kind" to "agent", "name" to "a"),
+                    "dependsOn" to emptyList<String>(),
+                ),
+            ),
+        )
+        val withModel = legacy.toMutableMap().apply {
+            put(
+                "steps",
+                listOf(
+                    linkedMapOf<String, Any?>(
+                        "id" to "s1",
+                        "name" to "S",
+                        "responsibility" to linkedMapOf("kind" to "agent", "name" to "a", "model" to "small"),
+                        "dependsOn" to emptyList<String>(),
+                    ),
+                ),
+            )
+        }
+        val plain = WorkflowDefinitionValidator.validate(legacy) as WorkflowDefinitionValidation.Valid
+        val overridden = WorkflowDefinitionValidator.validate(withModel) as WorkflowDefinitionValidation.Valid
+        // No model: the normalized definition carries no `model` key, so the digest is the historical one.
+        assertThat(canonicalizeWorkflowDefinition(plain.definition)).doesNotContain("\"model\"")
+        assertThat(hashWorkflowDefinition(plain.definition))
+            .isEqualTo("d0bd249bb7c097e64e3bbfc3f03d19cd8977409e3b9cdf318184f080286321a4")
+            .isNotEqualTo(hashWorkflowDefinition(overridden.definition))
+        assertThat(hashWorkflowDefinition(overridden.definition))
+            .isEqualTo(hashWorkflowDefinition((WorkflowDefinitionValidator.validate(withModel) as WorkflowDefinitionValidation.Valid).definition))
+        assertThat(canonicalizeWorkflowDefinition(overridden.definition)).contains("\"model\":\"small\"")
     }
 
     @Test

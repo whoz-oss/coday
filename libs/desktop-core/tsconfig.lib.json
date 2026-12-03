@@ -5,6 +5,7 @@
     "outDir": "./dist",
     "rootDir": "src"
   },
+  "exclude": ["src/**/*.spec.ts"],
   "extends": "./tsconfig.json",
   "include": ["src/**/*.ts"]
 }

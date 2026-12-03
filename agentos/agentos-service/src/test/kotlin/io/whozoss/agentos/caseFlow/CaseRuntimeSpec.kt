@@ -23,6 +23,8 @@ import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.ThinkingEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -2337,6 +2339,108 @@ class CaseRuntimeSpec : StringSpec() {
 
             recorder.callCount shouldBe 1
             savedEvents.filterIsInstance<AgentSelectedEvent>() shouldBe emptyList()
+        }
+
+        // -------------------------------------------------------------------------
+        // Tool call in progress (read by a delegation waiting on this case)
+        // -------------------------------------------------------------------------
+
+        "a tool call is reported in progress from its request to its response" {
+            val (runtime, _, _) = buildRuntime()
+            val request =
+                ToolRequestEvent(
+                    namespaceId = namespaceId,
+                    caseId = runtime.id,
+                    toolRequestId = "call-1",
+                    toolName = "shell__run",
+                    args = "{}",
+                )
+            val response =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = runtime.id,
+                    toolRequestId = "call-1",
+                    toolName = "shell__run",
+                    output = MessageContent.Text("ok"),
+                )
+
+            runtime.isToolRunning shouldBe false
+            runtime.emitEvent(request)
+            runtime.isToolRunning shouldBe true
+            runtime.emitEvent(response)
+            runtime.isToolRunning shouldBe false
+        }
+
+        "a tool call left unanswered by a stopped turn is no longer in progress once the turn ends" {
+            val fixture = hangingRuntime()
+            val run = launch { fixture.runtime.run() }
+            fixture.agentStarted.await()
+            fixture.runtime.emitEvent(
+                ToolRequestEvent(
+                    namespaceId = namespaceId,
+                    caseId = fixture.runtime.id,
+                    toolRequestId = "call-1",
+                    toolName = "shell__run",
+                    args = "{}",
+                ),
+            )
+            fixture.runtime.isToolRunning shouldBe true
+
+            fixture.runtime.requestInterrupt()
+            fixture.runtime.cancelInterruptedTurn()
+            run.join()
+
+            fixture.runtime.isToolRunning shouldBe false
+        }
+
+        "a tool call its agent run left unanswered is no longer in progress in the next run of the turn" {
+            val runtimeId = UUID.randomUUID()
+            var runs = 0
+            val toolRunningPerRun = mutableListOf<Boolean>()
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = runtimeId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(runtimeId, "agent")) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runs++
+                        if (runs == 1) {
+                            // A tool whose cancellation escaped the agent: requested, never answered.
+                            runtime.emitEvent(
+                                ToolRequestEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = runtimeId,
+                                    toolRequestId = "call-1",
+                                    toolName = "plugin__slow",
+                                    args = "{}",
+                                ),
+                            )
+                        }
+                        toolRunningPerRun += runtime.isToolRunning
+                        runtime.pushEvents(
+                            listOf(
+                                AgentFinishedEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = runtimeId,
+                                    agentId = UUID.randomUUID(),
+                                    agentName = name,
+                                ),
+                            ),
+                        )
+                    },
+                )
+            runtime.addUserMessage(userActor, listOf(MessageContent.Text("command-1")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")))
+
+            runtime.run()
+
+            // In progress during the run that requested it, no longer once that run has ended.
+            toolRunningPerRun shouldBe listOf(true, false)
         }
     }
 }

@@ -46,6 +46,9 @@ data class UsageRecordNode(
     val cacheWriteTokens: Long = 0L,
     val totalTokens: Long = 0L,
     val cost: Double? = null,
+    val inputCost: Double? = null,
+    val outputCost: Double? = null,
+    val cacheCost: Double? = null,
     val timestamp: Instant,
     // Audit fields from EntityMetadata
     val created: Instant,
@@ -83,6 +86,9 @@ data class UsageRecordNode(
             cacheWriteTokens = cacheWriteTokens,
             totalTokens = totalTokens,
             cost = cost,
+            inputCost = inputCost,
+            outputCost = outputCost,
+            cacheCost = cacheCost,
             timestamp = timestamp,
         )
 
@@ -105,6 +111,9 @@ data class UsageRecordNode(
                 cacheWriteTokens = record.cacheWriteTokens,
                 totalTokens = record.totalTokens,
                 cost = record.cost,
+                inputCost = record.inputCost,
+                outputCost = record.outputCost,
+                cacheCost = record.cacheCost,
                 timestamp = record.timestamp,
                 created = record.metadata.created,
                 createdBy = record.metadata.createdBy,

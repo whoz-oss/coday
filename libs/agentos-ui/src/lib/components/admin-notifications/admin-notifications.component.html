@@ -1,0 +1,158 @@
+<ds-page framed>
+  <ds-section-header
+    title="Notifications"
+    description="Choose which channels and notifications this instance sends. Users only see what is enabled here."
+  />
+
+  @if (error(); as message) {
+    <ds-notice tone="error">{{ message }}</ds-notice>
+  }
+
+  @if (loading() && !configuration()) {
+    <p class="ds-hint">Loading…</p>
+  } @else if (configuration()) {
+    <ds-group heading="Channels">
+      @for (view of channelViews(); track view.channel.id) {
+        @let channel = view.channel;
+        <ds-card>
+          <div class="ds-stack ds-stack--sm" [attr.data-channel]="channel.id">
+            <div>
+              <strong>{{ channel.title }}</strong>
+              <ds-tag [variant]="channel.status === 'AVAILABLE' ? 'accent' : 'neutral'">{{
+                statusLabel(channel)
+              }}</ds-tag>
+            </div>
+            <p class="ds-hint">{{ channel.description }}</p>
+
+            <label dsCheck>
+              <input
+                type="checkbox"
+                role="switch"
+                [checked]="channel.enabled"
+                [attr.aria-label]="'Enable ' + channel.title"
+                (change)="onChannelEnabled(channel, $event)"
+              />
+              Enabled
+            </label>
+
+            @if (consequence(channel); as sentence) {
+              <p class="ds-hint">{{ sentence }}</p>
+            }
+
+            @if (view.schema; as schema) {
+              <ds-json-schema-form
+                [schema]="schema"
+                [value]="view.value"
+                (valueChange)="onFormChange(channel.id, $event)"
+              />
+
+              @for (field of configuredSecrets(channel); track field) {
+                <label dsCheck>
+                  <input
+                    type="checkbox"
+                    [checked]="isClearing(channel.id, field)"
+                    (change)="onClearChange(channel.id, field, $event)"
+                  />
+                  Clear the stored {{ labelOf(channel, field) }}
+                </label>
+              }
+
+              @if (errorsOf(channel).length > 0) {
+                <ds-notice tone="error">
+                  <ul>
+                    @for (fieldError of errorsOf(channel); track $index) {
+                      <li>{{ labelOf(channel, fieldError.field) }}: {{ fieldError.message }}</li>
+                    }
+                  </ul>
+                </ds-notice>
+              }
+
+              <ds-form-actions>
+                <button dsButton variant="primary" type="button" (click)="saveConfiguration(channel)">
+                  Save configuration
+                </button>
+              </ds-form-actions>
+            }
+          </div>
+        </ds-card>
+      } @empty {
+        <p class="ds-hint">No channel is registered.</p>
+      }
+    </ds-group>
+
+    <ds-group heading="Notification types">
+      @for (category of categories(); track category.id) {
+        <section [attr.data-category]="category.id">
+          <h4>{{ category.title }}</h4>
+          @if (category.subgroup) {
+            <span class="ds-micro">{{ category.subgroup }}</span>
+          }
+          <p class="ds-hint">{{ category.description }}</p>
+
+          <div class="settings-table__wrap">
+            <table dsTable role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Notification</th>
+                  <th scope="col" role="columnheader">Enabled</th>
+                  @for (column of typeColumns(); track column.id) {
+                    <th scope="col" role="columnheader">Default on {{ column.title }}</th>
+                  }
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                @for (type of category.types; track type.id) {
+                  <tr role="row">
+                    <td role="cell" data-title>
+                      <span class="settings-table__name settings-table__stacked">{{ type.title }}</span>
+                      <span class="ds-hint settings-table__stacked">{{ type.description }}</span>
+                    </td>
+                    <td role="cell" data-label="Enabled">
+                      <label dsCheck>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          [checked]="type.enabled"
+                          [attr.aria-label]="'Enable ' + type.title"
+                          (change)="onTypeEnabled(type, $event)"
+                        />
+                      </label>
+                      @if (!type.enabled) {
+                        <span class="ds-hint settings-table__stacked"
+                          >Hidden from user preferences and not sent while disabled.</span
+                        >
+                      }
+                    </td>
+                    @for (column of typeColumns(); track column.id) {
+                      <td role="cell" [attr.data-label]="column.title">
+                        @if (cell(type, column.id); as cell) {
+                          <select
+                            dsControl
+                            [value]="choiceOf(cell)"
+                            [attr.aria-label]="'Default of ' + type.title + ' for ' + column.title"
+                            (change)="onDefaultChange(type, column.id, $event)"
+                          >
+                            <option value="inherit" [selected]="choiceOf(cell) === 'inherit'">
+                              {{ inheritLabel(cell) }}
+                            </option>
+                            <option value="on" [selected]="choiceOf(cell) === 'on'">On</option>
+                            <option value="off" [selected]="choiceOf(cell) === 'off'">Off</option>
+                          </select>
+                          @if (!cell.available) {
+                            <span class="ds-hint settings-table__stacked">(channel unavailable)</span>
+                          }
+                        }
+                      </td>
+                    }
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      } @empty {
+        <p class="ds-hint">There is nothing to configure yet.</p>
+      }
+    </ds-group>
+  }
+</ds-page>

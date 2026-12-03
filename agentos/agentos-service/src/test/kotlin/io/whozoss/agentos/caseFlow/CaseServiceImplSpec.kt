@@ -266,6 +266,7 @@ class CaseServiceImplSpec :
                 },
             coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
             namespaceRunCostThreshold: Double? = null,
+            aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
         ): CaseServiceImpl {
             val namespace =
                 Namespace(
@@ -297,6 +298,7 @@ class CaseServiceImplSpec :
                 caseLaunchGate = caseLaunchGate,
                 caseWorkspaceProvisioning = caseWorkspaceProvisioning,
                 runCostService = runCostService,
+                aiModelService = aiModelService,
                 coroutineContext = coroutineContext,
             )
         }
@@ -585,6 +587,50 @@ class CaseServiceImplSpec :
                         mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = "missing")
                 }
                 error.statusCode.value() shouldBe 400
+                events.findByParent(case.id) shouldHaveSize 0
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode picks the namespace agent when a platform agent has the same name" {
+            val platformConfig = AgentConfig(namespaceId = null, name = agentName)
+            val namespaceConfig = AgentConfig(namespaceId = namespaceId, name = agentName)
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(platformConfig, namespaceConfig)
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val runtime = service.getCaseRuntime(case.id)
+                val awaiter = expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName hello")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                awaiter.join()
+                events.findByParent(case.id).filterIsInstance<AgentSelectedEvent>().single().agentId shouldBe
+                    namespaceConfig.id
+                service.getById(case.id).status shouldBe CaseStatus.IDLE
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode still rejects two agents of the same level with the same name" {
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                    )
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events,
+                coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName help")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                }.statusCode.value() shouldBe 400
                 events.findByParent(case.id) shouldHaveSize 0
             } finally { service.shutdown() }
         }
@@ -2815,6 +2861,37 @@ class CaseServiceImplSpec :
             subCase.parentCaseId shouldBe parentCase.id
         }
 
+        "startSubCase persists the trimmed model and clears a blank model" {
+            val service = buildService(coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                for ((input, expected) in listOf("x" to "x", "  x  " to "x", "  " to null)) {
+                    val child = service.startSubCase(parent.id, namespaceId, agentName, "work", userId, input)
+                    service.getById(child.id).modelName shouldBe expected
+                }
+            } finally { service.shutdown() }
+        }
+
+        "startSubCase rejects an unknown model before persistence permissions or runtime" {
+            val repository = spyk(InMemoryCaseRepository())
+            val models = mockk<io.whozoss.agentos.aiModel.AiModelService>()
+            every { models.findAiModel(namespaceId, "missing") } returns null
+            val agentService = mockk<AgentService>(relaxed = true)
+            val service = buildService(caseRepository = repository, aiModelService = models,
+                agentService = agentService, coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                clearMocks(repository, permissionService, agentService, answers = false)
+                shouldThrow<BadRequestException> {
+                    service.startSubCase(parent.id, namespaceId, agentName, "work", userId, "missing")
+                }.message shouldContain "Unknown AI model"
+                verify(exactly = 0) { repository.save(any()) }
+                verify(exactly = 0) { repository.linkParentToChild(any(), any()) }
+                verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
+                coVerify(exactly = 0) { agentService.findAgentByName(any(), any(), any()) }
+            } finally { service.shutdown() }
+        }
+
         "a root case takes the namespace run cost threshold at creation" {
             val service = buildService(namespaceRunCostThreshold = 2.0)
 
@@ -3106,6 +3183,42 @@ class CaseServiceImplSpec :
                     .filterIsInstance<CaseStatusEvent>()
                     .last()
                     .status shouldBe CaseStatus.IDLE
+            }
+        }
+
+        "a status change of a sub-case tells the clients to reload the case list of its namespace" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                val child =
+                    caseRepository.save(
+                        Case(namespaceId = namespaceId, parentCaseId = parent.id, status = CaseStatus.KILLED),
+                    )
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(child.id)
+
+                service.getById(child.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseUpdated(namespaceId) }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "a status change of a root case does not tell the clients to reload the case list" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val root = caseRepository.save(Case(namespaceId = namespaceId, status = CaseStatus.KILLED))
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(root.id)
+
+                service.getById(root.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 0) { caseListUpdateBroadcaster.publishCaseUpdated(any()) }
+            } finally {
+                service.shutdown()
             }
         }
 
@@ -4189,6 +4302,8 @@ class CaseServiceImplSpec :
                 resolvedContext.shouldNotBeNull().usageAccumulator.shouldBeNull()
                 val finished = eventService.findByParent(case.id).filterIsInstance<AgentFinishedEvent>().single()
                 finished.llmUsage.shouldBeNull()
+                finished.contextTokens.shouldBeNull()
+                finished.contextWindow.shouldBeNull()
                 service.isCostPaused(case.id) shouldBe false
                 service.interruptCase(case.id)
             } finally {
@@ -4278,6 +4393,74 @@ class CaseServiceImplSpec :
             records[0].inputTokens shouldBe 100L
             records[0].totalTokens shouldBe 300L
             records[0].cost shouldBe 0.042
+        }
+
+        "the finished event carries the context of the last LLM call and the window of its model" {
+            val namespace =
+                Namespace(
+                    metadata = EntityMetadata(id = namespaceId),
+                    name = "test-namespace",
+                    defaultAgentName = agentName,
+                )
+            val nsService =
+                mockk<NamespaceService> {
+                    every { findById(namespaceId) } returns namespace
+                    every { resolveRunCostThreshold(namespaceId) } returns null
+                }
+            val agentService =
+                mockk<AgentService> {
+                    every { resolveAgentName(any(), any(), any()) } returns agentName
+                    coEvery { findAgentByName(agentName, any(), any()) } answers {
+                        val accumulator = secondArg<AgentExecutionContext>().usageAccumulator.shouldNotBeNull()
+                        accumulator.record(LlmUsage(inputTokens = 1_000, outputTokens = 100, totalTokens = 1_100), 200_000L)
+                        accumulator.record(
+                            LlmUsage(inputTokens = 200, cacheReadTokens = 41_000, cacheWriteTokens = 500, outputTokens = 300, totalTokens = 42_000),
+                            200_000L,
+                        )
+                        finishingAgent()
+                    }
+                }
+            val userService =
+                mockk<UserService> {
+                    every { findById(userId) } returns activeUser
+                    every { getById(userId) } returns activeUser
+                }
+            val eventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                CaseServiceImpl(
+                    agentService = agentService,
+                    agentConfigService = allowAllAgentConfigService,
+                    agentConfigProperties = AgentConfigProperties(),
+                    caseRepository = InMemoryCaseRepository(),
+                    caseEventService = eventService,
+                    userService = userService,
+                    namespaceService = nsService,
+                    caseConfig = CaseConfigProperties(),
+                    limitsConfig = LimitsConfigProperties(),
+                    permissionService = permissionService,
+                    promptService = promptService,
+                    caseNamingService = noOpCaseNamingService,
+                    usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
+                    usageConfig = UsageConfigProperties(enabled = true),
+                    caseListUpdateBroadcaster = caseListUpdateBroadcaster,
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+            val runtime = service.getCaseRuntime(case.id)
+            val scope = CoroutineScope(Dispatchers.IO)
+
+            val awaiter = scope.expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+            awaitSubscribers(runtime)
+            service.addMessage(
+                caseId = case.id,
+                actor = userActor,
+                content = listOf(MessageContent.Text("hello")),
+            )
+            awaiter.join()
+
+            val finished = eventService.findByParent(case.id).filterIsInstance<AgentFinishedEvent>().single()
+            finished.llmUsage.shouldNotBeNull().totalTokens shouldBe 43_100L
+            finished.contextTokens shouldBe 42_000L
+            finished.contextWindow shouldBe 200_000L
         }
 
         "run without any LLM calls produces no UsageRecord" {

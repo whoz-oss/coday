@@ -23,7 +23,15 @@ const AT_LEAST = '\u2265\u00a0'
  * No `≥` is prefixed to it — "≥ < 0.0001" contradicts itself, and the warning beside the figure
  * already says what is missing.
  */
-const BELOW_FLOOR = '< 0.0001'
+const BELOW_FLOOR_AMOUNT = '0.0001'
+
+/** The only currency of the platform: `LlmUsage.estimatedCostUsd` is in USD and AgentOS stores no currency. */
+export const PLATFORM_CURRENCY = 'USD' as const
+
+/** A currency the pipe can print in front of an amount. */
+export type CostCurrency = typeof PLATFORM_CURRENCY
+
+const CURRENCY_SYMBOLS: Record<CostCurrency, string> = { USD: '$' }
 
 /**
  * Formats an estimated cost for display.
@@ -49,11 +57,13 @@ const BELOW_FLOOR = '< 0.0001'
  * character, in any sentence, without the caller having to get the capitalisation of a prose
  * prefix right.
  *
- * The figures are estimates in the platform's single implicit currency, so no symbol is printed;
- * the surrounding text names the unit once rather than repeating it on every number.
+ * The figures are estimates in the platform's single implicit currency. No symbol is printed unless a [currency] is
+ * given: the places that spell out the unit in the surrounding text keep their figures bare, and a strip that has no
+ * room for a sentence passes `PLATFORM_CURRENCY` to print `$0.42`.
  *
  * Usage in a template:
  *   {{ run.cost | agentosCost: run.unknownCostCount }}
+ *   {{ run.cost | agentosCost: run.unknownCostCount : currency }}
  */
 @Pipe({
   name: 'agentosCost',
@@ -63,19 +73,21 @@ export class CostPipe implements PipeTransform {
   /**
    * @param value the cost, or null when the single record it comes from has no price
    * @param unknownCount how much of the usage behind [value] has no price; 0 when all of it does
+   * @param currency when given, the symbol printed in front of the amount; without it the figure stays bare
    */
-  transform(value: number | null | undefined, unknownCount: number = 0): string {
+  transform(value: number | null | undefined, unknownCount: number = 0, currency?: CostCurrency): string {
     if (value === null || value === undefined || !Number.isFinite(value)) return UNKNOWN_COST
     const safe = Math.max(0, value)
     const partial = Number.isFinite(unknownCount) && unknownCount > 0
     // Nothing priced: there is no lower bound to report, only the absence of one.
     if (partial && safe === 0) return UNKNOWN_COST
-    if (safe === 0) return '0.00'
+    const symbol = currency ? CURRENCY_SYMBOLS[currency] : ''
+    if (safe === 0) return `${symbol}0.00`
     const fourDecimals = safe.toFixed(4)
-    if (Number(fourDecimals) === 0) return BELOW_FLOOR
+    if (Number(fourDecimals) === 0) return `< ${symbol}${BELOW_FLOOR_AMOUNT}`
     // Trailing zeros are dropped below a cent, so one amount has one width: 0.00999 printed
     // `0.0100` sat beside the `0.01` of the value it rounds to.
-    const formatted = safe >= CENT ? safe.toFixed(2) : fourDecimals.replace(/0+$/, '')
+    const formatted = `${symbol}${safe >= CENT ? safe.toFixed(2) : fourDecimals.replace(/0+$/, '')}`
     return partial ? `${AT_LEAST}${formatted}` : formatted
   }
 }
