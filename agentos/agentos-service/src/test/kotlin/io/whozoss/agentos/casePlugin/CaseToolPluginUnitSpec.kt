@@ -79,6 +79,7 @@ class CaseToolPluginUnitSpec :
             tools.filterIsInstance<ClearContextTool>().single()
             tools.filterIsInstance<CompactContextTool>().single()
             tools.filterIsInstance<CurrentCaseTool>().single()
+        }
 
         "the configSchema declares the read and the start parameters, and refuses anything else" {
             val schema = plugin().configSchema
