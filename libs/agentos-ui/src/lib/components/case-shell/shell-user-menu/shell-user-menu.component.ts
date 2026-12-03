@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
-import { CompanionPushTogglesComponent } from '../../companion-push-toggles/companion-push-toggles.component'
+import { CompanionDeviceTogglesComponent } from '../../companion-device-toggles/companion-device-toggles.component'
 
 /**
  * ShellUserMenuComponent — user context menu overlay.
  *
  * Shared between the desktop sidebar (expanded + compact rail) and the topbar — the
  * single insertion point for menu items that should appear across all of them, e.g. the
- * Companion toggle (self-contained, see CompanionPushTogglesComponent).
+ * Companion toggle (self-contained, see CompanionDeviceTogglesComponent).
  * Handles its own backdrop + action list.
  * The parent controls visibility via the `open` signal input.
  */
@@ -15,7 +15,7 @@ import { CompanionPushTogglesComponent } from '../../companion-push-toggles/comp
   templateUrl: './shell-user-menu.component.html',
   styleUrl: './shell-user-menu.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CompanionPushTogglesComponent],
+  imports: [CompanionDeviceTogglesComponent],
 })
 export class ShellUserMenuComponent {
   /** Whether the menu is currently visible */

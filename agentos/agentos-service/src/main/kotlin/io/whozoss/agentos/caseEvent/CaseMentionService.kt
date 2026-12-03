@@ -1,33 +1,46 @@
 package io.whozoss.agentos.caseEvent
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.membership.resolveMembers
+import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.notification.NotificationEntityReference
+import io.whozoss.agentos.sdk.notification.NotificationEvent
+import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.stereotype.Component
+import java.time.Instant
 import java.util.UUID
 
 /**
- * Turns the `@handle` of a message of a shared case into a notification for the person it names.
+ * Turns the `@handle` of a message of a shared case into a `case.mention` notification for the person it names.
  *
  * The handle of a member is the one the composer inserts when the author picks them in the `@` list, see [mentionHandleOf].
  * Only members of the case can be mentioned, so a notified person can always open the case. The author is never
  * notified of their own message. Two members with the same handle are both notified.
  *
- * Best effort: a failure to resolve the members is logged and never fails the message that was just posted.
+ * It only publishes an event (type, recipient, entity, semantic variables): the channels, the preferences and the
+ * stream wake-up are the publisher's business.
+ *
+ * Best effort: a failure to resolve the members, or to notify one of them, is logged with ids only and never fails the
+ * message that was just posted.
  */
 @Component
 class CaseMentionService(
     private val permissionService: PermissionService,
     private val userService: UserService,
-    private val broadcaster: CaseMentionBroadcaster,
+    private val publisher: NotificationEventPublisher,
+    private val caseRepository: CaseRepository,
+    private val objectMapper: ObjectMapper,
 ) {
     /**
-     * Publishes a [CaseMention] for each member of [caseId] named in [content] by the author [author].
+     * Publishes a `case.mention` for each member of [caseId] named in [content] by the author [author].
      *
      * [ignoring] is a name that is not a person even if it looks like a handle, the agent the message is addressed to.
      */
@@ -43,26 +56,62 @@ class CaseMentionService(
         val handles = mentionedHandles(text) - setOfNotNull(ignoring?.lowercase())
         if (handles.isNotEmpty()) {
             runCatching {
+                val caseTitle = caseRepository.findByIds(listOf(caseId)).firstOrNull()?.title.orEmpty()
+                val snippet = snippetOf(text)
+                val byName = author.displayName.ifBlank { author.id }
+                // One id per call: two messages naming the same person are two notifications.
+                val operationId = UUID.randomUUID()
                 resolveMembers(caseId, EntityType.CASE, permissionService, userService)
                     .filter { !it.id.toString().equals(author.id, ignoreCase = true) && mentionHandleOf(it).lowercase() in handles }
                     .forEach { member ->
-                        broadcaster.publish(
-                            CaseMention(
-                                userId = member.id,
-                                caseId = caseId,
-                                namespaceId = namespaceId,
-                                byUserId = author.id,
-                                byName = author.displayName.ifBlank { author.id },
-                                snippet = snippetOf(text),
-                            ),
-                        )
+                        notify(member.id, caseId, namespaceId, caseTitle, author, byName, snippet, operationId)
                     }
             }.onFailure { logger.warn(it) { "Could not resolve the mentions of a message of case $caseId" } }
         }
     }
 
+    /** One mention, caught on its own so that a failing member does not stop the others. */
+    private fun notify(
+        recipientId: UUID,
+        caseId: UUID,
+        namespaceId: UUID,
+        caseTitle: String,
+        author: Actor,
+        byName: String,
+        snippet: String,
+        operationId: UUID,
+    ) {
+        try {
+            publisher.publish(
+                NotificationEvent(
+                    typeId = NotificationIds.CASE_MENTION,
+                    recipientUserId = recipientId,
+                    entity = NotificationEntityReference(CASE_ENTITY_TYPE, caseId),
+                    variables =
+                        objectMapper.createObjectNode().apply {
+                            put("caseId", caseId.toString())
+                            put("namespaceId", namespaceId.toString())
+                            put("caseTitle", caseTitle)
+                            put("rootCaseId", caseId.toString())
+                            put("rootCaseTitle", caseTitle)
+                            put("byUserId", author.id)
+                            put("byName", byName)
+                            put("initiatorName", byName)
+                            put("snippet", snippet)
+                        },
+                    occurredAt = Instant.now(),
+                    idempotencyKey = "case.mention:$caseId:$recipientId:$operationId",
+                ),
+            )
+        } catch (e: Exception) {
+            // Ids only: the snippet and the names stay out of the logs.
+            logger.warn(e) { "Could not notify user $recipientId of a mention in case $caseId" }
+        }
+    }
+
     companion object : KLogging() {
         const val MAX_SNIPPET_LENGTH = 200
+        private const val CASE_ENTITY_TYPE = "Case"
     }
 }
 

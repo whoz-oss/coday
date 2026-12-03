@@ -24,6 +24,22 @@ interface NotificationRepository {
 
     fun findDeliveries(notificationId: UUID): List<NotificationDelivery>
 
+    /** The caller's notification, when it is not expired and its in-app delivery was accepted; null otherwise. */
+    fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ): Notification?
+
+    /**
+     * Marks resolved (and read, when it was not) every unresolved notification recorded under [idempotencyKey], for
+     * any recipient, and returns them as they are after the update. Visibility is not applied: it is the caller's call.
+     */
+    fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification>
+
     /** Unread first, then newest first. */
     fun findInbox(
         userId: UUID,

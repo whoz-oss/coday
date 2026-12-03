@@ -220,6 +220,53 @@ class EmbeddedNeo4jNotificationRepositorySpec : StringSpec() {
             shouldThrow<DataIntegrityViolationException> { repository.save(notification(alice, now, key = "same-key")) }
         }
 
+        "resolveByIdempotencyKey marks the notification resolved and read, once, and keeps the first read time" {
+            val user = UUID.randomUUID()
+            val target = repository.save(notification(user, now.minusSeconds(60), key = "agent.question:q1"))
+            repository.saveDelivery(delivery(target.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+            val alreadyRead = repository.save(notification(user, now.minusSeconds(50), key = "agent.question:q2", readAt = now.minusSeconds(40)))
+            repository.saveDelivery(delivery(alreadyRead.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+
+            val first = repository.resolveByIdempotencyKey("agent.question:q1", now)
+            val second = repository.resolveByIdempotencyKey("agent.question:q1", now.plusSeconds(60))
+            val read = repository.resolveByIdempotencyKey("agent.question:q2", now)
+
+            first.single().id shouldBe target.id
+            first.single().resolvedAt shouldBe now
+            first.single().readAt shouldBe now
+            second shouldBe emptyList()
+            read.single().readAt shouldBe now.minusSeconds(40)
+            read.single().resolvedAt shouldBe now
+            repository.resolveByIdempotencyKey("unknown-key", now) shouldBe emptyList()
+        }
+
+        "findVisible answers only a notification of the user that is unexpired and accepted in-app" {
+            val alice = UUID.randomUUID()
+            val bob = UUID.randomUUID()
+            val mine = shown(alice, now.minusSeconds(10))
+            val expired = shown(alice, now.minus(INBOX_RETENTION).minusSeconds(60))
+            val suppressed = repository.save(notification(alice, now.minusSeconds(20)))
+            repository.saveDelivery(delivery(suppressed.id, NotificationIds.IN_APP, NotificationDeliveryState.SUPPRESSED))
+            val bare = repository.save(notification(alice, now.minusSeconds(30)))
+
+            repository.findVisible(alice, mine.id, now)?.id shouldBe mine.id
+            repository.findVisible(bob, mine.id, now) shouldBe null
+            repository.findVisible(alice, expired.id, now) shouldBe null
+            repository.findVisible(alice, suppressed.id, now) shouldBe null
+            repository.findVisible(alice, bare.id, now) shouldBe null
+            repository.findVisible(alice, UUID.randomUUID(), now) shouldBe null
+        }
+
+        "resolvedAt survives a round trip, and a notification that was never resolved has none" {
+            val user = UUID.randomUUID()
+            val unresolved = shown(user, now.minusSeconds(20))
+            val resolved = repository.save(notification(user, now.minusSeconds(10), key = "k-resolved").copy(resolvedAt = now))
+            repository.saveDelivery(delivery(resolved.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+
+            repository.findVisible(user, unresolved.id, now)?.resolvedAt shouldBe null
+            repository.findVisible(user, resolved.id, now)?.resolvedAt shouldBe now
+        }
+
         "a delivery is unique per notification and channel" {
             val user = UUID.randomUUID()
             val saved = repository.save(notification(user, now))

@@ -19,6 +19,8 @@ data class Notification(
     val expiresAt: Instant,
     val readAt: Instant?,
     val idempotencyKey: String,
+    /** Set when the action the notification asked for was done (a question answered, an action approved). */
+    val resolvedAt: Instant? = null,
 )
 
 /**
