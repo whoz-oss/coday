@@ -42,6 +42,12 @@
             </button>
 
             @if (nsMenuOpen()) {
+              <div
+                class="shell-sidebar__ns-backdrop"
+                role="presentation"
+                (click)="nsMenuClosed.emit($event)"
+                (keyup.escape)="nsMenuClosed.emit($event)"
+              ></div>
               <div class="shell-sidebar__ns-menu">
                 <agentos-namespace-menu
                   [namespaces]="namespaces()"
