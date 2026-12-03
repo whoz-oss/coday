@@ -10,7 +10,7 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
-        label="Name"
+        label="Scheduled prompt name"
         controlId="sp-name"
         required
         hint='Free-form name (e.g. "Weekly Report"). Cannot be changed after creation.'
@@ -181,6 +181,19 @@
         </label>
         <p class="ds-hint ds-indent">When disabled, the scheduled prompt is saved but will not run on schedule.</p>
       </div>
+
+      @if (!isPlatformMode) {
+        <div class="ds-stack ds-stack--sm">
+          <label dsCheck>
+            <input type="checkbox" [formControl]="worktreeControl" />
+            Create a Git worktree
+          </label>
+          <p class="ds-hint ds-indent">
+            Each run gets its own Git worktree. Requires a namespace that creates worktrees: the run fails otherwise.
+            Leave unchecked for tasks that only need agents and namespace files.
+          </p>
+        </div>
+      }
 
       <ds-form-field
         label="External Metadata"

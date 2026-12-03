@@ -23,3 +23,4 @@ parameters:
     - get_blockers
     - get_required_human_actions
     - start_workflow
+    - relaunch_workflow

@@ -11,7 +11,7 @@ import { MetricChipComponent } from '../../../shared/ui/metric-chip.component'
 import { StepDotsComponent } from '../../../shared/ui/step-dots.component'
 import { DurationPipe, TokensPipe, UsdPipe } from '../../../shared/pipes/format.pipes'
 
-export type RunAction = 'conversation' | 'stop' | 'remove' | 'restore'
+export type RunAction = 'conversation' | 'stop' | 'remove' | 'restore' | 'relaunch'
 
 /** @deprecated Use {@link RunAction}. Kept as an alias for compatibility. */
 export type SandboxAction = RunAction

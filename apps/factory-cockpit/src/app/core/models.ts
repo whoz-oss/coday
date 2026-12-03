@@ -76,6 +76,8 @@ export interface FactoryRun {
   id: string
   /** Workflow type (e.g. `adw_simple_sdlc`), when known. */
   workflowType?: string
+  governed: boolean
+  parentRunId?: string
   /** Lifecycle status of the run. */
   status: SandboxStatus
   /**
@@ -164,6 +166,13 @@ export interface CostSummary {
    * completeness cannot be established because analytics are unavailable.
    */
   unknownCostCount?: number | null
+  /** Sum of the known run token totals; null when no active run has known tokens. */
+  totalTokens: number | null
+  /**
+   * Number of active runs whose token total is unavailable. When > 0 the aggregated `totalTokens` is a lower
+   * bound; null means no run has known tokens, so the total cannot be stated.
+   */
+  unknownTokenCount: number | null
 }
 
 /* ───── Session ───── */
@@ -463,7 +472,14 @@ export interface HumanInteraction {
 /* ───── Governed actions & blockers (backend authority) ───── */
 
 /** Stable `type` values of an {@link AllowedAction} (backend `WorkflowActionTypes`). */
-export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_attempt' | 'continue_cost' | 'stop_cost'
+export type AllowedActionType =
+  | 'reply'
+  | 'retry'
+  | 'resume_research'
+  | 'cancel_attempt'
+  | 'continue_cost'
+  | 'stop_cost'
+  | 'continue_agent'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current
@@ -479,6 +495,11 @@ export interface AllowedAction {
   attemptId?: string
   caseId?: string
   questionEventId?: string
+  /**
+   * Id of the agent pause event a `continue_agent` action resumes (the command is fenced on it). It is never
+   * carried by `questionEventId`, which only identifies an AgentOS queryUser question.
+   */
+  pauseEventId?: string
   /** Revision the executing command must carry (interaction/attempt/workflow). */
   expectedRevision?: number
 }

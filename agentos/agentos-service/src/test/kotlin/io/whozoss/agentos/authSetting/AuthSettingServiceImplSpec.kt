@@ -429,6 +429,45 @@ class AuthSettingServiceImplSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // resolveSharedAuthSetting — platform and namespace-shared layers only
+        // -------------------------------------------------------------------------
+
+        "resolveSharedAuthSetting returns the platform layer alone" {
+            val repo = repoWithNoConflicts()
+            val nsId = UUID.randomUUID()
+            val platform = setting(namespaceId = null, userId = null, name = "github", authType = AuthType.BEARER_TOKEN, data = mapOf("token" to "platform-token"))
+            every { repo.findByNamespaceIdAndUserIdAndName(null, null, "github") } returns platform
+
+            newService(repo).resolveSharedAuthSetting(nsId, "github")!!.data["token"] shouldBe "platform-token"
+        }
+
+        "resolveSharedAuthSetting lets the namespace layer override the platform one" {
+            val repo = repoWithNoConflicts()
+            val nsId = UUID.randomUUID()
+            val platform = setting(namespaceId = null, userId = null, name = "github", authType = AuthType.BEARER_TOKEN, data = mapOf("token" to "platform-token"))
+            val nsShared = setting(namespaceId = nsId, userId = null, name = "github", authType = AuthType.BEARER_TOKEN, data = mapOf("token" to "ns-token"))
+            every { repo.findByNamespaceIdAndUserIdAndName(null, null, "github") } returns platform
+            every { repo.findByNamespaceIdAndUserIdAndName(nsId, null, "github") } returns nsShared
+
+            newService(repo).resolveSharedAuthSetting(nsId, "github")!!.data["token"] shouldBe "ns-token"
+        }
+
+        "resolveSharedAuthSetting returns null when neither shared layer defines the name" {
+            newService(repoWithNoConflicts()).resolveSharedAuthSetting(UUID.randomUUID(), "github").shouldBeNull()
+        }
+
+        "resolveSharedAuthSetting never reads a personal layer" {
+            val repo = repoWithNoConflicts()
+            val nsId = UUID.randomUUID()
+
+            newService(repo).resolveSharedAuthSetting(nsId, "github")
+
+            verify(exactly = 0) { repo.findAllForScope(any(), any()) }
+            verify(exactly = 0) { repo.findByUserId(any()) }
+            verify(exactly = 0) { repo.findByNamespaceIdAndUserIdAndName(any(), match { it != null }, any()) }
+        }
+
+        // -------------------------------------------------------------------------
         // Simple pass-through delegation — one test per method
         // -------------------------------------------------------------------------
 

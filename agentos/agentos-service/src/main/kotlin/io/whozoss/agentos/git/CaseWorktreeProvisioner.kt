@@ -128,7 +128,7 @@ class CaseWorktreeProvisioner(
                 args = listOf("fetch", "--quiet", settings.repositoryUrl, "${GitRefs.head(settings.mainBranch)}:$baseRef"),
                 gitDir = gitDir,
                 timeout = gitProperties.cloneTimeout,
-                credentials = serviceAccountResolver.resolve(settings),
+                credentials = serviceAccountResolver.resolve(settings, binding.familyUserId),
             ),
         )
         val sha =

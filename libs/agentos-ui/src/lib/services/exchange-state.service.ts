@@ -43,6 +43,36 @@ import { CaseWorkspaceService } from './case-workspace.service'
 /** Scope of an exchange (matches the generated `ExchangeFileEntryScopeEnum`). */
 export type ExchangeScope = ExchangeFileEntryScopeEnum
 
+/** Order of the entries of a browsed directory: by name (default), or most recently modified first. */
+export type ExchangeSortOrder = 'NAME' | 'MODIFIED'
+
+/** localStorage key of the chosen order per scope, kept across sessions. */
+export const EXCHANGE_SORT_KEY = 'agentos.exchange.sort'
+
+function isSortOrder(value: unknown): value is ExchangeSortOrder {
+  return value === 'NAME' || value === 'MODIFIED'
+}
+
+/** Chosen order of a scope as stored; any missing or invalid value gives the default, `NAME`. */
+function readStoredSort(scope: ExchangeScope): ExchangeSortOrder {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXCHANGE_SORT_KEY) ?? '{}') as Record<string, unknown> | null
+    const value = stored?.[scope]
+    return isSortOrder(value) ? value : 'NAME'
+  } catch {
+    return 'NAME'
+  }
+}
+
+function writeStoredSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
+  try {
+    const stored = JSON.parse(localStorage.getItem(EXCHANGE_SORT_KEY) ?? '{}') as Record<string, unknown> | null
+    localStorage.setItem(EXCHANGE_SORT_KEY, JSON.stringify({ ...(stored ?? {}), [scope]: sort }))
+  } catch {
+    // localStorage may be unavailable (e.g. private mode); the order still applies for the session.
+  }
+}
+
 /** Per-scope load status — drives the fail-closed gating (forbidden ≠ error ≠ ready). */
 export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden' | 'error'
 
@@ -50,6 +80,12 @@ export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden
 export interface ExchangeFileRef {
   scope: ExchangeScope
   path: string
+}
+
+/** A request from outside the drawer (the chat) to show a file. [seq] makes two clicks on the same file distinct. */
+export interface ExchangeOpenRequest {
+  ref: ExchangeFileRef
+  seq: number
 }
 
 /** Save progress of the file being edited in the viewer. `conflict`: the file changed since it was opened. */
@@ -120,6 +156,48 @@ const NEUTRAL_LOADING: ExchangeScopeView = {
   capability: ExchangeDirectoryListingCapabilityEnum.NONE,
 }
 
+/** Longest name the server accepts for one file or folder. */
+export const MAX_ENTRY_NAME_LENGTH = 255
+
+/**
+ * Instant feedback on the name of a file or folder: the message to show, or null when the name is acceptable.
+ * The server stays the authority (it also refuses reserved names); this only spares a round trip for the obvious.
+ */
+export function validateEntryName(name: string): string | null {
+  const trimmed = name.trim()
+  if (!trimmed) return 'Enter a name.'
+  if (trimmed === '.' || trimmed === '..') return 'This name is not valid.'
+  if (/[/\\]/.test(trimmed)) return 'A name cannot contain / or \\.'
+  if (trimmed.length > MAX_ENTRY_NAME_LENGTH) return `A name is limited to ${MAX_ENTRY_NAME_LENGTH} characters.`
+  return null
+}
+
+/** `dir/name` (just `name` at the root), without doubled separators. */
+export function joinEntryPath(directory: string, name: string): string {
+  const base = directory.replace(/^\/+|\/+$/g, '')
+  return base ? `${base}/${name}` : name
+}
+
+/** The folder holding [path] (empty at the root). */
+export function parentEntryPath(path: string): string {
+  const trimmed = path.replace(/^\/+|\/+$/g, '')
+  const slash = trimmed.lastIndexOf('/')
+  return slash < 0 ? '' : trimmed.slice(0, slash)
+}
+
+/** Result of a write of the file manager. */
+export interface ExchangeMutationResult {
+  success: boolean
+  error?: string
+}
+
+/** Shape of the failure of a write, as the HTTP client reports it. */
+interface MutationError {
+  status?: number
+  message?: string
+  error?: { message?: string }
+}
+
 /** Breadcrumb segment: the label to show and the path to navigate to. */
 export interface ExchangePathSegment {
   label: string
@@ -170,6 +248,11 @@ export class ExchangeStateService {
   readonly caseLoadingMore = signal(false)
   readonly namespaceLoadingMore = signal(false)
 
+  private readonly _caseSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.CASE))
+  private readonly _namespaceSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.NAMESPACE))
+  /** Order of the case / namespace listings, applied by the server before paging. */
+  readonly caseSort = this._caseSort.asReadonly()
+  readonly namespaceSort = this._namespaceSort.asReadonly()
   private caseManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   private namespaceManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   // A scan remains occupied until the server responds, even when its UI subscriber leaves.
@@ -252,10 +335,12 @@ export class ExchangeStateService {
     const lastPage = isCase ? this.casePage : this.namespacePage
     const loading = isCase ? this.caseLoadingMore : this.namespaceLoadingMore
     loading.set(lastPage > 0)
+    // Read once per load, so every page of this load uses the same order.
+    const sort = isCase ? this._caseSort() : this._namespaceSort()
     const browse = (directory: string, page: number) =>
       isCase
-        ? this.controller.browseCaseFilesExchange(id, directory, page)
-        : this.controller.browseNamespaceFilesExchange(id, directory, page)
+        ? this.controller.browseCaseFilesExchange(id, directory, page, undefined, sort)
+        : this.controller.browseNamespaceFilesExchange(id, directory, page, undefined, sort)
     return browse(path, 0).pipe(
       expand((listing, index) => (listing.hasMore && index < lastPage ? browse(path, index + 1) : EMPTY)),
       scan(
@@ -296,8 +381,8 @@ export class ExchangeStateService {
     return loader().pipe(
       map((listing) => ({
         status: 'ready' as const,
-        // The server already orders directories first, then names: preserve it rather than
-        // re-sorting by date, which would interleave folders and files.
+        // The server already orders directories first, then by the requested order: preserve it
+        // rather than re-sorting here, which would break the paging.
         entries: listing.entries ?? [],
         path: listing.path ?? '',
         totalEntries: listing.totalEntries ?? 0,
@@ -470,6 +555,25 @@ export class ExchangeStateService {
     this.namespacePath = path.replace(/^\/+|\/+$/g, '')
     this.namespacePage = 0
     this.namespaceRefresh$.next()
+  }
+
+  /**
+   * Change the order of a scope's listing. The directory being browsed is reloaded from its first page, in the
+   * new order; the recursive manifest does not depend on the order, so it is kept.
+   */
+  setSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const current = isCase ? this._caseSort : this._namespaceSort
+    if (current() === sort) return
+    current.set(sort)
+    writeStoredSort(scope, sort)
+    if (isCase) {
+      this.casePage = 0
+      this.caseRefresh$.next()
+    } else {
+      this.namespacePage = 0
+      this.namespaceRefresh$.next()
+    }
   }
 
   /** Refresh both scope manifests (user-driven actions, init). */
@@ -661,15 +765,29 @@ export class ExchangeStateService {
   }
 
   // ── Writes (case + namespace, gated per scope by the server-computed capability) ──
-  async uploadFile(scope: ExchangeScope, file: File): Promise<{ success: boolean; error?: string }> {
+  /** Folder being browsed in a scope, where an upload or a new folder goes. */
+  currentDirectory(scope: ExchangeScope): string {
+    return scope === ExchangeFileEntryScopeEnum.CASE ? this.casePath : this.namespacePath
+  }
+
+  /**
+   * Upload [file] into [directory], by default the folder being browsed at the time of the call. A batch passes the
+   * folder it captured at its start, so every file goes where the user was when choosing them.
+   */
+  async uploadFile(
+    scope: ExchangeScope,
+    file: File,
+    directory: string = this.currentDirectory(scope)
+  ): Promise<{ success: boolean; error?: string }> {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const id = isCase ? this.caseId : this.namespaceId
     if (!id) return { success: false, error: 'No active scope' }
     const uploading = isCase ? this.caseUploading : this.namespaceUploading
     uploading.set(true)
+    const path = directory || undefined
     const upload$ = isCase
-      ? this.controller.uploadCaseFileExchange(id, file)
-      : this.controller.uploadNamespaceFileExchange(id, file)
+      ? this.controller.uploadCaseFileExchange(id, file, path)
+      : this.controller.uploadNamespaceFileExchange(id, file, path)
     return new Promise((resolve) => {
       upload$.subscribe({
         next: () => {
@@ -686,6 +804,116 @@ export class ExchangeStateService {
         },
       })
     })
+  }
+
+  /**
+   * Create the folder [name] in the folder being browsed. The listing of that scope is reloaded on success, so the
+   * folder shows at once.
+   */
+  createFolder(scope: ExchangeScope, name: string): Promise<ExchangeMutationResult> {
+    const path = joinEntryPath(this.currentDirectory(scope), name.trim())
+    return this.mutate(scope, (id) =>
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.controller.createCaseFolderExchange(id, { path })
+        : this.controller.createNamespaceFolderExchange(id, { path })
+    )
+  }
+
+  /**
+   * Rename the file or folder at [path] to [newName], in the same folder. The server never overwrites: an existing
+   * name is reported as a conflict.
+   */
+  rename(scope: ExchangeScope, path: string, newName: string): Promise<ExchangeMutationResult> {
+    const to = joinEntryPath(parentEntryPath(path), newName.trim())
+    return this.mutate(scope, (id) =>
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.controller.moveCaseFileExchange(id, { from: path, to })
+        : this.controller.moveNamespaceFileExchange(id, { from: path, to })
+    )
+  }
+
+  /**
+   * Move the file or folder at [path] into the folder [toDirectory] ('' = the scope root), keeping its name. Like
+   * a rename, the server never overwrites: an existing name is reported as a conflict and nothing moves.
+   */
+  move(scope: ExchangeScope, path: string, toDirectory: string): Promise<ExchangeMutationResult> {
+    const name = path.split('/').pop() ?? path
+    const to = joinEntryPath(toDirectory, name)
+    return this.mutate(scope, (id) =>
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.controller.moveCaseFileExchange(id, { from: path, to })
+        : this.controller.moveNamespaceFileExchange(id, { from: path, to })
+    )
+  }
+
+  /** What the folder at [path] holds, for the confirmation shown before it is deleted. Changes nothing. */
+  folderSummary(
+    scope: ExchangeScope,
+    path: string
+  ): Promise<{ success: boolean; files?: number; directories?: number; error?: string }> {
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const id = isCase ? this.caseId : this.namespaceId
+    if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
+    const summary$ = isCase
+      ? this.controller.getCaseFolderSummaryExchange(id, path)
+      : this.controller.getNamespaceFolderSummaryExchange(id, path)
+    return new Promise((resolve) => {
+      summary$.subscribe({
+        next: (summary) => resolve({ success: true, files: summary.files, directories: summary.directories }),
+        error: (err: MutationError) => resolve({ success: false, error: this.mutationErrorMessage(err) }),
+      })
+    })
+  }
+
+  /** Delete the folder at [path] and everything in it. The caller has confirmed it with the user. */
+  deleteFolder(scope: ExchangeScope, path: string): Promise<ExchangeMutationResult> {
+    return this.mutate(scope, (id) =>
+      scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.controller.deleteCaseFolderExchange(id, path)
+        : this.controller.deleteNamespaceFolderExchange(id, path)
+    )
+  }
+
+  /**
+   * Run a write on the active scope, then reload that scope only, and only if the user is still in it: a slow answer
+   * must not refresh another case.
+   */
+  private mutate(scope: ExchangeScope, call: (id: string) => Observable<unknown>): Promise<ExchangeMutationResult> {
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const id = isCase ? this.caseId : this.namespaceId
+    if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
+    return new Promise((resolve) => {
+      call(id).subscribe({
+        next: () => {
+          if (id === (isCase ? this.caseId : this.namespaceId)) {
+            if (isCase) this.refreshCase()
+            else this.refreshNamespace()
+          }
+          resolve({ success: true })
+        },
+        error: (err: MutationError) => resolve({ success: false, error: this.mutationErrorMessage(err) }),
+      })
+    })
+  }
+
+  /** Maps the error of a file-manager write to a user-facing message. Never shows a server path. */
+  private mutationErrorMessage(err: MutationError): string {
+    const serverMessage = err?.error?.message
+    switch (err?.status) {
+      case 400:
+        return serverMessage ?? 'This name is not valid.'
+      case 403:
+        return 'You do not have permission to change these files.'
+      case 404:
+        return 'This item no longer exists.'
+      case 409:
+        // A Git workspace that is not usable yet shares this status: only then show the server's reason.
+        return serverMessage && /workspace/i.test(serverMessage)
+          ? serverMessage
+          : 'An item with this name already exists.'
+      default:
+        return err?.message ?? 'The change could not be made.'
+    }
   }
 
   /** Maps an upload error response to a user-facing message (disallowed type, conflict, too large). */

@@ -58,6 +58,26 @@ class WorkflowProjectionValidatorTest {
     }
 
     @Test
+    fun `agent model survives normalization and invalid overrides are rejected`() {
+        fun input(kind: String, model: Any) = projection(listOf(mapOf(
+            "id" to "x", "name" to "X", "status" to "pending",
+            "responsibility" to mapOf("kind" to kind, "name" to "worker", "model" to model),
+        )))
+        val normalized = normalizedSteps(input("agent", "small")).single()
+        assertThat(normalized["responsibility"]).isEqualTo(mapOf("kind" to "agent", "name" to "worker", "model" to "small"))
+        for (kind in listOf("human", "code")) {
+            val invalid = WorkflowProjectionValidator.validate(input(kind, "small"), "wf-1") as ProjectionValidation.Invalid
+            assertThat(invalid.error.code).isEqualTo(WorkflowErrorCodes.INVALID_PROJECTION)
+            assertThat(invalid.error.path).isEqualTo("steps[0].responsibility")
+        }
+        for (model in listOf("a://b", "", "has space", 42)) {
+            val invalid = WorkflowProjectionValidator.validate(input("agent", model), "wf-1") as ProjectionValidation.Invalid
+            assertThat(invalid.error.code).isEqualTo(WorkflowErrorCodes.INVALID_PROJECTION)
+            assertThat(invalid.error.path).isEqualTo("steps[0].responsibility.model")
+        }
+    }
+
+    @Test
     fun `an explicit lane wins over the responsibility kind`() {
         val steps = normalizedSteps(
             projection(

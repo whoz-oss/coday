@@ -1,15 +1,25 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
-import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms'
+import {
+  AbstractControl,
+  FormControl,
+  FormGroup,
+  NonNullableFormBuilder,
+  ReactiveFormsModule,
+  ValidationErrors,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms'
 import { Router, RouterLink } from '@angular/router'
 import { MatButtonModule } from '@angular/material/button'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatIconModule } from '@angular/material/icon'
 import { MatInputModule } from '@angular/material/input'
 import { MatSelectModule } from '@angular/material/select'
-import { FactoryApiError } from '../../core/factory-api.service'
+import { FactoryApiError, WorkflowInputDefinition } from '../../core/factory-api.service'
 import { LaunchStateService } from '../../core/launch-state.service'
 import { FactoryStore } from '../../core/factory.store'
+import { INTEGER_PATTERN, TICKET_PATTERN, declaredInputs } from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 
 /** Human-readable, non-fabricated launch error message. */
@@ -19,11 +29,40 @@ export function formatLaunchError(error: FactoryApiError | null | undefined): st
   return message ? `${message} (${code})` : `Launch failed (${code}).`
 }
 
+/** A required input must hold something other than whitespace. */
+const notBlank: ValidatorFn = (control: AbstractControl): ValidationErrors | null =>
+  String(control.value ?? '').trim() ? null : { required: true }
+
+/** Format check on the trimmed value; an empty value is left to `required`. */
+function trimmedPattern(pattern: RegExp): ValidatorFn {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const value = String(control.value ?? '').trim()
+    return !value || pattern.test(value) ? null : { pattern: true }
+  }
+}
+
+/**
+ * Validators of one declared input. The legacy ticket (a definition without an `inputs` key) keeps its historical
+ * free-text contract: only the 64-character cap, no format check.
+ */
+function inputValidators(input: WorkflowInputDefinition, legacy: boolean): ValidatorFn[] {
+  const validators: ValidatorFn[] = []
+  if (input.required) validators.push(notBlank)
+  if (legacy) validators.push(Validators.maxLength(64))
+  else if (input.type === 'integer') validators.push(trimmedPattern(INTEGER_PATTERN))
+  else if (input.type === 'ticket') validators.push(trimmedPattern(TICKET_PATTERN))
+  else validators.push(Validators.maxLength(256))
+  return validators
+}
+
 /**
  * Dedicated `/launch` screen using Factory's canonical create-and-submit use
- * case. Factory owns workflow identity and execution attribution. The browser
- * selects one of the namespaces AgentOS exposes to the current user. Factory
- * resolves or initializes the organization-scoped workstream association.
+ * case. Factory owns workflow identity and execution attribution.
+ *
+ * The user picks a workflow by name: the latest published version is preselected and changing it is an optional,
+ * secondary control. The workstream comes from the Workstreams selector (remembered across visits) and is only
+ * asked for when there is no usable context. The form renders exactly the inputs the selected definition declares.
+ * The cockpit still submits the exact `definitionVersion` + `definitionHash` of the chosen definition.
  * A backend failure keeps the form visible and surfaces a readable banner.
  */
 @Component({
@@ -49,6 +88,7 @@ export class LaunchPageComponent {
   private readonly destroyRef = inject(DestroyRef)
 
   protected readonly definitions = this.launchState.definitions
+  protected readonly workflows = this.launchState.workflows
   protected readonly namespaces = this.launchState.namespaces
   protected readonly submitting = this.launchState.submitting
   protected readonly successMessage = signal<string | null>(null)
@@ -57,53 +97,121 @@ export class LaunchPageComponent {
   protected readonly definitionsError = computed(() => this.launchState.definitionsError()?.message ?? null)
   protected readonly launchTargetsLoading = this.launchState.loading
   protected readonly launchTargetsError = computed(() => this.launchState.namespacesError()?.message ?? null)
+  /** The version selector is secondary: hidden until the user asks to change the version. */
+  protected readonly showVersions = signal(false)
 
   protected readonly form = inject(NonNullableFormBuilder).group({
-    definitionKey: ['', Validators.required],
+    workflowType: ['', Validators.required],
+    /** `''` means the latest published version. */
+    version: [''],
     namespaceId: ['', Validators.required],
-    title: ['', Validators.maxLength(200)],
-    ticket: ['', Validators.maxLength(64)],
     initialRequest: ['', Validators.maxLength(4000)],
   })
 
-  private readonly selectedNamespaceId = toSignal(this.form.controls.namespaceId.valueChanges, {
-    initialValue: this.form.controls.namespaceId.value,
+  private readonly selectedWorkflowType = toSignal(this.form.controls.workflowType.valueChanges, {
+    initialValue: this.form.controls.workflowType.value,
   })
-  protected readonly selectedNamespace = computed(
-    () => this.namespaces().find((item) => item.id === this.selectedNamespaceId()) ?? null
+  private readonly selectedVersion = toSignal(this.form.controls.version.valueChanges, {
+    initialValue: this.form.controls.version.value,
+  })
+
+  protected readonly selectedWorkflow = computed(
+    () => this.workflows().find((workflow) => workflow.workflowType === this.selectedWorkflowType()) ?? null
   )
+  /** The definition that will be launched: the chosen version, else the latest of the selected workflow. */
+  protected readonly selectedDefinition = computed(() => {
+    const workflow = this.selectedWorkflow()
+    if (!workflow) return null
+    const version = this.selectedVersion()
+    return (
+      (version ? workflow.versions.find((item) => item.version === version) : undefined) ?? workflow.versions[0] ?? null
+    )
+  })
+  protected readonly selectedInputs = computed(() => declaredInputs(this.selectedDefinition()))
+  protected readonly versionSummary = computed(() => {
+    const definition = this.selectedDefinition()
+    const latest = this.selectedWorkflow()?.versions[0]
+    if (!definition) return ''
+    return definition === latest ? `Latest version ${definition.version}` : `Version ${definition.version}`
+  })
+  protected readonly canChangeVersion = computed(() => (this.selectedWorkflow()?.versions.length ?? 0) > 1)
+
+  /**
+   * The workstream the run starts in: the one picked in the Workstreams selector when it is accessible, else the
+   * only workstream available, else none (the user then chooses).
+   */
+  protected readonly targetNamespaceId = computed(() => {
+    const namespaces = this.namespaces()
+    const selected = this.store.selectedNamespaceId()
+    if (selected && namespaces.some((item) => item.id === selected)) return selected
+    return namespaces.length === 1 ? (namespaces[0]?.id ?? null) : null
+  })
+  protected readonly showNamespaceField = computed(
+    () => !this.launchTargetsLoading() && this.targetNamespaceId() === null && this.namespaces().length > 1
+  )
+
+  /** One control per declared input, rebuilt when the selected definition changes (same-named values are kept). */
+  private currentInputs: FormGroup<Record<string, FormControl<string>>> | null = null
+  protected readonly inputsGroup = computed(() => {
+    const { inputs, legacy } = this.selectedInputs()
+    const previous = this.currentInputs?.getRawValue() ?? {}
+    const group = new FormGroup<Record<string, FormControl<string>>>(
+      Object.fromEntries(
+        inputs.map((input) => [
+          input.name,
+          new FormControl(previous[input.name] ?? '', {
+            nonNullable: true,
+            validators: inputValidators(input, legacy),
+          }),
+        ])
+      )
+    )
+    this.currentInputs = group
+    return group
+  })
 
   constructor() {
     inject(ShellState).crumbs.set([{ label: 'Workstreams', link: '/workstreams' }, { label: 'Launch a run' }])
     this.launchState.loadOptions()
     effect(() => {
-      const definitions = this.definitions()
-      if (definitions.length === 1 && !this.form.controls.definitionKey.value) {
-        this.form.controls.definitionKey.setValue(this.definitionKey(definitions[0]))
+      // A single launchable workflow is preselected.
+      const workflows = this.workflows()
+      if (workflows.length === 1 && !this.form.controls.workflowType.value) {
+        this.form.controls.workflowType.setValue(workflows[0]?.workflowType ?? '')
       }
-      const namespaces = this.namespaces()
-      if (namespaces.length === 1 && !this.form.controls.namespaceId.value) {
-        this.form.controls.namespaceId.setValue(namespaces[0]?.id ?? '')
-      }
+    })
+    effect(() => {
+      const target = this.targetNamespaceId()
+      if (target) this.form.controls.namespaceId.setValue(target)
     })
   }
 
-  protected definitionKey(
-    definition: { workflowType?: string; version?: string; definitionHash?: string } | undefined
-  ): string {
-    return JSON.stringify([definition?.workflowType, definition?.version, definition?.definitionHash])
+  protected inputControl(name: string): FormControl<string> {
+    return this.inputsGroup().controls[name] as FormControl<string>
+  }
+
+  /** Another workflow starts again from its latest version. */
+  protected onWorkflowChange(): void {
+    this.form.controls.version.setValue('')
+    this.showVersions.set(false)
+  }
+
+  protected toggleVersions(): void {
+    this.showVersions.update((open) => !open)
   }
 
   /** Invoke the single Factory-owned create-and-submit use case. */
   protected onSubmit(): void {
     if (this.submitting()) return
-    if (this.form.invalid) {
+    const inputs = this.inputsGroup()
+    if (this.form.invalid || inputs.invalid) {
       this.form.markAllAsTouched()
+      inputs.markAllAsTouched()
       return
     }
 
-    const { definitionKey, namespaceId, title, ticket, initialRequest } = this.form.getRawValue()
-    const definition = this.definitions().find((item) => this.definitionKey(item) === definitionKey)
+    const { namespaceId, initialRequest } = this.form.getRawValue()
+    const definition = this.selectedDefinition()
     if (this.definitionsLoading() || this.definitionsError() || !definition) {
       this.errorMessage.set('Select an available workflow version before launching.')
       return
@@ -116,9 +224,13 @@ export class LaunchPageComponent {
       this.errorMessage.set('Select an available namespace before launching.')
       return
     }
-    const trimmedTitle = title.trim()
-    const trimmedTicket = ticket.trim()
     const trimmedInitialRequest = initialRequest.trim()
+    const parameters: Record<string, string | number> = {}
+    for (const input of this.selectedInputs().inputs) {
+      const value = inputs.getRawValue()[input.name]?.trim() ?? ''
+      if (value)
+        parameters[input.name] = input.type === 'integer' && !this.selectedInputs().legacy ? Number(value) : value
+    }
     this.submitting.set(true)
     this.successMessage.set(null)
     this.errorMessage.set(null)
@@ -129,9 +241,8 @@ export class LaunchPageComponent {
         workflowType: definition.workflowType!,
         definitionVersion: definition.version!,
         definitionHash: definition.definitionHash!,
-        ...(trimmedTitle ? { title: trimmedTitle } : {}),
         ...(trimmedInitialRequest ? { initialRequest: trimmedInitialRequest } : {}),
-        ...(trimmedTicket ? { parameters: { ticket: trimmedTicket } } : {}),
+        ...(Object.keys(parameters).length ? { parameters } : {}),
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

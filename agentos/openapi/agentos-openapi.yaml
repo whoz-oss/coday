@@ -44,6 +44,83 @@ paths:
       summary: Clear the caches of the configuration files read from the filesystem
       tags:
       - filesystem-cache-controller
+  /api/admin/notifications/channels/{channelId}:
+    put:
+      description: "Secrets (schema properties marked writeOnly) are never returned.\
+        \ A secret that is absent, null or empty keeps its stored value; clearSecrets\
+        \ removes the named ones. 400 with one error per invalid field, nothing written\
+        \ then; 404 on an unknown channel."
+      operationId: updateNotificationAdminChannel
+      parameters:
+      - in: path
+        name: channelId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationChannelUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: The administration view after the change
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationConfigurationError"
+          description: The configuration is invalid
+      summary: Turns a channel on or off and sets its configuration
+      tags:
+      - notification-admin
+  /api/admin/notifications/configuration:
+    get:
+      operationId: getNotificationAdminConfiguration
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: OK
+      summary: "Channels and types of the instance, with their status, settings and\
+        \ defaults"
+      tags:
+      - notification-admin
+  /api/admin/notifications/types/{typeId}:
+    put:
+      description: A default with enabled=null returns the pair to the default of
+        the catalog. 400 on a channel the type does not allow or that is not registered;
+        404 on an unknown type. Nothing is written on an error.
+      operationId: updateNotificationAdminType
+      parameters:
+      - in: path
+        name: typeId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationTypeUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationAdminConfiguration"
+          description: OK
+      summary: Turns a type on or off and sets its instance defaults per channel
+      tags:
+      - notification-admin
   /api/agent-configs:
     post:
       operationId: createAgentConfig
@@ -1180,8 +1257,11 @@ paths:
         \ and that is currently active. It also carries a 'namespace-case-list-updated'\
         \ event, payload '{\"namespaceId\":\"...\"}', for every namespace the user\
         \ can read: reload GET /api/cases/by-parentId/{namespaceId}/mine when it arrives,\
-        \ instead of opening a stream per namespace. Use the browser EventSource API\
-        \ to consume this endpoint, not a regular HTTP client."
+        \ instead of opening a stream per namespace. It also carries a 'notification-created'\
+        \ event, payload '{\"id\":\"...\"}', each time a notification is added to\
+        \ the inbox of the current user: refetch GET /api/notifications/inbox/unread-count.\
+        \ The frame is a wake-up hint only, the inbox is the record. Use the browser\
+        \ EventSource API to consume this endpoint, not a regular HTTP client."
       operationId: streamMyEventsGlobalCaseEventSse
       responses:
         "200":
@@ -1216,6 +1296,63 @@ paths:
       summary: Count unread cases
       tags:
       - case-controller
+  /api/cases/{caseId}/agents:
+    get:
+      description: "GET /api/cases/{caseId}/agents: the agents invited as silent observers,\
+        \ each with the description of its configuration (null when it has none or\
+        \ is no longer available in the namespace)."
+      operationId: listAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: List the agents invited into a case
+      tags:
+      - case-agent-room-controller
+    put:
+      description: "PUT /api/cases/{caseId}/agents: replaces the invited agents with\
+        \ the given names (an empty list empties the room). Duplicates are ignored.\
+        \ 400 when an agent is not available to the caller in the namespace of the\
+        \ case, or when more than 10 agents are given. The hands of the agents that\
+        \ leave the room are lowered."
+      operationId: updateAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCaseAgentsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: Replace the agents invited into a case
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/config-changes/{questionId}:
     get:
       operationId: viewConfigChange
@@ -1374,6 +1511,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
       requestBody:
         content:
           multipart/form-data:
@@ -1475,6 +1619,15 @@ paths:
           type: integer
           format: int32
           default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
       responses:
         "200":
           content:
@@ -1531,6 +1684,186 @@ paths:
       summary: List case exchange files
       tags:
       - exchange-controller
+  /api/cases/{caseId}/files/move:
+    post:
+      operationId: moveCaseFileExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/folders:
+    delete:
+      operationId: deleteCaseFolderExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - exchange-controller
+    post:
+      operationId: createCaseFolderExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/folders/summary:
+    get:
+      operationId: getCaseFolderSummaryExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/hand-raises:
+    get:
+      description: "GET /api/cases/{caseId}/hand-raises: the invited agents that currently\
+        \ have their hand up, oldest first. The same list is pushed on the `case-hand-raises`\
+        \ frame of the collaborative event stream."
+      operationId: listHandRaisesCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseHandRaiseItem"
+          description: OK
+      summary: List the hands raised in a case
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}:
+    delete:
+      description: "DELETE /api/cases/{caseId}/hand-raises/{agentName}: lowers the\
+        \ hand without hearing the agent. The observer does not raise the same point\
+        \ again unless something new contradicts it. Idempotent: 204 whether the hand\
+        \ was up or not."
+      operationId: dismissHandRaiseCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      summary: Dismiss a raised hand
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:
+    post:
+      description: "POST /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:\
+        \ starts a normal agent turn, under the identity and the cost budget of the\
+        \ caller, on the point the agent raised. The message that opens the turn carries\
+        \ `sessionContext.handRaise` ({agentName, reason, invitedBy, instructions}).\
+        \ Needs Case WRITE (404 otherwise). 409 when the agent has no hand up, when\
+        \ the case is terminated or when a turn is already active (the hand then stays\
+        \ up), 400 when the agent is not available to the caller."
+      operationId: yieldFloorCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/YieldFloorRequest"
+      responses:
+        "202":
+          description: Accepted
+      summary: Give the floor to the agent that raised its hand
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/interrupt:
     post:
       description: "POST /api/cases/{caseId}/interrupt — interrupt the current agent\
@@ -1734,7 +2067,7 @@ paths:
         \ from the conversation of the case, without tools. Nothing is persisted or\
         \ broadcast, and a running turn is not interrupted. 400 for a blank or too\
         \ long question, 409 when the namespace has no default AI model, 502 when\
-        \ the model fails to answer."
+        \ the model fails to answer, 403 for a guest of the case."
       operationId: askSideQuestionCaseSideQuestion
       parameters:
       - in: path
@@ -1912,6 +2245,60 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - case-membership-controller
+  /api/cases/{entityId}/guests:
+    post:
+      operationId: inviteGuestCaseMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - case-membership-controller
   /api/cases/{entityId}/members:
     get:
       description: Returns all users holding a direct ADMIN or MEMBER relation on
@@ -2024,6 +2411,42 @@ paths:
           description: OK
       tags:
       - case-controller
+  /api/cases/{id}/continue:
+    post:
+      description: "POST /api/cases/{id}/continue: creates a new case in the target\
+        \ namespace that holds the conversation of this one as transcript.md and starts\
+        \ with a handoff message answered by the default agent of that namespace.\
+        \ The source case is not modified. 400 when the target is the namespace of\
+        \ the case, 403 without write access to the case, as a guest of it or without\
+        \ read access to the target, 404 for an unknown target namespace, 409 when\
+        \ caseId designates another case or, with includeFiles, when the files of\
+        \ the case are not available right now, 422 when the files to copy exceed\
+        \ the 50 MB limit (nothing is created). With includeFiles the files of the\
+        \ case (never repo/) are copied and listed in transcript.md."
+      operationId: continueCaseCaseContinuation
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContinueCaseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Continue a case in another namespace
+      tags:
+      - case-continuation-controller
   /api/cases/{id}/model:
     put:
       description: "PUT /api/cases/{id}/model — set the case-level override of the\
@@ -2605,6 +3028,35 @@ paths:
           description: OK
       tags:
       - namespace-controller
+  /api/namespaces/{id}/star:
+    delete:
+      operationId: unstarNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - namespace-controller
+    put:
+      operationId: starNamespace
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - namespace-controller
   /api/namespaces/{namespaceId}/admins/{targetUserId}:
     delete:
       operationId: revokeAdmin
@@ -2689,6 +3141,25 @@ paths:
       summary: Stream namespace case-list updates via SSE
       tags:
       - sse
+  /api/namespaces/{namespaceId}/default-agent:
+    get:
+      operationId: getNamespaceDefaultAgent
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NamespaceDefaultAgent"
+          description: OK
+      tags:
+      - namespace-default-agent-controller
   /api/namespaces/{namespaceId}/deploy-agents:
     post:
       operationId: deployAgentsNamespace
@@ -2746,6 +3217,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
       requestBody:
         content:
           multipart/form-data:
@@ -2847,6 +3325,15 @@ paths:
           type: integer
           format: int32
           default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
       responses:
         "200":
           content:
@@ -2901,6 +3388,103 @@ paths:
                 $ref: "#/components/schemas/ExchangeManifest"
           description: OK
       summary: List namespace exchange files
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/files/move:
+    post:
+      operationId: moveNamespaceFileExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/folders:
+    delete:
+      operationId: deleteNamespaceFolderExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - exchange-controller
+    post:
+      operationId: createNamespaceFolderExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/folders/summary:
+    get:
+      operationId: getNamespaceFolderSummaryExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
       tags:
       - exchange-controller
   /api/namespaces/{namespaceId}/git:
@@ -3047,6 +3631,144 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/notifications/catalog:
+    get:
+      operationId: getNotificationCatalog
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationCatalog"
+          description: OK
+      summary: "Categories and types the caller can configure, with the available\
+        \ channels"
+      tags:
+      - notifications
+  /api/notifications/inbox:
+    get:
+      operationId: getNotificationInbox
+      parameters:
+      - in: query
+        name: offset
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+          description: OK
+      summary: "The caller's inbox: unread first, then newest first"
+      tags:
+      - notifications
+  /api/notifications/inbox/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationMarkAllRead"
+          description: OK
+      summary: Marks every notification of the caller read
+      tags:
+      - notifications
+  /api/notifications/inbox/unread-count:
+    get:
+      operationId: getNotificationUnreadCount
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationUnreadCount"
+          description: OK
+      summary: "Number of unread, unexpired notifications of the caller"
+      tags:
+      - notifications
+  /api/notifications/inbox/{id}:
+    get:
+      operationId: getNotification
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItem"
+          description: OK
+      summary: One of the caller's notifications; 404 for anyone else's
+      tags:
+      - notifications
+  /api/notifications/inbox/{id}/read:
+    patch:
+      operationId: markNotificationRead
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Marks one of the caller's notifications read; 404 for anyone else's
+      tags:
+      - notifications
+  /api/notifications/preferences:
+    get:
+      operationId: getNotificationPreferences
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NotificationPreference"
+          description: OK
+      summary: The explicit choices of the caller
+      tags:
+      - notifications
+    put:
+      description: A change with enabled=null returns the pair to its default. 400
+        on an unknown type or a channel the type does not allow; nothing is written
+        then. Returns the catalog as it is after the update.
+      operationId: updateNotificationPreferences
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationPreferencesUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationCatalog"
+          description: OK
+      summary: Sets or resets choices of the caller
+      tags:
+      - notifications
   /api/oauth/callback:
     post:
       description: "Called by the frontend popup after the OAuth provider redirects\
@@ -3841,6 +4563,32 @@ paths:
       summary: Update a Skill
       tags:
       - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
+      tags:
+      - skill-controller
   /api/tools:
     get:
       operationId: listToolInvoke
@@ -4441,6 +5189,10 @@ components:
       properties:
         agentName:
           type: string
+        annotations:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageAnnotationRequest"
         answerToEventId:
           type: string
           format: uuid
@@ -4477,6 +5229,10 @@ components:
         createdOn:
           type: string
           format: date-time
+        delegationModels:
+          type: array
+          items:
+            type: string
         delegationTimeoutSeconds:
           type: integer
           format: int32
@@ -4676,6 +5432,12 @@ components:
             format: uuid
           agentName:
             type: string
+          contextTokens:
+            type: integer
+            format: int64
+          contextWindow:
+            type: integer
+            format: int64
           llmModel:
             type: string
           llmProvider:
@@ -4823,6 +5585,22 @@ components:
       required:
       - apiType
       - name
+    Annotation:
+      allOf:
+      - $ref: "#/components/schemas/MessageContent"
+      - type: object
+        properties:
+          comment:
+            type: string
+          eventId:
+            type: string
+            format: uuid
+          quote:
+            type: string
+      required:
+      - comment
+      - eventId
+      - quote
     AnswerEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -4997,6 +5775,14 @@ components:
         id:
           type: string
           format: uuid
+        invitedAgentNames:
+          type: array
+          description: "Names of the agents invited into the case as silent observers,\
+            \ who raise their hand when they spot a risk. Empty when nobody is invited.\
+            \ Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents\
+            \ only."
+          items:
+            type: string
         lastMessageAt:
           type: string
           format: date-time
@@ -5123,6 +5909,72 @@ components:
       - namespaceId
       - timestamp
       - type
+    CaseGuestCandidate:
+      type: object
+      properties:
+        email:
+          type: string
+        externalId:
+          type: string
+          description: "External id of the user: what `POST /api/cases/{id}/guests`\
+            \ takes."
+        firstname:
+          type: string
+        id:
+          type: string
+          format: uuid
+        lastname:
+          type: string
+      required:
+      - email
+      - externalId
+      - id
+    CaseGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedNamespaceRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ the whole conversation and the case files, including anything the agents\
+            \ took from the namespace files."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedNamespaceRisk
+      - externalId
+    CaseHandRaiseItem:
+      type: object
+      properties:
+        agentName:
+          type: string
+          description: Exact name of the agent that raised its hand.
+        raisedAt:
+          type: string
+          format: date-time
+          description: When the hand was first raised.
+        reason:
+          type: string
+          description: "One concise sentence, in the language of the conversation,\
+            \ saying why."
+      required:
+      - agentName
+      - raisedAt
+      - reason
+    CaseInvitedAgentItem:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Description of the agent, read from its configuration. Null\
+            \ when the agent has none, or when it is no longer available in the namespace\
+            \ of the case."
+        name:
+          type: string
+          description: "Exact name of the agent, as in its configuration."
+      required:
+      - name
     CaseModelRequest:
       type: object
       properties:
@@ -5506,6 +6358,28 @@ components:
       - resultText
       - timestamp
       - type
+    ContinueCaseRequest:
+      type: object
+      properties:
+        caseId:
+          type: string
+          format: uuid
+          description: "Optional id of the case to create, chosen by the client. Sending\
+            \ the same value again returns the case already created by this continuation\
+            \ instead of creating another one."
+        includeFiles:
+          type: boolean
+          default: false
+          description: "Whether the files of the case are copied to the new case (never\
+            \ its Git workspace, and in total at most 50 MB). False when omitted.\
+            \ Ignored when the call replays an existing continuation."
+        targetNamespaceId:
+          type: string
+          format: uuid
+          description: The namespace the conversation is continued in. The caller
+            must be able to read it.
+      required:
+      - targetNamespaceId
     ContinueCostRequest:
       type: object
       properties:
@@ -5514,6 +6388,22 @@ components:
           format: double
       required:
       - expectedThreshold
+    CostBreakdownDto:
+      type: object
+      properties:
+        cache:
+          type: number
+          format: double
+        input:
+          type: number
+          format: double
+        output:
+          type: number
+          format: double
+      required:
+      - cache
+      - input
+      - output
     CumulativeUsageDto:
       type: object
       properties:
@@ -5688,8 +6578,8 @@ components:
           - READ_WRITE
         entries:
           type: array
-          description: "Entries in this page: sub-directories first, then files, each\
-            \ alphabetically."
+          description: "Entries in this page: sub-directories first, then files, in\
+            \ the requested order (by name by default)."
           items:
             $ref: "#/components/schemas/ExchangeDirectoryEntry"
         hasMore:
@@ -5816,6 +6706,30 @@ components:
       required:
       - content
       - path
+    ExchangeFolderCreateRequest:
+      type: object
+      properties:
+        path:
+          type: string
+      required:
+      - path
+    ExchangeFolderSummary:
+      type: object
+      description: "The number of files and sub-folders held by a folder, at any depth.\
+        \ The folder itself is not counted."
+      properties:
+        directories:
+          type: integer
+          format: int32
+        files:
+          type: integer
+          format: int32
+        path:
+          type: string
+      required:
+      - directories
+      - files
+      - path
     ExchangeGitChanges:
       type: object
       properties:
@@ -5855,6 +6769,16 @@ components:
       required:
       - capability
       - files
+    ExchangeMoveRequest:
+      type: object
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+      required:
+      - from
+      - to
     Feedback:
       type: object
       properties:
@@ -6179,6 +7103,11 @@ components:
           type: string
         firstname:
           type: string
+        guest:
+          type: boolean
+          description: "Case members only: true when the user holds no role on the\
+            \ case's namespace (and is not a super-admin). Always false for other\
+            \ entities."
         id:
           type: string
           format: uuid
@@ -6195,6 +7124,20 @@ components:
       - externalId
       - id
       - role
+    MessageAnnotationRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+        eventId:
+          type: string
+          format: uuid
+        quote:
+          type: string
+      required:
+      - comment
+      - eventId
+      - quote
     MessageContent:
       discriminator:
         propertyName: type
@@ -6214,6 +7157,7 @@ components:
             type: array
             items:
               oneOf:
+              - $ref: "#/components/schemas/Annotation"
               - $ref: "#/components/schemas/Audio"
               - $ref: "#/components/schemas/Image"
               - $ref: "#/components/schemas/Text"
@@ -6321,6 +7265,11 @@ components:
             format: uuid
       required:
       - agentIds
+    NamespaceDefaultAgent:
+      type: object
+      properties:
+        agentName:
+          type: string
     NamespaceGit:
       type: object
       properties:
@@ -6348,6 +7297,8 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+        serviceAuthSettingName:
+          type: string
         setupCommand:
           type: string
       required:
@@ -6366,12 +7317,19 @@ components:
         serviceAuthSettingId:
           type: string
           format: uuid
+          description: "Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName;\
+            \ saving by name drops the id."
+        serviceAuthSettingName:
+          type: string
+          description: "Name of the auth setting used for the association's Git operations,\
+            \ resolved like an integration's: user on this namespace > namespace >\
+            \ user > platform. Required unless the legacy serviceAuthSettingId is\
+            \ sent. Wins when both are sent."
         setupCommand:
           type: string
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
-      - serviceAuthSettingId
     NamespaceListItem:
       type: object
       properties:
@@ -6386,11 +7344,19 @@ components:
           type: string
         externalId:
           type: string
+        favorite:
+          type: boolean
+          description: "Whether the caller starred this namespace. Read-only, per\
+            \ user."
         id:
           type: string
           format: uuid
         name:
           type: string
+        personal:
+          type: boolean
+          description: Whether this is the caller's personal namespace (externalId
+            user:<caller externalId>). Read-only.
         role:
           type: string
           description: The caller's effective role on this namespace.
@@ -6399,8 +7365,10 @@ components:
           - ADMIN
           - MEMBER
       required:
+      - favorite
       - id
       - name
+      - personal
       - role
     NamespaceRoleEntry:
       type: object
@@ -6414,6 +7382,430 @@ components:
       required:
       - namespaceExternalId
       - role
+    NotificationAdminCategory:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        subgroup:
+          type: string
+        title:
+          type: string
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminType"
+      required:
+      - description
+      - id
+      - title
+      - types
+    NotificationAdminChannel:
+      type: object
+      properties:
+        configurationSchema:
+          $ref: "#/components/schemas/JsonNode"
+          description: JSON Schema of the configuration (a flat object); absent when
+            the channel has nothing to configure.
+        description:
+          type: string
+        enabled:
+          type: boolean
+          description: False when an administrator turned the channel off. A channel
+            with no setting is enabled.
+        id:
+          type: string
+        reasonCode:
+          type: string
+          description: "Safe code explaining the status, when there is one."
+        secrets:
+          type: array
+          description: "For each secret field of the schema, whether a value is stored.\
+            \ Never the value."
+          items:
+            $ref: "#/components/schemas/NotificationAdminSecretState"
+        status:
+          type: string
+          description: Whether the channel can deliver now. Anything but AVAILABLE
+            means it is not attempted and hidden from users.
+          enum:
+          - AVAILABLE
+          - DISABLED
+          - NOT_CONFIGURED
+          - INVALID_CONFIGURATION
+        title:
+          type: string
+        values:
+          $ref: "#/components/schemas/JsonNode"
+          description: The stored configuration without its secret fields; an empty
+            object when none is stored.
+      required:
+      - description
+      - enabled
+      - id
+      - secrets
+      - status
+      - title
+      - values
+    NotificationAdminConfiguration:
+      type: object
+      description: "What an administrator can set for notifications: every registered\
+        \ channel and every type of the catalog. No secret value is ever part of it."
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminCategory"
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminChannel"
+      required:
+      - categories
+      - channels
+    NotificationAdminSecretState:
+      type: object
+      properties:
+        configured:
+          type: boolean
+        field:
+          type: string
+      required:
+      - configured
+      - field
+    NotificationAdminType:
+      type: object
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationAdminTypeChannel"
+        description:
+          type: string
+        enabled:
+          type: boolean
+          description: False when an administrator turned the type off. A type with
+            no setting is enabled.
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - channels
+      - description
+      - enabled
+      - id
+      - title
+    NotificationAdminTypeChannel:
+      type: object
+      properties:
+        available:
+          type: boolean
+          description: Whether the channel can deliver now.
+        catalogDefault:
+          type: boolean
+          description: The default declared by the catalog.
+        channelId:
+          type: string
+        effectiveDefault:
+          type: boolean
+          description: "What applies to a user who made no choice: the instance default,\
+            \ else the catalog default."
+        instanceDefault:
+          type: boolean
+          description: The default an administrator set for this pair; absent when
+            none.
+        registered:
+          type: boolean
+          description: False when no channel of this id is registered.
+      required:
+      - available
+      - catalogDefault
+      - channelId
+      - effectiveDefault
+      - registered
+    NotificationCatalog:
+      type: object
+      description: "What the caller can configure: only the visible types and the\
+        \ channels that are available."
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationCategory"
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationChannel"
+      required:
+      - categories
+      - channels
+    NotificationCategory:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        policy:
+          type: string
+          description: "OPT_OUT: received by default. OPT_IN: off until turned on.\
+            \ MIXED: differs by channel."
+          enum:
+          - OPT_IN
+          - OPT_OUT
+          - MIXED
+        subgroup:
+          type: string
+        title:
+          type: string
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationType"
+      required:
+      - description
+      - id
+      - policy
+      - title
+      - types
+    NotificationChannel:
+      type: object
+      properties:
+        description:
+          type: string
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - description
+      - id
+      - title
+    NotificationChannelUpdateRequest:
+      type: object
+      properties:
+        clearSecrets:
+          type: array
+          description: Names of the secret fields to clear.
+          items:
+            type: string
+        configuration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "The configuration as a flat object. Absent leaves it unchanged.\
+            \ Non-secret fields are replaced by exactly what is sent; a secret that\
+            \ is absent, null or empty keeps its stored value."
+        enabled:
+          type: boolean
+          description: Turns the channel on or off; absent keeps the current value.
+      required:
+      - clearSecrets
+    NotificationConfigurationError:
+      type: object
+      description: "A rejected configuration: one error per field, never the value."
+      properties:
+        fieldErrors:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationConfigurationFieldError"
+        message:
+          type: string
+      required:
+      - fieldErrors
+      - message
+    NotificationConfigurationFieldError:
+      type: object
+      properties:
+        code:
+          type: string
+        field:
+          type: string
+          description: The name of the property in the schema.
+        message:
+          type: string
+          description: "Built from the schema, never from the submitted value."
+      required:
+      - code
+      - field
+      - message
+    NotificationEntity:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+      required:
+      - id
+      - type
+    NotificationItem:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        entity:
+          $ref: "#/components/schemas/NotificationEntity"
+          description: Null when the caller can no longer read the entity.
+        expiresAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        readAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          description: Set when the action asked for was done.
+        title:
+          type: string
+          description: Label of the type; the type id when the type is no longer registered.
+        typeId:
+          type: string
+        variables:
+          $ref: "#/components/schemas/JsonNode"
+          description: Semantic values of the type. Empty when the caller can no longer
+            read the entity.
+      required:
+      - createdAt
+      - expiresAt
+      - id
+      - title
+      - typeId
+      - variables
+    NotificationMarkAllRead:
+      type: object
+      properties:
+        updated:
+          type: integer
+          format: int32
+      required:
+      - updated
+    NotificationPage:
+      type: object
+      properties:
+        hasMore:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationItem"
+        unreadCount:
+          type: integer
+          format: int32
+      required:
+      - hasMore
+      - items
+      - unreadCount
+    NotificationPreference:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+        typeId:
+          type: string
+      required:
+      - channelId
+      - enabled
+      - typeId
+    NotificationPreferenceChange:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+          description: The choice; null returns to the default and stores nothing.
+        typeId:
+          type: string
+      required:
+      - channelId
+      - typeId
+    NotificationPreferencesUpdateRequest:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationPreferenceChange"
+      required:
+      - changes
+    NotificationType:
+      type: object
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationTypeChannel"
+        description:
+          type: string
+        id:
+          type: string
+        title:
+          type: string
+      required:
+      - channels
+      - description
+      - id
+      - title
+    NotificationTypeChannel:
+      type: object
+      properties:
+        channelId:
+          type: string
+        defaultEnabled:
+          type: boolean
+          description: What applies when the caller makes no choice.
+        enabled:
+          type: boolean
+          description: "What applies to the caller now: their choice, else the default."
+        overridden:
+          type: boolean
+          description: True when the caller made an explicit choice for this channel.
+      required:
+      - channelId
+      - defaultEnabled
+      - enabled
+      - overridden
+    NotificationTypeDefaultChange:
+      type: object
+      properties:
+        channelId:
+          type: string
+        enabled:
+          type: boolean
+          description: The instance default for the pair; null returns to the default
+            of the catalog.
+      required:
+      - channelId
+    NotificationTypeUpdateRequest:
+      type: object
+      properties:
+        defaults:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationTypeDefaultChange"
+        enabled:
+          type: boolean
+          description: Turns the type on or off; absent keeps the current value.
+      required:
+      - defaults
+    NotificationUnreadCount:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int32
+      required:
+      - count
     OAuthCallbackRequest:
       type: object
       properties:
@@ -6947,6 +8339,8 @@ components:
         cost:
           type: number
           format: double
+        costBreakdown:
+          $ref: "#/components/schemas/CostBreakdownDto"
         liveTokens:
           type: integer
           format: int64
@@ -6969,6 +8363,7 @@ components:
       - active
       - caseId
       - cost
+      - costBreakdown
       - liveTokens
       - paused
       - pausedCases
@@ -7028,6 +8423,8 @@ components:
           - string
           - "null"
           format: uuid
+        worktree:
+          type: boolean
       required:
       - agentConfigId
       - enabled
@@ -7036,6 +8433,7 @@ components:
       - promptContent
       - recurrence
       - removed
+      - worktree
     ScheduledPromptEffectiveRequest:
       type: object
       properties:
@@ -7338,12 +8736,21 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          agentId:
+            type: string
+            format: uuid
           args:
             type: string
           enrichmentPhases:
             type: array
             items:
               $ref: "#/components/schemas/EnrichmentPhaseTrace"
+          providerCallId:
+            type: string
+          roundId:
+            type: string
+          roundText:
+            type: string
           toolName:
             type: string
           toolRequestId:
@@ -7371,6 +8778,7 @@ components:
               $ref: "#/components/schemas/Image"
           output:
             oneOf:
+            - $ref: "#/components/schemas/Annotation"
             - $ref: "#/components/schemas/Audio"
             - $ref: "#/components/schemas/Image"
             - $ref: "#/components/schemas/Text"
@@ -7438,6 +8846,19 @@ components:
           format: int64
       required:
       - unreadCount
+    UpdateCaseAgentsRequest:
+      type: object
+      properties:
+        agentNames:
+          type: array
+          description: "The complete list of invited agents, by exact name. Replaces\
+            \ the current one: an empty list empties the room. Duplicates are ignored,\
+            \ at most 10 agents, each of them must be available to the caller in the\
+            \ namespace of the case."
+          items:
+            type: string
+      required:
+      - agentNames
     UsageAggregate:
       type: object
       properties:
@@ -7800,3 +9221,10 @@ components:
           type: boolean
       required:
       - acknowledgeSetupReplay
+    YieldFloorRequest:
+      type: object
+      properties:
+        guidance:
+          type: string
+          description: "Optional guidance of the person giving the floor, appended\
+            \ to the message that invites the agent."

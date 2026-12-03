@@ -232,7 +232,8 @@ class RepositoryCheckoutProvisioner(
                     ),
                 workingDirectory = staging.parent,
                 timeout = gitProperties.cloneTimeout,
-                credentials = serviceAccountResolver.resolve(settings),
+                // The namespace clone acts for nobody: only the shared auth setting layers apply.
+                credentials = serviceAccountResolver.resolve(settings, actingUserId = null),
             ),
         )
         // Bare clone imports every branch as a local head. Move those initial snapshots to origin/*

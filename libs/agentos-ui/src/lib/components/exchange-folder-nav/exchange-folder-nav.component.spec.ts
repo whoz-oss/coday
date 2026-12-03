@@ -1,4 +1,7 @@
 import { TestBed } from '@angular/core/testing'
+import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeDragService } from '../../services/exchange-drag.service'
+import { EXCHANGE_DRAG_TYPE } from '../../services/exchange-drag-drop.utils'
 import { ExchangeFolderNavComponent } from './exchange-folder-nav.component'
 
 describe('ExchangeFolderNavComponent', () => {
@@ -38,5 +41,69 @@ describe('ExchangeFolderNavComponent', () => {
     const current = el.querySelector('[aria-current="location"]')!
     expect(current.textContent?.trim()).toBe('api')
     expect(current.tagName).not.toBe('BUTTON')
+  })
+
+  describe('drops', () => {
+    function dropOn(element: Element, types: string[] = [EXCHANGE_DRAG_TYPE]): void {
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: { types, files: [] } })
+      element.dispatchEvent(event)
+    }
+
+    function setupDrops(breadcrumb: { label: string; path: string }[]) {
+      const context = setup(breadcrumb)
+      context.fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+      context.fixture.componentRef.setInput('canWrite', true)
+      const moved = jest.fn()
+      context.fixture.componentInstance.moveDropped.subscribe(moved)
+      context.fixture.detectChanges()
+      TestBed.inject(ExchangeDragService).source.set({
+        scope: ExchangeFileEntryScopeEnum.CASE,
+        path: 'docs/old/deep/a.md',
+        directory: false,
+      })
+      return { ...context, moved }
+    }
+
+    const trail = [
+      { label: 'docs', path: 'docs' },
+      { label: 'old', path: 'docs/old' },
+      { label: 'deep', path: 'docs/old/deep' },
+    ]
+
+    it('moves an item to the scope root when dropped on the root crumb', () => {
+      const { el, moved } = setupDrops(trail)
+      dropOn(el.querySelector('[data-track="ExchangeFolderNav-root"]')!)
+      expect(moved).toHaveBeenCalledWith({
+        source: { scope: 'CASE', path: 'docs/old/deep/a.md', directory: false },
+        toDirectory: '',
+      })
+    })
+
+    it('moves an item to the parent folder when dropped on Back', () => {
+      const { el, moved } = setupDrops(trail)
+      dropOn(el.querySelector('.folder-nav__back')!)
+      expect(moved).toHaveBeenCalledWith(expect.objectContaining({ toDirectory: 'docs/old' }))
+    })
+
+    it('moves an item to an ancestor when dropped on its crumb', () => {
+      const { el, moved } = setupDrops(trail)
+      dropOn(el.querySelector('[data-track="ExchangeFolderNav-ancestor_docs"]')!)
+      expect(moved).toHaveBeenCalledWith(expect.objectContaining({ toDirectory: 'docs' }))
+    })
+
+    it('does not take a drop on the current folder label', () => {
+      const { el, moved } = setupDrops(trail)
+      dropOn(el.querySelector('[data-track="ExchangeFolderNav-current"]')!)
+      expect(moved).not.toHaveBeenCalled()
+    })
+
+    it('takes no drop without a scope', () => {
+      const { el, moved, fixture } = setupDrops(trail)
+      fixture.componentRef.setInput('scope', null)
+      fixture.detectChanges()
+      dropOn(el.querySelector('[data-track="ExchangeFolderNav-root"]')!)
+      expect(moved).not.toHaveBeenCalled()
+    })
   })
 })

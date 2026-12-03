@@ -5,6 +5,12 @@
   min-height: 0;
 }
 
+// Page mode (namespace settings Files): the sections scroll inside a bounded height, below the settings header.
+:host(.exchange-shell--page) {
+  height: calc(100dvh - 14rem);
+  min-height: 28rem;
+}
+
 .exchange-shell {
   display: flex;
   flex-direction: column;

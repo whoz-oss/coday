@@ -1,24 +1,20 @@
-import type { BrowserWindow as BrowserWindowType, App, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow as BrowserWindowType, App } from 'electron'
 import type { ChildProcess } from 'child_process'
 import {
   log,
   initLogger,
   findExecutable,
-  checkApiKey,
-  saveApiKeyToUserYaml,
   setupStorageHandlers,
   setupEnv,
   startCodayServer,
   stopCodayServer,
   isServerResponsive,
   resolveCodayWebSpec,
+  resolveLaunchCommand,
   createLoadingWindow,
   createMainWindow,
+  mainWindowChrome,
   showErrorDialog,
-  registerResizeHandler,
-  removeResizeHandler,
-  registerApiKeyHandlers,
-  removeApiKeyHandlers,
   parseDeepLink,
   navigateToDeepLink,
 } from '@coday/desktop-core'
@@ -38,8 +34,9 @@ const fs = require('fs') as typeof import('fs')
 // ---------------------------------------------------------------------------
 
 const PROTOCOL_NAME = 'coday'
-const CODAY_PORT = '3049'
-const PREFERENCES_KEY_SETUP_DONE = 'setupDone'
+// Express port of the PROD block of the port scheme (same as `npx @whoz-oss/coday-web`), fixed so the window origin
+// and the OAuth redirect URI never move.
+const CODAY_PORT = '3000'
 
 const STORAGE_FILE = join(app.getPath('userData'), 'preferences.json')
 const LOG_FILE = join(app.getPath('userData'), 'coday-desktop.log')
@@ -52,11 +49,8 @@ let mainWindow: BrowserWindowType | null = null
 let serverProcess: ChildProcess | null = null
 let serverUrl: string | null = null
 let pendingDeepLink: string | null = null
-let isSetupWindowOpen = false
-let isPreferencesWindowOpen = false
 let storageHandlersRegistered = false
 let isInitializing = false
-let setupWindowRef: BrowserWindowType | null = null
 
 // ---------------------------------------------------------------------------
 // Logger init
@@ -65,206 +59,61 @@ let setupWindowRef: BrowserWindowType | null = null
 initLogger(app, 'coday-desktop.log')
 
 // ---------------------------------------------------------------------------
-// Setup state helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Returns true if the setup wizard has never been completed.
- * We detect this by the absence of the 'setupDone' flag in preferences.json.
- * If an Anthropic API key is already present (env var or user.yaml), we also
- * consider setup done so existing users are not prompted again.
- */
-function needsSetup(): boolean {
-  // If setup was explicitly completed before, skip
-  try {
-    if (fs.existsSync(STORAGE_FILE)) {
-      const data = fs.readFileSync(STORAGE_FILE, 'utf8')
-      const storage = JSON.parse(data)
-      if (storage[PREFERENCES_KEY_SETUP_DONE] === 'true') return false
-    }
-  } catch {
-    // ignore, fall through
-  }
-
-  // If an Anthropic API key is already configured (env or user.yaml), skip setup
-  if (checkApiKey('anthropic', 'ANTHROPIC_API_KEY').configured) return false
-
-  return true
-}
-
-/**
- * Mark setup as completed in preferences.json.
- */
-function markSetupDone(): void {
-  try {
-    let storage: Record<string, string> = {}
-    if (fs.existsSync(STORAGE_FILE)) {
-      const data = fs.readFileSync(STORAGE_FILE, 'utf8')
-      storage = JSON.parse(data)
-    }
-    storage[PREFERENCES_KEY_SETUP_DONE] = 'true'
-    const dir = join(STORAGE_FILE, '..')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(STORAGE_FILE, JSON.stringify(storage, null, 2), 'utf8')
-    log('INFO', 'Setup marked as done')
-  } catch (error) {
-    log('ERROR', 'Failed to mark setup as done:', error)
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Setup window
-// ---------------------------------------------------------------------------
-
-/**
- * Show the first-launch setup window.
- * Only asks for AI API keys — no workspace path (desktop is multi-project).
- * Resolves when the user completes or dismisses setup.
- */
-function showSetupWindow(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const setupWindow = new BrowserWindow({
-      width: 580,
-      height: 480,
-      minWidth: 580,
-      minHeight: 400,
-      frame: false,
-      resizable: false,
-      useContentSize: true,
-      transparent: true,
-      icon: join(__dirname, 'icon.png'),
-      webPreferences: {
-        preload: join(__dirname, 'preload.js'),
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: false,
-      },
-    })
-
-    registerResizeHandler(ipcMain, BrowserWindow)
-    registerApiKeyHandlers(ipcMain)
-
-    // IPC handler: user confirmed setup
-    ipcMain.handle('setup:confirm', () => {
-      log('INFO', 'Setup confirmed')
-      markSetupDone()
-      removeResizeHandler(ipcMain)
-      removeApiKeyHandlers(ipcMain)
-      ipcMain.removeHandler('setup:confirm')
-      setupWindow.close()
-      resolve()
-    })
-
-    setupWindowRef = setupWindow
-
-    // If user closes the window without confirming, proceed anyway
-    setupWindow.on('closed', () => {
-      setupWindowRef = null
-      removeResizeHandler(ipcMain)
-      removeApiKeyHandlers(ipcMain)
-      ipcMain.removeHandler('setup:confirm')
-      resolve()
-    })
-
-    void setupWindow.loadFile(join(__dirname, 'setup.html'))
-  })
-}
-
-/**
- * Show the setup window, guarding against multiple concurrent opens.
- */
-async function runSetupIfNeeded(): Promise<void> {
-  if (isSetupWindowOpen) {
-    log('WARN', 'Setup window already open, ignoring request')
-    return
-  }
-  isSetupWindowOpen = true
-  try {
-    await showSetupWindow()
-  } finally {
-    isSetupWindowOpen = false
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Preferences window
-// ---------------------------------------------------------------------------
-
-/**
- * Show the preferences window for managing AI API keys.
- */
-function showPreferencesWindow(): void {
-  if (isPreferencesWindowOpen) {
-    log('WARN', 'Preferences window already open, ignoring request')
-    return
-  }
-
-  isPreferencesWindowOpen = true
-  log('INFO', 'Opening preferences window')
-
-  const preferencesWindow = new BrowserWindow({
-    width: 580,
-    height: 480,
-    minWidth: 580,
-    minHeight: 400,
-    frame: false,
-    resizable: false,
-    useContentSize: true,
-    transparent: true,
-    icon: join(__dirname, 'icon.png'),
-    webPreferences: {
-      preload: join(__dirname, 'preload.js'),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: false,
-    },
-  })
-
-  registerResizeHandler(ipcMain, BrowserWindow)
-
-  ipcMain.handle('preferences:close', () => {
-    preferencesWindow.close()
-  })
-
-  ipcMain.handle('setup:saveAnthropicApiKey', (_event: IpcMainInvokeEvent, apiKey: string) => {
-    saveApiKeyToUserYaml('anthropic', apiKey)
-  })
-
-  ipcMain.handle('setup:saveOpenAiApiKey', (_event: IpcMainInvokeEvent, apiKey: string) => {
-    saveApiKeyToUserYaml('openai', apiKey)
-  })
-
-  preferencesWindow.on('closed', () => {
-    removeResizeHandler(ipcMain)
-    ipcMain.removeHandler('preferences:close')
-    ipcMain.removeHandler('setup:saveAnthropicApiKey')
-    ipcMain.removeHandler('setup:saveOpenAiApiKey')
-    isPreferencesWindowOpen = false
-    log('INFO', 'Preferences window closed')
-  })
-
-  void preferencesWindow.loadFile(join(__dirname, 'preferences.html'))
-}
-
-// ---------------------------------------------------------------------------
 // Application menu
 // ---------------------------------------------------------------------------
 
 /**
- * Setup native macOS application menu with Preferences entry.
+ * Setup the native application menu: the full macOS menu on darwin, a minimal one elsewhere
+ * (the macOS-only roles such as services/hide/front have no meaning on Windows).
+ * AI provider keys are entered in the web wizard, so there is no Preferences entry.
  */
 function setupApplicationMenu(): void {
-  const template = [
+  const isMac = process.platform === 'darwin'
+  const editMenu = {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo', label: 'Undo' },
+      { role: 'redo', label: 'Redo' },
+      { type: 'separator' },
+      { role: 'cut', label: 'Cut' },
+      { role: 'copy', label: 'Copy' },
+      { role: 'paste', label: 'Paste' },
+      { role: 'selectAll', label: 'Select All' },
+    ],
+  }
+  const viewMenu = {
+    label: 'View',
+    submenu: [
+      { role: 'reload', label: 'Reload' },
+      { role: 'toggleDevTools', label: 'Toggle Developer Tools' },
+    ],
+  }
+  const template = isMac
+    ? macMenuTemplate(editMenu, viewMenu)
+    : [
+        { label: 'File', submenu: [{ role: 'quit', label: 'Exit' }] },
+        editMenu,
+        viewMenu,
+        {
+          label: 'Window',
+          submenu: [
+            { role: 'minimize', label: 'Minimize' },
+            { role: 'close', label: 'Close' },
+          ],
+        },
+      ]
+
+  const menu = Menu.buildFromTemplate(template as any)
+  Menu.setApplicationMenu(menu)
+  log('INFO', 'Application menu setup complete')
+}
+
+function macMenuTemplate(editMenu: object, viewMenu: object): object[] {
+  return [
     {
       label: 'Coday',
       submenu: [
         { role: 'about', label: 'About Coday' },
-        { type: 'separator' },
-        {
-          label: 'Preferences...',
-          accelerator: 'CmdOrCtrl+,',
-          click: () => showPreferencesWindow(),
-        },
         { type: 'separator' },
         { role: 'services', label: 'Services' },
         { type: 'separator' },
@@ -275,25 +124,8 @@ function setupApplicationMenu(): void {
         { role: 'quit', label: 'Quit Coday' },
       ],
     },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo', label: 'Undo' },
-        { role: 'redo', label: 'Redo' },
-        { type: 'separator' },
-        { role: 'cut', label: 'Cut' },
-        { role: 'copy', label: 'Copy' },
-        { role: 'paste', label: 'Paste' },
-        { role: 'selectAll', label: 'Select All' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload', label: 'Reload' },
-        { role: 'toggleDevTools', label: 'Toggle Developer Tools' },
-      ],
-    },
+    editMenu,
+    viewMenu,
     {
       label: 'Window',
       submenu: [
@@ -304,10 +136,6 @@ function setupApplicationMenu(): void {
       ],
     },
   ]
-
-  const menu = Menu.buildFromTemplate(template as any)
-  Menu.setApplicationMenu(menu)
-  log('INFO', 'Application menu setup complete')
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +181,8 @@ function createWindow(): void {
   const iconPath = join(__dirname, 'icon.png')
   const preloadPath = join(__dirname, 'preload.js')
   const desktopCss = fs.readFileSync(join(__dirname, 'desktop.css'), 'utf8')
+  const chrome = mainWindowChrome(process.platform, true)
+  const bodyClasses = chrome.bodyClasses.map((c) => JSON.stringify(c)).join(', ')
 
   mainWindow = createMainWindow(
     {
@@ -362,11 +192,21 @@ function createWindow(): void {
       iconPath,
       preloadPath,
       title: 'Coday',
+      frameless: true,
       onWindowCreated: (win) => {
+        const setFullScreenClass = (on: boolean): void => {
+          void win.webContents.executeJavaScript(
+            `document.body.classList.${on ? 'add' : 'remove'}('desktop-fullscreen')`
+          )
+        }
         win.webContents.on('did-finish-load', () => {
-          void win.webContents.executeJavaScript(`document.body.classList.add('desktop');`)
+          void win.webContents.executeJavaScript(`document.body.classList.add(${bodyClasses})`)
+          if (win.isFullScreen()) setFullScreenClass(true)
           void win.webContents.insertCSS(desktopCss)
         })
+        // No traffic lights in full screen: the stylesheet drops the reserved inset
+        win.on('enter-full-screen', () => setFullScreenClass(true))
+        win.on('leave-full-screen', () => setFullScreenClass(false))
       },
     },
     () => {
@@ -393,11 +233,6 @@ function createWindow(): void {
 async function initialize(): Promise<void> {
   if (isInitializing) {
     log('INFO', 'Initialization already in progress, ignoring duplicate call')
-    if (setupWindowRef && !setupWindowRef.isDestroyed()) {
-      if (setupWindowRef.isMinimized()) setupWindowRef.restore()
-      setupWindowRef.show()
-      setupWindowRef.focus()
-    }
     return
   }
   isInitializing = true
@@ -405,6 +240,7 @@ async function initialize(): Promise<void> {
 
   try {
     log('INFO', 'Initializing Coday...')
+    const isWindows = process.platform === 'win32'
 
     // Setup storage handlers (once)
     if (!storageHandlersRegistered) {
@@ -412,47 +248,44 @@ async function initialize(): Promise<void> {
       setupStorageHandlers(ipcMain, STORAGE_FILE, LOG_FILE)
     }
 
-    // First-launch setup: prompt for AI API keys if not yet configured
-    if (needsSetup()) {
-      log('INFO', 'First launch detected, showing setup window')
-      await runSetupIfNeeded()
-      log('INFO', 'Setup complete')
-    }
-
     // Show loading window
     loadingWindow = createLoadingWindow(BrowserWindow, join(__dirname, 'icon.png'), join(__dirname, 'loader.html'))
 
-    // Find node/npx
+    // Find node (required by coday-web, Node.js 22+)
     const nodePath = findExecutable('node')
     if (!nodePath) {
       const error: any = new Error(
-        'Node.js not found. Please install Node.js from https://nodejs.org/ or use a package manager like Homebrew.'
+        isWindows
+          ? 'Node.js not found. Please install Node.js 22 or later from https://nodejs.org/ or with: winget install OpenJS.NodeJS.LTS'
+          : 'Node.js not found. Please install Node.js 22 or later from https://nodejs.org/ or use a package manager like Homebrew.'
       )
       error.userFacing = true
       throw error
     }
     log('INFO', 'Using node at:', nodePath)
 
+    // Launch like `pnpm dlx @whoz-oss/coday-web@<version>`, with npx as fallback
+    const pnpmPath = findExecutable('pnpm')
     const npxPath = findExecutable('npx')
-    if (!npxPath) {
+    const launch = resolveLaunchCommand({ pnpmPath, npxPath, spec: resolveCodayWebSpec(app) })
+    if (!launch) {
       const error: any = new Error(
-        'npx not found. Please ensure Node.js and npm are properly installed.\n\n' +
-          'You can install Node.js from https://nodejs.org/ or use a package manager like Homebrew.\n\n' +
-          'After installation, verify with: npx --version'
+        isWindows
+          ? 'pnpm (or npx) not found. Please install pnpm with: npm i -g pnpm@10'
+          : 'pnpm (or npx) not found. Please reinstall Coday Desktop, or install pnpm with: npm i -g pnpm@10'
       )
       error.userFacing = true
       throw error
     }
-    log('INFO', 'Found npx at:', npxPath)
+    log('INFO', `Launching Coday web via ${launch.via}:`, launch.command)
 
     // Start the Coday server
-    const serverArgs = ['--yes', resolveCodayWebSpec(app), '--base-url=coday://', '--multi']
     const result = await startCodayServer({
       appName: 'Coday',
       port: CODAY_PORT,
-      npxPath,
-      serverArgs,
-      npxCwd: app.getPath('temp'),
+      command: launch.command,
+      serverArgs: launch.args,
+      cwd: app.getPath('temp'),
       env: setupEnv(),
     })
     serverUrl = result.serverUrl
@@ -551,12 +384,7 @@ app.on('activate', async () => {
   log('INFO', 'App activated')
 
   if (isInitializing) {
-    log('INFO', 'Initialization in progress, focusing setup window if open')
-    if (setupWindowRef && !setupWindowRef.isDestroyed()) {
-      if (setupWindowRef.isMinimized()) setupWindowRef.restore()
-      setupWindowRef.show()
-      setupWindowRef.focus()
-    }
+    log('INFO', 'Initialization in progress, nothing to do')
     return
   }
 

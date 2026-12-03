@@ -10,7 +10,7 @@ import {
   NamespaceGitControllerService,
 } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent, DS_PAGE_KIT } from '@whoz-oss/design-system'
-import { catchError, forkJoin, of } from 'rxjs'
+import { catchError, forkJoin, map, Observable, of } from 'rxjs'
 import { AuthSettingConfigStateService } from '../../services/auth-setting-config-state.service'
 
 /**
@@ -23,11 +23,18 @@ import { AuthSettingConfigStateService } from '../../services/auth-setting-confi
  */
 const GIT_CAPABLE_AUTH_TYPES = ['BearerTokenAuthSetting', 'BasicAuthAuthSetting', 'ApiKeyAuthSetting']
 
-/** Short label for the picker, since the discriminant is not user-facing wording. */
-const AUTH_TYPE_LABELS: Readonly<Record<string, string>> = {
-  BearerTokenAuthSetting: 'token',
-  BasicAuthAuthSetting: 'basic auth',
-  ApiKeyAuthSetting: 'API key',
+/** One entry of the service account picker: the value is the bare name, the label tells where it is defined. */
+interface AuthSettingOption {
+  value: string
+  label: string
+  /** Layers defining the name: `mine`, `namespace`, `platform`. */
+  layers: string[]
+}
+
+/** The settings of one layer, labelled like the integration form does. */
+interface AuthSettingLayer {
+  label: string
+  settings: AuthSettingDto[]
 }
 
 /**
@@ -38,15 +45,14 @@ const AUTH_TYPE_LABELS: Readonly<Record<string, string>> = {
  * association is orthogonal to the name/description/configPath entity form, and cannot apply to a
  * namespace that does not exist yet.
  *
- * It deliberately does not reuse the generic integration-configuration screens:
+ * It deliberately does not reuse the generic integration-configuration screens: the association is a
+ * capability of the namespace, not a tool an agent may select, and the generic screens offer every
+ * namespace configuration as agent-selectable.
  *
- * - the association is a capability of the namespace, not a tool an agent may select, and the
- *   generic screens offer every namespace configuration as agent-selectable;
- * - the service account must be referenced by **id**. The generic form's auth picker stores a
- *   *name*, and a name resolves through the user-level overlay layers — so a member with a
- *   homonymous personal setting would silently become the Git identity of the namespace.
- *
- * The secret itself is never handled here: the picker lists auth settings and submits an id.
+ * The service account is referenced by **name**, resolved like an integration's `authSettingName`
+ * (user on this namespace > namespace > user > platform). The secret itself is never handled here:
+ * the picker lists auth setting names and submits one. An association saved before names existed
+ * carries an id: it is converted to a name when it is saved again.
  */
 @Component({
   selector: 'agentos-namespace-git',
@@ -68,12 +74,14 @@ export class NamespaceGitComponent implements OnInit {
   readonly associationLoaded = signal(false)
   readonly errorMessage = signal<string | null>(null)
   readonly association = signal<NamespaceGit | null>(null)
-  readonly authSettings = signal<AuthSettingDto[]>([])
+  readonly authSettingLayers = signal<AuthSettingLayer[]>([])
+  /** True when a legacy association references an id no visible layer defines. */
+  readonly legacyReferenceUnresolved = signal(false)
 
   // Form state
   readonly repositoryUrl = signal('')
   readonly mainBranch = signal('main')
-  readonly serviceAuthSettingId = signal('')
+  readonly serviceAuthSettingName = signal('')
   readonly autoWorktree = signal(false)
   readonly setupCommand = signal('')
 
@@ -81,15 +89,34 @@ export class NamespaceGitComponent implements OnInit {
 
   readonly isAssociated = computed(() => this.association()?.associated === true)
 
-  /** Only settings that can actually authenticate an HTTPS remote are offered. */
-  readonly eligibleAuthSettings = computed(() =>
-    this.authSettings().filter((setting) => GIT_CAPABLE_AUTH_TYPES.includes(setting.authType as string))
-  )
+  /** One option per name usable over HTTPS (sorted), labelled with the layers defining it. */
+  readonly authSettingOptions = computed<AuthSettingOption[]>(() => {
+    const layersByName = new Map<string, Set<string>>()
+    for (const { label, settings } of this.authSettingLayers()) {
+      for (const setting of settings) {
+        if (!setting.name || !GIT_CAPABLE_AUTH_TYPES.includes(setting.authType as string)) continue
+        layersByName.set(setting.name, (layersByName.get(setting.name) ?? new Set<string>()).add(label))
+      }
+    }
+    const options = [...layersByName.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, layers]) => ({
+        value: name,
+        layers: [...layers],
+        label: `${name} (${[...layers].join(', ')})`,
+      }))
+    const selected = this.serviceAuthSettingName()
+    if (selected && !this.isLoading() && !options.some((option) => option.value === selected)) {
+      options.push({ value: selected, layers: [], label: `${selected} (not found)` })
+    }
+    return options
+  })
 
-  /** User-facing wording for an auth setting's kind. */
-  authTypeLabel(authType: string | undefined): string {
-    return AUTH_TYPE_LABELS[authType ?? ''] ?? authType ?? 'unknown'
-  }
+  /** The selected name is defined only in the caller's personal layers: nobody else would resolve it. */
+  readonly selectedNameIsPersonalOnly = computed(() => {
+    const selected = this.authSettingOptions().find((option) => option.value === this.serviceAuthSettingName())
+    return !!selected && selected.layers.length > 0 && selected.layers.every((layer) => layer === 'mine')
+  })
 
   readonly canSave = computed(
     () =>
@@ -97,7 +124,7 @@ export class NamespaceGitComponent implements OnInit {
       !this.isLoading() &&
       !this.isSaving() &&
       this.repositoryUrl().trim().length > 0 &&
-      this.serviceAuthSettingId().length > 0
+      this.serviceAuthSettingName().length > 0
   )
 
   /** Preparation state of the managed clone, when one has been attempted. */
@@ -114,18 +141,39 @@ export class NamespaceGitComponent implements OnInit {
     this.load()
   }
 
+  /**
+   * Every layer a name can resolve from, as the integration form lists them. The namespace layer is
+   * required (its failure is retryable); a failing personal or platform layer yields no names but
+   * never blanks the others.
+   */
+  private loadAuthSettingLayers(): Observable<AuthSettingLayer[]> {
+    const optional = (label: string, settings$: Observable<AuthSettingDto[]>) =>
+      settings$.pipe(
+        catchError(() => of([] as AuthSettingDto[])),
+        map((settings) => ({ label, settings: settings ?? [] }))
+      )
+    return forkJoin([
+      optional('mine', this.authSettingState.loadUserSettings(this.namespaceId)),
+      this.authSettingState
+        .loadNamespaceSettings(this.namespaceId)
+        .pipe(map((settings) => ({ label: 'namespace', settings: settings ?? [] }))),
+      optional('mine', this.authSettingState.loadUserSettings('global')),
+      optional('platform', this.authSettingState.loadPlatformSettings()),
+    ])
+  }
+
   private load(): void {
     this.isLoading.set(true)
     this.associationLoaded.set(false)
     this.errorMessage.set(null)
     forkJoin({
       association: this.gitApi.getAssociationNamespaceGit(this.namespaceId),
-      authSettings: this.authSettingState.loadNamespaceSettings(this.namespaceId),
+      layers: this.loadAuthSettingLayers(),
     })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ association, authSettings }) => {
-          this.authSettings.set(authSettings ?? [])
+        next: ({ association, layers }) => {
+          this.authSettingLayers.set(layers)
           this.acceptAssociation(association)
           this.isLoading.set(false)
         },
@@ -145,7 +193,8 @@ export class NamespaceGitComponent implements OnInit {
       (association?.associated === true &&
         typeof association.repositoryUrl === 'string' &&
         typeof association.mainBranch === 'string' &&
-        typeof association.serviceAuthSettingId === 'string' &&
+        (typeof association.serviceAuthSettingName === 'string' ||
+          typeof association.serviceAuthSettingId === 'string') &&
         typeof association.autoWorktreeForRootCases === 'boolean' &&
         (association.setupCommand == null || typeof association.setupCommand === 'string'))
     this.associationLoaded.set(complete)
@@ -159,9 +208,25 @@ export class NamespaceGitComponent implements OnInit {
   private applyToForm(association: NamespaceGit): void {
     this.repositoryUrl.set(association.repositoryUrl ?? '')
     this.mainBranch.set(association.mainBranch ?? 'main')
-    this.serviceAuthSettingId.set(association.serviceAuthSettingId ?? '')
+    this.serviceAuthSettingName.set(this.nameOf(association))
     this.autoWorktree.set(association.autoWorktreeForRootCases ?? false)
     this.setupCommand.set(association.setupCommand ?? '')
+  }
+
+  /**
+   * The name to preselect: the saved one, or, for a legacy association saved by id, the name of the
+   * visible setting with that id (saving then converts the association to a name).
+   */
+  private nameOf(association: NamespaceGit): string {
+    this.legacyReferenceUnresolved.set(false)
+    if (association.serviceAuthSettingName) return association.serviceAuthSettingName
+    const id = association.serviceAuthSettingId
+    if (!id) return ''
+    const legacy = this.authSettingLayers()
+      .flatMap((layer) => layer.settings)
+      .find((setting) => setting.id === id)
+    this.legacyReferenceUnresolved.set(!legacy)
+    return legacy?.name ?? ''
   }
 
   save(): void {
@@ -173,7 +238,7 @@ export class NamespaceGitComponent implements OnInit {
       .setAssociationNamespaceGit(this.namespaceId, {
         repositoryUrl: this.repositoryUrl().trim(),
         mainBranch: this.mainBranch().trim() || undefined,
-        serviceAuthSettingId: this.serviceAuthSettingId(),
+        serviceAuthSettingName: this.serviceAuthSettingName(),
         autoWorktreeForRootCases: this.autoWorktree(),
         setupCommand: this.setupCommand().trim() || undefined,
       })

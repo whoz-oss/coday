@@ -205,7 +205,7 @@ class AgentSimpleToolImagesSpec :
             val streamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbacks = slot<List<ToolCallback>>()
             val returned = mutableListOf<String>()
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).toolContext(any()).stream() } answers {
                 returned += toolCallbacks.captured.single().call("{}")
                 streamSpec
             }
@@ -271,7 +271,7 @@ class AgentSimpleToolImagesSpec :
             val toolCallbacks = slot<List<ToolCallback>>()
             var returned: String? = null
             var thrown: Throwable? = null
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).toolContext(any()).stream() } answers {
                 thrown = runCatching { returned = toolCallbacks.captured.single().call("{}") }.exceptionOrNull()
                 streamSpec
             }

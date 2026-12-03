@@ -28,6 +28,7 @@ interface SubCaseManager {
         agentName: String,
         task: String,
         userId: UUID,
+        modelName: String? = null,
     ): CaseRuntime
 
     /**

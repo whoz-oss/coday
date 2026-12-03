@@ -1,0 +1,71 @@
+@use '../file-chip/file-chip-styles' as chip;
+
+// The host takes no box of its own: the chip is the flex item of the row it is in.
+:host {
+  display: contents;
+}
+
+// The box of the file chips, made compact: a composer may hold many comments, side by side on a line.
+.annotation-chip {
+  @include chip.chip;
+  flex-wrap: nowrap;
+  gap: 0.375rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.125rem 0.125rem 0.125rem 0.5rem;
+
+  // A smaller cross than the default icon button, so that a chip is one line of text high.
+  ds-icon-button {
+    flex: none;
+    --mat-icon-button-state-layer-size: 28px;
+    --mat-icon-button-icon-size: 18px;
+  }
+
+  // The clickable part: a reset button laid out like the content it wraps.
+  &__open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover .annotation-chip__comment {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm, 4px);
+    }
+  }
+
+  &__icon {
+    @include chip.icon;
+    font-size: 1rem;
+  }
+
+  &__quote {
+    @include chip.kind;
+    font-style: italic;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 12rem;
+  }
+
+  &__comment {
+    @include chip.name;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 16rem;
+  }
+}

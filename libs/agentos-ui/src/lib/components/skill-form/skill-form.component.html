@@ -14,7 +14,7 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
-        label="Name"
+        label="Skill name"
         controlId="skill-name"
         hint="The value an agent's skillSelectors entry must match. Letters, digits, dash, dot, underscore and single spaces; 100 characters max."
         [error]="nameControl.invalid && nameControl.touched ? 'A valid, non-empty name is required.' : null"
@@ -83,6 +83,11 @@
         <button dsButton variant="primary" type="submit" [disabled]="form.invalid || isSubmitting()">
           {{ isSubmitting() ? 'Saving…' : isEditMode() ? 'Save changes' : 'Create' }}
         </button>
+        @if (isEditMode()) {
+          <button dsButton type="button" [disabled]="isExporting()" (click)="exportYaml()">
+            {{ isExporting() ? 'Exporting…' : 'Export as YAML' }}
+          </button>
+        }
         <button dsButton type="button" (click)="cancel()">Cancel</button>
       </ds-form-actions>
     </form>

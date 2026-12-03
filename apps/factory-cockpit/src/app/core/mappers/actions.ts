@@ -246,6 +246,8 @@ export function extractAllowedActions(payload: unknown): AllowedAction[] {
     if (caseId) action.caseId = caseId
     const questionEventId = getString(obj, 'questionEventId')
     if (questionEventId) action.questionEventId = questionEventId
+    const pauseEventId = getString(obj, 'pauseEventId')
+    if (pauseEventId) action.pauseEventId = pauseEventId
     const expectedRevision = getNumber(obj, 'expectedRevision')
     if (expectedRevision !== undefined) action.expectedRevision = expectedRevision
     actions.push(action)

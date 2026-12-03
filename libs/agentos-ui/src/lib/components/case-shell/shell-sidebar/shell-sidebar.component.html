@@ -42,58 +42,47 @@
             </button>
 
             @if (nsMenuOpen()) {
+              <div
+                class="shell-sidebar__ns-backdrop"
+                role="presentation"
+                (click)="nsMenuClosed.emit($event)"
+                (keyup.escape)="nsMenuClosed.emit($event)"
+              ></div>
               <div class="shell-sidebar__ns-menu">
-                @for (ns of namespaces(); track ns.id) {
-                  <button
-                    class="shell-sidebar__ns-item"
-                    [class.shell-sidebar__ns-item--active]="ns.id === selectedNamespace()?.id"
-                    (click)="namespaceSelected.emit(ns)"
-                  >
-                    <span class="shell-sidebar__ns-item-mark">{{ nsInitial(ns.name) }}</span>
-                    <span class="shell-sidebar__ns-item-name">{{ ns.name }}</span>
-                    @if (ns.id === selectedNamespace()?.id) {
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path
-                          d="M20 6L9 17l-5-5"
-                          stroke="var(--color-accent)"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    }
-                  </button>
-                }
-                @if (canConfigureNamespace() && selectedNamespace()) {
-                  <div class="shell-sidebar__ns-menu-separator" role="separator"></div>
-                  <button
-                    class="shell-sidebar__ns-item shell-sidebar__ns-item--config"
-                    type="button"
-                    (click)="configureNamespaceRequested.emit()"
-                  >
-                    <span class="material-icons shell-sidebar__ns-config-icon" aria-hidden="true">settings</span>
-                    <span class="shell-sidebar__ns-item-name">Configure {{ selectedNamespace()?.name }}</span>
-                  </button>
-                }
+                <agentos-namespace-menu
+                  [namespaces]="namespaces()"
+                  [selectedId]="selectedNamespace()?.id ?? null"
+                  [selectedName]="selectedNamespace()?.name ?? null"
+                  [canConfigure]="canConfigureNamespace()"
+                  (namespaceSelected)="namespaceSelected.emit($event)"
+                  (starToggled)="namespaceStarToggled.emit($event)"
+                  (configureRequested)="configureNamespaceRequested.emit()"
+                  (closeRequested)="nsMenuToggled.emit()"
+                />
               </div>
             }
           </div>
         </div>
-        @if (canConfigureNamespace() && selectedNamespace()) {
-          <button
-            type="button"
-            class="shell-sidebar__ns-config-btn"
-            [title]="'Configure ' + selectedNamespace()?.name"
-            [attr.aria-label]="'Configure ' + selectedNamespace()?.name"
-            (click)="configureNamespaceRequested.emit()"
-          >
-            <span class="material-icons" aria-hidden="true">settings</span>
-          </button>
-        }
+        <button
+          type="button"
+          class="shell-sidebar__search-toggle"
+          title="Filter cases"
+          aria-label="Filter cases"
+          [class.shell-sidebar__search-toggle--active]="searchVisible()"
+          [attr.aria-expanded]="searchVisible()"
+          [attr.aria-controls]="searchVisible() ? searchInputId : null"
+          (click)="toggleSearch()"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <path d="m21 21-4.3-4.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
+        <agentos-notification-bell variant="sidebar" />
       </div>
 
-      <!-- Row 2: New case + Search -->
-      <div class="shell-sidebar__bottom-row" [class.shell-sidebar__bottom-row--wide]="effectiveWidth() >= 400">
+      <!-- Row 2: New case. Row 3: filter, only when open or active -->
+      <div class="shell-sidebar__bottom-row">
         <button
           type="button"
           class="btn btn-primary shell-sidebar__new-case-btn"
@@ -108,14 +97,34 @@
           New case
         </button>
 
-        <input
-          class="input shell-sidebar__search"
-          placeholder="Filter cases…"
-          type="search"
-          aria-label="Filter cases"
-          [value]="caseFilter()"
-          (input)="caseFilter.set($any($event.target).value)"
-        />
+        @if (searchVisible()) {
+          <div class="shell-sidebar__search-row">
+            <input
+              #searchInput
+              class="input shell-sidebar__search"
+              [id]="searchInputId"
+              placeholder="Filter cases…"
+              type="search"
+              aria-label="Filter cases"
+              [value]="caseFilter()"
+              (input)="caseFilter.set($any($event.target).value)"
+              (keyup.escape)="closeSearch()"
+            />
+            @if (caseFilter()) {
+              <button
+                type="button"
+                class="shell-sidebar__search-clear"
+                title="Clear filter"
+                aria-label="Clear filter"
+                (click)="closeSearch()"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </button>
+            }
+          </div>
+        }
       </div>
     </div>
 
@@ -239,38 +248,16 @@
           [style.top.px]="compactNsMenuTop()"
           [style.left.px]="compactNsMenuLeft()"
         >
-          @for (ns of namespaces(); track ns.id) {
-            <button
-              class="shell-sidebar__ns-item"
-              [class.shell-sidebar__ns-item--active]="ns.id === selectedNamespace()?.id"
-              (click)="onCompactNsSelected(ns)"
-            >
-              <span class="shell-sidebar__ns-item-mark">{{ nsInitial(ns.name) }}</span>
-              <span class="shell-sidebar__ns-item-name">{{ ns.name }}</span>
-              @if (ns.id === selectedNamespace()?.id) {
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M20 6L9 17l-5-5"
-                    stroke="var(--color-accent)"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              }
-            </button>
-          }
-          @if (canConfigureNamespace() && selectedNamespace()) {
-            <div class="shell-sidebar__ns-menu-separator" role="separator"></div>
-            <button
-              class="shell-sidebar__ns-item shell-sidebar__ns-item--config"
-              type="button"
-              (click)="onCompactConfigureNamespace()"
-            >
-              <span class="material-icons shell-sidebar__ns-config-icon" aria-hidden="true">settings</span>
-              <span class="shell-sidebar__ns-item-name">Configure {{ selectedNamespace()?.name }}</span>
-            </button>
-          }
+          <agentos-namespace-menu
+            [namespaces]="namespaces()"
+            [selectedId]="selectedNamespace()?.id ?? null"
+            [selectedName]="selectedNamespace()?.name ?? null"
+            [canConfigure]="canConfigureNamespace()"
+            (namespaceSelected)="onCompactNsSelected($event)"
+            (starToggled)="namespaceStarToggled.emit($event)"
+            (configureRequested)="onCompactConfigureNamespace()"
+            (closeRequested)="closeCompactNsMenu()"
+          />
         </div>
       }
     }
@@ -342,6 +329,8 @@
     }
 
     <!-- Divider -->
+    <agentos-notification-bell variant="rail" />
+
     <div class="shell-sidebar__rail-divider"></div>
 
     <!-- Case glyphs -->

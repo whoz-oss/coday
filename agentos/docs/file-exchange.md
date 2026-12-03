@@ -82,18 +82,44 @@ sit under their owning resource:
 | `GET /api/cases/{caseId}/files/manifest` | case | Case `READ` |
 | `GET /api/cases/{caseId}/files/content?path=` | case | Case `READ` |
 | `GET /api/cases/{caseId}/files/download?path=` | case | Case `READ` |
-| `POST /api/cases/{caseId}/files` (multipart `file`) | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/files?path=` (multipart `file`) | case | Case `WRITE` |
 | `DELETE /api/cases/{caseId}/files?path=` | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/folders` (JSON `{ path }`) | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/files/move` (JSON `{ from, to }`) | case | Case `WRITE` |
+| `GET /api/cases/{caseId}/folders/summary?path=` | case | Case `READ` |
+| `DELETE /api/cases/{caseId}/folders?path=` | case | Case `WRITE` |
 | `GET /api/namespaces/{namespaceId}/files/manifest` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/content?path=` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/download?path=` | namespace | Namespace `READ` |
-| `POST /api/namespaces/{namespaceId}/files` (multipart `file`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files?path=` (multipart `file`) | namespace | Namespace `WRITE` |
 | `DELETE /api/namespaces/{namespaceId}/files?path=` | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/folders` (JSON `{ path }`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `WRITE` |
+| `GET /api/namespaces/{namespaceId}/folders/summary?path=` | namespace | Namespace `READ` |
+| `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `WRITE` |
 
 The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. Namespace writes
 (upload/delete) require Namespace `WRITE` (namespace admin / super-admin); plain members are read-only.
 Downloads emit a plain `filename="..."` for ASCII names and
 add RFC 5987 `filename*=UTF-8''...` only for non-ASCII names.
+
+### File manager routes
+
+The Files drawer organises files with a handful of routes that sit **outside** the `ExchangeApi` SDK
+interface (adding an abstract method to an interface that Feign consumers implement would break them at
+startup). They exist for both scopes and follow the same gates as the existing writes:
+
+| Route | What it does | Errors |
+|---|---|---|
+| `POST .../files?path=<dir>` | Uploads into the folder `path` (the scope root when blank). The folder must exist and is never created on the way. | 400 bad name / type / not a folder, 404 folder missing, 409 name exists |
+| `POST .../folders` | Creates one folder. Its parent must exist. | 400 bad name or reserved, 404 parent missing, 409 name exists |
+| `POST .../files/move` | Moves or renames a file or a folder (a rename is a move to the same parent). The destination's parent must exist. | 400 root / inside itself / link / protected entries / bad name, 404 source or parent missing, 409 destination exists |
+| `GET .../folders/summary?path=` | Counts what a folder holds (`files`, `directories`, the folder itself excluded), for the confirmation before a delete. Changes nothing. | 400 not a folder / root / protected entries, 404 missing or hidden |
+| `DELETE .../folders?path=` | Deletes a folder and everything in it, answering `Deleted N items`. | 400 not a folder / root / protected entries (nothing deleted), 404 missing |
+
+A case write goes through the same mutation hook as every other one, so the owner rule for a directory
+shared with another case applies: the owner's `WRITE` is required, and a workspace that is not usable
+answers 409.
 
 ## Agent Tools
 
@@ -226,6 +252,22 @@ family the worktree is `repo/` underneath (see [git-workspaces.md](git-workspace
 `/repo` above. A token whose meaning changed with `agentos.git.workspaces.enabled` would be
 implicit in a way nothing else here is.
 
+An integration that must also work in a case **without** a worktree, where `repo/` does not exist,
+roots itself at the exchange and enters the checkout only when it is there, in its command:
+
+```yaml
+# BASH, usable with and without a worktree (the namespace's GITHUB integration does this)
+workingDirectory: "{{CASE_EXCHANGE}}"
+tools:
+  - command: "if [ -d repo ]; then cd repo; fi; gh PARAMETERS"
+```
+
+`{{CASE_EXCHANGE}}/repo` as the working directory makes every command fail before it starts in such
+a case, since `ProcessBuilder.directory` refuses a missing directory and only the exchange root itself
+is created on resolution. That is the right answer for tools that are meaningless without a checkout
+(git, the build, the file tools on the repository), not for one whose operations mostly go through a
+remote API.
+
 Substitution is textual and positional, so a token also works mid-string (`cd
 {{CASE_EXCHANGE}}/repo && pnpm test`) and inside nested objects and arrays. Resolution is skipped
 entirely when no integration config of the namespace carries a token, since resolving the case one
@@ -333,6 +375,17 @@ is what keeps the name as written; without it Spring lower-cases the key and spl
   scope. An agent that opts out with `[]` and carries no token creates nothing.
 - **Upload allow-list**: user uploads are restricted to a configurable set of file extensions
   (`agentos.exchange.allowed-upload-extensions`); a disallowed type is rejected with 400.
+- **Names are one plain segment**: an uploaded file name, a new folder and the last segment of a move
+  destination must not be blank, `.` or `..`, hold `/`, `\` or a NUL, exceed 255 characters, or be a
+  reserved name (`.git`, any case). The error message never echoes an absolute server path.
+- **Rename never overwrites**: a move is create-only. An existing destination is a 409 and both entries are
+  left as they were; a case-only rename of the same entry on a case-insensitive filesystem is not a conflict.
+  No parent folder is created on the way.
+- **Move and delete check everything before changing anything**: a folder that holds a reserved entry at any
+  depth is refused (400), and so is a folder to move that holds a symbolic link (this service cannot reuse the
+  file tools' link projection, so it refuses rather than relocates: fail-closed). A folder to delete is walked
+  first and only then removed, so a refusal never leaves it half deleted. Links inside a deleted folder are
+  removed as links and never followed, so the target of a link pointing outside the scope is untouched.
 - **`{{NAMESPACE_EXCHANGE}}` asks for Namespace `WRITE`, and what it hands over is unguarded**:
   the rule is one query, Namespace `WRITE` on the run's namespace, and the integration is dropped
   for anyone else. It is deliberately stricter than the `READ` that gets the namespace file tools

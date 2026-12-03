@@ -96,6 +96,17 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             found.getValue(plain.id).summaryMessageCount.shouldBeNull()
         }
 
+        "save and findByIds round-trips invitedAgentNames in order, empty by default" {
+            val ns = namespaceRepo.save(namespace())
+            val withRoom = repo.save(case(ns.id).copy(invitedAgentNames = listOf("qa-architect", "security")))
+            val withoutRoom = repo.save(case(ns.id))
+
+            val found = repo.findByIds(listOf(withRoom.id, withoutRoom.id)).associateBy { it.id }
+
+            found.getValue(withRoom.id).invitedAgentNames shouldBe listOf("qa-architect", "security")
+            found.getValue(withoutRoom.id).invitedAgentNames shouldBe emptyList()
+        }
+
         "findByParent returns cases for that namespace only" {
             val ns1 = namespaceRepo.save(namespace())
             val ns2 = namespaceRepo.save(namespace())
@@ -231,6 +242,20 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             found.parentCaseId shouldBe null
             repo.findActiveDescendants(origin.id) shouldBe emptyList()
             repo.countAncestorDepth(started.id) shouldBe 0
+        }
+
+        "continuedFromCaseId round-trips, absent by default, and is not an origin" {
+            val ns = namespaceRepo.save(namespace())
+            val source = repo.save(case(ns.id))
+            val continued = repo.save(case(ns.id).copy(continuedFromCaseId = source.id))
+            val plain = repo.save(case(ns.id))
+
+            val found = repo.findByIds(listOf(continued.id, plain.id)).associateBy { it.id }
+
+            found.getValue(continued.id).continuedFromCaseId shouldBe source.id
+            found.getValue(continued.id).originCaseId.shouldBeNull()
+            found.getValue(continued.id).parentCaseId.shouldBeNull()
+            found.getValue(plain.id).continuedFromCaseId.shouldBeNull()
         }
 
         "save stamps modified on every write and the value round-trips correctly" {

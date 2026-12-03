@@ -110,6 +110,7 @@ class ParentRunWorkspaceValidationIntegrationTest : Neo4jDomainIntegrationTest()
                 any(),
                 any(),
                 any(),
+                any(),
             )
         }
     }
@@ -205,7 +206,7 @@ class ParentRunWorkspaceValidationIntegrationTest : Neo4jDomainIntegrationTest()
         every { adapter.createOrRecoverExecution(any<TrustedCaseBinding>(),any(),any()) } answers {
             firstArg<TrustedCaseBinding>().let { CaseHandle(it.caseId,it.namespaceId,false) }
         }
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(emptyMap()),
             null,
         )

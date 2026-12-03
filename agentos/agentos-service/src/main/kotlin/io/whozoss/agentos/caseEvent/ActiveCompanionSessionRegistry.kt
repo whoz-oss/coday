@@ -6,13 +6,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Tracks how many open "my events" SSE connections ([GlobalCaseEventSseController])
- * each user currently has, across all their tabs/devices.
+ * Process-local presence count of the global-stream connections of each user, across all their tabs/devices.
  *
- * Consulted by push notification dispatchers before sending a push notification: a user
- * already watching the companion live doesn't need a duplicate OS push for the same
- * event. Multi-tab safe (a count, not a boolean) — closing one tab while another stays
- * open must not flip the user back to "no active session."
+ * Nothing consults it today ([isActive] has no caller). A future channel that pushes outside the app (a real Web Push) may use
+ * it to reduce noise, never to skip persisting or delivering a notification: the inbox stays the record. Multi-tab safe (a count,
+ * not a boolean): closing one tab while another stays open must not flip the user back to "no active session."
  */
 @Component
 class ActiveCompanionSessionRegistry {

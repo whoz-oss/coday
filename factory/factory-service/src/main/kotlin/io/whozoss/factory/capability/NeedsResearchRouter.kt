@@ -1,44 +1,19 @@
 package io.whozoss.factory.capability
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
-import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
-import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
-import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.StepQuestionLimits
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.persistence.TenantScope
-import io.whozoss.factory.workflow.domain.ResponsibilityKind
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
-import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
 import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
-import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-
-/**
- * Outcome of one automatic NEEDS_RESEARCH routing pass.
- *
- *  - [searcherAttemptId] is the durable attempt id of the Searcher turn that was
- *    run (if any);
- *  - [searcherSucceeded] tells whether the Searcher produced its research;
- *  - [reArmedAttemptId] is the brand-new attempt registered for the initial step
- *    once the research was available;
- *  - [reArmed] is `true` only when the initial step was re-armed, i.e. the
- *    orchestration may set it `ready` again and let it re-run.
- */
-data class NeedsResearchRoutingOutcome(
-    val searcherAttemptId: String?,
-    val searcherSucceeded: Boolean,
-    val reArmedAttemptId: String?,
-    val reArmed: Boolean,
-)
 
 /**
  * Bounded view of the result of a failed attempt, handed to [NeedsResearchRouter.retryFailed].
@@ -60,23 +35,17 @@ data class FailedAttemptSummary(
 }
 
 /**
- * Governed successor attempts: automatic NEEDS_RESEARCH → Searcher routing (Lot E), governed human
- * resumption and governed human retry of a failed agent step.
+ * Governed successor attempts: durable preservation of a NEEDS_RESEARCH verdict, governed human
+ * resumption of that verdict and governed human retry of a failed agent step.
  *
- * When an agent step's authoritative result is `NEEDS_RESEARCH`, the engine must
- * NOT wait for a human and must NEVER seal the run as a terminal `FAIL`. Instead
- * it:
- *  1. durably preserves the original `NEEDS_RESEARCH` proof (summary / findings /
- *     artifacts / claims) as an append-only evidence item — the original verdict
- *     is never rewritten;
- *  2. runs a Searcher attempt that produces the missing research;
- *  3. re-arms the initial step as a brand-new attempt `N+1` on the SAME worktree /
- *     sub-case (Lot B case family preserved), carrying a bounded research
- *     resumption context, so the initial step can be retried with fresh input.
- *
- * If the Searcher did not succeed, the routing reports `reArmed = false`: the
- * step stays blocked (`needs_research`) and a later pass may retry. Nothing is
- * ever converted into a terminal failure here.
+ * Factory never spawns an undeclared agent when an agent step's authoritative result is
+ * `NEEDS_RESEARCH`, and never seals the run as a terminal `FAIL`. [preserveProof] durably
+ * records the original verdict (summary / findings / artifacts / claims) as an append-only
+ * `needs-research` evidence item, which is never rewritten. The step then stays in
+ * `needs_research` until either:
+ *  - its definition declares `outcomeTransitions.needsResearch.return`, and the outcome router
+ *    replays the declared upstream region (see `OutcomeTransitionService`); or
+ *  - an authenticated engineer calls [resume] (the governed `resume_research` action).
  *
  * [resume] is the human counterpart: an authenticated engineer supplies missing
  * information (or confirms that repository access was fixed out of band) and a
@@ -91,9 +60,6 @@ data class FailedAttemptSummary(
  * (same case family, own capability, brief rewritten with the successor ids) and enriches the brief with
  * the previous attempt's result and the engineer's optional text. Renaming this class to a neutral
  * successor-attempt name is out of scope.
- *
- * The Searcher turn itself is injected as a [runSearcher] callback so the router
- * stays free of the AgentOS transport and is trivially testable.
  */
 @Service
 class NeedsResearchRouter(
@@ -108,53 +74,14 @@ class NeedsResearchRouter(
     private val stepAttempts: AgentStepAttemptRepository? = null,
 ) {
 
-    private val logger = KotlinLogging.logger {}
-
-    fun route(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-        step: WorkflowStepDefinition,
-        result: CapabilityOutcome.AgentNeedsResearch,
-        runSearcher: (WorkflowStepDefinition) -> CapabilityExecution,
-    ): NeedsResearchRoutingOutcome {
-        val evidenceId = preserveProof(scope, namespaceId, workflowId, step, result)
-
-        val searcherStep = WorkflowStepDefinition(
-            id = searcherStepId(step.id),
-            name = SEARCHER_STEP_NAME,
-            responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, SEARCHER_AGENT_NAME),
-            dependsOn = emptyList(),
-        )
-        val execution = runSearcher(searcherStep)
-        val searcherSucceeded = execution.outcome is CapabilityOutcome.AgentCompleted
-        if (!searcherSucceeded) {
-            logger.info {
-                "NEEDS_RESEARCH routing for step '${step.id}' of workflow '$workflowId' did not re-arm: " +
-                    "the Searcher attempt '${execution.attemptId}' did not complete successfully"
-            }
-            return NeedsResearchRoutingOutcome(execution.attemptId, searcherSucceeded = false, reArmedAttemptId = null, reArmed = false)
-        }
-
-        val reArmedAttemptId = reArmInitialAttempt(scope, namespaceId, workflowId, step, result, execution, evidenceId)
-        logger.info {
-            "NEEDS_RESEARCH routing for step '${step.id}' of workflow '$workflowId' re-armed as attempt " +
-                "'$reArmedAttemptId' after Searcher attempt '${execution.attemptId}'"
-        }
-        return NeedsResearchRoutingOutcome(
-            searcherAttemptId = execution.attemptId,
-            searcherSucceeded = true,
-            reArmedAttemptId = reArmedAttemptId,
-            reArmed = true,
-        )
-    }
-
     /**
      * Durable, append-only preservation of the original NEEDS_RESEARCH proof.
      * Returns the id of the item actually persisted: on an idempotent replay it
      * is the pre-existing item, never the freshly generated candidate id.
+     * [WorkflowService.resumeResearch][io.whozoss.factory.workflow.service.WorkflowService.resumeResearch]
+     * relies on this exact `needs-research` evidence item.
      */
-    private fun preserveProof(
+    fun preserveProof(
         scope: TenantScope,
         namespaceId: String,
         workflowId: String,
@@ -199,55 +126,6 @@ class NeedsResearchRouter(
         is EvidenceAppendResult.Created -> result.item.evidenceId
         is EvidenceAppendResult.Idempotent -> result.item.evidenceId
         is EvidenceAppendResult.Collision -> error("Evidence append collided: ${result.code}")
-    }
-
-    /**
-     * Registers attempt `N+1` of the initial step on the SAME worktree / sub-case
-     * as the predecessor (`caseId` / `rootCaseId` / `parentCaseId` preserved —
-     * Lot B), with a bounded research resumption context. The predecessor attempt
-     * is left strictly untouched (it stays the immutable record of the blocked
-     * try).
-     */
-    private fun reArmInitialAttempt(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-        step: WorkflowStepDefinition,
-        result: CapabilityOutcome.AgentNeedsResearch,
-        searcherExecution: CapabilityExecution,
-        proofEvidenceId: String,
-    ): String {
-        val predecessor = result.attemptId
-            ?.let { attempts.find(scope, namespaceId, workflowId, step.id, it) }
-        val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
-        val successorId = CapabilityExecutionService.retryAttemptId(workflowId, step.id, nextNumber)
-        val resumptionContext = resumptionContext(result, searcherExecution.attemptId, proofEvidenceId)
-        val brief = predecessor?.let { successorBrief(it, successorId, supplement = null) }
-        attempts.registerRetry(
-            scope,
-            DurableAgentAttempt(
-                attemptId = successorId,
-                caseId = predecessor?.caseId ?: CapabilityExecutionService.stableCaseId(workflowId, step.id),
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                stepId = step.id,
-                attemptNumber = nextNumber,
-                agentName = predecessor?.agentName ?: step.responsibility.name ?: "agent",
-                capabilityToken = issueSuccessorCapability(scope, predecessor, successorId, brief, namespaceId, workflowId, step.id),
-                brief = brief,
-                environmentRef = predecessor?.environmentRef,
-                expectedEnvironmentRevision = predecessor?.expectedEnvironmentRevision,
-                resumptionContext = resumptionContext,
-                // Preserve the predecessor's frozen pair. The envelope is only
-                // re-pinned when the brief text actually changed, so a legacy
-                // null is never replaced by current workflow state.
-                contextEnvelope = predecessor?.let { successorEnvelope(it, brief, nextNumber) },
-                expectedAmendmentSeq = predecessor?.expectedAmendmentSeq,
-                rootCaseId = predecessor?.rootCaseId,
-                parentCaseId = predecessor?.parentCaseId,
-            ),
-        )
-        return successorId
     }
 
     /**
@@ -308,7 +186,7 @@ class NeedsResearchRouter(
                 ),
             ),
         )
-        val context = resumptionContextJson(result, additionalContext, evidenceId)
+        val context = resumptionContextJson(result, evidenceId)
         val brief = successorBrief(predecessor, successorId, supplement = researchSupplement(result, additionalContext))
         attempts.registerRetry(
             scope,
@@ -475,12 +353,12 @@ class NeedsResearchRouter(
 
     /**
      * Bounded resumption context of a human resumption, serialized with Jackson
-     * (never hand-escaped). The previous summary is shrunk first when the byte
-     * bound would be exceeded; the engineer text is never silently truncated.
+     * (never hand-escaped). It only carries identifiers and the previous summary, shrunk first when the byte
+     * bound would be exceeded. The engineer text is NOT in this document: it is in the audit evidence
+     * (`resumptionEvidenceId`) and in the successor brief, so its size can never break the byte bound.
      */
     private fun resumptionContextJson(
         result: CapabilityOutcome.AgentNeedsResearch,
-        additionalContext: String,
         resumptionEvidenceId: String,
     ): String {
         fun build(summaryLimit: Int): String = mapper.writeValueAsString(
@@ -489,7 +367,6 @@ class NeedsResearchRouter(
                 "summary" to result.summary.take(summaryLimit),
                 "previousResultId" to result.resultId,
                 "previousAttemptId" to result.attemptId,
-                "additionalContext" to additionalContext,
                 "resumptionEvidenceId" to resumptionEvidenceId,
             ),
         )
@@ -501,20 +378,6 @@ class NeedsResearchRouter(
             "The research resumption context exceeds ${StepQuestionLimits.RESUMPTION_CONTEXT_BYTES} bytes",
         )
     }
-
-    /** Compact JSON research resumption context persisted on the automatically re-armed attempt. */
-    private fun resumptionContext(
-        result: CapabilityOutcome.AgentNeedsResearch,
-        searcherAttemptId: String?,
-        proofEvidenceId: String,
-    ): String = mapper.writeValueAsString(
-        linkedMapOf(
-            "reason" to "NEEDS_RESEARCH",
-            "summary" to result.summary,
-            "searcherAttemptId" to searcherAttemptId,
-            "proofEvidenceId" to proofEvidenceId,
-        ),
-    )
 
     companion object {
         /** Durable evidence kind of a preserved NEEDS_RESEARCH verdict. */
@@ -529,15 +392,10 @@ class NeedsResearchRouter(
 
         /** Sentence of the retry brief when nothing could be retrieved about the previous result. */
         const val RESULT_UNAVAILABLE_SENTENCE = "The previous result could not be retrieved."
-        const val SEARCHER_AGENT_NAME = "Searcher"
-        const val SEARCHER_STEP_NAME = "Searcher research"
 
         private const val SUMMARY_LIMIT = 2_000
         private const val SUMMARY_IN_BRIEF = 1_000
         private const val FAILURE_CODE_LIMIT = 128
         private val mapper = ObjectMapper()
-
-        /** Deterministic synthetic step id of the Searcher attempt spawned for [stepId]. */
-        fun searcherStepId(stepId: String): String = "$stepId--searcher"
     }
 }

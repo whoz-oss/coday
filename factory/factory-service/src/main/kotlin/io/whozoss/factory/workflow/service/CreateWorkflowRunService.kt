@@ -1,16 +1,24 @@
 package io.whozoss.factory.workflow.service
 
 import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
+import io.whozoss.factory.workflow.domain.WorkflowLaunchInputs
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import org.springframework.stereotype.Service
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+
+sealed interface RunIdentity {
+    data object Create : RunIdentity
+    data class Relaunch(val sourceWorkflowId: String) : RunIdentity
+}
 
 /** Single application use case used by every trusted create-run boundary. */
 @Service
@@ -30,7 +38,23 @@ class CreateWorkflowRunService(
         val expectedAmendmentSeq: Long? = null,
         val definitionVersion: String? = null,
         val definitionHash: String? = null,
+        val identity: RunIdentity = RunIdentity.Create,
+        val relaunchOrigin: Map<String, Any?>? = null,
     )
+
+    fun workflowIdFor(scope: TenantScope, namespaceId: String, identity: RunIdentity, idempotencyKey: String): String {
+        val scopeSeed = "${scope.organizationId}|${scope.workstreamId}|$namespaceId"
+        val seed = when (identity) {
+            RunIdentity.Create -> "create-workflow-run|$scopeSeed|$idempotencyKey"
+            is RunIdentity.Relaunch -> {
+                if (!WorkflowIdentifiers.WORKFLOW_ID_PATTERN.matches(identity.sourceWorkflowId)) {
+                    throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+                }
+                "relaunch-workflow-run|$scopeSeed|${identity.sourceWorkflowId}|$idempotencyKey"
+            }
+        }
+        return UUID.nameUUIDFromBytes(seed.toByteArray(StandardCharsets.UTF_8)).toString()
+    }
 
     fun create(
         scope: TenantScope,
@@ -44,18 +68,13 @@ class CreateWorkflowRunService(
         if (workflowType.isEmpty() || workflowType.length > 128 || command.idempotencyKey.isBlank() || command.idempotencyKey.length > 256) {
             throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
         }
-        val unsupported = command.parameters.keys - SUPPORTED_PARAMETERS
-        if (unsupported.isNotEmpty()) {
-            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "Unsupported workflow parameters: ${unsupported.sorted().joinToString()}.")
-        }
-        val workflowId = UUID.nameUUIDFromBytes(
-            "create-workflow-run|${scope.organizationId}|${scope.workstreamId}|$namespaceId|${command.idempotencyKey}"
-                .toByteArray(StandardCharsets.UTF_8),
-        ).toString()
-        val title = command.title?.trim()?.takeIf { it.isNotEmpty() }?.also {
+        val workflowId = workflowIdFor(scope, namespaceId, command.identity, command.idempotencyKey)
+        val explicitTitle = command.title?.trim()?.takeIf { it.isNotEmpty() }?.also {
             if (it.length > TITLE_MAX) throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "title must not exceed $TITLE_MAX characters.")
-        } ?: readableFallback(workflowType)
-        val ticket = (command.parameters["ticket"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        // Parameters are validated against the pinned definition by WorkflowService.start; only the run ticket is
+        // needed here, to build the generated title.
+        val ticket = WorkflowLaunchInputs.ticketOf(command.parameters)
         val initialRequest = command.initialRequest?.trim()?.takeIf { it.isNotEmpty() }?.also {
             if (it.length > INITIAL_REQUEST_MAX) {
                 throw workflowException(
@@ -64,6 +83,8 @@ class CreateWorkflowRunService(
                 )
             }
         }
+        // Without an explicit title: ticket reference first, then an excerpt of the instruction, else the workflow type.
+        val title = explicitTitle ?: rootCaseTitle(ticket, null, initialRequest) ?: readableFallback(workflowType)
         val result = workflowService.start(
             scope,
             namespaceId,
@@ -84,6 +105,9 @@ class CreateWorkflowRunService(
                 expectedAmendmentSeq = command.expectedAmendmentSeq,
                 definitionVersion = command.definitionVersion,
                 definitionHash = command.definitionHash,
+                caseTitleExplicit = !command.title.isNullOrBlank(),
+                launchInputs = command.parameters,
+                relaunchOrigin = command.relaunchOrigin,
             ),
             ControllerExecutionInput(
                 runtimeId = "factory-control-plane",
@@ -118,10 +142,9 @@ class CreateWorkflowRunService(
             .ifBlank { "workflow run" }
             .replaceFirstChar { it.uppercase() }
 
-    private companion object {
-        const val TITLE_MAX = 200
-        const val INITIAL_REQUEST_MAX = 4_000
-        const val INITIAL_REQUEST_SOURCE = "factory-create-run"
-        val SUPPORTED_PARAMETERS = setOf("ticket")
+    companion object {
+        internal const val TITLE_MAX = 200
+        internal const val INITIAL_REQUEST_MAX = 4_000
+        private const val INITIAL_REQUEST_SOURCE = "factory-create-run"
     }
 }

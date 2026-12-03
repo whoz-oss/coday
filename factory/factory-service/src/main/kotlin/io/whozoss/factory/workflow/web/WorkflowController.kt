@@ -21,12 +21,14 @@ import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import io.whozoss.factory.workflow.domain.WorkflowExecution
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
+import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
@@ -73,6 +75,7 @@ import mu.KotlinLogging
 class WorkflowController(
     private val service: WorkflowService,
     private val createWorkflowRunService: CreateWorkflowRunService,
+    private val relaunchWorkflowRunService: RelaunchWorkflowRunService,
     private val sessionRunService: SessionRunService,
     private val sessionRunSubmissionService: SessionRunSubmissionService,
     private val sessionProperties: SessionProperties,
@@ -191,6 +194,23 @@ class WorkflowController(
         )
     }
 
+    @PutMapping(path = ["/{workflowId}/title"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Rename a run (display title only).")
+    fun renameRun(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): WorkflowDataEnvelope<Any?> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "title") }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Only namespaceId and title are accepted.")
+        }
+        val title = request["title"] as? String
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "title is required.")
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return WorkflowDataEnvelope(service.renameWorkflow(caller.scope, caller.namespaceId, workflowId, title).data)
+    }
+
     // ----- create / compatibility start ---------------------------------
 
     @PostMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -243,6 +263,59 @@ class WorkflowController(
                 repoRoot,
             ),
         )
+    }
+
+    @PostMapping(path = ["/{workflowId}/relaunch"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Relaunch a run as a new independent run with the same pinned definition, ticket and inputs.")
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "New independent run created."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "404",
+            description = "WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, " +
+                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun relaunchRun(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        if (request.keys.any { it !in setOf("namespaceId", "title", "initialRequest") } ||
+            listOf("title", "initialRequest").any { request.containsKey(it) && request[it] !is String }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        }
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+        if (!WorkflowIdentifiers.WORKFLOW_ID_PATTERN.matches(workflowId)) {
+            throw workflowException(WorkflowErrorCodes.INVALID_WORKFLOW_ID)
+        }
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        if (workstreamService.findDomain(caller.scope, caller.scope.workstreamId)?.status != WorkstreamStatus.ACTIVE) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The namespace workstream is inactive.")
+        }
+        val root = resolveRepoRoot(caller.namespaceId, user.userId) ?: sessionProperties.defaultRepoRoot
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(
+            titleSet = request.containsKey("title"),
+            title = request["title"] as? String,
+            initialRequestSet = request.containsKey("initialRequest"),
+            initialRequest = request["initialRequest"] as? String,
+        )
+        val plan = relaunchWorkflowRunService.prepare(caller.scope, caller.namespaceId, workflowId, overrides, key)
+        return respond(relaunchWorkflowRunService.execute(caller.scope, caller.namespaceId, caller.actorId, plan, root))
     }
 
     /** @deprecated Compatibility route for callers that still own workflow identity. */
@@ -313,6 +386,8 @@ class WorkflowController(
             workflowId = workflowId,
             workflowType = workflow["workflowType"] as String,
             title = workflow["title"] as String,
+            // The title is mandatory on this deprecated route, hence always explicit.
+            caseTitleExplicit = true,
             relations = relations,
             ticket = ticket,
             controllerRequest = (requestText ?: "").let {
@@ -704,6 +779,79 @@ class WorkflowController(
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
         val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
         return respond(service.resumeResearch(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, additionalContext, caller.actorId, key))
+    }
+
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/agent-continuations"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Continue an agent paused at its iteration limit.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = AgentContinuationRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "202", description = "Continuation accepted: the message was posted to the agent."),
+        ApiResponse(
+            responseCode = "200",
+            description = "Idempotent replay of an identical continuation (`idempotent: true`), or the pause was already " +
+                "continued (`status: already_continued`): nothing was posted.",
+        ),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_REQUEST (unknown field, missing field or Idempotency-Key) or INVALID_AGENT_CONTINUATION (message over 2000 characters)",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "401",
+            description = "AGENT_ACTOR_REQUIRED or UNAUTHENTICATED: no authenticated actor",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "AGENT_CONTINUATION_STALE, AGENT_CONTINUATION_NOT_ALLOWED, REVISION_CONFLICT, " +
+                "IDEMPOTENCY_KEY_COLLISION, WORKFLOW_SEALED or AGENT_ATTEMPT_NOT_FOUND",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "503",
+            description = "AGENT_CONTINUATION_UNAVAILABLE: AgentOS could not be reached; nothing was saved",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun continueAgent(
+        @PathVariable workflowId: String,
+        @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(
+            required = true,
+            description = "Client-chosen key making the command replay-safe (1 to 128 characters).",
+        )
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "pauseEventId", "expectedRevision", "message") } ||
+            (request["message"] != null && request["message"] !is String)
+        ) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_REQUEST,
+                "Only namespaceId, pauseEventId, expectedRevision and message are accepted.",
+            )
+        }
+        val pauseEventId = (request["pauseEventId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "pauseEventId is required.")
+        val expectedRevision = (request["expectedRevision"] as? Number)?.toInt()
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "expectedRevision is required.")
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(
+                WorkflowErrorCodes.INVALID_REQUEST,
+                "Idempotency-Key is required and must not exceed 128 characters.",
+            )
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(
+            service.continueAgent(
+                caller.scope, caller.namespaceId, workflowId, stepId, pauseEventId, expectedRevision,
+                request["message"] as? String, caller.actorId, key,
+            ),
+        )
     }
 
     // ----- failed-step retry ----------------------------------------------

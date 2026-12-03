@@ -257,6 +257,31 @@
   }
 }
 
+/* Phones: the row height stays 33px, it is the itemSize of the virtual scroll. */
+@media (max-width: 760px) {
+  .log-head {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    row-gap: 8px;
+  }
+  .ev,
+  .ev-message-button,
+  .ev-diagnostic-button {
+    grid-template-columns: 58px 92px minmax(0, 1fr) 44px;
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .ev--message {
+    padding: 0;
+  }
+  .context-label {
+    max-width: 140px;
+  }
+  .viewport {
+    min-height: 300px;
+  }
+}
+
 @keyframes spin {
   from {
     transform: rotate(0deg);

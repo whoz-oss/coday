@@ -449,6 +449,48 @@ describe('ComposerAutocompleteService', () => {
     }))
   })
 
+  describe('accessors for the chip', () => {
+    it('say nothing can be changed, and list no model, until the host enables the commands', () => {
+      const { service } = setup()
+
+      expect(service.canChangeEffort()).toBe(false)
+      expect(service.canChangeModel()).toBe(false)
+      expect(service.modelChoiceList()).toEqual([])
+    })
+
+    it('follow the availability of the host, read at call time', () => {
+      const { service } = setup()
+      let effort = true
+      let model = false
+      service.enableEffortCommand(() => effort)
+      service.enableModelCommand(
+        () => model,
+        () => modelChoices([])
+      )
+
+      expect(service.canChangeEffort()).toBe(true)
+      expect(service.canChangeModel()).toBe(false)
+      effort = false
+      model = true
+      expect(service.canChangeEffort()).toBe(false)
+      expect(service.canChangeModel()).toBe(true)
+    })
+
+    it('list the models of the host as they are when asked', () => {
+      const { service } = setup()
+      let loaded = modelChoices([])
+      service.enableModelCommand(
+        () => true,
+        () => loaded
+      )
+      expect(service.modelChoiceList().map((c) => c.label)).toEqual(['agent'])
+
+      loaded = modelChoices([{ value: 'BIG', label: 'BIG (claude-opus)' }])
+
+      expect(service.modelChoiceList().map((c) => c.model)).toEqual([null, 'BIG'])
+    })
+  })
+
   describe('showModelChoices()', () => {
     it('lists every model when the command is available, and nothing otherwise', () => {
       const { service } = setup()
@@ -570,6 +612,21 @@ describe('ComposerAutocompleteService', () => {
       expect(agentState.listEffective).toHaveBeenCalledTimes(1)
       expect(agentState.listEffective).toHaveBeenCalledWith(NS)
       expect(service.atSuggestions()).toHaveLength(2)
+    }))
+
+    it('lists one agent when a platform and a namespace agent share a name: the namespace one', fakeAsync(() => {
+      const { service, agentState } = setup()
+      const platform = { id: 'p', name: 'Archay' } as AgentConfig
+      const namespace = { id: 'n', name: 'Archay', namespaceId: NS } as AgentConfig
+      agentState.listEffective.mockReturnValue(of([platform, namespace, makeAgent('Bob')]))
+
+      service.onInput('@', { set: jest.fn() })
+      tick(60)
+      expect(service.atSuggestions()).toEqual([namespace, makeAgent('Bob')])
+
+      // The shadowed agent stays out when the list is filtered from the cache, too.
+      service.onInput('@arc', { set: jest.fn() })
+      expect(service.atSuggestions()).toEqual([namespace])
     }))
 
     it('does not call HTTP again after the first load', fakeAsync(() => {
