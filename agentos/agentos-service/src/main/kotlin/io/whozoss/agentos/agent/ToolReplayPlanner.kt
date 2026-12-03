@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
@@ -107,6 +108,7 @@ class ToolReplayPlanner(
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image ${content.mimeType} ${content.width}x${content.height}]"
             is MessageContent.Audio -> "[audio ${content.mimeType}]"
+            is MessageContent.Annotation -> content.promptText()
         }
 
     private companion object {

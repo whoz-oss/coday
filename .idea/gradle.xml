@@ -47,6 +47,11 @@
                   <project path="$PROJECT_DIR$/agentos/agentos-ktlint-plugin" />
                 </projects>
               </build>
+              <build path="$PROJECT_DIR$/agentos/agentos-math-plugin" name="agentos-math-plugin">
+                <projects>
+                  <project path="$PROJECT_DIR$/agentos/agentos-math-plugin" />
+                </projects>
+              </build>
               <build path="$PROJECT_DIR$/agentos/agentos-mcp-plugin" name="agentos-mcp-plugin">
                 <projects>
                   <project path="$PROJECT_DIR$/agentos/agentos-mcp-plugin" />
@@ -76,7 +81,6 @@
           </compositeBuild>
         </compositeConfiguration>
         <option name="externalProjectPath" value="$PROJECT_DIR$/agentos" />
-        <option name="gradleJvm" value="25" />
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$/agentos" />
@@ -88,32 +92,12 @@
             <option value="$PROJECT_DIR$/agentos/agentos-gradle-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-http-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-ktlint-plugin" />
+            <option value="$PROJECT_DIR$/agentos/agentos-math-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-mcp-plugin" />
             <option value="$PROJECT_DIR$/agentos/agentos-plugins-filesystem" />
             <option value="$PROJECT_DIR$/agentos/agentos-sdk" />
             <option value="$PROJECT_DIR$/agentos/agentos-service" />
             <option value="$PROJECT_DIR$/agentos/agentos-tmux-plugin" />
-          </set>
-        </option>
-      </GradleProjectSettings>
-      <GradleProjectSettings>
-        <compositeConfiguration>
-          <compositeBuild compositeDefinitionSource="SCRIPT">
-            <builds>
-              <build path="$PROJECT_DIR$/durable/durable-service" name="durable-service">
-                <projects>
-                  <project path="$PROJECT_DIR$/durable/durable-service" />
-                </projects>
-              </build>
-            </builds>
-          </compositeBuild>
-        </compositeConfiguration>
-        <option name="externalProjectPath" value="$PROJECT_DIR$/durable" />
-        <option name="gradleJvm" value="25" />
-        <option name="modules">
-          <set>
-            <option value="$PROJECT_DIR$/durable" />
-            <option value="$PROJECT_DIR$/durable/durable-service" />
           </set>
         </option>
       </GradleProjectSettings>
@@ -145,7 +129,6 @@
           </compositeBuild>
         </compositeConfiguration>
         <option name="externalProjectPath" value="$PROJECT_DIR$/factory" />
-        <option name="gradleJvm" value="25" />
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$/factory" />

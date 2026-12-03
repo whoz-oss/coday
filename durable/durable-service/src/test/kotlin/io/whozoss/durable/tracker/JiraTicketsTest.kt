@@ -77,7 +77,7 @@ class JiraTicketsTest {
         assertEquals(TicketOutcome("BUG-77"), outcome)
         val (owner, tool, payload) = tools.calls[1]
         assertEquals("owner@example.com", owner)
-        assertEquals("JIRA__createIssue", tool)
+        assertEquals("ATLASSIAN_JIRA__createIssue", tool)
         assertEquals(setOf("body"), payload.keys)
         val fields = (payload["body"] as Map<*, *>)["fields"] as Map<*, *>
         assertEquals(mapOf("key" to "BUG"), fields["project"])

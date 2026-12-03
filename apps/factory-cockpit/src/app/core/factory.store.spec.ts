@@ -82,6 +82,7 @@ describe('FactoryStore', () => {
 
   beforeEach(() => {
     FakeEventSource.instances = []
+    localStorage.clear()
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
@@ -101,6 +102,228 @@ describe('FactoryStore', () => {
   function flushNamespaces(items: unknown = []): void {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
   }
+
+  describe('remembered workstream', () => {
+    const STORAGE_KEY = 'factory-cockpit.selected-namespace'
+
+    /** A store created after the storage was prepared, as on a fresh visit. */
+    function freshStore(): { store: FactoryStore; http: HttpTestingController } {
+      http.match(() => true)
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: EVENT_SOURCE_FACTORY,
+            useValue: (url: string) => new FakeEventSource(url) as unknown as EventSource,
+          },
+        ],
+      })
+      return { store: TestBed.inject(FactoryStore), http: TestBed.inject(HttpTestingController) }
+    }
+
+    function answerNamespaces(target: HttpTestingController): void {
+      target
+        .expectOne((r) => r.url === '/api/agentos/api/namespaces')
+        .flush({
+          data: [
+            { namespaceId: 'ns-a', name: 'Alpha' },
+            { namespaceId: 'ns-b', name: 'Beta' },
+          ],
+        })
+    }
+
+    it('remembers a selection made in the Workstreams selector and forgets it for All workstreams', () => {
+      store.selectNamespace('ns-a', { remember: true })
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      store.selectNamespace(null, { remember: true })
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('does not remember a programmatic selection', () => {
+      store.selectNamespace('ns-a')
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('restores the remembered workstream on a fresh visit', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-b')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-b')
+      const requests = fresh.http.match((r) => r.url === '/api/factory/workflows')
+      expect(requests).toHaveLength(2)
+      expect(requests.every((request) => request.request.params.get('namespaceId') === 'ns-b')).toBe(true)
+    })
+
+    it('ignores and clears a remembered workstream that is no longer accessible', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-gone')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      fresh.http.match(() => true)
+    })
+
+    it('lets a deep link win: a remembered workstream never cancels or clears the run it opened', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      // Cold load of /sessions/wf-deep?namespaceId=ns-b: the run is selected before the namespaces answer.
+      fresh.store.selectSession('wf-deep', 'ns-b')
+      const detail = fresh.http.expectOne((r) => r.url === '/api/factory/workflows/wf-deep')
+      expect(detail.request.params.get('namespaceId')).toBe('ns-b')
+
+      answerNamespaces(fresh.http)
+
+      // The restore is skipped: the detail request survives, nothing is selected, the stored value is kept.
+      expect(detail.cancelled).toBe(false)
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      expect(FakeEventSource.instances).toHaveLength(0)
+
+      detail.flush({ data: snapshotFor('wf-deep', 'ns-b', 'Deep link') })
+      expect(fresh.store.session('wf-deep')?.id).toBe('wf-deep')
+      fresh.http.match(() => true)
+    })
+
+    it('still restores the remembered workstream when no run is selected', () => {
+      localStorage.setItem(STORAGE_KEY, 'ns-a')
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-a')
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
+      fresh.http.match(() => true)
+    })
+
+    it('stays on All workstreams when nothing is remembered', () => {
+      const fresh = freshStore()
+      answerNamespaces(fresh.http)
+      expect(fresh.store.selectedNamespaceId()).toBeNull()
+      fresh.http.match(() => true)
+    })
+
+    it('tolerates an unavailable storage', () => {
+      const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      try {
+        const fresh = freshStore()
+        answerNamespaces(fresh.http)
+        expect(fresh.store.selectedNamespaceId()).toBeNull()
+        expect(() => fresh.store.selectNamespace('ns-a', { remember: true })).not.toThrow()
+        expect(fresh.store.selectedNamespaceId()).toBe('ns-a')
+        fresh.http.match(() => true)
+      } finally {
+        get.mockRestore()
+        set.mockRestore()
+      }
+    })
+  })
+
+  describe('run relaunch', () => {
+    it('loads relaunch context from the scoped detail', () => {
+      flushNamespaces()
+      let context: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe((value) => (context = value))
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: { ...snapshot, state: 'existing' } })
+      expect(context).toEqual(expect.objectContaining({ workflowId: 'wf-1', title: 'Real workflow', ticket: 'ABC-1' }))
+    })
+
+    it('reports a removed source instead of loading an empty context', () => {
+      flushNamespaces()
+      let error: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe({ error: (value) => (error = value) })
+      http.expectOne((r) => r.url === '/api/factory/workflows/wf-1').flush({ data: { state: 'removed' } })
+      expect(error).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
+    })
+
+    it('propagates the result and refreshes on success', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      let result: unknown
+      store.relaunchRun('wf-1', {}, 'key').subscribe((value) => (result = value))
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/relaunch'))
+      request.flush({ data: { workflowId: 'new', namespaceId: 'ns-1', sourceWorkflowId: 'wf-1' } })
+      expect(result).toEqual(expect.objectContaining({ workflowId: 'new' }))
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('propagates a backend error and rejects a missing namespace', () => {
+      flushNamespaces()
+      let missing: unknown
+      store.relaunchRun('missing', {}, 'key').subscribe({ error: (error) => (missing = error) })
+      expect(missing).toEqual(expect.objectContaining({ code: 'NAMESPACE_UNAVAILABLE' }))
+      let failure: unknown
+      store.relaunchRun('wf-1', {}, 'key', 'ns-1').subscribe({ error: (error) => (failure = error) })
+      http
+        .expectOne((r) => r.url.endsWith('/wf-1/relaunch'))
+        .flush({ error: { code: 'WORKFLOW_REMOVED', message: 'Removed' } }, { status: 409, statusText: 'Conflict' })
+      expect(failure).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
+    })
+  })
+
+  describe('run rename', () => {
+    it('puts the new name through PUT /title and refreshes the authoritative state', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', '  Fix the login redirect  ')
+      expect(store.renamingRunId()).toBe('wf-1')
+
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1/title')
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'Fix the login redirect' })
+      request.flush({ data: { workflowId: 'wf-1', namespaceId: 'ns-1', title: 'Fix the login redirect' } })
+      expect(store.renamingRunId()).toBeNull()
+      expect(store.renameFeedback()).toBeNull()
+
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('keeps the failure message for the run it targets and does not refresh', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', 'New name')
+      http
+        .expectOne((r) => r.url === '/api/factory/workflows/wf-1/title')
+        .flush(
+          { error: { code: 'INVALID_LIFECYCLE_TRANSITION', message: 'The run was removed.' } },
+          { status: 400, statusText: 'Bad Request' }
+        )
+
+      expect(store.renamingRunId()).toBeNull()
+      expect(store.renameFeedback()).toEqual({ workflowId: 'wf-1', message: 'The run was removed.' })
+      http.expectNone((r) => r.url === '/api/factory/workflows')
+    })
+
+    it('sends nothing for a blank name or while another rename is in flight', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+
+      store.renameRun('wf-1', '   ')
+      http.expectNone((r) => r.url.endsWith('/title'))
+
+      store.renameRun('wf-1', 'One')
+      store.renameRun('wf-1', 'Two')
+      const requests = http.match((r) => r.url.endsWith('/wf-1/title'))
+      expect(requests).toHaveLength(1)
+      requests[0]!.flush({ data: {} })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+  })
 
   it('loads all accessible namespaces by default without opening multiple SSE connections', () => {
     flushNamespaces([
@@ -474,7 +697,14 @@ describe('FactoryStore', () => {
     expect(store.runs()).toEqual([])
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
-    expect(store.costs()).toEqual({ active: 0, workflowsUsd: 0, totalUsd: 0, unknownCostCount: 0 })
+    expect(store.costs()).toEqual({
+      active: 0,
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
   })
 
   it('loads bounded enrichment for every visible run so cards and detail share truth', () => {
@@ -900,6 +1130,44 @@ describe('FactoryStore', () => {
     expect(store.costs().workflowsUsd).toBeNull()
   })
 
+  it('keeps a lower-bound dashboard total when one of several runs has unavailable analytics', () => {
+    flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
+    // wf-1 reports a known cost (2.5, 0 unknown, 400 tokens); wf-2 reports no analytics (unavailable, never zero).
+    flushRunEnrichment('wf-1', false)
+    flushRunEnrichment('wf-2', false)
+    expect(store.runs().find((run) => run.id === 'wf-1')?.run?.costUsd).toBeNull()
+    store.refreshActiveUsage()
+    http
+      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      .flush({ data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 400 } } })
+    // refreshActiveUsage also targets wf-2 (running, enriched): answer it as unavailable so no request stays open.
+    http.expectOne((r) => r.url.endsWith('/wf-2/metrics')).flush({ data: { workflowId: 'wf-2' } })
+
+    expect(store.costs()).toMatchObject({
+      workflowsUsd: 2.5,
+      totalUsd: 2.5,
+      unknownCostCount: 1,
+      totalTokens: 400,
+      unknownTokenCount: 1,
+    })
+  })
+
+  it('treats a zero-case run (cost 0, tokens 0) as a known zero, not an unavailable one', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment({
+      workflowId: 'wf-1',
+      realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
+    })
+
+    expect(store.costs()).toMatchObject({
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
+  })
+
   it('keeps analytics unavailable through session, card, and dashboard totals', () => {
     flushInitialWorkflows([snapshot])
     flushEnrichment({
@@ -1301,7 +1569,14 @@ describe('FactoryStore', () => {
     expect(store.runs()).toEqual([])
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
-    expect(store.costs()).toEqual({ active: 0, workflowsUsd: 0, totalUsd: 0, unknownCostCount: 0 })
+    expect(store.costs()).toEqual({
+      active: 0,
+      workflowsUsd: 0,
+      totalUsd: 0,
+      unknownCostCount: 0,
+      totalTokens: 0,
+      unknownTokenCount: 0,
+    })
     expect(store.session('872641a8')?.id).toBe('872641a8')
   })
 

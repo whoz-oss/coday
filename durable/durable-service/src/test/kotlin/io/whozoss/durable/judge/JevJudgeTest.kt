@@ -255,7 +255,20 @@ class JevJudgeTest {
             if (tool == "JEV__askChat") {
                 io.whozoss.durable.agentos.AppToolResult(
                     true,
-                    """{"model":"jev-1.14.0","answers":{"criticality":{"type":"score","score":4,"confidence":0.9,"legend":{},"probabilities":{"0":0.0,"1":0.0,"2":0.0,"3":0.1,"4":0.9}}},"usage":{"input_tokens":800,"output_tokens":2,"cost":0.00004}}""",
+                    // askChat (the default operation) answers in the chat completion shape, the answers in the message.
+                    mapper.writeValueAsString(
+                        mapOf(
+                            "model" to "jev-1.14.0",
+                            "choices" to listOf(
+                                mapOf(
+                                    "message" to mapOf(
+                                        "content" to """{"criticality":{"type":"score","score":4,"confidence":0.9,"legend":{},"probabilities":{"0":0.0,"1":0.0,"2":0.0,"3":0.1,"4":0.9}}}""",
+                                    ),
+                                ),
+                            ),
+                            "usage" to mapOf("prompt_tokens" to 800, "completion_tokens" to 2, "cost" to 0.00004),
+                        ),
+                    ),
                 )
             } else {
                 io.whozoss.durable.agentos.AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE")
@@ -275,7 +288,8 @@ class JevJudgeTest {
         assertEquals("JEV__askChat", toolName)
         val sentBody = payload["body"] as JsonNode
         assertEquals("jev-latest", sentBody.path("model").asText())
-        assertEquals("NullPointerException", sentBody.path("state").path("group").path("errorType").asText())
+        val sentState = mapper.readTree(sentBody.path("messages").path(0).path("content").asText())
+        assertEquals("NullPointerException", sentState.path("group").path("errorType").asText())
         val call = ledger.calls.single()
         assertTrue(call.ok)
         assertEquals("jev-1.14.0", call.model)

@@ -71,7 +71,7 @@ When usage tracking is enabled and no threshold applies to a run or its ancestor
 ## Monitoring and persistence
 
 - Each conversation displays the current run's known cost, threshold, live tokens, recorded conversation totals, and pending confirmations (including delegated work).
-- Namespace **Usage and costs** displays persisted totals by agent and model over an inclusive UTC date range. The existing namespace-admin permission governs these aggregates.
+- Namespace **Usage** (tokens) and **Cost** (estimated costs) pages under Monitoring display persisted totals by agent and model over an inclusive UTC date range. Both still require the existing namespace-admin permission.
 - An `AgentFinishedEvent` carries the invocation's accumulated usage. Analytical records are written when the invocation finishes, including partial usage on interruption or provider failure. Priced and unpriced calls are grouped separately so unknown usage does not erase known costs. Namespace reports include completed writes; active usage is visible in the conversation panel.
 - Reloading the browser can reconnect to the same live pause. A service restart loses in-flight execution and uncommitted live usage; it does not resume a suspended provider call. The next execution rebuilds its cost window from persisted records. Deployments with multiple service instances must route a case and its run-cost controls to the instance owning its runtime, as for the existing execution controls.
 

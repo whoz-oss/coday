@@ -77,6 +77,11 @@
       <span class="kpi-value kpi-value--violet">{{ c.totalUsd | usd: 2 : c.unknownCostCount }}</span>
       <span class="kpi-sub">real cost of active workflows</span>
     </article>
+    <article class="kpi sf-panel">
+      <h2 class="sf-overline">Total tokens</h2>
+      <span class="kpi-value">{{ c.totalTokens | tokens: c.unknownTokenCount }}</span>
+      <span class="kpi-sub">tokens of active workflows</span>
+    </article>
   </section>
 
   <!-- Workstreams → runs -->

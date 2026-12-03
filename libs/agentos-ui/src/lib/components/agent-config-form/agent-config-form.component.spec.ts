@@ -197,7 +197,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   describe('model name', () => {
     it('is required: a new agent without one is not submitted', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue(null)
 
       internals().submit()
@@ -208,7 +208,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it.each(['', '   '])('refuses %j as a model name, since the server refuses it too', (value) => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue(value)
 
       internals().submit()
@@ -219,7 +219,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('is sent trimmed on create', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals().modelNameControl.setValue('  SMALL  ')
 
       internals().submit()
@@ -283,7 +283,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
       it('writes the chosen alias, not its label', () => {
         fixture.detectChanges()
-        internals().nameControl.setValue('My Agent')
+        internals().nameControl.setValue('MyAgent')
         const select = modelSelect()!
         const option = Array.from(select.options).find((o) => o.textContent?.includes('BIG (gpt-4o)'))!
         select.value = option.value
@@ -324,6 +324,83 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       const root = fixture.nativeElement as HTMLElement
       expect(root.querySelector('select#agent-config-model-name')).toBeNull()
       expect(root.querySelector('input#agent-config-model-name')).not.toBeNull()
+    })
+  })
+
+  describe('name', () => {
+    const nameControl = () =>
+      (
+        component as unknown as {
+          nameControl: { setValue: (v: string) => void; invalid: boolean; hasError: (e: string) => boolean }
+        }
+      ).nameControl
+
+    it('refuses a name with a space on create: not submitted', () => {
+      component.ngOnInit()
+      nameControl().setValue('My agent')
+
+      internals().submit()
+
+      expect(nameControl().hasError('agentName')).toBe(true)
+      expect(controller.createAgentConfig).not.toHaveBeenCalled()
+    })
+
+    it('creates the agent once the name only uses A-Z, a-z, 0-9, - and _', () => {
+      component.ngOnInit()
+      nameControl().setValue('My_Agent-01')
+
+      internals().submit()
+
+      expect(controller.createAgentConfig.mock.calls[0][0].name).toBe('My_Agent-01')
+    })
+
+    it('keeps a stored legacy name editable, and writes it back unchanged', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'Legacy Agent' })))
+      component.ngOnInit()
+
+      expect(nameControl().invalid).toBe(false)
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].name).toBe('Legacy Agent')
+    })
+
+    it('refuses renaming a legacy agent to another name that breaks the rule', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'Legacy Agent' })))
+      component.ngOnInit()
+      nameControl().setValue('agent 2')
+
+      internals().submit()
+
+      expect(nameControl().hasError('agentName')).toBe(true)
+      expect(controller.updateAgentConfig).not.toHaveBeenCalled()
+    })
+
+    it('shows the rule as a hint and the error once the field is dirty', () => {
+      fixture.detectChanges()
+      const root = fixture.nativeElement as HTMLElement
+      expect(root.textContent).toContain('Allowed characters: letters A-Z and a-z')
+      expect(root.textContent).not.toContain('Invalid name: use only letters')
+
+      const input = root.querySelector<HTMLInputElement>('input#agent-config-name')!
+      input.value = 'agént'
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+
+      expect(root.textContent).toContain('Invalid name: use only letters')
+      expect(input.getAttribute('aria-describedby')).toBe('agent-config-name-hint agent-config-name-error')
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(root.querySelector('#agent-config-name-error')?.getAttribute('role')).toBe('alert')
+    })
+
+    it('disables the save button while the name is invalid', () => {
+      fixture.detectChanges()
+      internals().nameControl.setValue('agent!')
+      fixture.detectChanges()
+
+      const save = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button[type="submit"]')!
+      expect(save.disabled).toBe(true)
     })
   })
 
@@ -395,7 +472,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   describe('submit payload', () => {
     it('adds an enabled built-in to the integrations map of the create payload', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .builtInRows()
         .find((r) => r.type === CASE)!
@@ -413,7 +490,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     it('writes an empty array for a built-in the user explicitly disabled', () => {
       // The opt-out has to be persisted, otherwise a platform default of on would grant it back.
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .builtInRows()
         .find((r) => r.type === CASE)!
@@ -431,7 +508,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
         of([{ ...builtInTypes[0], enabledByDefault: true }, builtInTypes[1]])
       )
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
 
       internals().submit()
 
@@ -639,7 +716,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       skillState.listEffective.mockReturnValue(of([skill('deploy'), skill('migrate')]))
 
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .skillRows()
         .find((r) => r.name === 'migrate')!
@@ -1002,7 +1079,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.listByParentAgentConfig.mockReturnValue(of(named('Reviewer', 'BugFixer')))
 
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       internals()
         .subAgentRows()
         .find((r) => r.name === 'BugFixer')!
@@ -1081,7 +1158,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       )
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe(
@@ -1094,7 +1171,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 400 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toContain('gave no reason')
@@ -1106,7 +1183,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 0 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe('The server could not be reached. The agent was not saved.')
@@ -1116,7 +1193,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValue(throwError(() => ({ status: 502 })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
 
       expect(internals().submitError()).toBe('The server failed to save the agent (HTTP 502). Nothing was changed.')
@@ -1126,7 +1203,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       controller.createAgentConfig.mockReturnValueOnce(throwError(() => ({ error: { message: 'nope' } })))
 
       component.ngOnInit()
-      internals().nameControl.setValue('fresh')
+      internals().nameControl.setValue('Fresh')
       internals().submit()
       expect(internals().submitError()).toBe('nope')
 
@@ -1217,7 +1294,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('submits instructions of exactly 20,000 characters', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       instructionsControl().setValue('a'.repeat(LIMIT))
 
       internals().submit()
@@ -1229,7 +1306,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('refuses 20,001 characters: not submitted, Save disabled, error shown', () => {
       fixture.detectChanges()
-      internals().nameControl.setValue('My Agent')
+      internals().nameControl.setValue('MyAgent')
       instructionsControl().setValue('a'.repeat(LIMIT))
       fixture.detectChanges()
       expect(saveButton().disabled).toBe(false)
@@ -1331,7 +1408,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
       it('never submits the form', () => {
         fixture.detectChanges()
-        internals().nameControl.setValue('My Agent')
+        internals().nameControl.setValue('MyAgent')
 
         fullscreenToggle().click()
         fixture.detectChanges()
@@ -1347,7 +1424,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   describe('enabled', () => {
     it('is ticked when the create form opens, and a new agent is sent enabled', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
 
       expect(internals().enabledControl.value).toBe(true)
       internals().submit()
@@ -1357,7 +1434,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('lets the user create a disabled agent by unticking it', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
       internals().enabledControl.setValue(false)
 
       internals().submit()
@@ -1384,7 +1461,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('defaults a new agent to SIMPLE and sends it explicitly', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
 
       internals().submit()
 
@@ -1394,7 +1471,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
     it('sends the selected mode', () => {
       component.ngOnInit()
-      internals().nameControl.setValue('new-agent')
+      internals().nameControl.setValue('NewAgent')
       modeControl().setValue('ADVANCED')
 
       internals().submit()
@@ -1435,7 +1512,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
   it('keeps a new agent inheriting the actual server default', () => {
     component.ngOnInit()
     expect(internals().defaultDelegationTimeoutSeconds()).toBe(1800)
-    internals().nameControl.setValue('new-agent')
+    internals().nameControl.setValue('NewAgent')
     internals().submit()
     expect(controller.createAgentConfig.mock.calls[0][0].delegationTimeoutSeconds).toBeNull()
   })
@@ -1445,7 +1522,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ delegationTimeoutSeconds: 3600 })))
     component.ngOnInit()
     expect(internals().delegationTimeoutControl.value).toBe(3600)
-    internals().nameControl.setValue('renamed')
+    internals().nameControl.setValue('Renamed')
     internals().submit()
     expect(controller.updateAgentConfig.mock.calls[0][1].delegationTimeoutSeconds).toBe(3600)
   })
@@ -1461,7 +1538,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
 
   it.each([0, -1, 1.5, 2147483648])('rejects invalid timeout %s', (value) => {
     component.ngOnInit()
-    internals().nameControl.setValue('agent')
+    internals().nameControl.setValue('Agent')
     internals().delegationTimeoutControl.setValue(value)
     internals().submit()
     expect(internals().delegationTimeoutControl.invalid).toBe(true)
@@ -1472,7 +1549,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     defaultsController.getAgentConfigDefaults.mockReturnValue(throwError(() => new Error('unavailable')))
     component.ngOnInit()
     expect(internals().defaultDelegationTimeoutSeconds()).toBeNull()
-    internals().nameControl.setValue('agent')
+    internals().nameControl.setValue('Agent')
     internals().delegationTimeoutControl.setValue(1200)
     internals().submit()
     expect(controller.createAgentConfig.mock.calls[0][0].delegationTimeoutSeconds).toBe(1200)

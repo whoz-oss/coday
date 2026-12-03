@@ -183,6 +183,8 @@ class CaseEventNodeMapper(
                     node.usageTotalTokens,
                     node.usageEstimatedCostUsd,
                     node.maxIterationsReached,
+                    node.contextTokens,
+                    node.contextWindow,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -244,6 +246,10 @@ class CaseEventNodeMapper(
                     node.toolName,
                     node.args,
                     node.enrichmentPhasesJson,
+                    node.roundId,
+                    node.roundText,
+                    node.providerCallId,
+                    node.agentId,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -479,6 +485,8 @@ class CaseEventNodeMapper(
                     null
                 },
             maxIterationsReached = n.maxIterationsReached,
+            contextTokens = n.contextTokens,
+            contextWindow = n.contextWindow,
         )
 
     private fun toDomain(n: AgentRunningEventNode) =
@@ -520,6 +528,10 @@ class CaseEventNodeMapper(
             toolName = n.toolName,
             args = n.args,
             enrichmentPhases = n.enrichmentPhasesJson?.let { serializer.deserializeEnrichmentPhases(it) },
+            roundId = n.roundId,
+            roundText = n.roundText,
+            providerCallId = n.providerCallId,
+            agentId = n.agentId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ToolResponseEventNode) =
@@ -718,6 +730,8 @@ class CaseEventNodeMapper(
             usageTotalTokens = e.llmUsage?.totalTokens,
             usageEstimatedCostUsd = e.llmUsage?.estimatedCostUsd,
             maxIterationsReached = e.maxIterationsReached,
+            contextTokens = e.contextTokens,
+            contextWindow = e.contextWindow,
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,
@@ -776,6 +790,10 @@ class CaseEventNodeMapper(
             toolName = e.toolName,
             args = e.args,
             enrichmentPhasesJson = e.enrichmentPhases?.let { serializer.serializeEnrichmentPhases(it) },
+            roundId = e.roundId,
+            roundText = e.roundText,
+            providerCallId = e.providerCallId,
+            agentId = e.agentId?.toString(),
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

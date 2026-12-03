@@ -46,6 +46,9 @@ class RestJiraApi(
         POST_BODY,
         /** `GET /rest/api/3/search/jql` (`operationId: searchAndReconsileIssuesUsingJql`, query params with `List<String>` `fields`). */
         GET_OFFICIAL,
+        ;
+
+        fun usesSearchOperation(): Boolean = this != GET_OFFICIAL
     }
 
     private fun runSearch(
@@ -107,6 +110,8 @@ class RestJiraApi(
         for (next in order.drop(1)) {
             if (firstResult.success) break
             val shouldTryNext = when {
+                // The same operation in another shape is just as missing: only another operation is worth a call.
+                firstResult.errorType == "TOOL_NOT_AVAILABLE" && next.usesSearchOperation() && chosen.usesSearchOperation() -> continue
                 firstResult.errorType == "TOOL_NOT_AVAILABLE" -> true
                 chosen == SearchVariant.GET_COMPACT && firstResult.errorType == "INVALID_INPUT" && "'body' is required" in (firstResult.errorMessage ?: firstResult.output) -> true
                 chosen == SearchVariant.POST_BODY && firstResult.errorType == "INVALID_INPUT" -> true

@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { EMPTY, Observable, of, Subject, throwError, timer } from 'rxjs'
 import { catchError, filter, map, retry, switchMap } from 'rxjs/operators'
 import { CaseEvent } from '@whoz-oss/agentos-api-client'
-import { GlobalCaseEventSseService, GlobalStreamMessage, CaseMention } from './global-case-event-sse.service'
+import { GlobalCaseEventSseService, GlobalStreamMessage } from './global-case-event-sse.service'
 import { TabCoordinatorService } from './tab-coordinator.service'
 import { UserStateService } from './user-state.service'
 
@@ -60,12 +60,28 @@ export class GlobalStreamService {
     map(() => undefined)
   )
 
-  /** The mentions of the user by their teammates, each one once: nothing is replayed after a reconnection. */
-  readonly mentions$: Observable<CaseMention> = this.messages.pipe(
+  /**
+   * Fires, with the notification id, each time a notification reaches the user's inbox. A wake-up hint: the
+   * notification is fetched by id, nothing is rendered from the id itself.
+   */
+  readonly notificationSignals$: Observable<string> = this.messages.pipe(
     filter(
-      (message): message is Extract<GlobalStreamMessage, { kind: 'case-mention' }> => message.kind === 'case-mention'
+      (message): message is Extract<GlobalStreamMessage, { kind: 'notification-created' }> =>
+        message.kind === 'notification-created'
     ),
-    map((message) => message.mention)
+    map((message) => message.notificationId)
+  )
+
+  /**
+   * Fires, with the notification id, each time a notification of the user changes (it was resolved). A wake-up hint:
+   * the notification is fetched again by id.
+   */
+  readonly notificationUpdates$: Observable<string> = this.messages.pipe(
+    filter(
+      (message): message is Extract<GlobalStreamMessage, { kind: 'notification-updated' }> =>
+        message.kind === 'notification-updated'
+    ),
+    map((message) => message.notificationId)
   )
 
   /** Ids of the namespaces whose case list went stale and should be reloaded. */

@@ -119,10 +119,11 @@ class DefaultAgentOsExecutionAdapter(
         adoptRemoteCaseIfCompatible(binding)?.let { return it }
         val body = LinkedHashMap<String, Any?>()
         body["namespaceId"] = binding.namespaceId
-        body["title"] = binding.title?.takeIf { it.isNotBlank() }
-            ?: "Factory session $workflowId · step $stepId"
+        binding.title?.takeIf { it.isNotBlank() }?.let { body["title"] = it }
         body["id"] = binding.caseId
         if (!binding.parentCaseId.isNullOrBlank()) body["parentCaseId"] = binding.parentCaseId
+        // Optional model override: sent only when declared, so a step without one posts exactly the historical body.
+        if (!binding.modelName.isNullOrBlank()) body["modelName"] = binding.modelName
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)

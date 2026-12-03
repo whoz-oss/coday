@@ -24,6 +24,7 @@ import {
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
 import {
   ExchangeFileRef,
+  ExchangeOpenRequest,
   ExchangeSaveStatus,
   ExchangeScope,
   ExchangeSelectionAction,
@@ -45,8 +46,10 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
 /**
  * ExchangeShellComponent — smart container for the file-exchange drawer panel.
  *
- * Owns the ExchangeStateService lifecycle (initializeForCase / clear from the `?ns`/`?case` query params),
- * loads file content on selection, saves edits of a text file the user may write, relays "ask an agent about
+ * Owns the ExchangeStateService lifecycle. The context comes from one of two sources: the `?ns`/`?case` query params
+ * (initializeForCase / clear, the case drawer hosts), or the `namespaceId` input (namespace-only, the query params
+ * are then ignored: the namespace settings Files page). The `mode` input picks the layout, relayed to the drawer.
+ * Loads file content on selection, saves edits of a text file the user may write, relays "ask an agent about
  * this selection" upward, and routes upload (always CASE) / download / delete
  * (behind ds-confirm-dialog) / retry. Rendered inside the right ds-drawer hosted by
  * case-chat; closing is delegated upward via `closeRequested`.
@@ -60,6 +63,7 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
   templateUrl: './exchange-shell.component.html',
   styleUrl: './exchange-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.exchange-shell--page]': "mode() === 'page'" },
 })
 export class ExchangeShellComponent {
   private readonly route = inject(ActivatedRoute)
@@ -70,10 +74,19 @@ export class ExchangeShellComponent {
   protected readonly request = computed(() => this.selectionRequests.forFile(this.selectedFile()))
 
   readonly active = input(false)
+  /**
+   * Namespace whose files to manage, independently of any case. When set, the shell ignores the `?ns`/`?case` query
+   * params and stays namespace-only (namespace settings Files page). Unset (both case hosts): unchanged behaviour.
+   */
+  readonly namespaceId = input<string | null>(null)
+  /** Layout, relayed to the drawer: 'drawer' (default) or the full-page split view. */
+  readonly mode = input<'drawer' | 'page'>('drawer')
   /** Lets the user check files to put them in the message being written (relayed to the drawer). */
   readonly selectable = input(false)
   /** Files the message references: the drawer checks exactly these. */
   readonly referenced = input<ExchangeFileRef[]>([])
+  /** The file to show, asked by the host (the chat's Open buttons). Handled once per `seq`. */
+  readonly openRequest = input<ExchangeOpenRequest | null>(null)
   readonly closeRequested = output<void>()
   readonly referenceToggled = output<ExchangeReferenceToggle>()
   /** The user asked an agent to act on a selection of the previewed document. */
@@ -126,16 +139,32 @@ export class ExchangeShellComponent {
   private selectionGeneration = 0
   /** Size and modification time of the file in the listing when its content was last requested. */
   private loadedStamp: string | null = null
-
+  /** `seq` of the last open request handled: a request is acted on once, whatever re-renders follow. */
+  private handledOpenSeq: number | null = null
   // ── Delete confirmation ─────────────────────────────────────────────────────
   protected readonly pendingDelete = signal<ExchangeFileRef | null>(null)
-  protected readonly confirmOpen = computed(() => this.pendingDelete() !== null)
+  /** A folder to delete once the user confirmed, with what it holds (counted by the server). */
+  protected readonly pendingFolderDelete = signal<{ ref: ExchangeFileRef; items: number } | null>(null)
+  protected readonly confirmOpen = computed(() => this.pendingDelete() !== null || this.pendingFolderDelete() !== null)
+  protected readonly confirmTitle = computed(() => (this.pendingFolderDelete() ? 'Delete folder' : 'Delete file'))
   protected readonly deleteMessage = computed(() => {
+    const folder = this.pendingFolderDelete()
+    if (folder) {
+      const name = folder.ref.path.split('/').pop() ?? folder.ref.path
+      if (folder.items === 0) return `Delete empty folder "${name}"?`
+      const count = folder.items === 1 ? '1 item' : `${folder.items} items`
+      return `Delete folder "${name}" and the ${count} it contains? This action cannot be undone.`
+    }
     const ref = this.pendingDelete()
     if (!ref) return ''
     const filename = ref.path.split('/').pop() ?? ref.path
     return `Delete "${filename}"? This action cannot be undone.`
   })
+
+  /** The server's reason for the last refused create / rename, shown in the open name form of the drawer. */
+  protected readonly nameFormError = signal<string | null>(null)
+  /** Bumped when a create / rename went through, so the form closes. */
+  protected readonly nameFormClosedSeq = signal(0)
 
   /** The case currently initialised, so an unrelated query-param change does not re-init. */
   private activeCaseId: string | null = null
@@ -154,6 +183,8 @@ export class ExchangeShellComponent {
     // re-initialises the drawer when the user switches case on the reused component instance.
     // In the constructor injection context, takeUntilDestroyed() needs no explicit DestroyRef.
     this.route.queryParams.pipe(takeUntilDestroyed()).subscribe((params) => {
+      // Input-driven (namespace-only): the query params are none of our business.
+      if (untracked(this.namespaceId)) return
       const namespaceId = params['ns'] as string | undefined
       const caseId = params['case'] as string | undefined
       this.environmentCaseId.set(caseId ?? null)
@@ -183,6 +214,23 @@ export class ExchangeShellComponent {
         this.namespaceManifest.set(null)
       }
     })
+    // Namespace-only, input-driven: initialise (and re-initialise on a namespace switch) without any case.
+    effect(() => {
+      const id = this.namespaceId()
+      untracked(() => {
+        if (!id || (id === this.activeNamespaceId && this.activeCaseId === null)) return
+        this.contextGeneration.update((value) => value + 1)
+        this.namespaceManifest.set(null)
+        this.namespaceManifestStatus.set(this.namespaceQuery() ? 'loading' : 'idle')
+        this.caseManifest.set(null)
+        this.activeCaseId = null
+        this.activeNamespaceId = id
+        this.environmentCaseId.set(null)
+        this.activeNamespace.set(id)
+        this.resetSelection()
+        this.state.initializeForNamespace(id)
+      })
+    })
     // A namespace-only drawer borrows the state from its home composer.
     effect((onCleanup) =>
       onCleanup(() => {
@@ -193,6 +241,18 @@ export class ExchangeShellComponent {
     effect(() => {
       const ref = this.selectedFile()
       if (ref && this.scopeForbidden(ref.scope)) this.clearSelection()
+      // A confirmation about a scope that became forbidden must not delete anything.
+      const folder = this.pendingFolderDelete()
+      if (folder && this.scopeForbidden(folder.ref.scope)) untracked(() => this.pendingFolderDelete.set(null))
+    })
+    // A file the chat asks to show. Read once per request: the selection it leads to must not re-run this effect.
+    effect(() => {
+      const request = this.openRequest()
+      untracked(() => {
+        if (!request || request.seq === this.handledOpenSeq) return
+        this.handledOpenSeq = request.seq
+        this.openRequestedFile(request.ref)
+      })
     })
     for (const scope of [ExchangeFileEntryScopeEnum.CASE, ExchangeFileEntryScopeEnum.NAMESPACE]) {
       const isCase = scope === ExchangeFileEntryScopeEnum.CASE
@@ -256,6 +316,7 @@ export class ExchangeShellComponent {
               this.state.denyManifestAccess(scope)
               if (untracked(this.selectedFile)?.scope === scope) this.clearSelection()
               if (untracked(this.pendingDelete)?.scope === scope) this.pendingDelete.set(null)
+              if (untracked(this.pendingFolderDelete)?.ref.scope === scope) this.pendingFolderDelete.set(null)
             }
           },
           complete: () => {
@@ -317,6 +378,28 @@ export class ExchangeShellComponent {
   }
 
   protected onFileSelected(ref: ExchangeFileRef): void {
+    this.selectFile(ref, false)
+  }
+
+  /**
+   * Show a file the host asked for. Refused quietly on a forbidden scope, a no-op on the file already open, and refused
+   * with a message while another file holds unsaved edits: nothing the user typed is ever dropped.
+   */
+  private openRequestedFile(ref: ExchangeFileRef): void {
+    if (this.scopeForbidden(ref.scope) || this.isStillSelected(ref)) return
+    if (this.viewerDirty()) {
+      this.actionError.set('Save or discard your changes before opening another file.')
+      return
+    }
+    this.actionError.set(null)
+    this.selectFile(ref, true)
+  }
+
+  /**
+   * Select [ref] and load it. With [trustName] (a file an agent just wrote, usually deeper than the directory being
+   * browsed) an unlisted file is judged viewable by its name in both scopes; a list click keeps the stricter rule.
+   */
+  private selectFile(ref: ExchangeFileRef, trustName: boolean): void {
     if (this.scopeForbidden(ref.scope)) return
     const generation = ++this.selectionGeneration
     this.selectedFile.set(ref)
@@ -327,7 +410,7 @@ export class ExchangeShellComponent {
     const file = this.findFile(ref)
     // A file reached through the filter lives deeper than the directory being browsed: judge it by its
     // manifest entry, or by its name alone when even that is unknown.
-    const viewable = file ? canViewFile(file) : this.canViewUnlisted(ref)
+    const viewable = file ? canViewFile(file) : this.canViewUnlisted(ref, trustName)
     this.canViewSelected.set(viewable)
     if (!viewable) {
       this.selectionGeneration++
@@ -415,14 +498,17 @@ export class ExchangeShellComponent {
   }
 
   // ── Upload (case or namespace, per the drawer section's scope) ────────────────
-  protected async onUpload(payload: { scope: ExchangeScope; files: File[] }): Promise<void> {
+  protected async onUpload(payload: { scope: ExchangeScope; files: File[]; directory?: string }): Promise<void> {
     if (this.scopeForbidden(payload.scope)) return
     this.actionError.set(null)
+    // The folder is read once: a batch goes where the user was when choosing the files, even if they browse on
+    // while it uploads. Files dropped on a folder go to that folder.
+    const directory = payload.directory ?? this.state.currentDirectory(payload.scope)
     // Upload every selected file even if one fails, then report all failures together — a leading
     // failure (e.g. a duplicate) must not silently skip the rest of the batch.
     const failures: { name: string; error: string }[] = []
     for (const file of payload.files) {
-      const result = await this.state.uploadFile(payload.scope, file)
+      const result = await this.state.uploadFile(payload.scope, file, directory)
       if (!result.success) failures.push({ name: file.name, error: result.error ?? 'Upload failed' })
     }
     if (failures.length === 1) {
@@ -461,6 +547,18 @@ export class ExchangeShellComponent {
   }
 
   protected async onConfirmDelete(): Promise<void> {
+    const folder = this.pendingFolderDelete()
+    if (folder) {
+      this.pendingFolderDelete.set(null)
+      if (this.scopeForbidden(folder.ref.scope)) return
+      const result = await this.state.deleteFolder(folder.ref.scope, folder.ref.path)
+      if (result.success) {
+        if (this.isSelectedWithin(folder.ref)) this.clearSelection()
+      } else {
+        this.actionError.set(result.error ?? 'Delete failed')
+      }
+      return
+    }
     const ref = this.pendingDelete()
     this.pendingDelete.set(null)
     if (ref && !this.scopeForbidden(ref.scope)) {
@@ -476,6 +574,79 @@ export class ExchangeShellComponent {
 
   protected onCancelDelete(): void {
     this.pendingDelete.set(null)
+    this.pendingFolderDelete.set(null)
+  }
+
+  // ── File manager: new folder, rename, delete a folder ──────────────────────────────────────────
+  protected async onFolderCreate(event: { scope: ExchangeScope; name: string }): Promise<void> {
+    if (this.scopeForbidden(event.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.createFolder(event.scope, event.name)
+    if (result.success) this.nameFormClosedSeq.update((n) => n + 1)
+    else this.nameFormError.set(result.error ?? 'The folder could not be created.')
+  }
+
+  protected async onRename(event: { ref: ExchangeFileRef; newName: string }): Promise<void> {
+    const { ref, newName } = event
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.rename(ref.scope, ref.path, newName)
+    if (!result.success) {
+      this.nameFormError.set(result.error ?? 'The item could not be renamed.')
+      return
+    }
+    this.nameFormClosedSeq.update((n) => n + 1)
+    // The file shown in the viewer, or one inside the renamed folder, has a new path: the viewer closes.
+    if (this.isSelectedWithin(ref)) this.clearSelection()
+  }
+
+  /** Move an item into a folder of its scope, dropped on it or typed in the "Move to…" form. */
+  protected async onMove(event: { ref: ExchangeFileRef; toDirectory: string; source: 'drag' | 'form' }): Promise<void> {
+    const { ref, toDirectory, source } = event
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    this.nameFormError.set(null)
+    const result = await this.state.move(ref.scope, ref.path, toDirectory)
+    if (!result.success) {
+      const message = result.error ?? 'The item could not be moved.'
+      // The form shows its own answer; a drop has no form, so the alert of the drawer says it.
+      if (source === 'form') this.nameFormError.set(message)
+      else this.actionError.set(message)
+      return
+    }
+    if (source === 'form') this.nameFormClosedSeq.update((n) => n + 1)
+    // The file shown in the viewer, or one inside the moved folder, has a new path: the viewer closes.
+    if (this.isSelectedWithin(ref)) this.clearSelection()
+  }
+
+  /** A drag of an item ended on a target that refused it. */
+  protected onDragRefused(reason: string): void {
+    this.actionError.set(reason)
+  }
+
+  /** Count what the folder holds, then ask the user to confirm: the dialog says how many items will go. */
+  protected async onFolderDeleteRequest(ref: ExchangeFileRef): Promise<void> {
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    const summary = await this.state.folderSummary(ref.scope, ref.path)
+    if (!summary.success) {
+      this.actionError.set(summary.error ?? 'The folder could not be inspected.')
+      return
+    }
+    if (this.scopeForbidden(ref.scope)) return
+    this.pendingFolderDelete.set({ ref, items: (summary.files ?? 0) + (summary.directories ?? 0) })
+  }
+
+  /** Whether the open file is [ref] itself or lies under it (when [ref] is a folder). */
+  private isSelectedWithin(ref: ExchangeFileRef): boolean {
+    const current = this.selectedFile()
+    return (
+      current !== null &&
+      current.scope === ref.scope &&
+      (current.path === ref.path || current.path.startsWith(`${ref.path}/`))
+    )
   }
 
   // ── Misc ──────────────────────────────────────────────────────────────────────
@@ -546,6 +717,8 @@ export class ExchangeShellComponent {
     this.clearSelection()
     // A confirmation opened in the previous context would otherwise delete the same path in the new one.
     this.pendingDelete.set(null)
+    this.pendingFolderDelete.set(null)
+    this.nameFormError.set(null)
     this.actionError.set(null)
   }
 
@@ -570,8 +743,8 @@ export class ExchangeShellComponent {
     return status === 'forbidden' || unavailable
   }
 
-  private canViewUnlisted(ref: ExchangeFileRef): boolean {
-    if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE) return false
+  private canViewUnlisted(ref: ExchangeFileRef, trustName: boolean): boolean {
+    if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE && !trustName) return false
     return isBlobPreviewFile(ref.path) || isFormatViewable(ref.path)
   }
 

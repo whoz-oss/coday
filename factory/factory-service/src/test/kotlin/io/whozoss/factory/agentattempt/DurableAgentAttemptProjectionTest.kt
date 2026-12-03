@@ -48,6 +48,24 @@ class DurableAgentAttemptProjectionTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `overridden step records the model actually reported by AgentOS`() {
+        val declaredStep = io.whozoss.factory.workflow.domain.WorkflowStepDefinition(
+            STEP_ID, "Build", io.whozoss.factory.workflow.domain.WorkflowStepResponsibility(
+                io.whozoss.factory.workflow.domain.ResponsibilityKind.AGENT, "builder", "small"), emptyList(),
+        )
+        val registered = service.register(scope, attempt("model-override"))
+        modelObserver.captureBaseline(scope, NAMESPACE_ID, registered.caseId, registered.attemptId,
+            io.whozoss.factory.adapter.agentos.HighWaterMark(null, null))
+        val event = io.whozoss.factory.adapter.agentos.CaseEventView(
+            "override-event", "AgentRunningEvent", registered.caseId, "2026-01-01T00:00:00Z",
+            mapOf("agentName" to declaredStep.responsibility.name, "llmProvider" to "provider", "llmModel" to "actual-api-model"),
+        )
+        modelObserver.observe(scope, NAMESPACE_ID, registered.caseId, registered.attemptId, listOf(event))
+        assertThat(service.find(scope, NAMESPACE_ID, WORKFLOW_ID, STEP_ID, registered.attemptId)!!.resolvedModel)
+            .isEqualTo(io.whozoss.factory.agentattempt.domain.ResolvedModel("provider", "actual-api-model"))
+    }
+
+    @Test
     fun `the same case and attempt ids in another tenant are neither read nor written`() {
         val mine = service.register(scope, attempt("model-tenant"))
         val otherScope = io.whozoss.factory.persistence.TenantScope(scope.organizationId, "other-workstream-model")

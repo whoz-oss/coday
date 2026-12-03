@@ -21,12 +21,14 @@ import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
 import io.whozoss.factory.workflow.domain.WorkflowExecution
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
+import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
@@ -73,6 +75,7 @@ import mu.KotlinLogging
 class WorkflowController(
     private val service: WorkflowService,
     private val createWorkflowRunService: CreateWorkflowRunService,
+    private val relaunchWorkflowRunService: RelaunchWorkflowRunService,
     private val sessionRunService: SessionRunService,
     private val sessionRunSubmissionService: SessionRunSubmissionService,
     private val sessionProperties: SessionProperties,
@@ -191,6 +194,23 @@ class WorkflowController(
         )
     }
 
+    @PutMapping(path = ["/{workflowId}/title"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Rename a run (display title only).")
+    fun renameRun(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): WorkflowDataEnvelope<Any?> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "title") }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Only namespaceId and title are accepted.")
+        }
+        val title = request["title"] as? String
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "title is required.")
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return WorkflowDataEnvelope(service.renameWorkflow(caller.scope, caller.namespaceId, workflowId, title).data)
+    }
+
     // ----- create / compatibility start ---------------------------------
 
     @PostMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -243,6 +263,59 @@ class WorkflowController(
                 repoRoot,
             ),
         )
+    }
+
+    @PostMapping(path = ["/{workflowId}/relaunch"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Relaunch a run as a new independent run with the same pinned definition, ticket and inputs.")
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "New independent run created."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "404",
+            description = "WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, " +
+                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun relaunchRun(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = body ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        if (request.keys.any { it !in setOf("namespaceId", "title", "initialRequest") } ||
+            listOf("title", "initialRequest").any { request.containsKey(it) && request[it] !is String }) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST)
+        }
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "A valid Idempotency-Key is required.")
+        if (!WorkflowIdentifiers.WORKFLOW_ID_PATTERN.matches(workflowId)) {
+            throw workflowException(WorkflowErrorCodes.INVALID_WORKFLOW_ID)
+        }
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        if (workstreamService.findDomain(caller.scope, caller.scope.workstreamId)?.status != WorkstreamStatus.ACTIVE) {
+            throw workflowException(WorkflowErrorCodes.INVALID_START_REQUEST, "The namespace workstream is inactive.")
+        }
+        val root = resolveRepoRoot(caller.namespaceId, user.userId) ?: sessionProperties.defaultRepoRoot
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides(
+            titleSet = request.containsKey("title"),
+            title = request["title"] as? String,
+            initialRequestSet = request.containsKey("initialRequest"),
+            initialRequest = request["initialRequest"] as? String,
+        )
+        val plan = relaunchWorkflowRunService.prepare(caller.scope, caller.namespaceId, workflowId, overrides, key)
+        return respond(relaunchWorkflowRunService.execute(caller.scope, caller.namespaceId, caller.actorId, plan, root))
     }
 
     /** @deprecated Compatibility route for callers that still own workflow identity. */
@@ -313,6 +386,8 @@ class WorkflowController(
             workflowId = workflowId,
             workflowType = workflow["workflowType"] as String,
             title = workflow["title"] as String,
+            // The title is mandatory on this deprecated route, hence always explicit.
+            caseTitleExplicit = true,
             relations = relations,
             ticket = ticket,
             controllerRequest = (requestText ?: "").let {

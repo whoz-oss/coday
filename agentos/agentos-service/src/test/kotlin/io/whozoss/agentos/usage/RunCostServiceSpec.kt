@@ -10,9 +10,11 @@ import io.mockk.verify
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -153,6 +155,79 @@ class RunCostServiceSpec :
             service.state(parent.id).cost shouldBe 12.0
             service.continueRun(parent.id, 10.0)
             childPending.join()
+        }
+
+        "the cost breakdown of a parent includes its delegated sub-case, like the cost" {
+            val (service, parent, saved) = fixture()
+            val child = Case(namespaceId = parent.namespaceId, parentCaseId = parent.id, runCostThreshold = 100.0)
+            saved[child.id] = child
+            val parentUsage = UsageAccumulator()
+            val childUsage = UsageAccumulator()
+            service.register(parent.id, parentUsage)
+            service.register(child.id, childUsage)
+            parentUsage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 2.0), split = CostSplit(1.0, 0.5, 0.5))
+            childUsage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 4.0), split = CostSplit(2.0, 1.0, 1.0))
+
+            val parentState = service.state(parent.id)
+            parentState.cost shouldBe 6.0
+            parentState.costBreakdown shouldBe CostBreakdownDto(3.0, 1.5, 1.5)
+            // The child only sees its own work.
+            service.state(child.id).cost shouldBe 4.0
+            service.state(child.id).costBreakdown shouldBe CostBreakdownDto(2.0, 1.0, 1.0)
+        }
+
+        "cost known without attribution leaves the breakdown below the cost" {
+            val (service, case, _) = fixture()
+            val usage = UsageAccumulator()
+            service.register(case.id, usage)
+            usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 3.0))
+            usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 1.0), split = CostSplit(0.5, 0.25, 0.25))
+
+            val state = service.state(case.id)
+            state.cost shouldBe 4.0
+            state.costBreakdown shouldBe CostBreakdownDto(0.5, 0.25, 0.25)
+        }
+
+        "the split moves from live to the session on finish and is never counted twice" {
+            val (service, case, _) = fixture()
+            val usage = UsageAccumulator()
+            val first = service.register(case.id, usage)
+            usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 2.0), split = CostSplit(1.0, 0.5, 0.5))
+            val second = service.register(case.id, UsageAccumulator())
+            service.state(case.id).costBreakdown shouldBe CostBreakdownDto(1.0, 0.5, 0.5)
+
+            first.finish {}
+
+            // The session survives through the second live registration and now holds the split.
+            val state = service.state(case.id)
+            state.cost shouldBe 2.0
+            state.costBreakdown shouldBe CostBreakdownDto(1.0, 0.5, 0.5)
+            second.finish {}
+        }
+
+        "a fresh session reads the persisted split back from the history" {
+            val case = Case(namespaceId = UUID.randomUUID(), runCostThreshold = 10.0)
+            val repo = mockk<CaseRepository>()
+            every { repo.findById(any()) } returns case
+            val events = mockk<CaseEventService>()
+            every { events.findByParent(any()) } returns emptyList()
+            val namespaces = mockk<NamespaceService>()
+            every { namespaces.resolveRunCostThreshold(any()) } returns null
+            val records = mockk<UsageRecordService>()
+            every { records.sumCostByCaseTreeSince(any(), any()) } returns
+                UsageCostAggregate(cost = 5.0, unknownCostCount = 0, inputCost = 2.0, outputCost = 1.0, cacheCost = 0.5)
+            val service = RunCostService(repo, events, namespaces, records, UsageConfigProperties(enabled = true))
+
+            val state = service.state(case.id)
+
+            state.cost shouldBe 5.0
+            state.costBreakdown shouldBe CostBreakdownDto(2.0, 1.0, 0.5)
+        }
+
+        "the breakdown is zero when nothing is priced yet" {
+            val (service, case, _) = fixture()
+
+            service.state(case.id).costBreakdown shouldBe CostBreakdownDto.ZERO
         }
 
         "an unset threshold does not invent a monetary limit" {

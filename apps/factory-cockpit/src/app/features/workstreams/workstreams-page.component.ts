@@ -7,9 +7,10 @@ import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
 import { FactoryStore } from '../../core/factory.store'
+import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
-import { UsdPipe } from '../../shared/pipes/format.pipes'
+import { TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../admin/confirm-dialog.component'
 import { RUN_STATUS_OPTIONS, RunStatusFilter, RunStatusKey, runStatusKey } from './run-status-filter'
 import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-card/workstream-card.component'
@@ -25,6 +26,7 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
     MatSelectModule,
     WorkstreamCardComponent,
     UsdPipe,
+    TokensPipe,
   ],
   templateUrl: './workstreams-page.component.html',
   styleUrl: './workstreams-page.component.scss',
@@ -87,13 +89,22 @@ export class WorkstreamsPageComponent {
   }
 
   protected selectNamespace(namespaceId: string): void {
-    this.store.selectNamespace(namespaceId || null)
+    this.store.selectNamespace(namespaceId || null, { remember: true })
   }
 
   /** Actions are always targeted by the exact run identity, never a display name. */
   protected onAction(event: WorkstreamActionEvent): void {
     const { runId, action } = event
     switch (action) {
+      case 'relaunch': {
+        const run = this.store.runs().find((r) => r.id === runId)
+        if (run)
+          this.dialog.open(RelaunchRunDialogComponent, {
+            width: '560px',
+            data: { workflowId: run.id, namespaceId: run.namespaceId },
+          })
+        return
+      }
       case 'stop':
         this.store.stop(runId)
         return

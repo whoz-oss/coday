@@ -17,8 +17,12 @@ export interface ToolRequestEvent {
   namespaceId: string
   timestamp: string
   type: 'ToolRequestEvent'
+  agentId?: string
   args?: string
   enrichmentPhases?: Array<EnrichmentPhaseTrace>
+  providerCallId?: string
+  roundId?: string
+  roundText?: string
   toolName: string
   toolRequestId: string
 }

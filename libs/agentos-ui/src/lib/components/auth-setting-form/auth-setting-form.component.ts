@@ -21,6 +21,7 @@ import {
   AuthSettingType,
 } from '../../services/auth-setting-config-state.service'
 import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
+import { SCREAMING_CASE_NAME_HINT, screamingCaseNameValidator } from '../_shared/naming.validators'
 
 const VALID_SCOPES: ReadonlySet<AuthSettingScope> = new Set(['namespace', 'userOnNs', 'userGlobal'])
 
@@ -199,10 +200,22 @@ export class AuthSettingFormComponent implements OnInit {
     { value: 'userGlobal', label: SCOPE_LABEL.userGlobal },
   ]
 
+  /**
+   * Name loaded from the edited auth setting or from the `?template=` source. It stays valid even when it is not
+   * SCREAMING_UPPER_CASE: auth settings are resolved by name (`authSettingName`), so a rename would break them.
+   */
+  private grandfatheredName: string | null = null
+
+  protected readonly nameHint = SCREAMING_CASE_NAME_HINT
+
   // ── Shared fields (common to all auth types) ─────────────────────────────
   protected readonly nameControl = new FormControl<string>('', {
     nonNullable: true,
-    validators: [Validators.required, Validators.minLength(1)],
+    validators: [
+      Validators.required,
+      Validators.minLength(1),
+      screamingCaseNameValidator(() => this.grandfatheredName),
+    ],
   })
   protected readonly descriptionControl = new FormControl<string | null>(null)
   protected readonly authTypeControl = new FormControl<AuthSettingType>('ApiKeyAuthSetting', {
@@ -337,6 +350,7 @@ export class AuthSettingFormComponent implements OnInit {
       .subscribe({
         next: (config) => {
           // Hydrate metadata only — credentials never carry across resources (NFR-SEC-1).
+          this.grandfatheredName = config.name
           this.nameControl.setValue(config.name)
           this.descriptionControl.setValue(config.description ?? null)
           this.authTypeControl.setValue(config.authType as AuthSettingType)
@@ -364,6 +378,7 @@ export class AuthSettingFormComponent implements OnInit {
   }
 
   private applyConfigToForm(config: AuthSettingDto): void {
+    this.grandfatheredName = config.name
     this.nameControl.setValue(config.name)
     this.descriptionControl.setValue(config.description ?? null)
     this.authTypeControl.setValue(config.authType as AuthSettingType)

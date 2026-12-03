@@ -57,6 +57,26 @@ interface UserNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     fun findActiveByExternalIds(externalIds: Collection<String>): List<UserNode>
 
     /**
+     * Non-removed users whose external id, email, first name or last name contains [query], at most [limit].
+     * [query] must already be trimmed and lower-cased by the caller: the properties are lower-cased here.
+     */
+    @Query(
+        $$"""
+            MATCH (u:User)
+            WHERE (u.removed IS NULL OR u.removed = false)
+              AND (toLower(coalesce(u.externalId, '')) CONTAINS $query
+                OR toLower(coalesce(u.email, '')) CONTAINS $query
+                OR toLower(coalesce(u.firstname, '')) CONTAINS $query
+                OR toLower(coalesce(u.lastname, '')) CONTAINS $query)
+            RETURN u ORDER BY u.email, u.externalId LIMIT $limit
+            """,
+    )
+    fun searchActive(
+        query: String,
+        limit: Int,
+    ): List<UserNode>
+
+    /**
      * Count all non-removed users.
      * Used to determine if this is the first user in the system.
      */

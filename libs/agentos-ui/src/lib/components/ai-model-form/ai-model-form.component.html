@@ -46,12 +46,21 @@
         />
       </ds-form-field>
 
-      <ds-form-field label="Alias" controlId="model-alias">
+      <ds-form-field
+        label="Alias"
+        controlId="model-alias"
+        [hint]="aliasHint"
+        [error]="
+          aliasControl.hasError('screamingCaseName') && (aliasControl.dirty || aliasControl.touched)
+            ? 'The alias must be SCREAMING_UPPER_CASE (e.g. SMALL, OPENAI_BIG).'
+            : null
+        "
+      >
         <input
           dsControl
           id="model-alias"
           type="text"
-          placeholder="e.g. fast, smart — short identifier used internally"
+          placeholder="e.g. SMALL, BIG — short identifier agents refer to"
           [formControl]="aliasControl"
           autocomplete="off"
         />

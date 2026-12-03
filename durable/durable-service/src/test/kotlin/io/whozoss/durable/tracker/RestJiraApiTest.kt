@@ -55,7 +55,8 @@ class RestJiraApiTest {
     fun `search sends the operation payload and reads the search jql answer`() {
         val tools = answering(searchAnswer)
 
-        val parsed = api(tools).search("ns", "csm@example.com", "(filter = 10042) AND statusCategory != Done", 50).ok()
+        // A page of one: the answer says there is more, and one issue is all that was asked for.
+        val parsed = api(tools).search("ns", "csm@example.com", "(filter = 10042) AND statusCategory != Done", 1).ok()
 
         val (owner, tool, payload) = tools.calls.single()
         assertEquals("csm@example.com", owner)
@@ -64,7 +65,7 @@ class RestJiraApiTest {
             mapOf(
                 "jql" to "(filter = 10042) AND statusCategory != Done",
                 "fields" to "summary,status,priority,assignee,description,issuetype,components,labels,created,updated",
-                "maxResults" to 50,
+                "maxResults" to 1,
             ),
             payload,
         )
@@ -99,7 +100,7 @@ class RestJiraApiTest {
 
     @Test
     fun `search falls back to the official v3 operation with list fields when compact operation is unavailable`() {
-        val tools = FakeAppTools { _, tool ->
+        val tools = FakeAppTools { tool, _ ->
             if (tool.endsWith("__searchIssues")) AppToolResult(false, "not installed", errorType = "TOOL_NOT_AVAILABLE")
             else AppToolResult(true, "{\"issues\":[],\"isLast\":true}")
         }

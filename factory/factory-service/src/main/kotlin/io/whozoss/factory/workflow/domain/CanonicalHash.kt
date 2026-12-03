@@ -83,6 +83,13 @@ object CanonicalHash {
         // initial request must remain idempotent. A different text still changes
         // the command identity and is rejected rather than overwritten.
         command.controllerRequest?.let { payload["initialRequest"] = it.text }
+        command.caseTitleExplicit?.let {
+            payload["caseTitleExplicit"] = it
+            payload["ticket"] = command.ticket
+        }
+        command.relaunchOrigin?.let { payload["relaunchOrigin"] = it }
+        // Declared launch inputs are part of the run identity; omitted when absent so every legacy digest holds.
+        if (!command.launchInputs.isNullOrEmpty()) payload["launchInputs"] = command.launchInputs
         // The declared execution plugin is part of the run identity. Omitted when
         // absent so the legacy digest of a definition without `execution` is
         // byte-for-byte preserved.

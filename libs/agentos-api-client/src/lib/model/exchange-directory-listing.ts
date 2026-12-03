@@ -18,7 +18,7 @@ export interface ExchangeDirectoryListing {
    */
   capability: ExchangeDirectoryListingCapabilityEnum
   /**
-   * Entries in this page: sub-directories first, then files, each alphabetically.
+   * Entries in this page: sub-directories first, then files, in the requested order (by name by default).
    */
   entries: Array<ExchangeDirectoryEntry>
   /**

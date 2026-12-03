@@ -88,4 +88,73 @@ describe('FileChipComponent', () => {
 
     expect(host(ref).querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
   })
+
+  describe('openable', () => {
+    it('has no open button by default', () => {
+      const ref = makeComponent({ name: 'a.pdf', scope: ExchangeFileEntryScopeEnum.CASE })
+
+      expect(host(ref).querySelector('.file-chip__open')).toBeNull()
+    })
+
+    it('wraps the icon, the name, the kind and the badge in one labelled button that emits opened', () => {
+      const ref = makeComponent({
+        name: 'todo.md',
+        path: 'notes/todo.md',
+        scope: ExchangeFileEntryScopeEnum.CASE,
+        openable: true,
+      })
+      const opened = jest.fn()
+      ref.instance.opened.subscribe(opened)
+      const buttons = host(ref).querySelectorAll<HTMLButtonElement>('button')
+      const open = host(ref).querySelector<HTMLButtonElement>('button.file-chip__open')!
+
+      expect(buttons).toHaveLength(1)
+      expect(open.type).toBe('button')
+      expect(open.getAttribute('aria-label')).toBe('Open case:notes/todo.md in the files panel')
+      expect(open.title).toBe('Open case:notes/todo.md in the files panel')
+      expect(open.querySelector('.file-chip__icon')).not.toBeNull()
+      expect(open.querySelector('.file-chip__name')?.getAttribute('title')).toBe('case:notes/todo.md')
+      expect(open.querySelector('.file-chip__kind')).not.toBeNull()
+      expect(open.querySelector('.file-chip__badge')).not.toBeNull()
+
+      open.click()
+
+      expect(opened).toHaveBeenCalledTimes(1)
+    })
+
+    it('labels the open button with the namespace for a file of the namespace', () => {
+      const ref = makeComponent({
+        name: 'readme.md',
+        path: 'docs/readme.md',
+        scope: ExchangeFileEntryScopeEnum.NAMESPACE,
+        openable: true,
+      })
+
+      expect(host(ref).querySelector('.file-chip__open')?.getAttribute('aria-label')).toBe(
+        'Open namespace:docs/readme.md in the files panel'
+      )
+    })
+
+    it('keeps the remove button outside the open button, and removing does not open', () => {
+      const ref = makeComponent({
+        name: 'a.pdf',
+        scope: ExchangeFileEntryScopeEnum.CASE,
+        openable: true,
+        removable: true,
+      })
+      const opened = jest.fn()
+      const removed = jest.fn()
+      ref.instance.opened.subscribe(opened)
+      ref.instance.removed.subscribe(removed)
+      const remove = host(ref).querySelector<HTMLButtonElement>('button[title="Remove a.pdf"]')!
+
+      expect(host(ref).querySelectorAll('button')).toHaveLength(2)
+      expect(host(ref).querySelector('.file-chip__open')!.contains(remove)).toBe(false)
+
+      remove.click()
+
+      expect(removed).toHaveBeenCalledTimes(1)
+      expect(opened).not.toHaveBeenCalled()
+    })
+  })
 })

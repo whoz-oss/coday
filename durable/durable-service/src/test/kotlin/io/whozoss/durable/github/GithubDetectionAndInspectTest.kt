@@ -222,11 +222,11 @@ class GithubDetectionAndInspectTest {
 
     @Test
     fun `a missing integration, grant or token fails the inspect with what to do, never an empty success`() {
-        f.github.failEvery = AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE", errorMessage = "No tool GITHUB_API__searchIssues")
+        f.github.failEvery = AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE", errorMessage = "No tool GITHUB__searchIssues")
         val missing = assertFailsWith<GithubApiException> {
             all.require(SourceKind.GITHUB_ISSUES).inspect("ns", "alice@example.com", "repo:acme/app label:bug")
         }
-        assertTrue("GITHUB_API is not installed" in missing.message!! && "agentos.apps.registrations" in missing.message!!, missing.message)
+        assertTrue("GITHUB is not installed" in missing.message!! && "agentos.apps.registrations" in missing.message!!, missing.message)
 
         f.github.failEvery = AppToolResult(false, "", errorType = "AUTHORIZATION_REQUIRED", errorMessage = "No usable credential")
         val token = assertFailsWith<GithubApiException> {

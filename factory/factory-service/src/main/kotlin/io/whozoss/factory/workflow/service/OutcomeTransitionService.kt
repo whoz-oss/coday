@@ -97,20 +97,29 @@ class OutcomeTransitionService(
         if (correction?.get("status") == "waiting_human") return false
         val states = repository.findStepStates(scope, namespace, workflow).associateBy { it.stepId }
         for (step in steps) {
-            val policy = step.outcomeTransitions?.fail?.takeIf { it.action == "return" } ?: continue
             val state = states[step.id] ?: continue
-            if (state.status != WorkflowStatuses.FAILED) continue
+            // `fail.return` reacts to a FAILED step, `needsResearch.return` to a step parked in NEEDS_RESEARCH.
+            // Both share the same replay ledger, correction context and region budget.
+            val policy = when (state.status) {
+                WorkflowStatuses.FAILED -> step.outcomeTransitions?.fail?.takeIf { it.action == "return" }
+                WorkflowStatuses.NEEDS_RESEARCH -> step.outcomeTransitions?.needsResearch
+                    ?.takeIf { it.action == "return" && step.responsibility.kind == ResponsibilityKind.AGENT }
+                else -> null
+            } ?: continue
             val current = history(instance).lastOrNull { it["stepId"] == step.id } ?: continue
-            val trigger = when (step.responsibility.kind) {
-                ResponsibilityKind.AGENT -> agentTrigger(scope, namespace, workflow, step, current)
-                ResponsibilityKind.CODE -> ciTrigger(scope, namespace, workflow, step, current)
-                ResponsibilityKind.HUMAN -> null
+            val trigger = when {
+                state.status == WorkflowStatuses.NEEDS_RESEARCH -> needsResearchTrigger(scope, namespace, workflow, step, current)
+                step.responsibility.kind == ResponsibilityKind.AGENT -> agentTrigger(scope, namespace, workflow, step, current)
+                step.responsibility.kind == ResponsibilityKind.CODE -> ciTrigger(scope, namespace, workflow, step, current)
+                else -> null
             } ?: continue
             val handled = (instance.projection["outcomeDecisions"] as? List<*>)?.filterIsInstance<String>().orEmpty()
             if (trigger.key in handled) continue
             val target = requireNotNull(policy.target)
             val replay = OutcomeReplayPlan.scope(steps, target)
-            check(replay.none { states[it]?.status in CORRECTION_SCOPE_ACTIVE }) { "CORRECTION_SCOPE_ACTIVE" }
+            // The triggering step is always inside its own replay scope: its own `needs_research` status is the
+            // trigger itself, not an active step. Any OTHER step still active in the scope blocks the replay.
+            check(replay.none { id -> id != step.id && states[id]?.status in CORRECTION_SCOPE_ACTIVE }) { "CORRECTION_SCOPE_ACTIVE" }
             check(attempts.findByWorkflow(scope, namespace, workflow).none { it.stepId in replay && !it.status.terminal }) { "CORRECTION_ATTEMPT_ACTIVE" }
             val regionKey = CanonicalHash.sha256Hex(replay.sorted().joinToString("\n"))
             val counters = (instance.projection["correctionCounts"] as? Map<*, *>)?.entries
@@ -140,8 +149,7 @@ class OutcomeTransitionService(
                 "evidenceIds" to relevantEvidence.map { it.evidenceId },
                 "workspaceEvidence" to relevantEvidence.filter { it.kind in setOf("workspace-delta", "branch-preparation", "code-verification") }.takeLast(20).map { it.facts },
                 "relations" to instance.instance["relations"],
-                "instruction" to "Correct the rejected work in the existing worktree/branch/PR. Read the referenced review and workspace evidence, verify reviewed HEAD against current HEAD, retain the frozen base. Do not initialize a new branch or duplicate the PR. Missing or inconsistent provenance requires human clarification, not reset." +
-                    if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else "",
+                "instruction" to correctionInstruction(step, trigger),
             )
             var projection = instance.projection + mapOf("correction" to metadata, "outcomeDecisions" to (handled + trigger.key), "correctionContext" to context)
             if (cycle >= max) {
@@ -158,7 +166,8 @@ class OutcomeTransitionService(
                 projection = projection + ("correctionCounts" to (counters + (regionKey to cycle + 1)))
                 val history = history(instance).map { item ->
                     if (item["executionId"] != current["executionId"]) item else item + mapOf(
-                        "status" to WorkflowStatuses.FAILED, "attemptId" to (trigger.attemptId ?: item["attemptId"]),
+                        // The triggering execution keeps the status that triggered the return (failed / needs_research).
+                        "status" to state.status, "attemptId" to (trigger.attemptId ?: item["attemptId"]),
                         "completedAt" to (trigger.completedAt ?: nowIso()), "resultEvidenceId" to trigger.resultEvidenceId)
                 }.toMutableList()
                 for (replayed in steps.filter { it.id in replay }) {
@@ -189,8 +198,9 @@ class OutcomeTransitionService(
     }
 
     /**
-     * What made a step eligible for `fail.return`. [key] is the dedup identity of the decision (an accepted result id,
-     * or `ci:<evidenceId>` for a CI verdict), so a replayed advance never opens a second cycle for the same failure.
+     * What made a step eligible for `fail.return` or `needsResearch.return`. [key] is the dedup identity of the
+     * decision (an accepted result id, or `ci:<evidenceId>` for a CI verdict), so a replayed advance never opens a
+     * second cycle for the same failure or the same research verdict.
      */
     private class Trigger(
         val key: String,
@@ -202,7 +212,44 @@ class OutcomeTransitionService(
         val artifacts: List<Any?>,
         val claims: Any?,
         val ci: Boolean = false,
+        val needsResearch: Boolean = false,
     )
+
+    /** Corrective instruction handed to the replayed target step, tailored to what triggered the return. */
+    private fun correctionInstruction(step: WorkflowStepDefinition, trigger: Trigger): String =
+        if (trigger.needsResearch) {
+            "Address the research questions or plan discrepancies reported by '${step.id}' in the existing worktree/branch/PR. " +
+                "Read the referenced summary, findings, artifacts and workspace evidence, update the plan or specification if needed " +
+                "without starting over, and do not initialize a new branch or duplicate the PR. " +
+                "Missing or inconsistent provenance requires human clarification, not reset."
+        } else {
+            "Correct the rejected work in the existing worktree/branch/PR. Read the referenced review and workspace evidence, verify reviewed HEAD against current HEAD, retain the frozen base. Do not initialize a new branch or duplicate the PR. Missing or inconsistent provenance requires human clarification, not reset." +
+                if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else ""
+        }
+
+    /**
+     * Eligible NEEDS_RESEARCH trigger: the exact finalized attempt of the step's CURRENT execution that ended
+     * `indeterminate` with `AGENT_NEEDS_RESEARCH`, backed by an accepted `NEEDS_RESEARCH` structured result.
+     */
+    private fun needsResearchTrigger(
+        scope: TenantScope, namespace: String, workflow: String, step: WorkflowStepDefinition, current: Map<String, Any?>,
+    ): Trigger? {
+        val latest = attempts.findLatestForStep(scope, namespace, workflow, step.id) ?: return null
+        if (latest.status != AgentAttemptStatus.INDETERMINATE || latest.failureCode != "AGENT_NEEDS_RESEARCH") return null
+        val result = results.acceptedResult(scope, namespace, workflow, step.id, latest.attemptId) ?: return null
+        if (result.status != AgentStepResultStatus.NEEDS_RESEARCH) return null
+        val pinnedExecution = latest.contextEnvelope?.let {
+            io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"]
+        }
+        if (pinnedExecution != current["executionId"]) return null
+        if (current["attemptId"] != null && current["attemptId"] != latest.attemptId) return null
+        return Trigger(
+            key = result.resultId, attemptId = latest.attemptId, resultEvidenceId = latest.resultEvidenceId,
+            completedAt = latest.completedAt?.toString(), summary = result.summary,
+            findings = result.findings, artifacts = result.artifacts, claims = result.claims,
+            needsResearch = true,
+        )
+    }
 
     /** Eligible agent trigger: the exact finalized, accepted business FAIL of the step's current execution. */
     private fun agentTrigger(

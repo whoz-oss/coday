@@ -7,6 +7,8 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.ObservationEscalationPolicy
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.casegit.CaseGitOperations
+import io.whozoss.factory.adapter.agentos.stepCaseTitle
+import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -249,7 +251,8 @@ class CapabilityExecutionService(
         val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance))
+            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
     fun resolveAndRecord(
@@ -731,21 +734,8 @@ class CapabilityExecutionService(
                 // Resolve the workflow definition to compute transitive ancestors.
                 val projSteps = (workflowInstance?.projection?.get("steps") as? List<*>)
                     ?.filterIsInstance<Map<*, *>>()
-                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps?.mapNotNull { s ->
-                    val id = s["id"] as? String ?: return@mapNotNull null
-                    val deps = (s["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    val respMap = s["responsibility"] as? Map<*, *>
-                    val kindWire = respMap?.get("kind") as? String
-                    val kind = ResponsibilityKind.fromWire(kindWire) ?: ResponsibilityKind.AGENT
-                    val name = s["name"] as? String ?: id
-                    val respName = respMap?.get("name") as? String
-                    id to WorkflowStepDefinition(
-                        id, name, WorkflowStepResponsibility(kind, respName), deps,
-                        WorkflowStepContract.fromJson(s),
-                        WorkflowDecision.parse(s["decision"]),
-                        s["join"] as? String,
-                    )
-                }?.toMap()
+                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps
+                    ?.mapNotNull(WorkflowStepDefinition::fromProjection)?.associateBy { it.id }
                 if (definitionSteps == null) return@run null
                 val ancestors = transitiveAncestors(step.dependsOn, definitionSteps)
                 // Search ancestor evidence in reverse-insertion order so the most
@@ -771,6 +761,15 @@ class CapabilityExecutionService(
             .orEmpty()
         if (fragmentInputs.isNotEmpty()) {
             inputs["fragmentInputs"] = fragmentInputs
+        }
+        // Declared launch inputs other than `ticket`, validated at launch. Absent for runs launched without any, so
+        // the brief (and the frozen envelope) of every other run is unchanged.
+        val launchInputs = (workflowInstance?.instance?.get("launchInputs") as? Map<*, *>)
+            ?.entries
+            ?.associate { it.key.toString() to it.value }
+            .orEmpty()
+        if (launchInputs.isNotEmpty()) {
+            inputs["launchInputs"] = launchInputs
         }
 
         val (a11yReviewScope, a11yScopeFailure) = if (step.responsibility.name == A11Y_REVIEWER_AGENT) {
@@ -1947,21 +1946,7 @@ class CapabilityExecutionService(
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
         val rawSteps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?: return emptyList()
-        return rawSteps.mapNotNull { raw ->
-            val id = raw["id"] as? String ?: return@mapNotNull null
-            val deps = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            val respMap = raw["responsibility"] as? Map<*, *>
-            val kind = ResponsibilityKind.fromWire(respMap?.get("kind") as? String) ?: ResponsibilityKind.AGENT
-            val name = raw["name"] as? String ?: id
-            val respName = respMap?.get("name") as? String
-            WorkflowStepDefinition(
-                id, name, WorkflowStepResponsibility(kind, respName), deps,
-                WorkflowStepContract.fromJson(raw),
-                WorkflowDecision.parse(raw["decision"]),
-                raw["join"] as? String,
-                io.whozoss.factory.workflow.domain.OutcomeTransitions.parse(raw["outcomeTransitions"]),
-            )
-        }
+        return rawSteps.mapNotNull(WorkflowStepDefinition::fromProjection)
     }
 
     /**
@@ -2236,21 +2221,17 @@ class CapabilityExecutionService(
             // same identity for the root case and its sub-cases: a child case needs WRITE on its parent), never as
             // whoever triggered this continuation. `SessionRunService` has already refused a run without an owner.
             externalUserId = runOwner ?: externalUserId,
-            // The unique entry-agent/root case uses Factory's exact persisted
-            // run title. Every other agent-step case uses its configured agent
-            // name. Missing/blank values let the adapter keep its historical
-            // generated fallback; recovered cases are never updated.
+            // The entry-agent/root case retains its workflow title. Child cases
+            // use the step label and persisted attempt number; recovery never
+            // updates an existing AgentOS case.
             title = if (reservation.parentCaseId == null && step.id == requireSingleEntryAgentStep(
                     scope, namespaceId, workflowId,
                 )?.id
             ) {
-                workflowRepository.findInstance(scope, namespaceId, workflowId)
-                    ?.instance
-                    ?.get("title")
-                    .let { it as? String }
-                    ?.takeIf { it.isNotBlank() }
+                val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)?.instance
+                instance?.let { rootCaseTitle(it) }
             } else {
-                step.responsibility.name?.takeIf { it.isNotBlank() }
+                stepCaseTitle(stepLabel = step.name, attemptNumber = persistedAttempt.attemptNumber)
             },
             attemptId = reservation.attemptId,
             capabilityToken = reservation.capabilityToken,
@@ -2258,6 +2239,7 @@ class CapabilityExecutionService(
             environmentRef = persistedAttempt.environmentRef,
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
             scope = scope,
+            modelName = step.responsibility.model,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an

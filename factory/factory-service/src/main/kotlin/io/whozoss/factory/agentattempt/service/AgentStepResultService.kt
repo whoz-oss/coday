@@ -298,14 +298,14 @@ class AgentStepResultService(
             val terminalStatus = when (row.resultStatus) {
                 SUBMITTED_SUCCESS -> ATTEMPT_COMPLETED
                 SUBMITTED_FAILURE -> ATTEMPT_FAILED
-                // A NEEDS_RESEARCH result is NOT terminal: the step is blocked
-                // pending research and must never be sealed as `failed`. It is
-                // counted and left to the Searcher re-arm orchestration.
+                // A NEEDS_RESEARCH result is NOT terminal: the step is parked
+                // pending research (declarative return or human resumption) and
+                // must never be sealed as `failed`.
                 SUBMITTED_NEEDS_RESEARCH -> {
                     needsResearch++
                     logger.info {
-                        "Result channel reconciliation left attempt '${row.attemptId}' blocked " +
-                            "(NEEDS_RESEARCH) for Searcher re-arm"
+                        "Result channel reconciliation left attempt '${row.attemptId}' parked " +
+                            "(NEEDS_RESEARCH) for outcome routing or human resumption"
                     }
                     continue
                 }

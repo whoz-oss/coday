@@ -17,4 +17,7 @@ class FavoriteServiceImpl(
 
     override fun listDirectRelations(userId: String, entityType: EntityType): Map<String, DirectRelation> =
         favoriteRepository.listDirectRelations(userId, entityType)
+
+    override fun listFavoriteIds(userId: String, entityType: EntityType): Set<String> =
+        favoriteRepository.listFavoriteIds(userId, entityType)
 }

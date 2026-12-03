@@ -6,6 +6,8 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.CaseEventView
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
+import io.whozoss.factory.adapter.agentos.stepCaseTitle
+import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -28,6 +30,7 @@ import java.util.UUID
 import java.nio.file.Path
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
 import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
@@ -462,17 +465,27 @@ class BridgeRecoveryWorker(
         acquireRecoveryOccupancy(candidate)
         val boundAttempt = attempts.find(candidate.scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
             ?: error("Recovery attempt disappeared after occupancy binding")
+        val projectionStep = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.firstOrNull { it["id"] == attempt.stepId }
         val binding = TrustedCaseBinding(
             caseId = attempt.caseId,
             attemptId = attempt.attemptId,
             namespaceId = attempt.namespaceId,
             parentCaseId = attempt.parentCaseId,
+            title = if (attempt.parentCaseId != null) {
+                val label = projectionStep?.get("name") as? String
+                stepCaseTitle(stepLabel = label?.takeIf { it.isNotBlank() } ?: attempt.stepId, attemptNumber = attempt.attemptNumber)
+            } else {
+                rootCaseTitle(instance.instance)
+            },
             capabilityToken = attempt.capabilityToken,
             agentName = attempt.agentName,
             environmentRef = attempt.environmentRef,
             environmentRevision = attempt.expectedEnvironmentRevision,
             externalUserId = instance.runOwner() ?: externalUserId,
             scope = candidate.scope,
+            // The model is read from the projection step so a redriven creation keeps the declared override.
+            modelName = WorkflowStepResponsibility.fromJson(projectionStep?.get("responsibility") as? Map<*, *>)?.model,
         )
         ParentRunWorkspacePreflight(workEnvironmentRepository, workspaceIdentityValidator).validate(
             scope = candidate.scope, namespaceId = attempt.namespaceId, instance = instance,

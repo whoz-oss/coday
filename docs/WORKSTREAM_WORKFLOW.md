@@ -170,7 +170,7 @@ for that workstream.
 The npm dist-tag `workstream-<slug>` is what consumers install, and `coday-web` downloads its
 AgentOS/Factory JARs at startup from the GitHub prerelease of the **same version**. The
 `publish-npm` job therefore runs at the very end of `workstream-build.yml`, `needs`-ing the
-`prerelease` job (which itself waits for the JAR builds and the GitHub Packages publishes).
+`prerelease` job (which itself waits for the two JVM build jobs; each builds its JARs, then publishes them to GitHub Packages from the same workspace, only once every JAR of that platform has built).
 The dist-tag only moves once everything it depends on can be downloaded. Publishing npm first
 opened a window where a freshly published tag pointed at a version with no JARs yet.
 
@@ -272,11 +272,23 @@ token in this repository — do not introduce a `NODE_AUTH_TOKEN` / `NPM_TOKEN` 
 | npm packages (`client`, `factory-cockpit`, `server`, `web`) | public npm, dist-tag `workstream-<slug>` |
 | AgentOS JARs + `checksums.sha256` | GitHub **prerelease**, tag `workstream-<slug>-<n>` |
 | JVM artifacts | GitHub Packages |
-| Desktop installers | **not built** — `desktop` / `desktop-twin` already have no-op `nx-release-publish` |
+| Desktop installers | macOS `.pkg` of Coday Desktop (`Coday-<version>.pkg`), attached to the GitHub prerelease `workstream-<slug>-<n>` by the `attach-desktop` job, after `publish-npm` (built by `build-desktop`, in parallel with the JAR builds); Windows NSIS installer (`Coday-Setup-<version>.exe`, x64, unsigned), attached the same way by `attach-desktop-windows` (built by `build-desktop-windows`) |
 
 The GitHub prerelease mirrors the asset layout of a normal release, so an external consumer
 downloads workstream artifacts exactly as it downloads release artifacts. Prereleases are
 marked `prerelease: true` so they never appear as "latest release".
+
+The macOS installer follows the same rules as the rest of the set: `build-desktop` stamps
+`apps/desktop/package.json` with the workstream version **in the working tree only** (never
+committed), which is what `app.getVersion()` returns in the packaged app, so the installed app runs
+`pnpm dlx @whoz-oss/coday-web@<that exact version>`. `attach-desktop` waits for `publish-npm` so the
+pinned npm version exists when the installer appears, and a desktop failure (signing, notarization,
+runner) never blocks or delays the npm packages and the JARs.
+
+The Windows installer follows the same rules through its own pair of jobs, `build-desktop-windows` and
+`attach-desktop-windows`, kept separate from the macOS pair so that a failure of one platform never
+prevents the other installer from being attached. It is not code-signed (no Windows certificate in the
+repository secrets).
 
 ---
 

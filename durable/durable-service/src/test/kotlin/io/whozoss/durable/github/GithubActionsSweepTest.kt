@@ -286,12 +286,12 @@ class GithubActionsSweepTest {
         f.github.runs += f.github.run(1, "completed", "failure")
         f.github.jobs[1] = listOf(f.github.job("build", "failure", "Run tests"))
         f.watches.save(f.runsWatch())
-        f.github.failEvery = AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE", errorMessage = "No tool GITHUB_API__listWorkflowRuns")
+        f.github.failEvery = AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE", errorMessage = "No tool GITHUB__listWorkflowRuns")
 
         val failed = f.sweep(0)
 
         assertEquals(SweepStatus.FAILED, failed.sweep.status)
-        assertTrue("GITHUB_API is not installed" in failed.sweep.error!!, failed.sweep.error)
+        assertTrue("GITHUB is not installed" in failed.sweep.error!!, failed.sweep.error)
         assertTrue(f.incidents.items.isEmpty() && f.notifier.sent.isEmpty())
 
         f.github.failEvery = null

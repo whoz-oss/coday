@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms'
+import { RouterLink } from '@angular/router'
 import { DisclosureComponent, DS_PAGE_KIT, SegmentedComponent } from '@whoz-oss/design-system'
 import { PromptCacheTtl } from '@whoz-oss/agentos-api-client'
 import { combineLatest, map } from 'rxjs'
@@ -48,7 +49,7 @@ interface UserGlobalRecap {
  */
 @Component({
   selector: 'agentos-user-profile',
-  imports: [ReactiveFormsModule, DS_PAGE_KIT, SegmentedComponent, DisclosureComponent],
+  imports: [ReactiveFormsModule, DS_PAGE_KIT, SegmentedComponent, DisclosureComponent, RouterLink],
   templateUrl: './user-profile.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
