@@ -1833,7 +1833,18 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             this.pendingRerun.set(null)
           }
 
+          if (
+            this.pendingRerun() !== null &&
+            (event.type === 'WarnEvent' ||
+              (event.type === 'CaseStatusEvent' && (event.status === 'KILLED' || event.status === 'ERROR')))
+          ) {
+            this.pendingRerun.set(null)
+            this.streamingText.set('')
+            this.isRunning.set(this.isRunningPerLog())
+          }
+
           if (event.type === 'TextChunkEvent') {
+            if (this.pendingRerun() !== null) return
             const chunk = (event as unknown as { chunk?: string }).chunk
             if (chunk) {
               this.streamingText.update((prev) => prev + chunk)
@@ -1870,7 +1881,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               // so a status added to it lands on both paths. An unrecognised status leaves isRunning
               // as it stands rather than unlocking the composer on a case that may be mid-run.
               const running = runningAfter(event)
-              if (running !== null) {
+              if (running !== null && (status !== 'IDLE' || this.pendingRerun() === null)) {
                 this.isRunning.set(running)
               }
               // End of turn: reset the streaming buffer. Keyed on IDLE rather than on "not running",
@@ -1912,7 +1923,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           // AgentFinishedEvent ends the turn. A handoff emits one too, for the agent handing over;
           // the rule above restores the running state when the next agent is selected.
           if (event.type === 'AgentFinishedEvent') {
-            this.isRunning.set(false)
+            if (this.pendingRerun() === null) this.isRunning.set(false)
             // End-of-turn: reset streaming buffer.
             this.streamingText.set('')
             // Safety net: refresh both scopes at end-of-turn ONLY if a tool ran (covers a mutation the
@@ -2587,14 +2598,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   // ---------------------------------------------------------------------------
 
   /**
-   * Whether the pencil and the reload button are offered on a message: it is the current user's own message, the case is idle and
-   * open, and no other bubble is being edited or re-run. The server holds the same rules (author, idle case);
-   * these only decide what is offered.
+   * Whether the pencil and reload are offered: the message is the current user's own, the case is open,
+   * and no other bubble is being edited or re-run.
    */
   protected canEditMessage(message: CaseMessageEvent): boolean {
     return (
       !this.isGuest() &&
-      !this.isRunning() &&
       !this.composerClosed() &&
       this.activeEditId() === null &&
       this.pendingRerun() === null &&
@@ -2655,12 +2664,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // only, whose comments the server keeps.
     const content = joinAttachmentMentions(text.trim(), mentions)
     const hasContent = !!content || annotationsOf(message).length > 0
-    if (!hasContent || this.isRunning() || this.composerClosed() || this.pendingRerun() !== null) return
+    if (!hasContent || this.composerClosed() || this.pendingRerun() !== null) return
     const caseIdAtSend = this.caseId
     this.rerunError.set(null)
     this.editingId.set(null)
     this.pendingRerun.set({ targetId: message.id, text: content })
     this.isRunning.set(true)
+    this.streamingText.set('')
     try {
       await firstValueFrom(
         this.http.post(`${this.config.basePath}/api/cases/${caseIdAtSend}/messages`, {

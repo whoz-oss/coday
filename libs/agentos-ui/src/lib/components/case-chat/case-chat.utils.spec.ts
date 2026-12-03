@@ -446,7 +446,7 @@ describe('rerunErrorMessage', () => {
   it('says why the server refused, by status', () => {
     expect(rerunErrorMessage(400)).toContain('cannot be re-run')
     expect(rerunErrorMessage(403)).toContain('author')
-    expect(rerunErrorMessage(409)).toContain('run is in progress')
+    expect(rerunErrorMessage(409)).toBe('This message is no longer part of the conversation.')
   })
 
   it('falls back to a generic message for any other failure', () => {

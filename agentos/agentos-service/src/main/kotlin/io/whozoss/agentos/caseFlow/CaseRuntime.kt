@@ -40,6 +40,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Holds a pending command to be executed sequentially after the current agent turn. */
 private data class PendingCommand(
@@ -248,9 +250,11 @@ class CaseRuntime(
      * mark alone. The runtime stays alive and the SSE flow stays open for the next user message.
      */
     fun requestInterrupt() {
-        cancelAdmission()
-        commandQueue.clear()
-        raiseStopRequest(StopRequest.INTERRUPT)
+        synchronized(this) {
+            cancelAdmission()
+            commandQueue.clear()
+            raiseStopRequest(StopRequest.INTERRUPT)
+        }
     }
 
     /**
@@ -267,8 +271,11 @@ class CaseRuntime(
      * the command queue so no orphaned commands are left behind.
      */
     fun requestKill() {
-        cancelAdmission()
-        raiseStopRequest(StopRequest.KILL)
+        synchronized(this) {
+            cancelScheduledRestart()
+            cancelAdmission()
+            raiseStopRequest(StopRequest.KILL)
+        }
         commandQueue.clear()
         cancelTurn()
     }
@@ -278,8 +285,11 @@ class CaseRuntime(
      * as with [requestKill], but ends as [CaseStatus.IDLE].
      */
     fun requestShutdownStop() {
-        cancelAdmission()
-        raiseStopRequest(StopRequest.SHUTDOWN)
+        synchronized(this) {
+            cancelScheduledRestart()
+            cancelAdmission()
+            raiseStopRequest(StopRequest.SHUTDOWN)
+        }
         commandQueue.clear()
         cancelTurn()
     }
@@ -312,13 +322,86 @@ class CaseRuntime(
      * Enqueue a command for sequential execution after the current agent turn.
      * Used when a prompt resolves to multiple commands.
      */
-    fun enqueueCommand(content: List<MessageContent>) {
-        commandQueue.add(PendingCommand(content))
+    fun enqueueCommand(content: List<MessageContent>, owner: Admission? = null) {
+        synchronized(this) {
+            if (owner == null || ownsAdmission(owner)) commandQueue.add(PendingCommand(content))
+        }
     }
 
     /** Process-local ownership of an explicit turn, including blocking message persistence. */
     class Admission internal constructor() {
         @Volatile internal var cancelled = false
+    }
+
+    data class RestartRequest(
+        val actor: Actor,
+        val content: List<MessageContent>,
+        val rerunOf: UUID,
+        val sessionContext: Map<String, Any?>?,
+    )
+
+    data class LaunchedRestart(val owner: Admission, val messageId: UUID)
+
+    // Lock order: editLock, turnBoundaryLock, admission monitor. Only the first two may span I/O.
+    internal val editLock = ReentrantLock()
+    private val turnBoundaryLock = ReentrantLock()
+    private var scheduledRestart: RestartRequest? = null
+    private var scheduledRestartArmed = false
+    private var restartMessageId: UUID? = null
+    private var launchedRestart: LaunchedRestart? = null
+
+    fun scheduleRestartIfRunning(request: RestartRequest): Boolean = synchronized(this) {
+        if (!isRunning() && _statusFlow.value != CaseStatus.PENDING) {
+            return@synchronized false
+        }
+        scheduledRestart = request
+        scheduledRestartArmed = false
+        true
+    }
+
+    fun armScheduledRestart(request: RestartRequest): Unit = synchronized(this) {
+        if (scheduledRestart === request) scheduledRestartArmed = true
+    }
+
+    // A failed Stop must not leave an unarmed request suppressing IDLE post-processing indefinitely.
+    fun cancelScheduledRestart(request: RestartRequest? = null): Boolean = synchronized(this) {
+        if (scheduledRestart == null || (request != null && scheduledRestart !== request)) return@synchronized false
+        scheduledRestart = null
+        scheduledRestartArmed = false
+        true
+    }
+
+    fun hasScheduledRestart(): Boolean = synchronized(this) { scheduledRestart != null }
+
+    fun takeScheduledRestart(): RestartRequest? = synchronized(this) {
+        if (!scheduledRestartArmed) return@synchronized null
+        scheduledRestart.also { cancelScheduledRestart() }
+    }
+
+    fun takeRestartMessageId(): UUID? = synchronized(this) {
+        restartMessageId.also { restartMessageId = null }
+    }
+
+    fun markRestartLaunched(owner: Admission): Boolean = synchronized(this) {
+        if (!ownsAdmission(owner)) return@synchronized false
+        val messageId = takeRestartMessageId() ?: return@synchronized false
+        launchedRestart = LaunchedRestart(owner, messageId)
+        true
+    }
+
+    fun takeAbandonedRestart(): LaunchedRestart? = synchronized(this) {
+        launchedRestart?.takeIf { it.owner.cancelled }?.also { launchedRestart = null }
+    }
+
+    fun takeRestartMarker(owner: Admission): LaunchedRestart? = synchronized(this) {
+        launchedRestart?.takeIf { it.owner === owner }?.also { launchedRestart = null }
+    }
+
+    fun closeAbandonedTurn(restart: LaunchedRestart): Boolean = turnBoundaryLock.withLock {
+        val lastMessage = conversation().lastOrNull { it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn }
+        if (lastMessage?.id != restart.messageId) return@withLock false
+        closeAgentLeftOpenByCurrentTurn()
+        true
     }
 
     private var admission: Admission? = null
@@ -451,10 +534,11 @@ class CaseRuntime(
      * Persist an event via the service callback, then add it to the local list and
      * emit it on the SSE flow. The runtime never passes itself to the service.
      */
-    private fun storeAndEmitEvent(event: CaseEvent) {
+    private fun storeAndEmitEvent(event: CaseEvent): CaseEvent {
         val saved = storeEvent(event)
         eventList.add(saved)
         emit(saved)
+        return saved
     }
 
     /**
@@ -494,7 +578,9 @@ class CaseRuntime(
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
         rerunOf: UUID? = null,
-    ) {
+        owner: Admission? = null,
+    ): Boolean = turnBoundaryLock.withLock {
+        if (owner != null && !ownsAdmission(owner)) return@withLock false
         if (logger.isDebugEnabled) {
             userTurnStartedAtNanos.set(System.nanoTime())
             logger.debug {
@@ -525,13 +611,13 @@ class CaseRuntime(
                     } else {
                         storeAndEmitEvent(questionEvent.createAnswer(actor, answerText))
                         logger.info { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
-                        return // answer is passive — waits for agent to process it
+                        return@withLock true // answer is passive — waits for agent to process it
                     }
                 }
             }
         }
 
-        storeAndEmitEvent(
+        val saved = storeAndEmitEvent(
             MessageEvent(
                 caseId = id,
                 namespaceId = namespaceId,
@@ -541,9 +627,20 @@ class CaseRuntime(
                 rerunOf = rerunOf,
             ),
         )
+        if (owner != null) {
+            synchronized(this) { restartMessageId = saved.id }
+            if (!ownsAdmission(owner)) return@withLock false
+        }
         // The new message is already in the log: for a re-run, the conversation is cut before the replaced message,
         // so the agent is chosen from what stood before it.
-        selectAgent(content, conversation()).forEach { storeAndEmitEvent(it) }
+        val selection = selectAgent(content, conversation())
+        if (owner != null && !ownsAdmission(owner)) return@withLock false
+        selection.forEach { storeAndEmitEvent(it) }
+        if (owner != null && !ownsAdmission(owner)) {
+            closeAgentLeftOpenByCurrentTurn()
+            return@withLock false
+        }
+        true
     }
 
     // -------------------------------------------------------------------------
@@ -552,12 +649,13 @@ class CaseRuntime(
 
     /** An explicit authorized selection bypasses legacy mention/default resolution. */
     fun addAddressedMessage(actor: Actor, content: List<MessageContent>, sessionContext: Map<String, Any?>?, selection: AgentSelectedEvent,
-        owner: Admission? = null): Boolean {
+        owner: Admission? = null): Boolean = turnBoundaryLock.withLock {
+        if (owner != null && !ownsAdmission(owner)) return@withLock false
         storeAndEmitEvent(MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor,
             content = content, sessionContext = sessionContext))
-        if (owner != null && !ownsAdmission(owner)) return false
+        if (owner != null && !ownsAdmission(owner)) return@withLock false
         storeAndEmitEvent(selection.copy(timestamp = Instant.now()))
-        return owner == null || ownsAdmission(owner)
+        owner == null || ownsAdmission(owner)
     }
 
     /** Persist and broadcast team discussion without changing execution state. */
@@ -594,6 +692,7 @@ class CaseRuntime(
                 if (!runInFlight.compareAndSet(false, true)) {
                     false
                 } else {
+                    if (launchedRestart?.owner === owner) launchedRestart = null
                     stopRequest.set(StopRequest.NOT_REQUESTED)
                     true
                 }

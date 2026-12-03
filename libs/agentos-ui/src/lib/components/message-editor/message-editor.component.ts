@@ -29,7 +29,7 @@ import { FileChipComponent } from '../file-chip/file-chip.component'
  * re-run. A message of comments only can therefore be run again with no text too.
  *
  * Usage:
- *   <agentos-message-editor [text]="body" [files]="files" [busy]="isRunning()" (rerun)="send($event)" (cancelled)="close()" />
+ *   <agentos-message-editor [text]="body" [files]="files" (rerun)="send($event)" (cancelled)="close()" />
  */
 @Component({
   selector: 'agentos-message-editor',
@@ -45,8 +45,6 @@ export class MessageEditorComponent {
   readonly files = input<MentionedFile[]>([])
   /** The comments on passages the message carries, shown read-only above the text. */
   readonly annotations = input<Annotation[]>([])
-  /** The case cannot take a message now (a run is in progress): the text can still be edited, not sent. */
-  readonly busy = input(false)
 
   /** The text to run again, trimmed. Empty only for a message that carries files or comments. */
   readonly rerun = output<string>()
@@ -57,7 +55,7 @@ export class MessageEditorComponent {
     this.draft().trim() === this.text().trim() ? 'Rerun' : 'Save & Rerun'
   )
   protected readonly canRerun = computed(
-    () => (this.draft().trim().length > 0 || this.files().length > 0 || this.annotations().length > 0) && !this.busy()
+    () => this.draft().trim().length > 0 || this.files().length > 0 || this.annotations().length > 0
   )
 
   private readonly field = viewChild.required<ElementRef<HTMLTextAreaElement>>('field')

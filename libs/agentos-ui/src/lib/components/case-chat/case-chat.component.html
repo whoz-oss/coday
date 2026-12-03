@@ -249,7 +249,6 @@
                           [text]="editText(item.event)"
                           [files]="item.files"
                           [annotations]="item.annotations"
-                          [busy]="isRunning()"
                           (rerun)="rerunMessage(item.event, $event)"
                           (cancelled)="cancelMessageEdit()"
                         />

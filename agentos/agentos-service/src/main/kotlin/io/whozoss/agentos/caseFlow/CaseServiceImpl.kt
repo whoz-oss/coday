@@ -83,6 +83,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.withLock
 
 @Service
 class CaseServiceImpl(
@@ -181,6 +182,7 @@ class CaseServiceImpl(
                 activeRuntimes::get,
                 { id -> findById(id)?.status },
                 ::storeEvent,
+                onTurnEnded = ::replayScheduledRestart,
             )
         }
 
@@ -456,11 +458,12 @@ class CaseServiceImpl(
                     .collect {
                         // Re-check: a subscriber may have reconnected or a new message may
                         // have arrived (status back to RUNNING) during the grace period.
-                        if (activeRuntimes.containsKey(caseId) &&
+                        if (activeRuntimes[caseId] === runtime &&
                             runtime.subscriptionCount.value == 0 &&
-                            runtime.statusFlow.value == CaseStatus.IDLE
+                            runtime.statusFlow.value == CaseStatus.IDLE &&
+                            !runtime.hasScheduledRestart()
                         ) {
-                            activeRuntimes.remove(caseId)
+                            if (!activeRuntimes.remove(caseId, runtime)) return@collect
                             // The room of an evicted case holds nothing worth keeping: its hands are suggestions
                             // about a conversation nobody is watching, and its dismissed hands would never be freed.
                             forgetRoom(caseId)
@@ -582,9 +585,29 @@ class CaseServiceImpl(
         }
         caseLaunchGate?.requireAccepting(caseId)
         val runtime = getCaseRuntime(caseId)
-        val postedContent =
-            if (rerunOf != null) contentForRerun(runtime, caseId, actor, content, rerunOf) else content
-        postMessage(runtime, caseId, actor, postedContent, answerToEventId, postedContext, rerunOf)
+        if (rerunOf == null) {
+            postMessage(runtime, caseId, actor, content, answerToEventId, postedContext, null)
+            return
+        }
+        runtime.editLock.withLock {
+            val postedContent = contentForRerun(runtime, caseId, actor, content, rerunOf)
+            val restart = CaseRuntime.RestartRequest(actor, postedContent, rerunOf, postedContext)
+            if (!runtime.scheduleRestartIfRunning(restart)) {
+                postMessage(runtime, caseId, actor, postedContent, null, postedContext, rerunOf)
+                return
+            }
+            val stopped = try {
+                stopFamily(caseId, runtime, keepRequestOf = runtime)
+            } catch (error: Exception) {
+                runtime.cancelScheduledRestart(restart)
+                throw error
+            }
+            runtime.armScheduledRestart(restart)
+            stopped.filter { it !== runtime }.forEach { storeAndEmitWarn(it, RERUN_STOPPED_MESSAGE) }
+        }
+        // All edit-triggered Stop passes are over. Don't hold the edit lock while writing the
+        // replay: the user must be able to cancel its admission even during a blocked store.
+        replayScheduledRestart(runtime)
     }
 
     /**
@@ -704,6 +727,67 @@ class CaseServiceImpl(
         handRaiseRegistry?.clear(caseId)
     }
 
+    private fun storeAndEmitWarn(runtime: CaseRuntime, message: String) {
+        runCatching {
+            runtime.emitEvent(storeEvent(WarnEvent(namespaceId = runtime.namespaceId, caseId = runtime.id, message = message)))
+        }.onFailure { error -> logger.error(error) { "Could not warn case ${runtime.id} about its edited message" } }
+    }
+
+    private fun warnRestartStopped(runtime: CaseRuntime) {
+        if (!runtime.isKillRequested() && findById(runtime.id)?.status?.isTerminal() != true) {
+            storeAndEmitWarn(runtime, RERUN_STOPPED_MESSAGE)
+        }
+    }
+
+    private fun closeAbandonedRestart(runtime: CaseRuntime, restart: CaseRuntime.LaunchedRestart) {
+        runCatching { runtime.closeAbandonedTurn(restart) }
+            .onFailure { error -> logger.error(error) { "Could not close abandoned restart in case ${runtime.id}" } }
+    }
+
+    private fun finalizeAbandonedRestart(runtime: CaseRuntime): Boolean {
+        val restart = runtime.takeAbandonedRestart() ?: return false
+        closeAbandonedRestart(runtime, restart)
+        return true
+    }
+
+    private fun replayScheduledRestart(runtime: CaseRuntime) {
+        val (request, owner) = synchronized(runtime) {
+            if (activeRuntimes[runtime.id] !== runtime || hasRunningExecutions(listOf(runtime.id))) return
+            val request = runtime.takeScheduledRestart() ?: return
+            request to runtime.claimAdmission()
+        }
+        if (owner == null) {
+            storeAndEmitWarn(runtime, "Another turn started before the edited message could be run again. Send it again.")
+            return
+        }
+        try {
+            runtime.publishStatus(CaseStatus.PENDING)
+            if (!runtime.ownsAdmission(owner) || activeRuntimes[runtime.id] !== runtime) {
+                warnRestartStopped(runtime)
+                return
+            }
+            if (runtime.conversationSnapshot().none { it.id == request.rerunOf }) {
+                runtime.claimCancelPending()?.let(runtime::publishStatus)
+                storeAndEmitWarn(runtime, "The edited message is no longer part of the conversation; it was not run again.")
+                return
+            }
+            postMessage(runtime, runtime.id, request.actor, request.content, null, request.sessionContext, request.rerunOf, owner)
+        } catch (error: Exception) {
+            val restart = runtime.takeRestartMarker(owner)
+                ?: runtime.takeRestartMessageId()?.let { CaseRuntime.LaunchedRestart(owner, it) }
+            restart?.let { closeAbandonedRestart(runtime, it) }
+            if (runtime.ownsAdmission(owner)) {
+                runCatching { runtime.claimCancelPending()?.let(runtime::publishStatus) }
+                    .onFailure { error.addSuppressed(it) }
+            }
+            logger.error(error) { "Could not replay edited message in case ${runtime.id}" }
+            storeAndEmitWarn(runtime, "The edited message could not be run again: ${error.message}")
+        } finally {
+            runtime.takeRestartMessageId()
+            runtime.releaseAdmission(owner)
+        }
+    }
+
     private fun postMessage(
         runtime: CaseRuntime,
         caseId: UUID,
@@ -712,8 +796,25 @@ class CaseServiceImpl(
         answerToEventId: UUID?,
         sessionContext: Map<String, Any?>?,
         rerunOf: UUID?,
+        owner: CaseRuntime.Admission? = null,
     ) {
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+        fun addMessageForTurn(parts: List<MessageContent>): Boolean {
+            val ready = runtime.addUserMessage(actor, parts, answerToEventId, sessionContext, rerunOf, owner)
+            if (!ready) warnRestartStopped(runtime)
+            return ready
+        }
+
+        fun launchMessageTurn(): Boolean {
+            if (owner != null && !runtime.markRestartLaunched(owner)) {
+                runtime.takeRestartMessageId()?.let { closeAbandonedRestart(runtime, CaseRuntime.LaunchedRestart(owner, it)) }
+                warnRestartStopped(runtime)
+                return false
+            }
+            launchRun(runtime, owner)
+            return true
+        }
 
         // Resolve prompt commands — a single user input may expand to multiple sequential
         // commands (e.g. a /prompt alias). Each resolved command becomes a separate agent
@@ -734,7 +835,7 @@ class CaseServiceImpl(
                     }
                 } catch (e: PromptResolutionException) {
                     logger.warn(e) { "Prompt resolution failed for case $caseId: ${e.message}" }
-                    runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
+                    if (!addMessageForTurn(content)) return
                     runtime.emitEvent(
                         storeEvent(
                             WarnEvent(
@@ -748,7 +849,7 @@ class CaseServiceImpl(
                     // an AgentSelectedEvent. Without run(), the runtime has a pending
                     // AgentSelectedEvent in its history but no execution loop to process it,
                     // leaving the case blocked in PENDING status forever.
-                    launchRun(runtime)
+                    launchMessageTurn()
                     return
                 }
             } else {
@@ -779,28 +880,21 @@ class CaseServiceImpl(
 
         when {
             resolvedCommands.isNullOrEmpty() -> {
-                runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
+                if (!addMessageForTurn(content)) return
             }
 
             else -> {
                 // First command goes as the initial user message (with any non-text parts).
                 // Subsequent commands are enqueued: the runtime drains them one-by-one after
                 // each agent turn completes, injecting each as a fresh user message.
-                runtime.addUserMessage(
-                    actor,
-                    annotations + MessageContent.Text(resolvedText(resolvedCommands.first())) + otherParts,
-                    answerToEventId,
-                    sessionContext,
-                    rerunOf,
-                )
+                if (!addMessageForTurn(annotations + MessageContent.Text(resolvedText(resolvedCommands.first())) + otherParts)) return
                 resolvedCommands.drop(1).forEach { cmd ->
-                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))))
+                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))), owner)
                 }
             }
         }
 
-        // run() is self-guarding via an AtomicBoolean — launch unconditionally.
-        launchRun(runtime)
+        if (!launchMessageTurn()) return
         // A turn starts: the observer of the room stops looking, and the agent the message names, if it had its hand
         // up, has been answered.
         roomObserverService?.cancel(caseId)
@@ -845,9 +939,6 @@ class CaseServiceImpl(
         // Same author only: the identity of the actor is the user id, for the message as well as for its re-run.
         if (target.actor.id != actor.id) {
             throw AccessDeniedException("Only the author of a message can re-run it")
-        }
-        if (hasRunningExecutions(listOf(caseId))) {
-            throw ConflictException("A run is in progress in this case, wait for it to end before re-running a message")
         }
         if (runtime.conversationSnapshot().none { it.id == rerunOf }) {
             throw ConflictException("Message $rerunOf is no longer part of the conversation")
@@ -1305,7 +1396,7 @@ class CaseServiceImpl(
         // work with the full agent response available (e.g. naming refinement on 2nd turn).
         if (newStatus == CaseStatus.IDLE && postProcess) {
             val runtime = activeRuntimes[caseId]
-            if (runtime != null) {
+            if (runtime != null && !runtime.hasScheduledRestart()) {
                 val events = caseEventService.findByParent(caseId).effectiveConversation()
                 triggerNamingIfNeeded(
                     case = updated,
@@ -1352,11 +1443,25 @@ class CaseServiceImpl(
         val runtime =
             activeRuntimes[caseId]
                 ?: throw ResourceNotFoundException("No active case runtime found: $caseId")
+        runtime.editLock.withLock {
+            stopFamily(caseId, runtime).forEach { storeAndEmitWarn(it, RERUN_STOPPED_MESSAGE) }
+        }
+    }
+
+    internal var beforeFinalizeAbandoned: (CaseRuntime) -> Unit = {}
+
+    private fun stopFamily(caseId: UUID, runtime: CaseRuntime, keepRequestOf: CaseRuntime? = null): Set<CaseRuntime> {
         logger.info { "Interrupting case: $caseId" }
         val family = caseRepository.findActiveDescendants(caseId).mapNotNull { activeRuntimes[it.id] } + runtime
+        val stoppedRestarts = mutableSetOf<CaseRuntime>()
         // Mark every runtime interrupted before unblocking any waiting model call. With a gate, a
         // launch admitted but not running yet is cancelled in the same pass.
-        family.forEach { if (gatedRuns != null) gatedRuns.cancelAdmitted(it) else it.requestInterrupt() }
+        family.forEach {
+            synchronized(it) {
+                if (it !== keepRequestOf && it.cancelScheduledRestart()) stoppedRestarts.add(it)
+                if (gatedRuns != null) gatedRuns.cancelAdmitted(it) else it.requestInterrupt()
+            }
+        }
         if (usageConfig.enabled) runCostService?.stop(caseId)
         // Cancel the running turns, so an agent waiting in a tool or an LLM stream stops now. Only once
         // every runtime is marked: a cancelled child ends IDLE, which completes its parent's delegation.
@@ -1366,11 +1471,17 @@ class CaseServiceImpl(
         gatedRuns?.let { gated ->
             family.forEach {
                 gated.interrupt(it)
-                it.requestInterrupt()
+                synchronized(it) {
+                    if (it !== keepRequestOf && it.cancelScheduledRestart()) stoppedRestarts.add(it)
+                    it.requestInterrupt()
+                }
                 it.cancelInterruptedTurn()
             }
         }
         if (gatedRuns == null) family.forEach { it.claimCancelPending()?.let(it::publishStatus) }
+        family.forEach(beforeFinalizeAbandoned)
+        family.filterTo(stoppedRestarts, ::finalizeAbandonedRestart)
+        return stoppedRestarts
     }
 
     /**
@@ -1394,6 +1505,7 @@ class CaseServiceImpl(
         logger.info { "Killing case: $caseId" }
         val runtime = activeRuntimes[caseId]
         if (gatedRuns != null) gatedRuns.kill(caseId, runtime) else runtime?.requestKill()
+        runtime?.let(::finalizeAbandonedRestart)
         if (usageConfig.enabled) runCostService?.stop(caseId)
         forgetRoom(caseId)
         handleStatusChange(caseId, CaseStatus.KILLED)
@@ -1517,12 +1629,26 @@ class CaseServiceImpl(
             "Cannot resume sub-case $subCaseId: its previous turn is still ending, try again."
         }
         caseLaunchGate?.requireAccepting(subCaseId)
-        runtime.addUserMessage(actor, listOf(MessageContent.Text("@$agentName $task")))
+        val content = listOf(MessageContent.Text("@$agentName $task"))
         // A launch gate marks the queued turn PENDING itself. Without one, the turn starts asynchronously:
         // mark it queued now, in memory (run() publishes RUNNING), so that the delegation waiting on this
         // sub-case does not take the IDLE left by its previous turn for the end of this one.
-        if (gatedRuns == null) runtime.claimPending()
-        launchRun(runtime)
+        if (gatedRuns == null) {
+            val owner = runtime.claimAdmission()
+                ?: throw IllegalStateException("Sub-case $subCaseId is no longer available to resume")
+            try {
+                runtime.addUserMessage(actor, content)
+                launchRun(runtime, owner)
+            } catch (error: Exception) {
+                if (runtime.ownsAdmission(owner)) runtime.claimCancelPending()
+                throw error
+            } finally {
+                runtime.releaseAdmission(owner)
+            }
+        } else {
+            runtime.addUserMessage(actor, content)
+            launchRun(runtime)
+        }
         logger.info { "Sub-case $subCaseId resumed under parent $parentCaseId, agent=$agentName" }
         return runtime
     }
@@ -1603,7 +1729,11 @@ class CaseServiceImpl(
                             "${(System.nanoTime() - scheduledAtNanos) / 1_000_000}ms"
                     }
                 }
-                if (activeRuntimes[runtime.id] === runtime) runtime.run(owner)
+                try {
+                    if (activeRuntimes[runtime.id] === runtime) runtime.run(owner)
+                } finally {
+                    if (isActive) replayScheduledRestart(runtime)
+                }
             }
         }
     }
@@ -1625,6 +1755,7 @@ class CaseServiceImpl(
                     killSingleCase(caseId)
                 } else {
                     gatedRuns.stopForShutdown(runtime)
+                    finalizeAbandonedRestart(runtime)
                     // Stopping this process is not a user Kill: its workspace survives, so an
                     // unfinished conversation accepts a fresh instruction after the restart.
                     if (!getById(caseId).status.isTerminal()) {
@@ -1761,6 +1892,8 @@ class CaseServiceImpl(
         }
 
     companion object : KLogging() {
+        internal const val RERUN_STOPPED_MESSAGE = "The edited message was not run again: the case was stopped."
+
         /** User messages after which an existing case summary is refreshed. */
         internal const val SUMMARY_REFRESH_USER_MESSAGES = 3
 
