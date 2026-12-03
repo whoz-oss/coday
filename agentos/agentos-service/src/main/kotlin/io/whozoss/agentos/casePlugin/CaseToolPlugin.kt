@@ -23,6 +23,7 @@ import java.util.UUID
  * - [ClearContextTool] (`ClearContext`): stops sending the earlier turns of the current case to the LLM.
  * - [CompactContextTool] (`CompactContext`): the same, replacing them by a summary written by the calling agent.
  *   Neither modifies the case history, see [io.whozoss.agentos.caseEvent.sinceContextReset].
+ * - [CurrentCaseTool] (`CurrentCase`): gives the ids of the current case and of its namespace.
  *
  * Like [io.whozoss.agentos.redirect.RedirectToolPlugin], this class is NOT annotated
  * with `@Component`: it is instantiated as a `@Bean` in [CasePluginConfiguration], so that the
@@ -32,15 +33,15 @@ import java.util.UUID
  *
  * An admin creates an [io.whozoss.agentos.integrationConfig.IntegrationConfig] of type `CASE` and
  * assigns it to the relevant [io.whozoss.agentos.agentConfig.AgentConfig] via `integrations`.
- * The six tools are provided by every config. To grant only some of them, the agent names them in its
+ * The seven tools are provided by every config. To grant only some of them, the agent names them in its
  * `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps the config to `null` receives
- * all six.
+ * all seven.
  *
  * ## Configuration
  *
  * - `includesTechnicalEvents`: read side, shape of the transcript returned by `ReadCase`.
  * - `agents` / `deniedAgents`: start side, shared by both starter tools. They have no effect on `ReadCase`,
- *   `ShareCase`, `ClearContext` or `CompactContext`.
+ *   `ShareCase`, `ClearContext`, `CompactContext` or `CurrentCase`.
  *
  * Starting a case for another user is not a parameter: it is a tool of its own, which an agent has to be
  * granted, and the service additionally requires the calling user to be ADMIN of the namespace.
@@ -107,6 +108,7 @@ class CaseToolPlugin(
             ),
             ClearContextTool(configName = configName),
             CompactContextTool(configName = configName),
+            CurrentCaseTool(configName = configName),
         )
     }
 
@@ -119,7 +121,7 @@ class CaseToolPlugin(
                 {
                   "type": "object",
                   "title": "Case Plugin Configuration",
-                  "description": "Lets an agent work with other cases of the namespace: read the transcript of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. An agent can be granted only some of the six tools by naming them in its integrations.",
+                  "description": "Lets an agent work with other cases of the namespace: read the transcript of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). An agent can be granted only some of the seven tools by naming them in its integrations.",
                   "properties": {
                     "includesTechnicalEvents": {
                       "type": "boolean",
