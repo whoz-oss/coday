@@ -86,6 +86,12 @@ open class Neo4jCaseRepository(
             .findActiveDescendants(caseId.toString())
             .map { it.toDomain() }
 
+    override fun findDescendants(caseId: UUID): List<Case> =
+        caseNodeNeo4jRepository
+            .findDescendants(caseId.toString())
+            .map { it.toDomain() }
+            .distinctBy { it.id }
+
     override fun countAncestorDepth(caseId: UUID): Int = caseNodeNeo4jRepository.countAncestorDepth(caseId.toString())
 
     override fun linkParentToChild(

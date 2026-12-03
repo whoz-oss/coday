@@ -216,6 +216,55 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
             descendants.map { it.id } shouldBe listOf(child.id)
         }
 
+        "findDescendants returns empty list when case has no children" {
+            val ns = namespaceRepo.save(namespace())
+            val root = repo.save(case(ns.id))
+            repo.findDescendants(root.id).shouldBeEmpty()
+        }
+
+        "findDescendants returns multi-level descendants whatever their status, leaves first" {
+            val ns = namespaceRepo.save(namespace())
+            val root = repo.save(case(ns.id))
+            val child = repo.save(case(ns.id).copy(parentCaseId = root.id))
+            val killed = repo.save(case(ns.id, CaseStatus.KILLED).copy(parentCaseId = root.id))
+            val grandchild = repo.save(case(ns.id, CaseStatus.ERROR).copy(parentCaseId = child.id))
+            repo.linkParentToChild(root.id, child.id)
+            repo.linkParentToChild(root.id, killed.id)
+            repo.linkParentToChild(child.id, grandchild.id)
+
+            val descendants = repo.findDescendants(root.id)
+
+            descendants.map { it.id }.toSet() shouldBe setOf(child.id, killed.id, grandchild.id)
+            descendants shouldHaveSize 3
+            // grandchild is at depth 2: it must come before its parent
+            descendants.indexOfFirst { it.id == grandchild.id } shouldBe 0
+        }
+
+        "findDescendants excludes soft-deleted descendants and the root itself" {
+            val ns = namespaceRepo.save(namespace())
+            val root = repo.save(case(ns.id))
+            val kept = repo.save(case(ns.id).copy(parentCaseId = root.id))
+            val removed = repo.save(case(ns.id).copy(parentCaseId = root.id))
+            repo.linkParentToChild(root.id, kept.id)
+            repo.linkParentToChild(root.id, removed.id)
+            repo.delete(removed.id)
+
+            repo.findDescendants(root.id).map { it.id } shouldBe listOf(kept.id)
+        }
+
+        "findDescendants does not reach the siblings or the parent of the case" {
+            val ns = namespaceRepo.save(namespace())
+            val root = repo.save(case(ns.id))
+            val child = repo.save(case(ns.id).copy(parentCaseId = root.id))
+            val sibling = repo.save(case(ns.id).copy(parentCaseId = root.id))
+            val grandchild = repo.save(case(ns.id).copy(parentCaseId = child.id))
+            repo.linkParentToChild(root.id, child.id)
+            repo.linkParentToChild(root.id, sibling.id)
+            repo.linkParentToChild(child.id, grandchild.id)
+
+            repo.findDescendants(child.id).map { it.id } shouldBe listOf(grandchild.id)
+        }
+
         "scheduledPromptId round-trips through toDomain/fromDomain" {
             val ns = namespaceRepo.save(namespace())
             val spId = UUID.randomUUID()

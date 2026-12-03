@@ -380,12 +380,30 @@ class CaseServiceImpl(
         namespaceId: UUID,
     ): List<Case> = caseRepository.findConcerningUserInNamespace(userId, namespaceId)
 
-    override fun delete(id: UUID): Boolean {
-        if (activeRuntimes.containsKey(id)) {
-            killSingleCase(id)
+    /**
+     * Deletes [id] and its whole subtree of sub-cases, whatever their status: the sub-cases of a deleted case must
+     * not survive as top-level cases. Descendants go first (leaves first), so that a failure half-way never leaves a
+     * visible sub-case under a removed parent. Not transactional on purpose: killing a runtime has side effects
+     * (SSE, coroutine cancellation) that a rollback could not undo.
+     *
+     * Returns false, and deletes nothing, when [id] is unknown or already removed.
+     */
+    override fun delete(id: UUID): Boolean =
+        when (findById(id)) {
+            null -> false
+            else -> {
+                caseRepository.findDescendants(id).forEach { descendant -> deleteSingle(descendant.id) }
+                deleteSingle(id)
+            }
         }
-        forgetRoom(id)
-        return caseRepository.delete(id)
+
+    /** Kills the runtime of [caseId] when it is live, drops the state of its room, then soft-deletes it. */
+    private fun deleteSingle(caseId: UUID): Boolean {
+        if (activeRuntimes.containsKey(caseId)) {
+            killSingleCase(caseId)
+        }
+        forgetRoom(caseId)
+        return caseRepository.delete(caseId)
     }
 
     override fun deleteByParent(parentId: UUID): Int {

@@ -705,6 +705,38 @@ describe('CaseShellComponent', () => {
       expect(routerMock.navigate).toHaveBeenCalled()
     })
 
+    it('navigates away when the active case is a descendant of the deleted case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const grandchild = { ...caseWith('grandchild'), parentCaseId: 'child' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'grandchild' }, [parent, child, grandchild])
+
+      component['onDeleteRequested']('parent')
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+    })
+
+    it('does not navigate when the active case is the parent of the deleted sub-case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'parent' }, [parent, child])
+
+      component['onDeleteRequested']('child')
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+
+    it('does not navigate when the active case is a sibling of the deleted sub-case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const sibling = { ...caseWith('sibling'), parentCaseId: 'parent' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'sibling' }, [parent, child, sibling])
+
+      component['onDeleteRequested']('child')
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+
     it('does not navigate when the deleted case is not the active one', () => {
       const component = makeComponent({ ns: NS_ID, case: 'active-1' })
 
