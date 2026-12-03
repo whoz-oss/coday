@@ -1,7 +1,30 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.notification.admin.NotificationChannelSetting
+import io.whozoss.agentos.notification.admin.NotificationSettingRepository
+import io.whozoss.agentos.notification.admin.NotificationTypeSetting
+import io.whozoss.agentos.sdk.notification.NotificationChannelId
+import io.whozoss.agentos.sdk.notification.NotificationTypeId
 import java.time.Instant
 import java.util.UUID
+
+/** In-memory [NotificationSettingRepository], for specs without a database. */
+class InMemoryNotificationSettingRepository : NotificationSettingRepository {
+    val channels = linkedMapOf<NotificationChannelId, NotificationChannelSetting>()
+    val types = linkedMapOf<NotificationTypeId, NotificationTypeSetting>()
+
+    override fun findChannelSettings() = channels.values.toList()
+
+    override fun findTypeSettings() = types.values.toList()
+
+    override fun saveChannelSetting(setting: NotificationChannelSetting) {
+        channels[setting.channelId] = setting
+    }
+
+    override fun saveTypeSetting(setting: NotificationTypeSetting) {
+        types[setting.typeId] = setting
+    }
+}
 
 /** In-memory [NotificationRepository] with the visibility rules of the Neo4j one, for specs without a database. */
 class InMemoryNotificationRepository : NotificationRepository {
@@ -37,6 +60,21 @@ class InMemoryNotificationRepository : NotificationRepository {
     }
 
     override fun findDeliveries(notificationId: UUID) = deliveries.values.filter { it.notificationId == notificationId }
+
+    override fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ) = visible(userId, now).firstOrNull { it.id == id }
+
+    override fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification> =
+        notifications.values
+            .filter { it.idempotencyKey == idempotencyKey && it.resolvedAt == null }
+            .map { it.copy(resolvedAt = now, readAt = it.readAt ?: now) }
+            .onEach { notifications[it.id] = it }
 
     override fun findInbox(
         userId: UUID,

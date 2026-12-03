@@ -60,6 +60,30 @@ class NotificationPreferenceResolverSpec :
             resolver.defaultEnabled(category, sms) shouldBe false
         }
 
+        "the default of the instance wins over the default of the category, in both directions" {
+            val category = category(inApp to NotificationDefaultPolicy.OPT_OUT, sms to NotificationDefaultPolicy.OPT_IN)
+
+            resolver.defaultEnabled(category, inApp, instanceDefault = false) shouldBe false
+            resolver.defaultEnabled(category, sms, instanceDefault = true) shouldBe true
+            resolver.effective(category, inApp, null, instanceDefault = false) shouldBe false
+            resolver.effective(category, sms, null, instanceDefault = true) shouldBe true
+        }
+
+        "without a default of the instance the default of the category applies" {
+            val category = category(inApp to NotificationDefaultPolicy.OPT_OUT)
+
+            resolver.effective(category, inApp, null, instanceDefault = null) shouldBe true
+            resolver.effective(category, sms, null, instanceDefault = null) shouldBe false
+        }
+
+        "the choice of the user wins over the default of the instance and the default of the category" {
+            val category = category(inApp to NotificationDefaultPolicy.OPT_OUT, sms to NotificationDefaultPolicy.OPT_IN)
+
+            resolver.effective(category, inApp, userOverride = true, instanceDefault = false) shouldBe true
+            resolver.effective(category, inApp, userOverride = false, instanceDefault = true) shouldBe false
+            resolver.effective(category, sms, userOverride = false, instanceDefault = true) shouldBe false
+        }
+
         "a type without a visibility condition is visible to everybody" {
             resolver.isVisible(type(), user()) shouldBe true
         }

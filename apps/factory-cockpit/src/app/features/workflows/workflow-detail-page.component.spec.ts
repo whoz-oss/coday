@@ -389,7 +389,11 @@ describe('WorkflowDetailPageComponent', () => {
     const { host, fixture } = await setup(api)
     const before = fixture.componentInstance.state.definition()
     query<HTMLButtonElement>(host, '[data-delete-workflow]').click()
-    response.error({ status, code: 'WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN', message: 'An active run pins this version.' })
+    response.error({
+      status,
+      code: 'WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN',
+      message: 'An active run pins this version.',
+    })
     fixture.detectChanges()
     expect(query(host, '[data-delete-error]').textContent).toContain('An active run pins this version.')
     expect(query(host, '[data-delete-error]').textContent).toContain('WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN')
@@ -472,7 +476,9 @@ describe('WorkflowDetailPageComponent', () => {
 
   it('saving a new version from an archived definition never sends registryStatus', async () => {
     const api = createApi({
-      getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, version: '1.0.0', registryStatus: 'DEPRECATED' })),
+      getWorkflowDefinition: jest
+        .fn()
+        .mockReturnValue(of({ ...FULL_DEF, version: '1.0.0', registryStatus: 'DEPRECATED' })),
     })
     const { host, fixture } = await setup(api)
     query<HTMLButtonElement>(host, '[data-edit-workflow]').click()

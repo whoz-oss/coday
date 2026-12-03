@@ -12,6 +12,9 @@ import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.service.WorkflowService
+import io.whozoss.factory.workflow.service.CreateWorkflowRunService
+import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
+import io.whozoss.factory.workflow.service.RunIdentity
 import io.whozoss.factory.workstream.domain.Workstream
 import io.whozoss.factory.workstream.domain.WorkstreamStatus
 import io.whozoss.factory.workstream.persistence.Neo4jWorkstreamRepository
@@ -52,6 +55,12 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
 
     @Autowired
     private lateinit var workflowRepository: WorkflowRepository
+
+    @Autowired
+    private lateinit var createRunService: CreateWorkflowRunService
+
+    @Autowired
+    private lateinit var relaunchService: RelaunchWorkflowRunService
 
     @Autowired
     private lateinit var workflowEvidence: WorkflowEvidenceRepository
@@ -293,7 +302,7 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `all reads and retry leave an unmapped namespace uninitialized`() {
+    fun `all reads retry and relaunch leave an unmapped namespace uninitialized`() {
         val paths = listOf(
             "$base/workflows",
             "$base/workflows/wf-missing",
@@ -314,6 +323,13 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         )
         assertThat(retry.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
         assertThat(errorCode(retry.body)).isEqualTo("WORKFLOW_NOT_FOUND")
+        val relaunch = post(
+            "$base/workflows/wf-missing/relaunch?namespaceId=$secondNamespace",
+            emptyMap<String, Any?>(),
+            "key",
+        )
+        assertThat(relaunch.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
+        assertThat(errorCode(relaunch.body)).isEqualTo("WORKFLOW_NOT_FOUND")
         assertThat(workstreamRepository.findDomainsByNamespace(scope.organizationId, secondNamespace)).isEmpty()
     }
 
@@ -607,6 +623,114 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(response.statusCode).isEqualTo(HttpStatus.FORBIDDEN)
         assertThat(errorCode(response.body)).isEqualTo("WORKSTREAM_NAMESPACE_MAPPING_INVALID")
     }
+
+    private fun createRelaunchSource(key: String = "source"): String {
+        registerDefinition()
+        val response = post("$base/workflows", mapOf("workflowType" to "wf-svc", "title" to "Original"), key)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        return data(response.body)["workflowId"] as String
+    }
+
+    @Test
+    fun `relaunch creates an independent run`() {
+        val source = createRelaunchSource()
+        val response = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(response.body)["workflowId"]).isNotEqualTo(source)
+        assertThat(data(response.body)["sourceWorkflowId"]).isEqualTo(source)
+    }
+
+    @Test
+    fun `relaunch replays after the source is renamed`() {
+        val source = createRelaunchSource()
+        val first = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(first.body)["workflowId"] as String
+        workflowService.renameWorkflow(scope, namespace, source, "Renamed")
+        val replay = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("idempotent", true)
+    }
+
+    @Test
+    fun `relaunch rejects a changed payload for the same key`() {
+        val source = createRelaunchSource()
+        val first = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "relaunch")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val changed = post("$base/workflows/$source/relaunch", mapOf("title" to "Different"), "relaunch")
+        assertThat(changed.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(errorCode(changed.body)).isEqualTo("WORKFLOW_IDENTITY_CONFLICT")
+    }
+
+    @Test
+    fun `relaunch enforces the workstream boundary`() {
+        val source = createRelaunchSource()
+        val configured = workstreamRepository.findDomain(scope, scope.workstreamId)!!
+        workstreamRepository.save(scope, configured.copy(allowedWorkflowTypes = listOf("other")))
+        val before = workflowRepository.listInstances(scope, namespace).size
+        val denied = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "denied")
+        assertThat(denied.statusCode).isEqualTo(HttpStatus.FORBIDDEN)
+        assertThat(errorCode(denied.body)).isEqualTo("WORKSTREAM_BOUNDARY_VIOLATION")
+        assertThat(workflowRepository.listInstances(scope, namespace)).hasSize(before)
+    }
+
+    @Test
+    fun `relaunch namespaces the target id by authenticated user`() {
+        val source = createRelaunchSource("id-source")
+        val response = post("$base/workflows/$source/relaunch", emptyMap<String, Any?>(), "id-key")
+        val expected = createRunService.workflowIdFor(
+            scope, namespace, RunIdentity.Relaunch(source), "svc:$TEST_USER_ID:id-key",
+        )
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(response.body)["workflowId"]).isEqualTo(expected)
+    }
+
+    @Test
+    fun `different users can relaunch the same source with the same key`() {
+        val source = createRelaunchSource("users-source")
+        val overrides = RelaunchWorkflowRunService.RelaunchOverrides()
+        val first = relaunchService.prepare(scope, namespace, source, overrides, "svc:user-a:k")
+        val second = relaunchService.prepare(scope, namespace, source, overrides, "svc:user-b:k")
+        val createdA = relaunchService.execute(scope, namespace, "user-a", first, null)
+        val createdB = relaunchService.execute(scope, namespace, "user-b", second, null)
+        assertThat(createdA.status).isEqualTo(201)
+        assertThat(createdB.status).isEqualTo(201)
+        assertThat(first.targetWorkflowId).isNotEqualTo(second.targetWorkflowId)
+    }
+
+    private fun assertInvalidRelaunch(body: Map<String, Any?>, key: String?) {
+        val source = createRelaunchSource("bad-source")
+        val before = workflowRepository.listInstances(scope, namespace).size
+        val result = post("$base/workflows/$source/relaunch", body, key)
+        assertThat(result.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(errorCode(result.body)).isEqualTo("INVALID_START_REQUEST")
+        assertThat(workflowRepository.listInstances(scope, namespace)).hasSize(before)
+    }
+
+    @Test
+    fun `relaunch rejects an unknown field`() = assertInvalidRelaunch(mapOf("unknown" to true), "bad-request")
+
+    @Test
+    fun `relaunch rejects namespace in the body`() = assertInvalidRelaunch(mapOf("namespaceId" to namespace), "bad")
+
+    @Test
+    fun `relaunch rejects a non-string title`() = assertInvalidRelaunch(mapOf("title" to 1), "bad-request")
+
+    @Test
+    fun `relaunch rejects an oversized title`() = assertInvalidRelaunch(mapOf("title" to "x".repeat(201)), "bad")
+
+    @Test
+    fun `relaunch rejects oversized instructions`() =
+        assertInvalidRelaunch(mapOf("initialRequest" to "x".repeat(4001)), "bad")
+
+    @Test
+    fun `relaunch rejects a missing key`() = assertInvalidRelaunch(emptyMap(), null)
+
+    @Test
+    fun `relaunch rejects a malformed key`() = assertInvalidRelaunch(emptyMap(), "bad/key")
+
+    @Test
+    fun `relaunch rejects an oversized key`() = assertInvalidRelaunch(emptyMap(), "x".repeat(129))
 
     // ----- request_agent_retry --------------------------------------------
 

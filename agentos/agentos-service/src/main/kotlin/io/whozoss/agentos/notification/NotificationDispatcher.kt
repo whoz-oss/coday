@@ -1,5 +1,7 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.notification.admin.NotificationInstancePolicy
+import io.whozoss.agentos.notification.admin.NotificationPolicySnapshot
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
 import io.whozoss.agentos.notification.channel.NotificationChannelRegistry
 import io.whozoss.agentos.sdk.notification.NotificationEvent
@@ -25,8 +27,12 @@ import java.time.Instant
  *    the recipient returns the original notification as a duplicate, with no side effect.
  * 3. Each channel other than the inbox is attempted on its own: a failing one is recorded as a retryable failure
  *    (with a safe reason code, never the exception message) and neither blocks the others nor touches the inbox item.
- *    There is no retry loop yet: no such channel exists in this lot.
+ *    There is no retry loop yet: no such channel exists in this lot. The channel receives the configuration the
+ *    administrator stored for it (decrypted, never logged), or null when none is stored.
  * 4. When the inbox delivery was accepted, the recipient's stream is woken up.
+ *
+ * It is also the [NotificationResolver]: resolving a key marks the notifications recorded under it, and wakes the
+ * stream of the recipients who can see them with an update signal.
  */
 @Service
 @ConditionalOnExpression(NOTIFICATION_NEO4J_CONDITION)
@@ -36,9 +42,11 @@ class NotificationDispatcher(
     private val recorder: NotificationRecorder,
     private val repository: NotificationRepository,
     private val channelRegistry: NotificationChannelRegistry,
+    private val instancePolicy: NotificationInstancePolicy,
     private val broadcaster: NotificationBroadcaster,
     private val clock: Clock,
-) : NotificationEventPublisher {
+) : NotificationEventPublisher,
+    NotificationResolver {
     override fun publish(event: NotificationEvent): NotificationPublishReceipt {
         requireNotNull(catalog.type(event.typeId)) { "Unknown notification type '${event.typeId.value}'" }
         requireNotNull(userService.findByIds(listOf(event.recipientUserId)).firstOrNull()) {
@@ -63,7 +71,8 @@ class NotificationDispatcher(
         event: NotificationEvent,
         recorded: RecordedNotification,
     ): NotificationPublishReceipt {
-        val deliveries = recorded.deliveries.map { attempt(event, recorded, it) }
+        val policy = instancePolicy.snapshot()
+        val deliveries = recorded.deliveries.map { attempt(event, recorded, it, policy) }
         val inAppAccepted =
             deliveries.any { it.channelId == NotificationIds.IN_APP && it.state == NotificationDeliveryState.ACCEPTED }
         if (inAppAccepted) {
@@ -72,11 +81,29 @@ class NotificationDispatcher(
         return NotificationPublishReceipt(recorded.notification.id, duplicate = false)
     }
 
+    override fun resolve(idempotencyKey: String): Int {
+        val resolved = repository.resolveByIdempotencyKey(idempotencyKey, Instant.now(clock))
+        resolved.forEach { notification ->
+            // Same rule as the creation signal: only a notification the recipient can see is worth a wake-up.
+            val inApp =
+                repository
+                    .findDeliveries(notification.id)
+                    .any { it.channelId == NotificationIds.IN_APP && it.state == NotificationDeliveryState.ACCEPTED }
+            if (inApp) {
+                broadcaster.publish(
+                    NotificationSignal(notification.recipientUserId, notification.id, NotificationSignalKind.UPDATED),
+                )
+            }
+        }
+        return resolved.size
+    }
+
     /** Attempts a delivery that was recorded as eligible and not yet tried; leaves every other one as recorded. */
     private fun attempt(
         event: NotificationEvent,
         recorded: RecordedNotification,
         delivery: NotificationDelivery,
+        policy: NotificationPolicySnapshot,
     ): NotificationDelivery {
         val pending =
             delivery.state == NotificationDeliveryState.RETRYABLE_FAILURE &&
@@ -100,7 +127,7 @@ class NotificationDispatcher(
                                 createdAt = recorded.notification.createdAt,
                                 idempotencyKey = event.idempotencyKey,
                             ),
-                            null,
+                            policy.configuration(delivery.channelId),
                         )
                     } catch (e: Exception) {
                         // Only the class goes to the log: the message may carry configuration or content.

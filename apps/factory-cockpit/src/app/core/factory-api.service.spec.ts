@@ -359,6 +359,61 @@ describe('FactoryApiService', () => {
   })
 
   describe('governed action POSTs', () => {
+    it('posts a continuation with the exact body, encoded ids, namespace and idempotency key', () => {
+      let result: unknown
+      service
+        .continueAgent(
+          'wf/1',
+          'step/1',
+          { namespaceId: 'ns-1', pauseEventId: 'pause-1', expectedRevision: 4, message: 'Keep going' },
+          'continue-key-1'
+        )
+        .subscribe((value) => (result = value))
+
+      const request = http.expectOne(
+        (r) => r.url === '/api/factory/workflows/wf%2F1/steps/step%2F1/agent-continuations'
+      )
+      expect(request.request.method).toBe('POST')
+      expect(request.request.body).toEqual({
+        namespaceId: 'ns-1',
+        pauseEventId: 'pause-1',
+        expectedRevision: 4,
+        message: 'Keep going',
+      })
+      expect(request.request.headers.get('Idempotency-Key')).toBe('continue-key-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({
+        data: {
+          workflowId: 'wf/1',
+          stepId: 'step/1',
+          attemptId: 'attempt-1',
+          pauseEventId: 'pause-1',
+          status: 'accepted',
+          idempotent: false,
+        },
+      })
+
+      expect(result).toEqual(expect.objectContaining({ status: 'accepted', idempotent: false }))
+    })
+
+    it('sends a continuation without message when none is provided', () => {
+      service
+        .continueAgent('wf-1', 'build', { namespaceId: 'ns-1', pauseEventId: 'pause-1', expectedRevision: 4 }, 'key-2')
+        .subscribe()
+
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1/steps/build/agent-continuations')
+      expect(request.request.body).toEqual({ namespaceId: 'ns-1', pauseEventId: 'pause-1', expectedRevision: 4 })
+      request.flush({ data: {} })
+    })
+
+    it('rejects a continuation without a namespace before any request is made', () => {
+      expect(() =>
+        service.continueAgent('wf-1', 'build', { namespaceId: '  ', pauseEventId: 'p', expectedRevision: 1 }, 'key-3')
+      ).toThrow('requires namespaceId')
+      http.expectNone(() => true)
+    })
+
     it('answers an AgentOS queryUser question through the standard answer projection', () => {
       service.answerAgentQuestion('wf/1', 'q/1', { stepId: 'build', answer: 'Option A' }, 'ns-1').subscribe()
 
@@ -967,6 +1022,15 @@ describe('FactoryApiService', () => {
 
       expect(error).toEqual(expect.objectContaining({ code: 'WORKFLOW_DEFINITION_NOT_FOUND', status: 404 }))
     })
+  })
+
+  it('posts an encoded relaunch with namespace and idempotency key', () => {
+    service.relaunchWorkflowRun('wf/1', { namespaceId: 'ns-1', title: 'New' }, 'key-1').subscribe()
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/relaunch')
+    expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'New' })
+    expect(request.request.headers.get('Idempotency-Key')).toBe('key-1')
+    expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+    request.flush({ data: { workflowId: 'new', namespaceId: 'ns-1', sourceWorkflowId: 'wf/1' } })
   })
 
   describe('workflow launch', () => {

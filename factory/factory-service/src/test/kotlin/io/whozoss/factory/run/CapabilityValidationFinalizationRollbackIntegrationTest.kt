@@ -33,6 +33,7 @@ import io.whozoss.factory.sdk.spi.StepValidationContext
 import io.whozoss.factory.sdk.spi.StepValidationVerdict
 import io.whozoss.factory.workflow.domain.ResponsibilityKind
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
@@ -138,7 +139,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             eventId = "runtime-idle-1",
             status = "IDLE",
         )
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")),
             runtimeProof,
         )
@@ -248,7 +249,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
     }
 
     @Test
-    fun `session routes NEEDS_RESEARCH through Searcher and completes rearmed attempt on generations one two three`() {
+    fun `session parks NEEDS_RESEARCH after releasing occupancy and completes resumed attempt N+1 on generations one and two`() {
         assertAcceptedAfterTimeout(AgentStepResultStatus.NEEDS_RESEARCH, researchSession = true)
     }
 
@@ -317,7 +318,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             val binding = firstArg<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>()
             CaseHandle(binding.caseId, binding.namespaceId, false)
         }
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Indeterminate("OBSERVATION_TIMEOUT", mapOf("source" to "test-timeout")),
             null,
         )
@@ -409,7 +410,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             assertThat(attempts.find(scope, namespace, testWorkflowId, step.id, attemptId)!!.revision).isEqualTo(committed.revision)
             assertThat(evidenceRepository.list(scope, namespace, testWorkflowId).filter { it.kind == "agent-result" }).hasSize(1)
             verify(exactly = 1) { adapter.startTurn(any<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>(), any(), any()) }
-            verify(exactly = 1) { adapter.observeTurnResult(any(), any(), any(), any()) }
+            verify(exactly = 1) { adapter.observeTurnResult(any(), any(), any(), any(), any()) }
             return
         }
         val preflightOrder = mutableListOf<String>()
@@ -480,7 +481,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
         }
         assertThat(occupancyRepository.find(terminal.occupancyResourceIdentity!!)!!.status)
             .isEqualTo(if (resultStatus == null) io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.ACTIVE else io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.RELEASED)
-        verify(exactly = if (resultStatus == null) 2 else 1) { adapter.observeTurnResult(any(), any(), any(), any()) }
+        verify(exactly = if (resultStatus == null) 2 else 1) { adapter.observeTurnResult(any(), any(), any(), any(), any()) }
         verify(exactly = 2) { acceptedResultService.acceptedResult(scope, namespace, testWorkflowId, step.id, attemptId) }
     }
 
@@ -508,7 +509,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
         ))).isTrue()
         val identity = io.whozoss.factory.worktree.LocalWorktreeResourceIdentityResolver().resolve(worktreeRoot)
         val observed = mutableListOf<DurableAgentAttempt>()
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } answers {
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } answers {
             val turn = firstArg<io.whozoss.factory.adapter.agentos.TurnToken>()
             val current = attempts.findByWorkflow(scope, namespace, workflow).single { it.attemptId == turn.attemptId }
             val active = occupancyRepository.find(identity)!!
@@ -545,22 +546,52 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             mockk<io.whozoss.factory.workflow.sse.WorkflowSseHub>(relaxed = true),
             transactionManager = transactionManager, needsResearchRouter = router,
         )
+
+        // 1. NEEDS_RESEARCH parks the step: the proof is preserved, NO Searcher is spawned, the occupation is released.
+        val parked = session.runSession(scope, namespace, workflow, worktreeRoot)
+        assertThat(parked.status).isEqualTo(WorkflowStatuses.NEEDS_RESEARCH)
+        assertThat(parked.steps.single().status).isEqualTo(WorkflowStatuses.NEEDS_RESEARCH)
+        assertThat(observed).hasSize(1)
+        assertThat(observed.single().occupancyGeneration).isEqualTo(1L)
+        assertThat(attempts.findByWorkflow(scope, namespace, workflow)).hasSize(1)
+        assertThat(attempts.find(scope, namespace, workflow, step.id, firstAttemptId)!!.failureCode).isEqualTo("AGENT_NEEDS_RESEARCH")
+        assertThat(occupancyRepository.find(identity)!!.generation).isEqualTo(1L)
+        assertThat(occupancyRepository.find(identity)!!.status).isEqualTo(io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.RELEASED)
+        val proof = evidenceRepository.list(scope, namespace, workflow, step.id)
+            .filter { it.kind == io.whozoss.factory.capability.NeedsResearchRouter.NEEDS_RESEARCH_EVIDENCE_KIND }
+        assertThat(proof).hasSize(1)
+        assertThat(proof.single().facts["attemptId"]).isEqualTo(firstAttemptId)
+        verify(exactly = 1) { adapter.startTurn(any<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>(), any(), any()) }
+
+        // 2. The governed human resumption registers attempt N+1 on the same case family and re-arms the step.
+        val successorId = router.resume(
+            scope, namespace, workflow, step,
+            CapabilityOutcome.AgentNeedsResearch(step.id, "Writer", firstAttemptId, "result-$firstAttemptId", "research result"),
+            "Repository access fixed.", "alice",
+        )
+        assertThat(successorId).isEqualTo(CapabilityExecutionService.retryAttemptId(workflow, step.id, 2))
+        val parkedState = workflowRepository.findStepStates(scope, namespace, workflow).single { it.stepId == step.id }
+        workflowRepository.upsertStepState(
+            scope,
+            parkedState.copy(status = WorkflowStatuses.READY, payload = parkedState.payload - "completedAt"),
+        )
+
+        // 3. Re-running the session completes the successor on the next occupation generation.
         val completed = session.runSession(scope, namespace, workflow, worktreeRoot)
-        assertThat(completed.status).isEqualTo("completed")
-        assertThat(completed.steps.single().status).isEqualTo("completed")
-        assertThat(observed).hasSize(3)
-        assertThat(observed.map { it.agentName }).containsExactly("Writer", "Searcher", "Writer")
-        assertThat(observed.map { it.occupancyGeneration }).containsExactly(1L, 2L, 3L)
+        assertThat(completed.status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(completed.steps.single().status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(observed).hasSize(2)
+        assertThat(observed.map { it.agentName }).containsExactly("Writer", "Writer")
+        assertThat(observed.map { it.occupancyGeneration }).containsExactly(1L, 2L)
         assertThat(observed.map { it.environmentRef }.distinct()).containsExactly("$parentRun-env")
         assertThat(observed.last().attemptNumber).isEqualTo(2)
-        assertThat(observed.last().attemptId).isEqualTo(CapabilityExecutionService.retryAttemptId(workflow, step.id, 2))
+        assertThat(observed.last().attemptId).isEqualTo(successorId)
+        assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.agentName }).doesNotContain("Searcher")
+        assertThat(attempts.find(scope, namespace, workflow, step.id, successorId)!!.status).isEqualTo(AgentAttemptStatus.SUCCEEDED)
         assertThat(attempts.find(scope, namespace, workflow, step.id, firstAttemptId)!!.failureCode).isEqualTo("AGENT_NEEDS_RESEARCH")
-        observed.drop(1).forEach { row ->
-            assertThat(attempts.find(scope, namespace, workflow, row.stepId, row.attemptId)!!.status).isEqualTo(AgentAttemptStatus.SUCCEEDED)
-        }
-        assertThat(occupancyRepository.find(identity)!!.generation).isEqualTo(3L)
+        assertThat(occupancyRepository.find(identity)!!.generation).isEqualTo(2L)
         assertThat(occupancyRepository.find(identity)!!.status).isEqualTo(io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.RELEASED)
-        verify(exactly = 3) { adapter.startTurn(any<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>(), any(), any()) }
+        verify(exactly = 2) { adapter.startTurn(any<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>(), any(), any()) }
     }
 
     private class InjectedFinalizationFailure : RuntimeException("injected after durable attempt finalization")

@@ -13,6 +13,7 @@ function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
   const tokens = overrides.tokens === undefined ? 1000 : overrides.tokens
   return {
     id,
+    governed: true,
     title: `Run ${id}`,
     project: 'ns-1',
     namespaceId: 'ns-1',

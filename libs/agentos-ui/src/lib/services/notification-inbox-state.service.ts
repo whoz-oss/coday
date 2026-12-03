@@ -16,9 +16,9 @@ export const NOTIFICATION_POLL_INTERVAL_MS = 60_000
 /**
  * State of the notification bell and its inbox panel.
  *
- * The unread count is fetched when the bell starts, when the global stream (re)connects, and when it signals a new
- * notification; a signal also reloads the list when the panel is open. The stream carries no content: everything shown
- * comes from the inbox endpoints. Errors are logged, never thrown at the view: a bell that fails shows what it had.
+ * The unread count is fetched when the bell starts, when the global stream (re)connects, and when it signals a new or
+ * a changed notification; a signal also reloads the list when the panel is open. The stream carries no content:
+ * everything shown comes from the inbox endpoints. Errors are logged, never thrown at the view: a bell that fails shows what it had.
  */
 @Injectable({ providedIn: 'root' })
 export class NotificationInboxStateService {
@@ -41,7 +41,7 @@ export class NotificationInboxStateService {
     this.started = true
 
     this.refreshCount()
-    merge(this.globalStream.connected$, this.globalStream.notificationSignals$)
+    merge(this.globalStream.connected$, this.globalStream.notificationSignals$, this.globalStream.notificationUpdates$)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.refresh())
   }

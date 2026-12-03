@@ -38,6 +38,13 @@ export interface CancelIntent {
   reason?: string
 }
 
+/** Intent to continue an agent paused on its iteration limit, fenced on the pause event and the attempt revision. */
+export interface ContinueAgentIntent {
+  stepId: string
+  pauseEventId: string
+  expectedRevision: number
+}
+
 export interface ContinueCostIntent {
   expectedThreshold?: number
 }
@@ -78,6 +85,9 @@ export class ActionBarComponent {
   readonly resumingResearchStepId = input<string | null>(null)
   readonly retryingStepId = input<string | null>(null)
   readonly retryFeedback = input<StepFeedback | null>(null)
+  /** Steps whose agent continuation is in flight; only the matching step's Continue button is disabled. */
+  readonly continuingAgentStepIds = input<ReadonlySet<string>>(new Set())
+  readonly continueAgentFeedback = input<StepFeedback | null>(null)
   readonly researchResumptionFeedback = input<StepFeedback | null>(null)
 
   readonly reply = output<ReplyIntent>()
@@ -86,6 +96,7 @@ export class ActionBarComponent {
   readonly agentQuestionAnswered = output<AgentQuestionAnswerIntent>()
   readonly retryRequested = output<RetryIntent>()
   readonly researchResumptionRequested = output<ResearchResumptionIntent>()
+  readonly continueAgentRequested = output<ContinueAgentIntent>()
   readonly cancelAttempt = output<CancelIntent>()
   readonly continueCost = output<ContinueCostIntent>()
   readonly stopCost = output<void>()
@@ -97,6 +108,9 @@ export class ActionBarComponent {
   )
   protected readonly agentQuestions = computed(() =>
     this.agentQuestionsInput().filter((question) => !question.answered)
+  )
+  protected readonly continueAgentActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'continue_agent')
   )
   protected readonly retryActions = computed(() => this.allowedActions().filter((action) => action.type === 'retry'))
   protected readonly researchResumptionActions = computed(() =>
@@ -175,6 +189,29 @@ export class ActionBarComponent {
       expectedRevision: action.expectedRevision,
       additionalContext,
     })
+  }
+
+  protected requestContinueAgent(action: AllowedAction): void {
+    if (!action.stepId || !action.pauseEventId || action.expectedRevision === undefined) return
+    if (this.isContinuingAgent(action)) return
+    this.continueAgentRequested.emit({
+      stepId: action.stepId,
+      pauseEventId: action.pauseEventId,
+      expectedRevision: action.expectedRevision,
+    })
+  }
+
+  /** True while the continuation of THIS action's step is in flight (another step's request never matters). */
+  protected isContinuingAgent(action: AllowedAction): boolean {
+    return !!action.stepId && this.continuingAgentStepIds().has(action.stepId)
+  }
+
+  /** Backend explanation of the iteration-limit pause of the action's step, with a generic fallback. */
+  protected continueAgentExplanation(action: AllowedAction): string {
+    const blocker = this.blockers().find(
+      (candidate) => candidate.stepId === action.stepId && candidate.details === 'MAX_ITERATIONS_REACHED'
+    )
+    return blocker?.label ?? 'The agent is paused. Continue to let it finish.'
   }
 
   protected requestCancel(action: AllowedAction): void {

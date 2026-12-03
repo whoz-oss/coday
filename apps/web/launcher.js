@@ -2,8 +2,9 @@
  * Pure helpers of the coday-web launcher (no side effects at import time).
  * Tested with `node --test` (see launcher.test.js, run by the `web:test` Nx target).
  */
+import { lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync } from 'fs';
 import { homedir } from 'os';
-import { join, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 
 /**
  * Decide how to run: `nx` (generated workspace, one pane per process) or `managed` (everything in the
@@ -97,6 +98,36 @@ export function parseWorkspaceDir(stdout) {
  */
 export function nxArgs() {
   return ['run', 'coday:status', '--parallel=5', '--outputStyle=tui'];
+}
+
+/**
+ * Make `<workspaceDir>/node_modules/nx` a link to the launcher's own Nx package, so that Nx's `resolveNx(workspace)`
+ * finds THIS Nx and never hands over to another one installed above the config directory (#1605). Recreated on every
+ * launch: the dlx cache path changes with each version. A directory junction on Windows (no admin rights needed).
+ * Never deletes a real directory: only a previous link is replaced.
+ * Returns 'created' | 'unchanged'; throws on failure (the caller warns and carries on).
+ */
+export function pinNx(workspaceDir, nxPackageDir, platform = process.platform) {
+  const modulesDir = join(workspaceDir, 'node_modules');
+  const linkPath = join(modulesDir, 'nx');
+  const target = resolve(nxPackageDir);
+  mkdirSync(modulesDir, { recursive: true });
+
+  let existing;
+  try {
+    existing = lstatSync(linkPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  if (existing) {
+    if (!existing.isSymbolicLink()) throw new Error(`${linkPath} exists and is not a link`);
+    if (resolve(dirname(linkPath), readlinkSync(linkPath)) === target) return 'unchanged';
+    unlinkSync(linkPath);
+  }
+
+  symlinkSync(target, linkPath, platform === 'win32' ? 'junction' : 'dir');
+  return 'created';
 }
 
 /** Environment of the Nx process: no daemon, no cloud, no cache. */

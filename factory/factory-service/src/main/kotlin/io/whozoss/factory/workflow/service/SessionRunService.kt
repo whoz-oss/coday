@@ -85,6 +85,12 @@ private class SessionProgress {
     /** Poll state of a step parked in `waiting_external` (scoped to its current execution). */
     val polls = HashMap<String, Map<String, Any?>>()
 
+    /**
+     * Steps whose definition declares `outcomeTransitions.needsResearch.return`: a `needs_research` verdict of one
+     * of them is evaluated by the durable outcome router before the run can be sealed (like a configured FAIL).
+     */
+    var needsResearchReturnSteps: Set<String> = emptySet()
+
     /** Persisted payload of a step state: timings plus bounded intermediate question. */
     fun payload(stepId: String): Map<String, Any?> = buildMap {
         startedAt[stepId]?.let { put("startedAt", it) }
@@ -192,11 +198,11 @@ class SessionRunService(
      */
     private val transactionManager: PlatformTransactionManager? = null,
     /**
-     * Optional automatic NEEDS_RESEARCH → Searcher router (Lot E). When present,
-     * a step whose authoritative result is `NEEDS_RESEARCH` is routed to a
-     * Searcher turn and re-armed on the same worktree, instead of stalling.
-     * Pure unit tests may omit it and the step then simply stays blocked in
-     * `needs_research` (never sealed as failed).
+     * Optional NEEDS_RESEARCH proof preserver. When present, a step whose authoritative result is `NEEDS_RESEARCH`
+     * gets its append-only `needs-research` evidence item persisted (the item the governed `resume_research`
+     * relies on). Factory never spawns an undeclared agent: the step is parked in `needs_research` and either
+     * its declared `outcomeTransitions.needsResearch.return` routes it, or a human resumes it.
+     * Pure unit tests may omit it; the step is then parked without the proof item (never sealed as failed).
      */
     private val needsResearchRouter: NeedsResearchRouter? = null,
     /**
@@ -311,6 +317,9 @@ class SessionRunService(
         check(steps.none { it.outcomeTransitions != null } || outcomeTransitionService != null) { "OUTCOME_ROUTER_UNAVAILABLE" }
         outcomeTransitionService?.initialize(scope, namespaceId, workflowId, steps)
         val statuses = loadProgress(scope, namespaceId, workflowId, steps)
+        statuses.needsResearchReturnSteps = steps
+            .filter { it.responsibility.kind == ResponsibilityKind.AGENT && it.outcomeTransitions?.needsResearch?.action == "return" }
+            .mapTo(HashSet()) { it.id }
         // A user Stop is final for the run, and it is recognised BEFORE the workspace pre-check: a run
         // already stuck by a Stop must be sealed `cancelled` even when its workspace prerequisites would
         // now fail, and sealing never dispatches anything.
@@ -921,19 +930,27 @@ class SessionRunService(
             }
         }
         var terminal = classify(execution.outcome)
-        // Lot E: an authoritative NEEDS_RESEARCH verdict BLOCKS the step (its
-        // dependants are not launched) but NEVER seals the run as FAILED. The
-        // engine routes a Searcher attempt and, once the research is available,
-        // re-arms the step as a brand-new attempt on the same worktree.
+        // An authoritative NEEDS_RESEARCH verdict BLOCKS the step (its dependants are not launched) but NEVER seals
+        // the run as FAILED, and no undeclared agent is spawned. The append-only proof is preserved, then the step
+        // is parked in `needs_research`: the outcome router replays a declared `needsResearch.return` at the next
+        // iteration, otherwise the step waits for the governed human `resume_research`.
         if (execution.outcome is CapabilityOutcome.AgentNeedsResearch) {
-            val reArmed = routeNeedsResearch(scope, namespaceId, workflowId, step, execution.outcome, repoRoot, ticket)
-            transition(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, expectedRevision)
-            val resultingStatus = if (reArmed) WorkflowStatuses.READY else WorkflowStatuses.NEEDS_RESEARCH
-            setStatus(scope, namespaceId, workflowId, step.id, resultingStatus, statuses)
-            outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId,
-                WorkflowStatuses.NEEDS_RESEARCH, execution.attemptId, execution.evidenceId)
-            recordStepEvidence(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, execution, statuses)
-            return resultingStatus
+            if (executionId != null) {
+                val durableExecution = repository.findStepStates(scope, namespaceId, workflowId).single { it.stepId == step.id }
+                    .payload["execution"] as? Map<*, *>
+                check(durableExecution?.get("executionId") == executionId) { "EXECUTION_GENERATION_FENCED" }
+            }
+            val parkNeedsResearch = {
+                needsResearchRouter?.preserveProof(scope, namespaceId, workflowId, step, execution.outcome)
+                transition(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, expectedRevision)
+                setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.NEEDS_RESEARCH, statuses)
+                outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId,
+                    WorkflowStatuses.NEEDS_RESEARCH, execution.attemptId, execution.evidenceId)
+                recordStepEvidence(scope, namespaceId, workflowId, step, WorkflowStatuses.NEEDS_RESEARCH, execution, statuses)
+            }
+            // Same atomicity as finalizeStep for an opted-in ledger; legacy behavior otherwise.
+            if (executionId != null) newTransaction { parkNeedsResearch() } else parkNeedsResearch()
+            return WorkflowStatuses.NEEDS_RESEARCH
         }
         // Auto-oracles: once the step's own capability has succeeded, run every
         // oracle definition whose `applicable` conditions match this
@@ -1274,33 +1291,6 @@ class SessionRunService(
     }
 
     /**
-     * Routes a NEEDS_RESEARCH step to a Searcher attempt and re-arms the initial
-     * attempt on the same worktree. Returns `true` when the step was re-armed
-     * (and must be re-run), `false` when it stays blocked.
-     */
-    private fun routeNeedsResearch(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-        step: WorkflowStepDefinition,
-        outcome: CapabilityOutcome.AgentNeedsResearch,
-        repoRoot: Path,
-        ticket: String?,
-    ): Boolean {
-        val router = needsResearchRouter ?: return false
-        return runCatching {
-            router.route(scope, namespaceId, workflowId, step, outcome) { searcherStep ->
-                capabilityExecutionService.resolveAndRecord(scope, namespaceId, workflowId, searcherStep, repoRoot, ticket)
-            }.reArmed
-        }.getOrElse { error ->
-            logger.warn(error) {
-                "NEEDS_RESEARCH routing failed for step '${step.id}' of workflow '$workflowId'; leaving it blocked"
-            }
-            false
-        }
-    }
-
-    /**
      * Resolves the steps suspended on a human interaction from the durable
      * `human_interactions` journal: a closed interaction with `approve` completes
      * the step, any other decision fails it. Returns false when at least one step
@@ -1477,6 +1467,10 @@ class SessionRunService(
                 progress.statuses[stepId] = WorkflowStatuses.WAITING_HUMAN
                 progress.waitingQuestions[stepId] = buildMap {
                     update.questionRef?.let { put("questionRef", it) }
+                    update.waitKind?.let { put("waitKind", it) }
+                    update.agentName?.let { put("agentName", it) }
+                    update.maxIterationsReached?.let { put("maxIterationsReached", it) }
+                    update.toolName?.let { put("toolName", it) }
                     update.text?.let { put("text", it) }
                     update.type?.let { put("type", it) }
                     if (update.options.isNotEmpty()) put("options", update.options)
@@ -1834,6 +1828,12 @@ class SessionRunService(
                 progress.statuses.values.none { it == WorkflowStatuses.RUNNING } -> WorkflowStatuses.CANCELLED
             // A configured failure is evaluated by the durable router before the run can be sealed.
             progress.executions.isNotEmpty() && progress.statuses.values.any { it == WorkflowStatuses.FAILED } -> WorkflowStatuses.RUNNING
+            // Same for a NEEDS_RESEARCH of a step that declares `needsResearch.return`: the router replays it (or
+            // escalates to `waiting_human`, handled by the first rule) at the next iteration. A step WITHOUT that
+            // declaration is not matched here, so it keeps the `needs_research` status below.
+            progress.executions.isNotEmpty() && progress.statuses.any { (id, status) ->
+                status == WorkflowStatuses.NEEDS_RESEARCH && id in progress.needsResearchReturnSteps
+            } && progress.statuses.values.none { it == WorkflowStatuses.FAILED || it == WorkflowStatuses.CANCELLED } -> WorkflowStatuses.RUNNING
             progress.statuses.values.any { it == WorkflowStatuses.NEEDS_RESEARCH } &&
                 progress.statuses.values.none {
                     it == WorkflowStatuses.FAILED || it == WorkflowStatuses.CANCELLED ||

@@ -1,8 +1,8 @@
 package io.whozoss.agentos.notification
 
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.notification.admin.NotificationInstancePolicy
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
-import io.whozoss.agentos.notification.channel.NotificationChannelRegistry
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
 import io.whozoss.agentos.sdk.notification.catalog.NotificationCategoryDescriptor
@@ -18,18 +18,22 @@ import java.time.Instant
  *
  * The catalog is built from code and plugins only; the user's explicit choices are laid over it. Reading it never
  * writes, and a choice equal to the default is never stored: sending `enabled = null` deletes the row.
+ *
+ * What an administrator turned off is not shown and cannot be chosen: a disabled type, and a channel that is disabled,
+ * not configured or failing. The choices already stored for them are kept and apply again when it is turned back on.
  */
 @Service
 @ConditionalOnExpression(NOTIFICATION_NEO4J_CONDITION)
 class NotificationPreferenceService(
     private val catalog: NotificationCatalogRegistry,
-    private val channelRegistry: NotificationChannelRegistry,
+    private val instancePolicy: NotificationInstancePolicy,
     private val resolver: NotificationPreferenceResolver,
     private val repository: NotificationPreferenceRepository,
     private val clock: Clock,
 ) {
     fun catalog(user: User): NotificationCatalogDto {
-        val available = channelRegistry.available().associateBy { it.descriptor.id }
+        val policy = instancePolicy.snapshot()
+        val available = policy.availableChannels().associateBy { it.descriptor.id }
         val overrides = repository.findByUser(user.id).associate { (it.typeId to it.channelId) to it.enabled }
 
         val categories =
@@ -37,7 +41,9 @@ class NotificationPreferenceService(
                 val types =
                     catalog
                         .types()
-                        .filter { it.categoryId == category.id && resolver.isVisible(it, user) }
+                        .filter {
+                            it.categoryId == category.id && policy.isTypeEnabled(it.id) && resolver.isVisible(it, user)
+                        }
                         .mapNotNull { type ->
                             val channels =
                                 type.allowedChannels
@@ -45,10 +51,11 @@ class NotificationPreferenceService(
                                     .sortedBy { it.value }
                                     .map { channelId ->
                                         val override = overrides[type.id to channelId]
+                                        val instanceDefault = policy.instanceDefault(type.id, channelId)
                                         NotificationTypeChannelDto(
                                             channelId = channelId.value,
-                                            enabled = resolver.effective(category, channelId, override),
-                                            defaultEnabled = resolver.defaultEnabled(category, channelId),
+                                            enabled = resolver.effective(category, channelId, override, instanceDefault),
+                                            defaultEnabled = resolver.defaultEnabled(category, channelId, instanceDefault),
                                             overridden = override != null,
                                         )
                                     }
@@ -84,19 +91,24 @@ class NotificationPreferenceService(
      * Validates every change first, so that a bad pair leaves nothing written, then applies them. Returns the catalog
      * as it is after the update.
      *
-     * @throws BadRequestException on a type that is unknown, or a channel the type does not allow or that is not registered.
+     * @throws BadRequestException on a type that is unknown or turned off by an administrator, or a channel the type
+     * does not allow or that is not available.
      */
     fun update(
         user: User,
         changes: List<NotificationPreferenceChangeDto>,
     ): NotificationCatalogDto {
+        val policy = instancePolicy.snapshot()
         val validated =
             changes.map { change ->
                 val type =
                     catalog.type(NotificationTypeId(change.typeId))
                         ?: throw BadRequestException("Unknown notification type '${change.typeId}'")
                 val channelId = NotificationChannelId(change.channelId)
-                if (channelId !in type.allowedChannels || channelRegistry.find(channelId) == null) {
+                if (channelId !in type.allowedChannels ||
+                    !policy.isChannelAvailable(channelId) ||
+                    !policy.isTypeEnabled(type.id)
+                ) {
                     throw BadRequestException("Channel '${change.channelId}' is not available for '${change.typeId}'")
                 }
                 Triple(type.id, channelId, change.enabled)

@@ -120,8 +120,9 @@ sealed interface CapabilityOutcome {
      * The worker proved (through the authoritative result channel) that the step
      * is BLOCKED for missing research. The proof (summary / findings / artifacts /
      * claims) is preserved, the dependants are NOT launched and the step is NEVER
-     * converted into a terminal `FAIL`. The engine routes the step to a Searcher
-     * attempt, then re-arms it as a brand-new attempt on the same worktree.
+     * converted into a terminal `FAIL`: the step either returns to an upstream step
+     * via `outcomeTransitions.needsResearch.return`, or waits in `needs_research`
+     * for governed human resumption (`resume_research`).
      */
     data class AgentNeedsResearch(
         val stepId: String,

@@ -53,6 +53,11 @@ class CaseEventSseController(
      */
     private val presenceRegistry: CasePresenceRegistry? = null,
     private val userService: UserService? = null,
+    /**
+     * The hands the invited agents have raised in a case. Optional, like [presenceRegistry]: a controller built
+     * without it simply serves no hand raises.
+     */
+    private val handRaiseRegistry: CaseHandRaiseRegistry? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
 
@@ -125,6 +130,9 @@ class CaseEventSseController(
 
         // Presence: a viewer of a shared case is told who else is there, and told again whenever that changes.
         if (collaborative) startPresenceJob(scope = scope, caseId = caseId, emitter = emitter)
+
+        // Hand raises: a viewer of a shared case is told which invited agents have their hand up, now and on change.
+        if (collaborative) startHandRaiseJob(scope = scope, caseId = caseId, emitter = emitter)
 
         emitter.onCompletion {
             logger.debug { "SSE emitter completed for case $caseId" }
@@ -266,6 +274,55 @@ class CaseEventSseController(
         }
     }
 
+    /**
+     * Sends the hands raised in the case, now and on each change, as a `case-hand-raises` frame:
+     * `{"handRaises": [{"agentName": ..., "reason": ..., "raisedAt": <ISO-8601>}]}`, empty when no hand is up. The frame
+     * always carries the complete current list, so a client replaces what it holds.
+     *
+     * The subscription to the changes is taken first (UNDISPATCHED: it is in place when the launch returns), then the
+     * first frame is requested, so that a change between the two is not lost, which is also what makes a client that
+     * connects or reconnects see the hands already up. Changes only wake a single sender, through a conflated
+     * channel: the frames are written one at a time and each reads the registry at the moment it is written, so a
+     * burst of changes costs at most one more frame and an old frame never overtakes a newer one.
+     */
+    private fun startHandRaiseJob(scope: CoroutineScope, caseId: UUID, emitter: SseEmitter) {
+        val registry = handRaiseRegistry ?: return
+        val wakeUps = Channel<Unit>(Channel.CONFLATED)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            registry.changes(caseId).collect { wakeUps.trySend(Unit) }
+        }
+        scope.launch {
+            try {
+                wakeUps.trySend(Unit) // the initial snapshot
+                for (ignored in wakeUps) {
+                    emitter.send(
+                        SseEmitter
+                            .event()
+                            .name(CASE_HAND_RAISES_CHANNEL)
+                            .data(
+                                mapOf(
+                                    "handRaises" to
+                                        registry.list(caseId).map {
+                                            mapOf(
+                                                "agentName" to it.agentName,
+                                                "reason" to it.reason,
+                                                "raisedAt" to it.raisedAt.toString(),
+                                            )
+                                        },
+                                ),
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.debug { "Failed to send the hand raises of case $caseId: ${e.message}" }
+                emitter.completeWithError(e)
+                scope.cancel()
+            }
+        }
+    }
+
     private fun sendIfNew(event: CaseEvent, emittedEventIds: MutableSet<UUID>, emitter: SseEmitter) {
         if (emittedEventIds.add(event.id)) sendEvent(event, emitter)
     }
@@ -300,6 +357,9 @@ class CaseEventSseController(
 
         /** The frame naming the people present on a shared case, next to the case events. */
         const val CASE_PRESENCE_CHANNEL = "case-presence"
+
+        /** The frame carrying the hands the invited agents have raised, next to the case events. */
+        const val CASE_HAND_RAISES_CHANNEL = "case-hand-raises"
         private const val LIVE_BUFFER_CAPACITY = 100
     }
 }

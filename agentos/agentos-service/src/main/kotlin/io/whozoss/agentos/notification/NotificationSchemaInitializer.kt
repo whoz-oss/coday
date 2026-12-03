@@ -37,6 +37,8 @@ class NotificationSchemaInitializer(
                     "FOR (n:Notification) ON (n.recipientUserId, n.createdAt)",
                 "notification_expires_at" to
                     "CREATE INDEX notification_expires_at IF NOT EXISTS FOR (n:Notification) ON (n.expiresAt)",
+                "notification_idempotency_key" to
+                    "CREATE INDEX notification_idempotency_key IF NOT EXISTS FOR (n:Notification) ON (n.idempotencyKey)",
                 "notification_delivery_id_unique" to
                     "CREATE CONSTRAINT notification_delivery_id_unique IF NOT EXISTS " +
                     "FOR (d:NotificationDelivery) REQUIRE d.id IS UNIQUE",
@@ -52,6 +54,18 @@ class NotificationSchemaInitializer(
                 "notification_preference_user" to
                     "CREATE INDEX notification_preference_user IF NOT EXISTS " +
                     "FOR (p:NotificationPreference) ON (p.userId)",
+                "notification_channel_setting_id_unique" to
+                    "CREATE CONSTRAINT notification_channel_setting_id_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationChannelSetting) REQUIRE s.id IS UNIQUE",
+                "notification_channel_setting_channel_unique" to
+                    "CREATE CONSTRAINT notification_channel_setting_channel_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationChannelSetting) REQUIRE s.channelId IS UNIQUE",
+                "notification_type_setting_id_unique" to
+                    "CREATE CONSTRAINT notification_type_setting_id_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationTypeSetting) REQUIRE s.id IS UNIQUE",
+                "notification_type_setting_type_unique" to
+                    "CREATE CONSTRAINT notification_type_setting_type_unique IF NOT EXISTS " +
+                    "FOR (s:NotificationTypeSetting) REQUIRE s.typeId IS UNIQUE",
             )
     }
 }
