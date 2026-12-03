@@ -409,7 +409,6 @@ class CaseServiceRerunSpec :
                     try {
                         val child = f.service.startSubCase(f.caseId, f.namespaceId, f.agentName, "task", f.userId)
                         testScheduler.runCurrent()
-                        val subscriber = async(start = CoroutineStart.UNDISPATCHED) { child.events.first { false } }
                         val original = f.userMessages(child.id).single()
                         f.service.resumeSubCase(child.id, f.caseId, f.agentName, "queued", f.userId, listOf(f.agentName))
                         f.edit(original.id, "edited", child.id)
@@ -439,7 +438,6 @@ class CaseServiceRerunSpec :
                             stop.await()
                             newer.await()
                         } finally {
-                            subscriber.cancel()
                             release.countDown()
                         }
                         testScheduler.runCurrent()
@@ -587,18 +585,12 @@ class CaseServiceRerunSpec :
                     f.sendWithoutWaiting("one")
                     testScheduler.runCurrent()
                     val original = f.userMessages().single()
-                    val idleObserved = async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(5_000) {
-                            f.service.getCaseRuntime(f.caseId).events.filterIsInstance<CaseStatusEvent>().first { it.status == CaseStatus.IDLE }
-                        }
-                    }
                     block.set(true)
                     val edit = async(Dispatchers.IO) { f.edit(original.id, "edited") }
                     try {
                         reached.await(5, TimeUnit.SECONDS) shouldBe true
                         f.release()
                         testScheduler.runCurrent()
-                        idleObserved.await()
                         f.eventsSeenByRuns.size shouldBe 1
                         f.userMessages().single().id shouldBe original.id
                         f.service.getById(f.caseId).status shouldBe CaseStatus.IDLE
@@ -644,12 +636,12 @@ class CaseServiceRerunSpec :
                         val first = async(Dispatchers.IO) { f.edit(target, "A") }
                         try {
                             reached.await(5, TimeUnit.SECONDS) shouldBe true
+                            val runtime = f.service.getCaseRuntime(f.caseId)
                             val second = async(Dispatchers.IO) {
                                 secondStarted.countDown()
                                 if (stop) f.service.interruptCase(f.caseId) else f.edit(target, "B")
                             }
                             secondStarted.await(5, TimeUnit.SECONDS) shouldBe true
-                            val runtime = f.service.getCaseRuntime(f.caseId)
                             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
                             while (!runtime.editLock.hasQueuedThreads() && !second.isCompleted && System.nanoTime() < deadline) {
                                 Thread.sleep(5)
@@ -859,7 +851,7 @@ internal class RerunFixture(
                     every { getById(userId) } returns user
                 },
             namespaceService = namespaces,
-            caseConfig = CaseConfigProperties(),
+            caseConfig = CaseConfigProperties(idleEvictionGraceMs = Long.MAX_VALUE / 2),
             permissionService = mockk(relaxed = true),
             promptService = mockk(relaxed = true),
             caseNamingService = mockk(relaxed = true),
