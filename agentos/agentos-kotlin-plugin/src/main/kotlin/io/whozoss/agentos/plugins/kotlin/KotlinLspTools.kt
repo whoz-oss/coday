@@ -3,7 +3,7 @@ package io.whozoss.agentos.plugins.kotlin
 import io.whozoss.agentos.sdk.tool.StandardTool
 
 /**
- * The 18 tools of one KOTLIN integration, all working on the Kotlin project of [run].
+ * The 17 tools of one KOTLIN integration, all working on the Kotlin project of [run].
  *
  * @param configName name of the integration config, prefixing every tool name when there is one
  */

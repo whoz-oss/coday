@@ -17,9 +17,8 @@ import java.util.concurrent.CompletableFuture
  *
  * The server also makes requests of its own while it works, and a client has to answer them. lsp4j's answer for a
  * request this class does not implement is an error (`UnsupportedOperationException`, sent as "Internal error"), and the
- * server then fails the request of the plugin that was waiting on it: the trace of a failed `kotlin_lsp_inlay_hints`
- * shows exactly that, a `workspace/configuration` request refused right before the call failed with "Internal error".
- * The ones every client is expected to answer are answered here, with the neutral reply: nothing to configure, nothing
+ * server may then fail the request of the plugin that was waiting on it, with "Internal error" (a refused
+ * `workspace/configuration` request was seen to do exactly that). The ones every client is expected to answer are answered here, with the neutral reply: nothing to configure, nothing
  * to register, nothing to show.
  */
 internal class LspLanguageClient : LanguageClient {

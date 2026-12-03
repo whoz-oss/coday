@@ -8,7 +8,6 @@ import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DocumentDiagnosticParams
 import org.eclipse.lsp4j.DocumentFormattingParams
 import org.eclipse.lsp4j.FormattingOptions
-import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.SignatureHelpParams
@@ -47,7 +46,7 @@ private const val RANGE_REQUIRED = "`startLine`, `startCharacter`, `endLine` and
 
 /**
  * The tools that work on a file or a position, as an editor does: completion, signature help, diagnostics, code actions,
- * formatting, inlay hints. Positions are 0-based, as the LSP protocol. No text search competes with them.
+ * formatting. Positions are 0-based, as the LSP protocol. No text search competes with them.
  */
 internal fun editorTools(
     configName: String?,
@@ -59,7 +58,6 @@ internal fun editorTools(
         diagnosticsTool(configName = configName, run = run),
         codeActionsTool(configName = configName, run = run),
         formattingTool(configName = configName, run = run),
-        inlayHintsTool(configName = configName, run = run),
     )
 
 private fun positionSchema(): String =
@@ -336,46 +334,5 @@ private fun formattingTool(
                         )
                     },
                 )
-        },
-    )
-
-private fun inlayHintsTool(
-    configName: String?,
-    run: KotlinLspRun,
-): StandardTool<RangeInput> =
-    KotlinLspTool<RangeInput>(
-        configName = configName,
-        toolName = "kotlin_lsp_inlay_hints",
-        description =
-            describe(
-                "Get inlay hints for a range in a Kotlin file: inferred types, parameter names, return types.",
-                "Useful to understand implicit types in code with heavy type inference.",
-                "Returns a list of hints with their position and label.",
-            ),
-        inputSchema = rangeSchema(),
-        paramType = RangeInput::class.java,
-        answer = { input, timeoutSeconds ->
-            inRange(run = run, input = input, timeoutSeconds = timeoutSeconds, work = { lsp, uri, range ->
-                val hints =
-                    lsp.textDocument
-                        .inlayHint(InlayHintParams(TextDocumentIdentifier(uri), range))
-                        .awaitResult()
-                        .orEmpty()
-                KotlinToolResult.Success(
-                    text =
-                        hints
-                            .joinToString(separator = "\n") { hint ->
-                                val label =
-                                    if (hint.label.isLeft) {
-                                        hint.label.left
-                                    } else {
-                                        hint.label.right.joinToString(
-                                            separator = "",
-                                        ) { it.value }
-                                    }
-                                "${hint.position.line}:${hint.position.character} $label"
-                            }.ifEmpty { "No inlay hints in range" },
-                )
-            })
         },
     )

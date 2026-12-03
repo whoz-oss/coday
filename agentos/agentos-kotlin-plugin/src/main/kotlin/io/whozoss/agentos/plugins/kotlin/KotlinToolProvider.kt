@@ -14,7 +14,7 @@ import java.nio.file.Path
 /**
  * Tool provider for the KOTLIN integration: a Kotlin language server (LSP) exposed as tools.
  *
- * Exposes 18 tools sharing one [KotlinLspRun] on the configured `projectDirectory` (navigation, search, refactoring,
+ * Exposes 17 tools sharing one [KotlinLspRun] on the configured `projectDirectory` (navigation, search, refactoring,
  * editor tools; see [kotlinLspTools]). No file outside it is read or written, and never a sensitive file.
  *
  * Config is validated by [KotlinConfigParser] on every [provideTools] call, on the configuration merged by name from the

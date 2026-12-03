@@ -92,13 +92,13 @@ class KotlinToolProviderUnitSpec :
             }
         }
 
-        "valid config should return the 18 tools prefixed with the config name, without starting any server" {
+        "valid config should return the 17 tools prefixed with the config name, without starting any server" {
             withTempProject { dir ->
                 // when
                 val tools = provider.provideTools(config = json("""{"projectDirectory": "$dir"}"""), configName = "MY_PROJECT")
 
                 // then
-                tools shouldHaveSize 18
+                tools shouldHaveSize 17
                 tools.all { it.name.startsWith("MY_PROJECT__kotlin_lsp_") } shouldBe true
             }
         }

@@ -52,7 +52,6 @@ private val positionalTools =
         "kotlin_lsp_code_actions",
         "kotlin_lsp_formatting",
         "kotlin_lsp_rename_file",
-        "kotlin_lsp_inlay_hints",
     )
 
 /** A language server stub that answers hovers, for one call; it counts how many times the pool started it. */

@@ -13,7 +13,7 @@ internal interface KotlinToolInput {
 /**
  * One tool of the KOTLIN integration.
  *
- * The 18 tools differ by their input and by the question they ask the server, nothing else: each one is this class
+ * The 17 tools differ by their input and by the question they ask the server, nothing else: each one is this class
  * with its own [answer], built in the `*Tools.kt` files. [answer] is blocking business code returning a
  * [KotlinToolResult]: it validates the input, then asks the server through [KotlinLspRun], which bounds the call by
  * the `timeoutSeconds` of the agent. Running it interruptibly, so that cancelling the case releases the caller and
