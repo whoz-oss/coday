@@ -149,7 +149,7 @@ class ScheduledPromptControllerIntegrationSpec : SuperAdminCallerSpec() {
                     "agentConfigId": "$agentConfigId",
                     "promptContent": "Hello",
                     "name": "my-prompt",
-                    "recurrence": {"unit": "DAY", "timeUtc": "08:00"},
+                    "recurrence": {"unit": "YEAR", "timeUtc": "08:00"},
                     "planning": {"startDate": "2026-01-01", "endType": "NEVER"}
                 }
             """.trimIndent()))
@@ -164,6 +164,35 @@ class ScheduledPromptControllerIntegrationSpec : SuperAdminCallerSpec() {
                     "promptContent": "Hello",
                     "name": "my-prompt",
                     "recurrence": {"unit": "WEEK", "timeUtc": "9:00"},
+                    "planning": {"startDate": "2026-01-01", "endType": "NEVER"}
+                }
+            """.trimIndent()))
+                .andExpect(status().isBadRequest)
+        }
+
+        // interval (#1935): cross-field validation runs on the real HTTP path
+        "POST with a MINUTE interval of 60 returns 400" {
+            mockMvc.perform(postSp(body = """
+                {
+                    "namespaceId": "$namespaceId",
+                    "agentConfigId": "$agentConfigId",
+                    "promptContent": "Hello",
+                    "name": "my-prompt",
+                    "recurrence": {"unit": "MINUTE", "interval": 60, "timeUtc": "08:00"},
+                    "planning": {"startDate": "2026-01-01", "endType": "NEVER"}
+                }
+            """.trimIndent()))
+                .andExpect(status().isBadRequest)
+        }
+
+        "POST with an interval other than 1 on a WEEK recurrence returns 400" {
+            mockMvc.perform(postSp(body = """
+                {
+                    "namespaceId": "$namespaceId",
+                    "agentConfigId": "$agentConfigId",
+                    "promptContent": "Hello",
+                    "name": "my-prompt",
+                    "recurrence": {"unit": "WEEK", "interval": 2, "timeUtc": "08:00"},
                     "planning": {"startDate": "2026-01-01", "endType": "NEVER"}
                 }
             """.trimIndent()))
