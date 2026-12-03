@@ -269,6 +269,133 @@ class WorkflowActionsServiceTest {
         assertThat(result.blockers.none { it.code == WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED }).isTrue()
     }
 
+    // ------------------------------------------------------------------
+    // WZ-36492: a paused agent step (iteration limit / tool confirmation)
+    // ------------------------------------------------------------------
+
+    private fun pausedStep(waitingQuestion: Map<String, Any?>?): Map<String, Any?> = buildMap {
+        put("id", "implement")
+        put("status", "waiting_human")
+        if (waitingQuestion != null) put("waitingQuestion", waitingQuestion)
+    }
+
+    private fun pausedAttempt(revision: Int = 4) =
+        attempt("case-p", AgentAttemptStatus.WAITING_HUMAN, revision).copy(stepId = "implement", agentName = "Builder")
+
+    private fun limitPause(questionRef: String? = "fin-1"): Map<String, Any?> = buildMap {
+        put("waitKind", "MAX_ITERATIONS_REACHED")
+        if (questionRef != null) put("questionRef", questionRef)
+        put("agentName", "Builder")
+        put("maxIterationsReached", 50)
+    }
+
+    private fun runWithStatus(status: String) = WorkflowInstanceRecord(
+        namespaceId = namespace,
+        workflowId = workflowId,
+        revision = 3,
+        status = "active",
+        creationCommandHash = null,
+        instance = mapOf("status" to status),
+        projection = emptyMap(),
+    )
+
+    private fun stubPausedStep(waitingQuestion: Map<String, Any?>?, instance: WorkflowInstanceRecord? = null) {
+        stubBaseline(
+            steps = listOf(pausedStep(waitingQuestion)),
+            workflowAttempts = listOf(pausedAttempt()),
+            instance = instance,
+        )
+        every { proxy.getRunCost(any(), reader) } returns null
+    }
+
+    @Test
+    fun `an iteration-limit pause yields the limit blocker and a continue_agent action fenced on the pause and the attempt revision`() {
+        stubPausedStep(limitPause())
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        val blocker = result.blockers.single { it.stepId == "implement" }
+        assertThat(blocker.code).isEqualTo(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION)
+        assertThat(blocker.message).isEqualTo(
+            "Agent 'Builder' reached its tool-call limit (50 iterations) on step 'implement'. " +
+                "Continue execution to let it finish.",
+        )
+        assertThat(blocker.details).isEqualTo("MAX_ITERATIONS_REACHED")
+
+        val action = result.allowedActions.single { it.type == WorkflowActionTypes.CONTINUE_AGENT }
+        assertThat(action.stepId).isEqualTo("implement")
+        assertThat(action.attemptId).isEqualTo("attempt-case-p")
+        assertThat(action.caseId).isEqualTo("case-p")
+        assertThat(action.pauseEventId).isEqualTo("fin-1")
+        assertThat(action.expectedRevision).isEqualTo(4)
+        assertThat(action.label).isEqualTo("Continue agent 'Builder'")
+        // The action never reuses the question field: that one belongs to `reply`.
+        assertThat(action.questionEventId).isNull()
+    }
+
+    @Test
+    fun `a tool-confirmation pause yields the confirmation blocker and no continue_agent action`() {
+        stubPausedStep(
+            mapOf(
+                "waitKind" to "TOOL_CONFIRMATION_PENDING",
+                "questionRef" to "pc-1",
+                "agentName" to "Builder",
+                "toolName" to "bash",
+            ),
+        )
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        val blocker = result.blockers.single { it.stepId == "implement" }
+        assertThat(blocker.code).isEqualTo(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION)
+        assertThat(blocker.message).isEqualTo(
+            "Agent 'Builder' is waiting for confirmation to run tool 'bash' on step 'implement'. " +
+                "Open the AgentOS case to review and confirm or decline.",
+        )
+        assertThat(blocker.details).isEqualTo("TOOL_CONFIRMATION_PENDING")
+        assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.CONTINUE_AGENT }).isTrue()
+    }
+
+    @Test
+    fun `a waiting step without a wait kind yields the generic blocker and no continue_agent action`() {
+        stubPausedStep(null)
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        val blocker = result.blockers.single { it.stepId == "implement" }
+        assertThat(blocker.message).isEqualTo("Waiting for a human decision on step 'implement'.")
+        assertThat(blocker.details).isNull()
+        assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.CONTINUE_AGENT }).isTrue()
+    }
+
+    @Test
+    fun `a question wait keeps the generic blocker, reports its kind and offers no continue_agent action`() {
+        stubPausedStep(mapOf("waitKind" to "QUESTION", "questionRef" to "q-1"))
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        val blocker = result.blockers.single { it.stepId == "implement" }
+        assertThat(blocker.message).isEqualTo("Waiting for a human decision on step 'implement'.")
+        assertThat(blocker.details).isEqualTo("QUESTION")
+        assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.CONTINUE_AGENT }).isTrue()
+    }
+
+    @Test
+    fun `a sealed run keeps the limit blocker but never offers continue_agent`() {
+        listOf("failed", "cancelled", "completed").forEach { status ->
+            stubPausedStep(limitPause(), instance = runWithStatus(status))
+
+            val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+            val blocker = result.blockers.single { it.stepId == "implement" }
+            assertThat(blocker.details).describedAs("blocker of a $status run").isEqualTo("MAX_ITERATIONS_REACHED")
+            assertThat(blocker.message).contains("reached its tool-call limit (50 iterations)")
+            assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.CONTINUE_AGENT })
+                .describedAs("continue_agent on a $status run")
+                .isTrue()
+        }
+    }
+
     private fun precheckEvidence(facts: Map<String, Any?>) = WorkflowEvidenceItem(
         evidenceId = "ev-precheck",
         namespaceId = namespace,

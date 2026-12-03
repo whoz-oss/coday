@@ -230,6 +230,30 @@ class CaseServiceRoomHooksUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // Notifications of the events a run stores
+        // -------------------------------------------------------------------------
+
+        "storeEvent hands each stored notifiable event to the notifier with the conversation before it, and nothing else" {
+            val notifier = mockk<CaseEventNotifier>(relaxed = true)
+            val f = RoomFixture(invited = emptyList(), notifier = notifier)
+            try {
+                f.awaitIdleAfter { f.service.addMessage(f.case.id, f.actor, listOf(MessageContent.Text("hello"))) }
+
+                verify(exactly = 1) {
+                    notifier.onStored(
+                        match { it is AgentFinishedEvent },
+                        match { before -> before.any { it is MessageEvent && it.actor.role == ActorRole.USER } },
+                    )
+                }
+                // A message, a selection, a status: not one of the six events of the notifier.
+                verify(exactly = 0) { notifier.onStored(match { it is MessageEvent }, any()) }
+                verify(exactly = 0) { notifier.onStored(match { it is CaseStatusEvent }, any()) }
+            } finally {
+                f.service.shutdown()
+            }
+        }
+
+        // -------------------------------------------------------------------------
         // The room does not outlive what it was about
         // -------------------------------------------------------------------------
 
@@ -304,6 +328,7 @@ private class RoomFixture(
     guest: Boolean = false,
     config: CaseConfigProperties = CaseConfigProperties(),
     holdTurns: Boolean = false,
+    notifier: CaseEventNotifier? = null,
 ) {
     private val namespaceId = UUID.randomUUID()
     private val userId = UUID.randomUUID()
@@ -392,6 +417,7 @@ private class RoomFixture(
             handRaiseRegistry = registry,
             roomObserverService = observer,
             caseGuestPolicy = mockk { every { isGuest(userId, any()) } returns guest },
+            caseEventNotifier = notifier,
         )
 
     val case: Case = service.create(Case(namespaceId = namespaceId, invitedAgentNames = invited))

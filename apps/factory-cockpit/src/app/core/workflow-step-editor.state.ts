@@ -44,6 +44,8 @@ export function validateDraft(draft: StepDraft): string | null {
 }
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+/** Keep in sync with ModelIdentifier in Factory workflow/domain. */
+const MODEL_ID = /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 
 /** The deterministic CI-check code step is the only non-agent step allowed to return on FAIL (real red CI only). */
 export function isCiCheckStep(step: FullWorkflowStep): boolean {
@@ -81,6 +83,12 @@ export function validateStructure(
       !isCodeVerificationPreset(step.responsibility.name)
     )
       return `${step.id}: select a supported code verifier.`
+    const model = step.responsibility?.model
+    if (model !== undefined) {
+      if (step.responsibility?.kind !== 'agent') return `${step.id}: a model can only be set on an agent step.`
+      if (!MODEL_ID.test(model))
+        return `${step.id}: model must be an alias or API model name (letters, digits, . _ : / -), up to 128 characters.`
+    }
     if (step.dependsOn?.some((id) => !ids.has(id))) return `${step.id}: missing predecessor.`
     if (new Set(step.dependsOn).size !== (step.dependsOn?.length ?? 0)) return `${step.id}: duplicate predecessor.`
     const contract = explicitContract(step)
@@ -565,9 +573,29 @@ export class WorkflowStepEditorState {
   }
 
   setAgent(name: string): void {
-    if (this.selected()?.responsibility?.kind === 'agent' && this.agents().includes(name)) {
-      this.updateBlock({ responsibility: { kind: 'agent', name } })
+    const step = this.selected()
+    if (step?.responsibility?.kind === 'agent' && this.agents().includes(name)) {
+      // The optional model override is a property of the step, not of the chosen agent: keep it.
+      this.updateBlock({
+        responsibility: {
+          kind: 'agent',
+          name,
+          ...(step.responsibility.model ? { model: step.responsibility.model } : {}),
+        },
+      })
     }
+  }
+
+  /**
+   * Optional AgentOS model override of an agent step. An empty value removes the key entirely, so a cleared step
+   * serializes exactly like a legacy one (never `model: ''`).
+   */
+  setModel(raw: string): void {
+    const step = this.selected()
+    if (step?.responsibility?.kind !== 'agent') return
+    const model = raw.trim()
+    const { kind, name } = step.responsibility
+    this.updateBlock({ responsibility: { kind, name, ...(model ? { model } : {}) } })
   }
 
   addHumanContract(): void {

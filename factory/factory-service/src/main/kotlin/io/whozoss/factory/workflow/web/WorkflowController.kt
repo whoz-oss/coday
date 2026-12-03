@@ -781,6 +781,79 @@ class WorkflowController(
         return respond(service.resumeResearch(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, additionalContext, caller.actorId, key))
     }
 
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/agent-continuations"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Continue an agent paused at its iteration limit.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = AgentContinuationRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "202", description = "Continuation accepted: the message was posted to the agent."),
+        ApiResponse(
+            responseCode = "200",
+            description = "Idempotent replay of an identical continuation (`idempotent: true`), or the pause was already " +
+                "continued (`status: already_continued`): nothing was posted.",
+        ),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_REQUEST (unknown field, missing field or Idempotency-Key) or INVALID_AGENT_CONTINUATION (message over 2000 characters)",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "401",
+            description = "AGENT_ACTOR_REQUIRED or UNAUTHENTICATED: no authenticated actor",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "AGENT_CONTINUATION_STALE, AGENT_CONTINUATION_NOT_ALLOWED, REVISION_CONFLICT, " +
+                "IDEMPOTENCY_KEY_COLLISION, WORKFLOW_SEALED or AGENT_ATTEMPT_NOT_FOUND",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "503",
+            description = "AGENT_CONTINUATION_UNAVAILABLE: AgentOS could not be reached; nothing was saved",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun continueAgent(
+        @PathVariable workflowId: String,
+        @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(
+            required = true,
+            description = "Client-chosen key making the command replay-safe (1 to 128 characters).",
+        )
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "pauseEventId", "expectedRevision", "message") } ||
+            (request["message"] != null && request["message"] !is String)
+        ) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_REQUEST,
+                "Only namespaceId, pauseEventId, expectedRevision and message are accepted.",
+            )
+        }
+        val pauseEventId = (request["pauseEventId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "pauseEventId is required.")
+        val expectedRevision = (request["expectedRevision"] as? Number)?.toInt()
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "expectedRevision is required.")
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(
+                WorkflowErrorCodes.INVALID_REQUEST,
+                "Idempotency-Key is required and must not exceed 128 characters.",
+            )
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(
+            service.continueAgent(
+                caller.scope, caller.namespaceId, workflowId, stepId, pauseEventId, expectedRevision,
+                request["message"] as? String, caller.actorId, key,
+            ),
+        )
+    }
+
     // ----- failed-step retry ----------------------------------------------
 
     @PostMapping(path = ["/{workflowId}/steps/{stepId}/failed-step-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])

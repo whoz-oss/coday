@@ -90,6 +90,8 @@ data class NotificationItemDto(
     val createdAt: Instant,
     @field:Schema(nullable = true)
     val readAt: Instant? = null,
+    @field:Schema(description = "Set when the action asked for was done.", nullable = true)
+    val resolvedAt: Instant? = null,
     val expiresAt: Instant,
     @field:Schema(description = "Null when the caller can no longer read the entity.", nullable = true)
     val entity: NotificationEntityDto? = null,

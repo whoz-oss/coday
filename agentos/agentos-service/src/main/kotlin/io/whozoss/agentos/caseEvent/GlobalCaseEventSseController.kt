@@ -11,6 +11,7 @@ import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateSseController
 import io.whozoss.agentos.notification.NotificationBroadcaster
+import io.whozoss.agentos.notification.NotificationSignalKind
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -60,9 +61,7 @@ class GlobalCaseEventSseController(
     private val activeCompanionSessionRegistry: ActiveCompanionSessionRegistry,
     private val permissionService: PermissionService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
-    /** The mentions of users by their teammates. Optional: without it the stream carries none. */
-    private val mentionBroadcaster: CaseMentionBroadcaster? = null,
-    /** The wake-up hints of new inbox notifications. Optional: without it the stream carries none. */
+    /** The wake-up hints of new or changed inbox notifications. Optional: without it the stream carries none. */
     private val notificationBroadcaster: NotificationBroadcaster? = null,
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
@@ -115,12 +114,10 @@ class GlobalCaseEventSseController(
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine
 
-        // While this connection is open, the push dispatcher skips this user — they're
-        // already watching events live here, a duplicate OS push would be noise.
+        // While this connection is open the user is counted as connected: the presence count stays accurate.
         activeCompanionSessionRegistry.markConnected(userId)
 
         startCaseListUpdateJob(scope, userId, authentication, emitter)
-        startMentionJob(scope, userId, emitter)
         startNotificationJob(scope, userId, emitter)
         startReconciliationJob(scope, userId, authentication, emitter, childJobs)
         startHeartbeatJob(scope, emitter, userId)
@@ -271,59 +268,13 @@ class GlobalCaseEventSseController(
         }
 
     /**
-     * Carries a `case-mention` frame each time a teammate mentions this user with `@handle` in a message of a shared
-     * case: `{id, caseId, namespaceId, byUserId, byName, snippet, timestamp}`, all strings.
+     * Carries a `notification-created` frame each time a notification is added to this user's inbox, and a
+     * `notification-updated` frame each time one of their notifications changes (for example it was resolved): `{id}`
+     * only, in both cases.
      *
-     * Only the mentions addressed to this user are sent. Subscribed before the handler returns (UNDISPATCHED), for
-     * the same reason as the case-list updates: nothing is replayed. A user who is not connected when the message is
-     * posted is not notified.
-     */
-    private fun startMentionJob(
-        scope: CoroutineScope,
-        userId: UUID,
-        emitter: SseEmitter,
-    ): Job? =
-        mentionBroadcaster?.let { broadcaster ->
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    broadcaster
-                        .events()
-                        .filter { it.userId == userId }
-                        .collect { mention ->
-                            emitter.send(
-                                SseEmitter
-                                    .event()
-                                    .id(mention.id.toString())
-                                    .name(CASE_MENTION_CHANNEL)
-                                    .data(
-                                        mapOf(
-                                            "id" to mention.id.toString(),
-                                            "caseId" to mention.caseId.toString(),
-                                            "namespaceId" to mention.namespaceId.toString(),
-                                            "byUserId" to mention.byUserId,
-                                            "byName" to mention.byName,
-                                            "snippet" to mention.snippet,
-                                            "timestamp" to mention.timestamp.toString(),
-                                        ),
-                                    ),
-                            )
-                        }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.debug { "Failed to send a mention for user $userId: ${e.message}" }
-                    emitter.completeWithError(e)
-                    scope.cancel()
-                }
-            }
-        }
-
-    /**
-     * Carries a `notification-created` frame each time a notification is added to this user's inbox: `{id}` only.
-     *
-     * A wake-up hint, never the notification itself: the client refetches its inbox, which is the record. Subscribed
-     * before the handler returns (UNDISPATCHED), like the other frames: nothing is replayed, and a client that was not
-     * connected fetches its inbox when it connects.
+     * A wake-up hint, never the notification itself: the client refetches it (`GET /api/notifications/inbox/{id}`) or its
+     * inbox, which is the record. Subscribed before the handler returns (UNDISPATCHED), like the other frames: nothing
+     * is replayed, and a client that was not connected fetches its inbox when it connects.
      */
     private fun startNotificationJob(
         scope: CoroutineScope,
@@ -341,8 +292,12 @@ class GlobalCaseEventSseController(
                                 SseEmitter
                                     .event()
                                     .id(signal.notificationId.toString())
-                                    .name(NOTIFICATION_CREATED_CHANNEL)
-                                    .data(mapOf("id" to signal.notificationId.toString())),
+                                    .name(
+                                        when (signal.kind) {
+                                            NotificationSignalKind.CREATED -> NOTIFICATION_CREATED_CHANNEL
+                                            NotificationSignalKind.UPDATED -> NOTIFICATION_UPDATED_CHANNEL
+                                        },
+                                    ).data(mapOf("id" to signal.notificationId.toString())),
                             )
                         }
                 } catch (e: CancellationException) {
@@ -410,7 +365,7 @@ class GlobalCaseEventSseController(
                 } catch (e: Exception) {
                     // Same as the collectors: without completing the emitter, onCompletion and its
                     // markDisconnected never run, and an idle user, whose only writer is this
-                    // heartbeat, would stay marked connected and get no OS push.
+                    // heartbeat, would stay counted as connected.
                     logger.debug { "Heartbeat write failed for user $userId — client likely disconnected" }
                     emitter.completeWithError(e)
                     scope.cancel()
@@ -422,11 +377,11 @@ class GlobalCaseEventSseController(
         /** The per-namespace stream's event name, so a client reads one protocol, not two. */
         const val CASE_LIST_UPDATED_CHANNEL = NamespaceCaseListUpdateSseController.NAMESPACE_CASE_LIST_UPDATED_EVENT
 
-        /** The frame telling a user that a teammate mentioned them in a message. */
-        const val CASE_MENTION_CHANNEL = "case-mention"
-
         /** The frame telling a user that a notification reached their inbox: a hint to refetch it. */
         const val NOTIFICATION_CREATED_CHANNEL = "notification-created"
+
+        /** The frame telling a user that a notification of theirs changed, for example was resolved: refetch it. */
+        const val NOTIFICATION_UPDATED_CHANNEL = "notification-updated"
     }
 }
 

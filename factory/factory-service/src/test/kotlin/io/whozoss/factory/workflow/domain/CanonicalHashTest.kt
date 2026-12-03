@@ -158,6 +158,47 @@ class CanonicalHashTest {
     }
 
     @Test
+    fun `a step responsibility without a model keeps the same digest as the legacy shape and a model changes it`() {
+        val legacy = linkedMapOf<String, Any?>(
+            "schemaVersion" to "1",
+            "workflowType" to "wf",
+            "version" to "1.0.0",
+            "title" to "T",
+            "steps" to listOf(
+                linkedMapOf<String, Any?>(
+                    "id" to "s1",
+                    "name" to "S",
+                    "responsibility" to linkedMapOf("kind" to "agent", "name" to "a"),
+                    "dependsOn" to emptyList<String>(),
+                ),
+            ),
+        )
+        val withModel = legacy.toMutableMap().apply {
+            put(
+                "steps",
+                listOf(
+                    linkedMapOf<String, Any?>(
+                        "id" to "s1",
+                        "name" to "S",
+                        "responsibility" to linkedMapOf("kind" to "agent", "name" to "a", "model" to "small"),
+                        "dependsOn" to emptyList<String>(),
+                    ),
+                ),
+            )
+        }
+        val plain = WorkflowDefinitionValidator.validate(legacy) as WorkflowDefinitionValidation.Valid
+        val overridden = WorkflowDefinitionValidator.validate(withModel) as WorkflowDefinitionValidation.Valid
+        // No model: the normalized definition carries no `model` key, so the digest is the historical one.
+        assertThat(canonicalizeWorkflowDefinition(plain.definition)).doesNotContain("\"model\"")
+        assertThat(hashWorkflowDefinition(plain.definition))
+            .isEqualTo("d0bd249bb7c097e64e3bbfc3f03d19cd8977409e3b9cdf318184f080286321a4")
+            .isNotEqualTo(hashWorkflowDefinition(overridden.definition))
+        assertThat(hashWorkflowDefinition(overridden.definition))
+            .isEqualTo(hashWorkflowDefinition((WorkflowDefinitionValidator.validate(withModel) as WorkflowDefinitionValidation.Valid).definition))
+        assertThat(canonicalizeWorkflowDefinition(overridden.definition)).contains("\"model\":\"small\"")
+    }
+
+    @Test
     fun `a definition without execution keeps its historical digest and execution changes it deterministically`() {
         val without = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",

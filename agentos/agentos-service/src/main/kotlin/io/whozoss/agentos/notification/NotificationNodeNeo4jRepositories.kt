@@ -22,6 +22,37 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         idempotencyKey: String,
     ): NotificationNode?
 
+    /** The user's notification with that id when it is unexpired and its in-app delivery was accepted. */
+    @Query(
+        $$"""
+        MATCH (n:Notification {id: $id, recipientUserId: $userId})
+        WHERE n.expiresAt > $now
+          AND EXISTS {
+              MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
+          }
+        RETURN n LIMIT 1
+        """,
+    )
+    fun findVisible(
+        userId: String,
+        id: String,
+        now: Instant,
+    ): NotificationNode?
+
+    /** Resolves (and reads) the still unresolved notifications of that key; returns them after the update. */
+    @Query(
+        $$"""
+        MATCH (n:Notification {idempotencyKey: $idempotencyKey})
+        WHERE n.resolvedAt IS NULL
+        SET n.resolvedAt = $now, n.readAt = coalesce(n.readAt, $now)
+        RETURN n
+        """,
+    )
+    fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<NotificationNode>
+
     @Query(
         $$"""
         MATCH (n:Notification)

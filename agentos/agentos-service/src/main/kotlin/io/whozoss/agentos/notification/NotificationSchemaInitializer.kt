@@ -37,6 +37,8 @@ class NotificationSchemaInitializer(
                     "FOR (n:Notification) ON (n.recipientUserId, n.createdAt)",
                 "notification_expires_at" to
                     "CREATE INDEX notification_expires_at IF NOT EXISTS FOR (n:Notification) ON (n.expiresAt)",
+                "notification_idempotency_key" to
+                    "CREATE INDEX notification_idempotency_key IF NOT EXISTS FOR (n:Notification) ON (n.idempotencyKey)",
                 "notification_delivery_id_unique" to
                     "CREATE CONSTRAINT notification_delivery_id_unique IF NOT EXISTS " +
                     "FOR (d:NotificationDelivery) REQUIRE d.id IS UNIQUE",

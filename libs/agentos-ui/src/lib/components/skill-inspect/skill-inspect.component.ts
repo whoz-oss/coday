@@ -8,6 +8,7 @@ import { MarkdownPipe } from '../../pipes/markdown.pipe'
 import { AgentStateService } from '../../services/agent-state.service'
 import { skillGrantOf } from '../../services/skill-selector.utils'
 import { SkillStateService } from '../../services/skill-state.service'
+import { downloadTextFile } from '../../utils/download-text-file'
 
 /** An agent whose selectors reach this skill, and how. */
 interface SkillConsumer {
@@ -55,6 +56,10 @@ export class SkillInspectComponent implements OnInit {
   protected readonly isLoading = signal(true)
   protected readonly hasError = signal(false)
   protected readonly skill = signal<Skill | null>(null)
+
+  /** Export state of the YAML download button, and the reason a failed export is reported. */
+  protected readonly isExporting = signal(false)
+  protected readonly exportError = signal<string | null>(null)
 
   protected readonly bodyCollapsed = signal(false)
 
@@ -187,5 +192,31 @@ export class SkillInspectComponent implements OnInit {
     } else {
       this.router.navigate(['/agentos', this.namespaceId!, 'skills'])
     }
+  }
+
+  /**
+   * Downloads the skill as YAML. The export only needs READ on the skill, which loading this view already
+   * required, so it is offered for every skill, filesystem-backed ones included. A failure is shown inline
+   * rather than failing silently.
+   */
+  protected exportYaml(): void {
+    const skill = this.skill()
+    if (!skill?.id || this.isExporting()) return
+
+    this.isExporting.set(true)
+    this.exportError.set(null)
+    this.skillState
+      .exportAsYaml(skill.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (yaml) => {
+          downloadTextFile(yaml, `${skill.name}.yaml`)
+          this.isExporting.set(false)
+        },
+        error: () => {
+          this.isExporting.set(false)
+          this.exportError.set('Exporting this skill as YAML failed. Try again.')
+        },
+      })
   }
 }

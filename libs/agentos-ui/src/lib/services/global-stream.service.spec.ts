@@ -86,29 +86,23 @@ describe('GlobalStreamService', () => {
     expect(invalidated).toEqual(['ns-1'])
   })
 
-  it('exposes the mentions of the user apart from the case events and the invalidations', () => {
+  it('exposes the notification updates apart from the signals, the case events and the invalidations', () => {
     configure(false)
-    const mentions: string[] = []
+    const updates: string[] = []
+    const signals: string[] = []
     const events: CaseEvent[] = []
-    service.mentions$.subscribe((mention) => mentions.push(mention.id))
+    service.notificationUpdates$.subscribe((id) => updates.push(id))
+    service.notificationSignals$.subscribe((id) => signals.push(id))
     service.caseEvents$.subscribe((event) => events.push(event))
     service.start()
 
-    messages$.next({
-      kind: 'case-mention',
-      mention: {
-        id: 'm-1',
-        caseId: 'case-1',
-        namespaceId: 'ns-1',
-        byUserId: 'u-2',
-        byName: 'Bob',
-        snippet: 'hello @alice',
-        timestamp: '2026-01-01T00:00:00Z',
-      },
-    })
+    messages$.next({ kind: 'notification-updated', notificationId: 'n-2' })
+    messages$.next({ kind: 'notification-created', notificationId: 'n-1' })
+    messages$.next(caseEventMessage)
 
-    expect(mentions).toEqual(['m-1'])
-    expect(events).toEqual([])
+    expect(updates).toEqual(['n-2'])
+    expect(signals).toEqual(['n-1'])
+    expect(events).toEqual([caseEvent])
   })
 
   it('exposes the notification signals apart from the case events and the invalidations', () => {
@@ -138,6 +132,17 @@ describe('GlobalStreamService', () => {
     messages$.next({ kind: 'notification-created', notificationId: 'n-1' })
 
     expect(broadcastGlobalMessage).toHaveBeenCalledWith({ kind: 'notification-created', notificationId: 'n-1' }, 'u-1')
+  })
+
+  it('relays a notification update to the other tabs, like any other message', async () => {
+    configure(true)
+    service.start()
+    becomeStreamOwner()
+    await Promise.resolve()
+
+    messages$.next({ kind: 'notification-updated', notificationId: 'n-2' })
+
+    expect(broadcastGlobalMessage).toHaveBeenCalledWith({ kind: 'notification-updated', notificationId: 'n-2' }, 'u-1')
   })
 
   it('relays what it reads to the other tabs', async () => {

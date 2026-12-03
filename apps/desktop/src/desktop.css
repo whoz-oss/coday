@@ -53,6 +53,7 @@ body.desktop-frameless:not(.desktop-fullscreen)
     ds-icon-button,
     ds-kebab-menu,
     agentos-namespace-menu,
+    .shell-sidebar__ns-backdrop,
     .shell-sidebar__ns-menu,
     .shell-sidebar__cases-scroll,
     .shell-sidebar__compact-ns-menu,

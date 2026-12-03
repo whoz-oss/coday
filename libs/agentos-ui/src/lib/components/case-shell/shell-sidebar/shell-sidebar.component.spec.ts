@@ -251,6 +251,75 @@ describe('ShellSidebarComponent', () => {
     })
   })
 
+  describe('Namespace menu, expanded', () => {
+    const namespaces = [
+      { id: 'ns-1', name: 'whoz-sprint', favorite: true },
+      { id: 'ns-2', name: 'whoz-core', favorite: true },
+    ] as NamespaceListItem[]
+
+    const query = <T extends HTMLElement>(ref: ComponentRef<ShellSidebarComponent>, selector: string): T | null =>
+      host(ref).querySelector<T>(selector)
+
+    /** Renders the expanded sidebar with the namespace picker shown and the menu open or closed. */
+    function makeRef(nsMenuOpen: boolean): ComponentRef<ShellSidebarComponent> {
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('nsMenuOpen', nsMenuOpen)
+      ref.changeDetectorRef.detectChanges()
+      return ref
+    }
+
+    /** Counts the emissions of the namespace menu outputs of the sidebar. */
+    function spyOutputs(ref: ComponentRef<ShellSidebarComponent>) {
+      const counts = { closed: 0, toggled: 0, selected: 0 }
+      ref.instance.nsMenuClosed.subscribe(() => counts.closed++)
+      ref.instance.nsMenuToggled.subscribe(() => counts.toggled++)
+      ref.instance.namespaceSelected.subscribe(() => counts.selected++)
+      return counts
+    }
+
+    it('closes on a click outside, through the backdrop, without selecting a namespace nor toggling', () => {
+      const ref = makeRef(true)
+      const counts = spyOutputs(ref)
+
+      const backdrop = query<HTMLElement>(ref, '.shell-sidebar__ns-backdrop')
+      expect(backdrop).not.toBeNull()
+
+      backdrop!.click()
+
+      expect(counts).toEqual({ closed: 1, toggled: 0, selected: 0 })
+    })
+
+    it('renders neither the backdrop nor the menu while closed', () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, '.shell-sidebar__ns-backdrop')).toBeNull()
+      expect(query(ref, 'agentos-namespace-menu')).toBeNull()
+    })
+
+    it('keeps a click on a menu entry selecting the namespace, without closing through the backdrop', () => {
+      const ref = makeRef(true)
+      const counts = spyOutputs(ref)
+
+      query<HTMLButtonElement>(ref, '.namespace-menu__item')!.click()
+
+      expect(counts).toEqual({ closed: 0, toggled: 0, selected: 1 })
+    })
+
+    it('keeps Escape in the menu filter toggling the menu', () => {
+      const ref = makeRef(true)
+      const counts = spyOutputs(ref)
+
+      query<HTMLInputElement>(ref, 'agentos-namespace-menu input[type=search]')!.dispatchEvent(
+        new KeyboardEvent('keyup', { key: 'Escape' })
+      )
+
+      expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+    })
+  })
+
   describe('New case button, compact rail', () => {
     it.each([
       { disabled: true, title: 'Already on a new case' },

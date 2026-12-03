@@ -19,8 +19,26 @@ object NotificationIds {
 
     val SHARED_CASES = NotificationCategoryId("shared-cases")
 
+    /** Runs the recipient started. */
+    val MY_AGENTS = NotificationCategoryId("my-agents")
+
     /** A user was added to a case. */
     val CASE_ADDED = NotificationTypeId("case.added")
+
+    /** A user was mentioned with @ in a shared case. */
+    val CASE_MENTION = NotificationTypeId("case.mention")
+
+    /** An agent waits for the answer of the recipient. */
+    val AGENT_QUESTION = NotificationTypeId("agent.question")
+
+    /** An agent waits for the recipient to approve an action. */
+    val AGENT_CONFIRMATION_REQUIRED = NotificationTypeId("agent.confirmation_required")
+
+    /** An agent finished the turn the recipient started. */
+    val AGENT_FINISHED = NotificationTypeId("agent.finished")
+
+    /** The turn the recipient started stopped on an error. */
+    val AGENT_ERROR = NotificationTypeId("agent.error")
 }
 
 /** How long an inbox record lives, read or not, from its creation. */

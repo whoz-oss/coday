@@ -3697,6 +3697,26 @@ paths:
       summary: "Number of unread, unexpired notifications of the caller"
       tags:
       - notifications
+  /api/notifications/inbox/{id}:
+    get:
+      operationId: getNotification
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItem"
+          description: OK
+      summary: One of the caller's notifications; 404 for anyone else's
+      tags:
+      - notifications
   /api/notifications/inbox/{id}/read:
     patch:
       operationId: markNotificationRead
@@ -4543,6 +4563,32 @@ paths:
       summary: Update a Skill
       tags:
       - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
+      tags:
+      - skill-controller
   /api/tools:
     get:
       operationId: listToolInvoke
@@ -5183,6 +5229,10 @@ components:
         createdOn:
           type: string
           format: date-time
+        delegationModels:
+          type: array
+          items:
+            type: string
         delegationTimeoutSeconds:
           type: integer
           format: int32
@@ -7609,6 +7659,10 @@ components:
         readAt:
           type: string
           format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          description: Set when the action asked for was done.
         title:
           type: string
           description: Label of the type; the type id when the type is no longer registered.

@@ -82,8 +82,17 @@ class NotificationCatalogRegistrySpec :
 
             registry.initialize()
 
-            registry.categories().map { it.id.value } shouldContainExactly listOf("shared-cases", "plugin-cat")
-            registry.types().map { it.id.value } shouldContainExactly listOf("case.added", "plugin.type")
+            registry.categories().map { it.id.value } shouldContainExactly listOf("shared-cases", "my-agents", "plugin-cat")
+            registry.types().map { it.id.value } shouldContainExactly
+                listOf(
+                    "case.added",
+                    "case.mention",
+                    "agent.question",
+                    "agent.confirmation_required",
+                    "agent.finished",
+                    "agent.error",
+                    "plugin.type",
+                )
             registry.type(NotificationIds.CASE_ADDED)?.categoryId shouldBe NotificationIds.SHARED_CASES
             registry.type(NotificationTypeId("nope")) shouldBe null
         }
@@ -94,6 +103,27 @@ class NotificationCatalogRegistrySpec :
             val category = registry.category(NotificationIds.SHARED_CASES)!!
             category.defaultPolicyByChannel[NotificationIds.IN_APP] shouldBe NotificationDefaultPolicy.OPT_OUT
             registry.type(NotificationIds.CASE_ADDED)!!.allowedChannels shouldBe setOf(NotificationIds.IN_APP, NotificationIds.EMAIL)
+        }
+
+        "the core catalog declares my-agents as in-app opt-out, and every migrated type in-app only" {
+            val registry = registry(listOf(CoreNotificationCatalogProvider()))
+
+            registry.category(NotificationIds.MY_AGENTS)!!.defaultPolicyByChannel shouldBe
+                mapOf(NotificationIds.IN_APP to NotificationDefaultPolicy.OPT_OUT)
+
+            val expectedCategories =
+                mapOf(
+                    NotificationIds.CASE_MENTION to NotificationIds.SHARED_CASES,
+                    NotificationIds.AGENT_QUESTION to NotificationIds.MY_AGENTS,
+                    NotificationIds.AGENT_CONFIRMATION_REQUIRED to NotificationIds.MY_AGENTS,
+                    NotificationIds.AGENT_FINISHED to NotificationIds.MY_AGENTS,
+                    NotificationIds.AGENT_ERROR to NotificationIds.MY_AGENTS,
+                )
+            expectedCategories.forEach { (typeId, categoryId) ->
+                val descriptor = registry.type(typeId)!!
+                descriptor.allowedChannels shouldBe setOf(NotificationIds.IN_APP)
+                descriptor.categoryId shouldBe categoryId
+            }
         }
 
         "a duplicate type id fails the startup, naming the id" {

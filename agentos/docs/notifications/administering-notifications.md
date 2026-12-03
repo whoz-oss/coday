@@ -50,6 +50,10 @@ Each type is listed under its category, with an **Enabled** switch and, for each
 A user's preferences and the notification catalog list only the types that are enabled and the channels that are available. A user cannot
 save a choice for a type that is disabled or a channel that is not available (the server refuses it).
 
+Disabling a type that the Companion shows (a question, a confirmation, the end of a run, an error, a mention) removes it from the inbox
+**and** from the Companion for everyone: the Companion and the browser pop-up only show what the in-app inbox received. The "Alerts on
+this device" toggle of a user is that user's own device setting (it mutes the browser pop-ups of one browser), not an instance setting.
+
 ## Audit
 
 Every change is logged by the service (`NotificationAdminService`): who (the admin's external id), which channel or type, the enabled state

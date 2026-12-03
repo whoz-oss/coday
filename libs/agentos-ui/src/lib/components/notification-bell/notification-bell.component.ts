@@ -26,6 +26,8 @@ interface NotificationView {
   readonly initiatorName: string | null
   readonly when: string
   readonly unread: boolean
+  /** The action the entry asked for was done (a question answered, an action approved or denied). */
+  readonly resolved: boolean
   /** Where a click leads, null when the entry names no case the user can still open. */
   readonly target: { namespaceId: string; caseId: string } | null
 }
@@ -163,6 +165,7 @@ function toView(item: NotificationItem): NotificationView {
     initiatorName: text('initiatorName'),
     when: relativeTime(item.createdAt),
     unread: !item.readAt,
+    resolved: !!item.resolvedAt,
     target: namespaceId && caseId ? { namespaceId, caseId } : null,
   }
 }

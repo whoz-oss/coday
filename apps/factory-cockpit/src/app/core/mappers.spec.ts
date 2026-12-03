@@ -1740,6 +1740,32 @@ describe('mappers', () => {
       ])
     })
 
+    it('keeps the pauseEventId of a continue_agent action apart from the queryUser questionEventId', () => {
+      expect(
+        extractAllowedActions([
+          {
+            type: 'continue_agent',
+            stepId: 'build',
+            attemptId: 'a-1',
+            caseId: 'c-1',
+            pauseEventId: 'pause-1',
+            expectedRevision: 7,
+            label: "Continue agent 'Builder'",
+          },
+        ])
+      ).toEqual([
+        {
+          type: 'continue_agent',
+          stepId: 'build',
+          attemptId: 'a-1',
+          caseId: 'c-1',
+          pauseEventId: 'pause-1',
+          expectedRevision: 7,
+          label: "Continue agent 'Builder'",
+        },
+      ])
+    })
+
     it('accepts the { allowedActions } block and drops entries without a type', () => {
       expect(extractAllowedActions({ allowedActions: [{ type: 'retry', stepId: 'x' }, { stepId: 'y' }] })).toEqual([
         { type: 'retry', stepId: 'x' },

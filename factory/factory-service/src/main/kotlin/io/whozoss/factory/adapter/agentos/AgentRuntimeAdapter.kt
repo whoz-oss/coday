@@ -74,12 +74,17 @@ interface AgentRuntimeAdapter {
      *    catch-up on every reconnection) until a verdict is derivable or a
      *    budget elapses. Events at or before the turn baseline are ignored.
      *    Never returns a verdict derived from silence.
+     *
+     *    [onAnswerObserved] is called for each `AnswerEvent` (the answer to a `queryUser` question), and only for
+     *    those. [onPauseResumed] is called with the resume event when a held pause (iteration limit or tool
+     *    confirmation) is resumed; it is never called for a question.
      */
     fun observeTurn(
         turn: TurnToken,
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit = {},
         onAnswerObserved: (CaseEventView) -> Unit = {},
+        onPauseResumed: (CaseEventView) -> Unit = {},
     ): AgentOsExecutionVerdict
 
     /**
