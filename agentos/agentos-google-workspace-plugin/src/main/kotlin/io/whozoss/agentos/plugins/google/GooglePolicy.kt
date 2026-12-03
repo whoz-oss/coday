@@ -19,6 +19,9 @@ import java.util.Collections
  * The two write services (`gmailDrafts`, `calendarWrite`) have their own sections: reading a calendar never grants
  * writing to it, and the domains that bound a write are set here by the administrator, never compared with the
  * AgentOS user.
+ *
+ * Drive uploads (`driveWrite`) follow one rule: the agent writes only where it may read. A writable shared drive is
+ * one of the allowed shared drives, writing to My Drive needs reading it, and `driveWrite` needs `drive` enabled.
  */
 internal class GooglePolicy private constructor(
     val driveEnabled: Boolean, val calendarEnabled: Boolean, val gmailEnabled: Boolean,
@@ -32,6 +35,9 @@ internal class GooglePolicy private constructor(
     /** Calendar events: created on [writableCalendars] (and `primary` when [writeMyCalendar]), inviting only [attendeeDomains]. */
     val calendarWriteEnabled: Boolean, val writeMyCalendar: Boolean, val writableCalendars: Set<String>,
     val attendeeDomains: Set<String>, val calendarAccountDomains: Set<String>,
+    /** Drive uploads: new files in [writableDrives] (and My Drive when [writeMyDrive]), at most [maxUploadBytes] each. */
+    val driveWriteEnabled: Boolean = false, val writableDrives: Set<String> = emptySet(), val writeMyDrive: Boolean = false,
+    val maxUploadBytes: Long = MAX_UPLOAD_BYTES,
 ) {
     fun enabled(service: GoogleService): Boolean = when (service) {
         GoogleService.DRIVE -> driveEnabled
@@ -39,6 +45,7 @@ internal class GooglePolicy private constructor(
         GoogleService.GMAIL -> gmailEnabled
         GoogleService.GMAIL_DRAFTS -> draftsEnabled
         GoogleService.CALENDAR_WRITE -> calendarWriteEnabled
+        GoogleService.DRIVE_WRITE -> driveWriteEnabled
     }
 
     fun validate() {
@@ -50,7 +57,7 @@ internal class GooglePolicy private constructor(
         downloadDirectory?.let { requireGoverned(isDirectory(it), "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE) }
         requireGoverned((allowedDrives intersect blockedDrives).isEmpty(), "INVALID_CONFIG", "drive.blockedSharedDriveIds",
             "a shared drive ID cannot be both allowed and blocked")
-        (allowedDrives + blockedDrives + calendars + labels + writableCalendars).forEach { id(it) }
+        (allowedDrives + blockedDrives + calendars + labels + writableCalendars + writableDrives).forEach { id(it) }
         (draftAccountDomains + attendeeDomains + calendarAccountDomains).forEach { domain(it) }
         requireGoverned(!driveEnabled || myDrive || allowedDrives.isNotEmpty(), "INVALID_CONFIG", "drive.allowedSharedDriveIds",
             "is required when Drive is enabled: list at least one shared drive or allow My Drive")
@@ -60,6 +67,16 @@ internal class GooglePolicy private constructor(
             "is required when Calendar events is enabled: allow my calendar or list at least one calendar to write to")
         requireGoverned(!calendarWriteEnabled || attendeeDomains.isNotEmpty(), "INVALID_CONFIG", "calendarWrite.allowedAttendeeDomains",
             "is required when Calendar events is enabled: list the domains whose people may be invited")
+        requireGoverned(maxUploadBytes in MIN_UPLOAD_BYTES..MAX_UPLOAD_BYTES, "INVALID_CONFIG", "driveWrite.maxUploadBytes",
+            "must be an integer between 1048576 (1 MB) and 5242880 (5 MB)")
+        requireGoverned(!driveWriteEnabled || driveEnabled, "INVALID_CONFIG", "driveWrite.enabled",
+            "needs Drive enabled: the agent writes only where it may read, and reads back what it wrote")
+        requireGoverned(allowedDrives.containsAll(writableDrives), "INVALID_CONFIG", "driveWrite.writableSharedDriveIds",
+            "must list only shared drives that are also in drive.allowedSharedDriveIds")
+        requireGoverned(!writeMyDrive || myDrive, "INVALID_CONFIG", "driveWrite.allowMyDrive",
+            "needs drive.allowMyDrive: the agent writes only where it may read")
+        requireGoverned(!driveWriteEnabled || writeMyDrive || writableDrives.isNotEmpty(), "INVALID_CONFIG", "driveWrite.writableSharedDriveIds",
+            "is required when Drive uploads is enabled: list at least one writable shared drive or allow My Drive")
     }
     companion object {
         private val mapper = jacksonObjectMapper()
@@ -70,6 +87,9 @@ internal class GooglePolicy private constructor(
         const val DEFAULT_DOWNLOAD_BYTES = 20L * 1024 * 1024
         private const val MIN_DOWNLOAD_BYTES = 1024L * 1024
         private const val MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024
+        /** A multipart upload carries the whole file in one request: Google takes up to 5 MB that way. */
+        const val MAX_UPLOAD_BYTES = 5L * 1024 * 1024
+        private const val MIN_UPLOAD_BYTES = 1024L * 1024
         private const val MAX_DOMAINS = 50
         const val DOWNLOAD_DIRECTORY_RULE = "must be exactly {{CASE_EXCHANGE}}: files are saved in its google-drive folder, so they stay " +
             "in the case, never in a fixed path or the namespace exchange"
@@ -126,17 +146,19 @@ internal class GooglePolicy private constructor(
         }
         fun parse(node: JsonNode?): GooglePolicy {
             requireGoverned(node != null, "INVALID_CONFIG", ROOT, "are missing; save at least an empty object")
-            obj(node!!, setOf("drive", "calendar", "gmail", "gmailDrafts", "calendarWrite", "maxPages", "maxItems", "maxOutputChars"), ROOT)
+            obj(node!!, setOf("drive", "calendar", "gmail", "gmailDrafts", "calendarWrite", "driveWrite", "maxPages", "maxItems", "maxOutputChars"), ROOT)
             val d = set(node.get("drive")) ?: mapper.createObjectNode()
             val c = set(node.get("calendar")) ?: mapper.createObjectNode()
             val g = set(node.get("gmail")) ?: mapper.createObjectNode()
             val gd = set(node.get("gmailDrafts")) ?: mapper.createObjectNode()
             val cw = set(node.get("calendarWrite")) ?: mapper.createObjectNode()
+            val dw = set(node.get("driveWrite")) ?: mapper.createObjectNode()
             obj(d, setOf("enabled", "allowedSharedDriveIds", "blockedSharedDriveIds", "allowMyDrive", "downloadDirectory", "maxDownloadBytes"), "drive")
             obj(c, setOf("enabled", "allowMyCalendar", "allowedCalendarIds"), "calendar")
             obj(g, setOf("enabled", "requiredLabelIds"), "gmail")
             obj(gd, setOf("enabled", "connectedAccountDomains"), "gmailDrafts")
             obj(cw, setOf("enabled", "allowMyCalendar", "writableCalendarIds", "allowedAttendeeDomains", "connectedAccountDomains"), "calendarWrite")
+            obj(dw, setOf("enabled", "writableSharedDriveIds", "allowMyDrive", "maxUploadBytes"), "driveWrite")
             fun limit(key: String, default: Int): Int {
                 val value = set(node.get(key))
                 requireGoverned(value == null || value.isInt, "INVALID_CONFIG", key, "must be an integer")
@@ -146,6 +168,8 @@ internal class GooglePolicy private constructor(
             requireGoverned(directory == null || directory.isTextual, "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE)
             val download = set(d.get("maxDownloadBytes"))
             requireGoverned(download == null || download.isIntegralNumber, "INVALID_CONFIG", "drive.maxDownloadBytes", "must be an integer")
+            val upload = set(dw.get("maxUploadBytes"))
+            requireGoverned(upload == null || upload.isIntegralNumber, "INVALID_CONFIG", "driveWrite.maxUploadBytes", "must be an integer")
             return GooglePolicy(flag(d, "enabled", "drive.enabled"), flag(c, "enabled", "calendar.enabled"), flag(g, "enabled", "gmail.enabled"),
                 ids(d.get("allowedSharedDriveIds"), "drive.allowedSharedDriveIds"), ids(d.get("blockedSharedDriveIds"), "drive.blockedSharedDriveIds"),
                 flag(d, "allowMyDrive", "drive.allowMyDrive"), flag(c, "allowMyCalendar", "calendar.allowMyCalendar"), ids(c.get("allowedCalendarIds"), "calendar.allowedCalendarIds"),
@@ -158,11 +182,13 @@ internal class GooglePolicy private constructor(
                 ids(cw.get("writableCalendarIds"), "calendarWrite.writableCalendarIds"),
                 domains(cw.get("allowedAttendeeDomains"), "calendarWrite.allowedAttendeeDomains"),
                 domains(cw.get("connectedAccountDomains"), "calendarWrite.connectedAccountDomains"),
+                flag(dw, "enabled", "driveWrite.enabled"), ids(dw.get("writableSharedDriveIds"), "driveWrite.writableSharedDriveIds"),
+                flag(dw, "allowMyDrive", "driveWrite.allowMyDrive"), upload?.longValue() ?: MAX_UPLOAD_BYTES,
             ).also { it.validate() }
         }
         val schema: JsonNode = mapper.readTree("""{
           "type":"object","additionalProperties":false,
-          "description":"Every service (Drive, Calendar, Gmail, Gmail drafts, Calendar events) is off until you tick its Enabled box, and then denies everything until you list what the agent may read or write. A service that is off exposes no tool at all. Which OAuth scopes each service needs, and which are allowed on this platform, is set in the server connection policy, not here.",
+          "description":"Every service (Drive, Calendar, Gmail, Gmail drafts, Calendar events, Drive uploads) is off until you tick its Enabled box, and then denies everything until you list what the agent may read or write. A service that is off exposes no tool at all. Which OAuth scopes each service needs, and which are allowed on this platform, is set in the server connection policy, not here.",
           "properties":{
             "drive":{"type":"object","title":"Drive","additionalProperties":false,
               "description":"Disabled unless Enabled is ticked. Then at least one shared drive must be allowed, or allowMyDrive set.",
@@ -197,6 +223,13 @@ internal class GooglePolicy private constructor(
               "writableCalendarIds":{"type":"array","title":"Writable other calendar IDs","description":"Exact IDs of other calendars the agent may create events on. The aliases primary and me are refused here.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}},
               "allowedAttendeeDomains":{"type":"array","title":"Allowed attendee domains","description":"Required. Only addresses of these domains can be invited (exact match, such as example.com: a subdomain does not pass). An address of a group of these domains is accepted, and Google invites every member of the group.","maxItems":50,"uniqueItems":true,"items":{"type":"string"}},
               "connectedAccountDomains":{"type":"array","title":"Allowed connected account domains","description":"Optional. When listed, events are created only if the address of the connected Google account is in one of these domains. Empty: any connected account, a personal one included.","maxItems":50,"uniqueItems":true,"items":{"type":"string"}}}},
+            "driveWrite":{"type":"object","title":"Drive uploads (write)","additionalProperties":false,
+              "description":"Disabled unless Enabled is ticked. Then the agent can upload new files to the drives listed here, and replace the content of the files this integration uploaded, nothing else: no file written by a person, no delete, move or share. Needs Drive enabled, and writes only where Drive reads. Bind an Auth Setting that requests drive.file as well as drive.readonly.",
+              "properties":{
+              "enabled":{"type":"boolean","title":"Enable Drive uploads","description":"Gives the agent the upload and update tools. Off by default.","default":false},
+              "writableSharedDriveIds":{"type":"array","title":"Writable shared drive IDs","description":"Shared drives the agent may upload to. Each one must also be in the allowed shared drives of Drive: the others stay read-only.","maxItems":100,"uniqueItems":true,"items":{"type":"string"}},
+              "allowMyDrive":{"type":"boolean","title":"Allow uploads to My Drive","description":"When true, the agent can upload to the My Drive of the Google account that connects. Needs Allow My Drive in Drive.","default":false},
+              "maxUploadBytes":{"type":"integer","title":"Max upload size (bytes)","description":"Largest file uploaded or written. Between 1 MB and 5 MB.","minimum":1048576,"maximum":5242880,"default":5242880}}},
             "maxPages":{"type":"integer","title":"Max pages per list","minimum":1,"maximum":10,"default":3},
             "maxItems":{"type":"integer","title":"Max items per list","minimum":1,"maximum":100,"default":100},
             "maxOutputChars":{"type":"integer","title":"Max output characters","minimum":1024,"maximum":65536,"default":16384}

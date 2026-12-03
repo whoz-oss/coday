@@ -23,10 +23,13 @@ internal object GoogleNetwork {
 /**
  * [origin] is `https://host[:port]`, read from the platform connection policy: no host is written in this class.
  *
- * Each method has its own fixed route set. A GET reads; a POST exists for exactly two routes, the creation of a
- * Gmail draft and of a Calendar event. Sending mail (`drafts/send`, `messages/send`), updating and deleting have no
- * route here, so no argument and no other code path of the plugin can reach them. The client neither retries nor
- * follows redirects (see [HttpClientHolder]), so a write is sent at most once.
+ * Each method has its own fixed route set. A GET reads; a POST with a JSON body exists for exactly two routes, the
+ * creation of a Gmail draft and of a Calendar event. A multipart upload ([GoogleRequest.upload]) exists for exactly
+ * two Drive routes: POST creates a file, PATCH replaces the content (and the name) of one file, always with
+ * `uploadType=multipart` and a fixed set of query parameters, so `addParents`/`removeParents` (a move) can never be
+ * sent. Sending mail (`drafts/send`, `messages/send`), deleting, copying and permissions have no route here, so no
+ * argument and no other code path of the plugin can reach them. The client neither retries nor follows redirects
+ * (see [HttpClientHolder]), so a write is sent at most once.
  */
 internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, private val origin: String) : GoogleTransport {
     private companion object {
@@ -35,18 +38,39 @@ internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, pri
         const val ID = "[A-Za-z0-9_@.+-]{1,254}"
         val READ_ROUTES = Regex("/drive/v3/files(?:/$ID(?:/export)?)?|/calendar/v3/calendars/$ID/events(?:/$ID)?|/gmail/v1/users/me/(?:profile|messages(?:/$ID)?)")
         val WRITE_ROUTES = Regex("/gmail/v1/users/me/drafts|/calendar/v3/calendars/$ID/events")
+        val UPLOAD_CREATE_ROUTES = Regex("/upload/drive/v3/files")
+        val UPLOAD_UPDATE_ROUTES = Regex("/upload/drive/v3/files/$ID")
+        /** The only query parameters of an upload: no `addParents`, `removeParents`, `keepRevisionForever`... */
+        val UPLOAD_QUERY = setOf("uploadType", "supportsAllDrives", "fields")
+        val MULTIPART = Regex("multipart/related; boundary=[A-Za-z0-9-]{1,70}")
         val JSON = "application/json; charset=utf-8".toMediaType()
     }
 
     override fun send(request: GoogleRequest, token: String): GoogleResponse {
-        val routes = when (request.method) {
-            GoogleMethod.GET -> READ_ROUTES
-            GoogleMethod.POST -> WRITE_ROUTES
+        val upload = request.upload
+        val routes = if (upload != null) {
+            when (request.method) {
+                GoogleMethod.POST -> UPLOAD_CREATE_ROUTES
+                GoogleMethod.PATCH -> UPLOAD_UPDATE_ROUTES
+                GoogleMethod.GET -> null
+            }
+        } else {
+            when (request.method) {
+                GoogleMethod.GET -> READ_ROUTES
+                GoogleMethod.POST -> WRITE_ROUTES
+                GoogleMethod.PATCH -> null
+            }
         }
-        requireGoverned(routes.matches(request.path) && request.path.split('/').none { it == "." || it == ".." }, "UNSUPPORTED")
-        // A body travels with a POST and only with it; a write is never a file download.
-        requireGoverned((request.method == GoogleMethod.POST) == (request.jsonBody != null), "UNSUPPORTED")
+        requireGoverned(routes != null && routes.matches(request.path) && request.path.split('/').none { it == "." || it == ".." }, "UNSUPPORTED")
+        // A body travels with a write and only with it, one kind of body at a time; a write is never a file download.
+        requireGoverned(upload == null || request.jsonBody == null, "UNSUPPORTED")
+        requireGoverned((request.method != GoogleMethod.GET) == (request.jsonBody != null || upload != null), "UNSUPPORTED")
         requireGoverned(request.method == GoogleMethod.GET || !request.content, "UNSUPPORTED")
+        if (upload != null) {
+            requireGoverned(MULTIPART.matches(upload.contentType) && request.query["uploadType"] == "multipart" &&
+                request.query.keys.all { it in UPLOAD_QUERY }, "UNSUPPORTED")
+            requireGoverned(upload.bytes.size <= GoogleRequest.MAX_UPLOAD_REQUEST_BYTES, "LIMIT_EXCEEDED")
+        }
         val payload = request.jsonBody?.toByteArray(Charsets.UTF_8)
         requireGoverned(payload == null || payload.size <= GoogleRequest.MAX_REQUEST_BODY_BYTES, "LIMIT_EXCEEDED")
         val base = origin.toHttpUrlOrNull()
@@ -58,12 +82,15 @@ internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, pri
         requireGoverned(url.scheme == "https" && url.host == base.host && url.port == base.port && url.username.isEmpty() && url.password.isEmpty() && OutboundUrlPolicy().validate(url.toString()) is UrlCheck.Ok, "UPSTREAM_ERROR")
         // A content request (export, alt=media) takes any type and gets the time a large file needs; a metadata
         // request, and every write, takes JSON only.
-        val timeout = if (request.content) CONTENT_TIMEOUT_SECONDS else METADATA_TIMEOUT_SECONDS
+        // An upload gets the time of a file too, and its answer is JSON metadata.
+        val timeout = if (request.content || upload != null) CONTENT_TIMEOUT_SECONDS else METADATA_TIMEOUT_SECONDS
         val http = Request.Builder().url(url).header("Authorization", "Bearer $token")
             .header("Accept", if (request.content) "*/*" else "application/json")
+        val body = payload?.toRequestBody(JSON) ?: upload?.let { it.bytes.toRequestBody(it.contentType.toMediaType()) }
         when (request.method) {
             GoogleMethod.GET -> http.get()
-            GoogleMethod.POST -> http.post(payload!!.toRequestBody(JSON))
+            GoogleMethod.POST -> http.post(body!!)
+            GoogleMethod.PATCH -> http.patch(body!!)
         }
         val call = client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build().newCall(http.build())
         return call.execute().use { response ->

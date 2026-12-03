@@ -1,6 +1,6 @@
 # Google Workspace governance (`GOOGLE_WORKSPACE`)
 
-A PF4J plugin exposing **up to ten curated tools** (only those of the services you enable): eight read-only tools and two write tools, the creation of a Gmail draft (never sent) and of a Calendar event (inviting only allowed domains). It is not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
+A PF4J plugin exposing **up to twelve curated tools** (only those of the services you enable): eight read-only tools and four write tools, the creation of a Gmail draft (never sent), of a Calendar event (inviting only allowed domains), the upload of a Drive file and the update of the Drive files the same integration uploaded. It is not a general Google proxy. No OpenAPI document, origin, method, request body, headers, token endpoint, fields mask or pagination cursor can be supplied by an agent. Empty policy denies all objects; invalid configuration exposes no tools and is reported as a load failure of the integration. The server log names the refusal code and the path of the offending field, built from schema keys and array indexes only (e.g. `INVALID_INPUT at calendar.allowedCalendarIds[0]`), never a configuration value. `INVALID_INPUT` on an ID path means that value is not a bare ID (`[A-Za-z0-9_@.+-]`, 1–254 chars, not `primary`/`me`); `INVALID_CONFIG` means a structural problem (unknown key, wrong type, limit out of range, duplicate, allow/block overlap, an enabled service with nothing listed to read).
 
 ## Tool catalog
 
@@ -18,10 +18,12 @@ Tools are named `<configName>__<suffix>`; configuration names must match `[A-Za-
 | `gmail_read` | `messageId` | Selected message's inline single-part `text/plain` body only |
 | `gmail_draft_create` | `to`, optional `cc`, `subject`, `body` | Create a plain-text draft, **never sent** (service `GMAIL_DRAFTS`, see [Write services](#write-services)) |
 | `calendar_event_create` | `calendarId`, `summary`, `start`, `end`, optional `description`, `location`, `timeZone`, `attendees` | Create one event inviting only allowed domains (service `CALENDAR_WRITE`) |
+| `drive_upload` | `name`, `source` (case exchange path) or `content` (text), optional `mimeType`, `folderId` or `driveId` | Upload a new file to a writable drive (service `DRIVE_WRITE`, see [Drive uploads](#drive-uploads-drivewrite-scope-drivefile)) |
+| `drive_update` | `fileId`, `source` or `content`, optional `name` | Replace the content of a file **this integration uploaded** (service `DRIVE_WRITE`) |
 
 Calendar returns only event id, summary, description, location, status and projected start/end date/time/timezone. Attendees, organizer, attachments, conference links and raw calendar response data are excluded. Drive list never returns parents, permissions, owners, shortcut target IDs or raw Drive data; `webViewLink` is the link a user opens with their own Google rights, it grants nothing. Gmail never returns snippets, thread IDs, arbitrary headers, counts or unrelated label IDs.
 
-Unsupported: writes other than the two creations below (no send, update, delete, permission change, upload...), permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, a raw Drive `q` query, shortcuts to shortcuts, exports of Forms/Sites/Maps, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
+Unsupported: writes other than the creations and the Drive update below (no send, delete, move, copy, permission change, conversion to a Google type...), permissions, shared-drive enumeration, changes/history feeds, recursive folder traversal, a raw Drive `q` query, shortcuts to shortcuts, exports of Forms/Sites/Maps, Calendar ACL/free-busy/calendar-list, Gmail threads/attachments/drafts/send/settings, multipart/HTML/raw Gmail bodies. Adding unsupported arguments such as `method`, `path`, `fields`, `pageToken`, `body` or `mimeType` is refused.
 
 ## Reading Drive files
 
@@ -71,7 +73,22 @@ The transport has a fixed route set per method. A POST exists for exactly `POST 
 
 Domains in these lists are bare lower-case DNS names of at least two labels (`example.com`), compared exactly, without wildcard; at most 50 per list. They are set by the administrator and never compared with the AgentOS user.
 
-Each write is audited by the host (`connection.tool.call`) with, besides the usual fields, `createdId`, `recipientDomains` (the domains reached, never the addresses) and `connectedAccountDomain` when it was checked. The host reads them from the tool result metadata through an allowlist of these three keys.
+### Drive uploads (`driveWrite`, scope `drive.file`)
+
+The goal: some drives read-only, others where the agent also uploads files and then edits **the files it uploaded**, never a file written by a person. Bind an Auth Setting that requests `drive.readonly` **and** `drive.file` (for example `GOOGLE_DRIVE_RW`); `drive.readonly` reads, governed by the Drive section as before, `drive.file` writes.
+
+- **The agent writes only where it may read.** `driveWrite` needs `drive.enabled`; `driveWrite.writableSharedDriveIds` must be a subset of `drive.allowedSharedDriveIds` (the other allowed drives stay read-only); `driveWrite.allowMyDrive` (default false) needs `drive.allowMyDrive`. Saving anything else is refused, naming the field.
+- `drive_upload` creates a file in a folder of a writable drive (`folderId`, checked against the read policy first), at the root of a writable shared drive (`driveId`), at the root of My Drive when allowed, or in the only writable shared drive when there is one. The content is a file of the case exchange (`source`, a relative path: normalized, links resolved, it must stay in the exchange; hidden segments such as `.env` and `*.key`/`*.pem` are refused; needs `drive.downloadDirectory` set to `{{CASE_EXCHANGE}}`) or text (`content`). The file is stored as it is, never converted to a Google type. At most `driveWrite.maxUploadBytes` (5 MB by default and at most, 1 MB minimum): one `multipart` upload.
+- `drive_update` replaces the content of one file (a new revision, Google keeps the history) and optionally renames it. Its type, parents, sharing and properties never change. It is refused, before anything is sent, unless the live file passes the read policy, sits in a writable drive, is not a folder, shortcut or Google type, Google reports `isAppAuthorized: true`, and its `appProperties` carry `agentosCreated=true` and `agentosIntegration=<namespaceId>/<integration name>`, set by `drive_upload`. `appProperties` are private to the OAuth application: a person cannot set them from the Drive UI.
+- **Two barriers.** Google itself, with `drive.file`, lets the application change only the files it created (or a user opened with it). The mark narrows that to the integration: the OAuth client is shared by every integration and user of the platform.
+- **Deleting and recreating an integration.** The mark holds the namespace and the name of the integration, not its ID: an integration deleted and created again **under the same name, in the same namespace**, keeps editing the files uploaded before, as long as the Auth Setting uses the same OAuth client and the user has not revoked the application in their Google account. A renamed integration, another namespace, another OAuth client or a revoked access no longer edits them; they stay readable.
+- `drive_list` and `drive_metadata` add `editable: true` to the files `drive_update` accepts. `isAppAuthorized` and `appProperties` are never returned.
+- The transport has exactly two Drive write routes: `POST /upload/drive/v3/files` and `PATCH /upload/drive/v3/files/{id}`, with `uploadType=multipart` and only `supportsAllDrives` and `fields` besides, so `addParents`/`removeParents` (a move) cannot be sent. No `DELETE`, copy, permissions or resumable upload route exists. The multipart body is built by the plugin, its random boundary checked against the content.
+- The audit (`connection.tool.call`) records `createdId` or `updatedId` and `driveId` (`my-drive` for My Drive), never the name or the content.
+
+`drive.file` is a non-sensitive scope at Google: no app verification is needed for it. It still lets any holder of the token create files in the user's Drive: see [Bypass limits](#bypass-limits).
+
+Each write is audited by the host (`connection.tool.call`) with, besides the usual fields, `createdId` (or `updatedId` for a Drive update), `driveId` for a Drive write, `recipientDomains` (the domains reached, never the addresses) and `connectedAccountDomain` when it was checked. The host reads them from the tool result metadata through an allowlist of these five keys.
 
 ## Save-time validation
 
@@ -112,7 +129,7 @@ Bind `authSettingName` to a native **`OAUTH_REGISTERED`** Auth Setting whose end
 - authorization and token URLs exactly those the policy lists (for Google, `https://accounts.google.com/o/oauth2/v2/auth` and `https://oauth2.googleapis.com/token`);
 - nonempty scopes, all of them listed by the policy (its `service-scopes`).
 
-The shipped `google-workspace-readonly` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes, `GMAIL_DRAFTS` (`gmail.compose`) and `CALENDAR_WRITE` (`calendar.events`), and the single origin `https://www.googleapis.com`. The policy keeps its historical id: an Auth Setting requesting only the read-only scopes is offered only the read services. Changing a scope or an origin is a configuration change, not a release.
+The shipped `google-workspace-readonly` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes, `GMAIL_DRAFTS` (`gmail.compose`), `CALENDAR_WRITE` (`calendar.events`) and `DRIVE_WRITE` (`drive.file`), and the single origin `https://www.googleapis.com`. The policy keeps its historical id: an Auth Setting requesting only the read-only scopes is offered only the read services. Changing a scope or an origin is a configuration change, not a release.
 
 With an **External** OAuth application, `gmail.readonly` and `gmail.compose` are restricted scopes and `calendar.events` a sensitive one at Google: add them to the consent screen and to the verification request, or mark the OAuth client as trusted in the Workspace admin console (accounts of that domain only). Avoid the Testing publishing status: its refresh tokens expire after 7 days.
 
@@ -124,7 +141,7 @@ Use the narrowest subset needed. Registered OAuth uses AgentOS's native encrypte
 
 Tools require a native user UUID, OAuth token whose `Credential.userId` matches that user, and the same user/namespace as tool resolution. The captured integration-specific supplier is used rather than a possibly different invocation supplier. No anonymous or static-token fallback. Account-to-native-user identity is a trusted native OAuth binding. Drive, Calendar and Gmail do not independently equate the native identity email to the Google account email.
 
-Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET on the built-in read route set, POST on the two write routes only, and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout for metadata and 120 seconds for file content, public-address DNS policy and JVM TLS/proxy configuration.
+Resource requests use only the single origin the connection policy lists (`https://www.googleapis.com:443` in the shipped policy), GET on the built-in read route set, POST on the two JSON write routes and the Drive upload, PATCH on the Drive update only, and encoded path/query values. The Google plugin creates its **own strict `HttpClientHolder(OutboundUrlPolicy())`**; the HTTP plugin's permissive startup/environment flag never relaxes Google policy. No redirects or connection retries, 20-second call timeout for metadata and 120 seconds for file content, public-address DNS policy and JVM TLS/proxy configuration.
 
 ### Infrastructure rationale
 
@@ -178,13 +195,32 @@ parameters:
     connectedAccountDomains: []
 ```
 
+An integration reading two shared drives and writing to one of them, bound to an Auth Setting requesting `drive.readonly drive.file`:
+
+```yaml
+name: GOOGLE_DRIVE_RW
+integrationType: GOOGLE_WORKSPACE
+authSettingName: GOOGLE_DRIVE_RW
+autoGrant: false
+parameters:
+  drive:
+    enabled: true
+    allowedSharedDriveIds: [example_drive_a, example_drive_b]   # both readable
+    downloadDirectory: "{{CASE_EXCHANGE}}"                       # also lets drive_upload take a source file
+  driveWrite:
+    enabled: true
+    writableSharedDriveIds: [example_drive_b]                   # example_drive_a stays read-only
+    allowMyDrive: false
+    maxUploadBytes: 5242880
+```
+
 Create the IntegrationConfig at platform or namespace-shared scope. `GOOGLE_WORKSPACE` is in the default user-scope-denied list because a personal overlay could widen shared object policy. If you override `AGENTOS_INTEGRATIONS_USER_SCOPE_DENIED_TYPES`, retain `GOOGLE_WORKSPACE`; list replacement otherwise disables that guard. Administrators and filesystem configuration must be trusted. Avoid allowing users to update shared governance configuration. Arrays in overlays replace rather than intersect.
 
 Bind only the tools needed in the agent's integration allowlist. `autoGrant` is not enabled and this network-reaching type is not in the default auto-grantable list.
 
 ## Bypass limits
 
-These rules govern **only this plugin's tools**. The write scopes are wider than the two tools: `gmail.compose` lets any holder of the token **send** mail, and `calendar.events` lets it change every event of the user's calendars. An agent given a write integration must have no HTTP_API, MCP, BASH, Git, browser tool or other connector using the same Auth Setting, and the write Auth Setting must not be shared with read-only integrations. An agent also given HTTP_API, MCP, BASH, Git, browser tools, file access containing tokens, or another Google connector may bypass this perimeter. Do not bind the same broad credentials or give such integrations to a restricted agent. Remove alternate routes, use least-privilege read-only Google accounts/OAuth scopes and enforce Google ACLs/network policy. This plugin does not globally intercept HTTP, retrofit ACLs onto other plugins, revoke saved Google grants, or make Gmail labels a security boundary.
+These rules govern **only this plugin's tools**. The write scopes are wider than the tools: `gmail.compose` lets any holder of the token **send** mail, `calendar.events` lets it change every event of the user's calendars, and `drive.file` lets it create files anywhere in the user's Drive and change or delete every file the application created, whatever the integration. An agent given a write integration must have no HTTP_API, MCP, BASH, Git, browser tool or other connector using the same Auth Setting, and the write Auth Setting must not be shared with read-only integrations. An agent also given HTTP_API, MCP, BASH, Git, browser tools, file access containing tokens, or another Google connector may bypass this perimeter. Do not bind the same broad credentials or give such integrations to a restricted agent. Remove alternate routes, use least-privilege read-only Google accounts/OAuth scopes and enforce Google ACLs/network policy. This plugin does not globally intercept HTTP, retrofit ACLs onto other plugins, revoke saved Google grants, or make Gmail labels a security boundary.
 
 ## Build and deploy
 

@@ -62,8 +62,9 @@ internal class GuardedConnectionTool<T>(
     }
 
     /**
-     * The facts a write tool reports about what it created, read from its result metadata by an allowlist of keys:
-     * the ID of the created object, the domains (never the addresses) it reached, the domain of the connected account.
+     * The facts a write tool reports about what it created or changed, read from its result metadata by an allowlist of
+     * keys: the ID of the created or updated object, the drive it went to, the domains (never the addresses) it reached,
+     * the domain of the connected account.
      * Any other metadata key is ignored, and only textual values are kept, so a plugin cannot inject other fields.
      */
     private fun writeFactsOf(result: ToolExecutionResult): Map<String, String?> =
@@ -86,6 +87,6 @@ internal class GuardedConnectionTool<T>(
 
     private companion object {
         val mapper = ObjectMapper()
-        val WRITE_FACT_KEYS = listOf("createdId", "recipientDomains", "connectedAccountDomain")
+        val WRITE_FACT_KEYS = listOf("createdId", "updatedId", "driveId", "recipientDomains", "connectedAccountDomain")
     }
 }

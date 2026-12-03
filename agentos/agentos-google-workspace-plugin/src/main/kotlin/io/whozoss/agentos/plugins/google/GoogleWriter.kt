@@ -34,6 +34,10 @@ internal class GoogleWriter(private val policy: GooglePolicy, private val transp
         const val AUDIT_CREATED_ID = "createdId"
         const val AUDIT_RECIPIENT_DOMAINS = "recipientDomains"
         const val AUDIT_ACCOUNT_DOMAIN = "connectedAccountDomain"
+        const val AUDIT_UPDATED_ID = "updatedId"
+        /** The shared drive a Drive write went to, [AUDIT_MY_DRIVE] for the My Drive of the connected account. */
+        const val AUDIT_DRIVE_ID = "driveId"
+        const val AUDIT_MY_DRIVE = "my-drive"
 
         private val LOCAL_PART = Regex("[A-Za-z0-9.!#\$%&'*+/=?^_`{|}~-]{1,64}")
         private val DOMAIN = Regex("(?=.{1,253}\$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+")

@@ -7,7 +7,16 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
-internal class GoogleReader(private val policy: GooglePolicy, private val transport: GoogleTransport, private val token: String) {
+/**
+ * [editMarker], when set, is the mark of the files the integration uploaded ([GoogleDriveWriter.marker]): Drive
+ * metadata then says which files `drive_update` may change (`editable: true`). It is null when that tool does not exist.
+ */
+internal class GoogleReader(
+    private val policy: GooglePolicy,
+    private val transport: GoogleTransport,
+    private val token: String,
+    private val editMarker: String? = null,
+) {
     companion object {
         /** The folder of the case exchange that downloaded Drive files go to: what `savedTo` paths start with. */
         const val DOWNLOAD_FOLDER = "google-drive"
@@ -68,8 +77,10 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         } while (cursor != null)
         return items
     }
-    private val driveFields = "id,name,mimeType,driveId,ownedByMe,trashed,size,modifiedTime,webViewLink,shortcutDetails(targetId,targetMimeType)"
-    private fun driveAllowed(file: JsonNode): Boolean {
+    // isAppAuthorized and appProperties tell whether this integration uploaded the file (see GoogleDriveWriter.editable).
+    private val driveFields = "id,name,mimeType,driveId,ownedByMe,trashed,size,modifiedTime,webViewLink,isAppAuthorized,appProperties,shortcutDetails(targetId,targetMimeType)"
+    /** Whether [file] passes the read policy. Used by [GoogleDriveWriter] too: it writes only where it may read. */
+    fun driveAllowed(file: JsonNode): Boolean {
         text(file, "id"); text(file, "mimeType")
         requireGoverned(!file.has("trashed") || file.get("trashed").isBoolean, "UPSTREAM_ERROR")
         val drive = file.get("driveId")
@@ -80,7 +91,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
             else -> drive.textValue() in policy.allowedDrives && drive.textValue() !in policy.blockedDrives
         }
     }
-    private fun driveFile(id: String): JsonNode {
+    /** The live metadata of one file, refused unless it passes the read policy. */
+    fun driveFile(id: String): JsonNode {
         GooglePolicy.id(id)
         val file = json("/drive/v3/files/$id", mapOf("fields" to driveFields, "supportsAllDrives" to "true"))
         requireGoverned(text(file, "id") == id, "UPSTREAM_ERROR")
@@ -99,7 +111,11 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         else -> file
     }
     private fun checkShortcut(file: JsonNode): Boolean { readable(file); return true }
-    private fun driveMetadata(file: JsonNode) = projected(file, listOf("id", "name", "mimeType", "size", "modifiedTime", "webViewLink"))
+    private fun driveMetadata(file: JsonNode): JsonNode {
+        val metadata = projected(file, listOf("id", "name", "mimeType", "size", "modifiedTime", "webViewLink")) as ObjectNode
+        if (editMarker != null && GoogleDriveWriter.editable(policy, file, editMarker)) metadata.put("editable", true)
+        return metadata
+    }
     private fun quoted(value: String) = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
     private fun driveList(args: JsonNode): JsonNode {
         requireGoverned(policy.myDrive || policy.allowedDrives.isNotEmpty())
@@ -322,7 +338,8 @@ internal class GoogleReader(private val policy: GooglePolicy, private val transp
         GoogleOperation.DRIVE_READ -> driveRead(args)
         GoogleOperation.CALENDAR_LIST, GoogleOperation.CALENDAR_GET -> calendar(operation, args)
         GoogleOperation.GMAIL_SEARCH, GoogleOperation.GMAIL_METADATA, GoogleOperation.GMAIL_READ -> gmail(operation, args)
-        // The writes belong to GoogleWriter: the reader never sends a POST.
-        GoogleOperation.GMAIL_DRAFT_CREATE, GoogleOperation.CALENDAR_EVENT_CREATE -> throw Refusal("UNSUPPORTED")
+        // The writes belong to GoogleWriter and GoogleDriveWriter: the reader never sends a POST.
+        GoogleOperation.GMAIL_DRAFT_CREATE, GoogleOperation.CALENDAR_EVENT_CREATE,
+        GoogleOperation.DRIVE_UPLOAD, GoogleOperation.DRIVE_UPDATE -> throw Refusal("UNSUPPORTED")
     }
 }

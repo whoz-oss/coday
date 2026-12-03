@@ -109,6 +109,19 @@ class ConnectionToolAuditUnitSpec : StringSpec({
             capture.everything() shouldNotContain "SECRET"
         }
     }
+    "a Drive update is audited with the updated ID and the drive it went to" {
+        AuditCapture().use { capture ->
+            val run = resolve { ToolExecutionResult.success("SECRET-OUTPUT", mapOf("updatedId" to "file-1", "driveId" to "drive-b", "name" to "SECRET-name")) }
+
+            run.resolved.executeWithJson("""{"fileId":"file-1","content":"SECRET-content"}""", context).success shouldBe true
+
+            val event = capture.named("connection.tool.call").single()
+            event.fields["updatedId"] shouldBe "file-1"
+            event.fields["driveId"] shouldBe "drive-b"
+            event.fields.containsKey("name") shouldBe false
+            capture.everything() shouldNotContain "SECRET"
+        }
+    }
     "a failed write records no creation facts" {
         AuditCapture().use { capture ->
             val run = resolve { ToolExecutionResult(output = "nope", success = false, errorType = "POLICY_DENIED", metadata = mapOf("createdId" to "evt-1")) }
