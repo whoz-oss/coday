@@ -77,6 +77,20 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
             }
         }
 
+        "delegation models survive creation update and read" {
+            val created = mockMvc.perform(post("/api/agent-configs").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"namespaceId":"$namespaceId","name":"delegator-models","modelName":"BIG","delegationModels":[" small "," ","Large"]}"""))
+                .andExpect(status().isCreated).andExpect(jsonPath("$.delegationModels[0]").value("small"))
+                .andExpect(jsonPath("$.delegationModels[1]").value("Large"))
+                .andReturn().response.contentAsString
+            val id = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(created)["id"].asText()
+            mockMvc.perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON)
+                .content("""{"name":"delegator-models","modelName":"BIG","delegationModels":["other"]}"""))
+                .andExpect(status().isOk).andExpect(jsonPath("$.delegationModels[0]").value("other"))
+            mockMvc.perform(get("/api/agent-configs/$id"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.delegationModels[0]").value("other"))
+        }
+
         "defaults endpoint exposes the configured timeout" {
             mockMvc.perform(get("/api/agent-configs/defaults"))
                 .andExpect(status().isOk)

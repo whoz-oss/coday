@@ -75,6 +75,13 @@
             Conversation
           </button>
         }
+        @if (run(); as r) {
+          @if (r.governed && !r.parentRunId && !parentRun()) {
+            <button mat-stroked-button class="sf-secondary" (click)="openRelaunch(r)" data-session-relaunch>
+              <mat-icon>replay</mat-icon>Relaunch
+            </button>
+          }
+        }
       </div>
 
       <div class="meta-row">

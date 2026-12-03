@@ -242,6 +242,32 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
+    fun `modelName is sent in the POST body only when the binding declares a model`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.modelName").value("small"))
+            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
+        server.expect(requestTo("$baseUrl/api/cases/case-2")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.modelName").doesNotExist())
+            .andRespond(withSuccess("""{"id":"case-2","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
+
+        adapter.createOrRecoverExecution(
+            TrustedCaseBinding(caseId = "case-1", attemptId = "attempt-1", namespaceId = "ns-1", modelName = "small"),
+            workflowId = "wf-1",
+            stepId = "step-1",
+        )
+        adapter.createOrRecoverExecution(
+            TrustedCaseBinding(caseId = "case-2", attemptId = "attempt-2", namespaceId = "ns-1"),
+            workflowId = "wf-1",
+            stepId = "step-2",
+        )
+
+        server.verify()
+    }
+
+    @Test
     fun `cold cache adoption - a compatible existing remote case is recovered, never re-created`() {
         val (adapter, server) = build()
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(

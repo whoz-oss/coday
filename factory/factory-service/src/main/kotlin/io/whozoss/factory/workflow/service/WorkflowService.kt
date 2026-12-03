@@ -1649,13 +1649,6 @@ class WorkflowService(
         return FailedAttemptSummary(resultId = null, failureCode = code, summary = summary)
     }
 
-    /** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
-    private fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
-        (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-        val relations = instance.instance["relations"] as? Map<*, *>
-        return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
-    }
-
     // ------------------------------------------------------------------
     // Lifecycle
     // ------------------------------------------------------------------
@@ -2006,6 +1999,12 @@ class WorkflowService(
             runCatching { resolveDefinition(scope, current) }.getOrNull()
                 ?.steps?.filter { it.responsibility.kind == ResponsibilityKind.AGENT }?.map { it.id }?.toSet()
         }
+        // Steps whose definition owns the NEEDS_RESEARCH routing (`needsResearch.return`): Factory returns or
+        // escalates them itself, so the human `resume_research` action is never advertised for them.
+        val needsResearchReturnStepIds: Set<String> = governedInstance?.let { current ->
+            runCatching { resolveDefinition(scope, current) }.getOrNull()
+                ?.steps?.filter { it.outcomeTransitions?.needsResearch?.action == "return" }?.map { it.id }?.toSet()
+        }.orEmpty()
         val steps = ((projectionState["projection"] as? Map<*, *>)?.get("steps") as? List<*>)
             .orEmpty()
             .mapNotNull { entry -> (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } }
@@ -2061,7 +2060,8 @@ class WorkflowService(
                 WorkflowStatuses.NEEDS_RESEARCH -> {
                     blocker(WorkflowBlockerCodes.NEEDS_RESEARCH, stepId, "Step '$stepId' needs additional research or repository access.")
                     // A sealed (terminal) run is never reopened: the blocker stays visible, the action does not.
-                    if (!runSealed) {
+                    // A step that declares `needsResearch.return` is routed (or escalated) by Factory itself.
+                    if (!runSealed && stepId !in needsResearchReturnStepIds) {
                         actions.add(
                             AllowedActionDto(
                                 type = WorkflowActionTypes.RESUME_RESEARCH,
@@ -2163,7 +2163,9 @@ class WorkflowService(
                 )
 
                 AgentAttemptStatus.INDETERMINATE -> if (attempt.failureCode == "AGENT_NEEDS_RESEARCH") {
-                    blocker(
+                    // After a `needsResearch.return` replay, the rejected attempt stays the latest one until the
+                    // replayed step is claimed again: it is history, not a blocker.
+                    if (!pinnedToPreviousExecution(attempt)) blocker(
                         WorkflowBlockerCodes.NEEDS_RESEARCH,
                         attempt.stepId,
                         "Execution attempt '${attempt.attemptId}' needs additional research or corrected repository access.",
@@ -2425,6 +2427,13 @@ class WorkflowService(
     }
 }
 
+/** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
+internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
+    (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+    val relations = instance.instance["relations"] as? Map<*, *>
+    return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
+}
+
 /** Parses a persisted definition into its policy projection. */
 @Suppress("UNCHECKED_CAST")
 fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
@@ -2432,11 +2441,11 @@ fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
     val steps = rawSteps.mapNotNull { entry ->
         val step = (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: return@mapNotNull null
         val responsibility = (step["responsibility"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
-        val kind = ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) ?: return@mapNotNull null
+        if (ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) == null) return@mapNotNull null
         WorkflowStepDefinition(
             id = step["id"] as String,
             name = step["name"] as String,
-            responsibility = WorkflowStepResponsibility(kind, responsibility?.get("name") as? String),
+            responsibility = WorkflowStepResponsibility.fromJson(responsibility)!!,
             dependsOn = (step["dependsOn"] as? List<*>)?.map { it as String } ?: emptyList(),
             contract = WorkflowStepContract.fromJson(step),
             decision = WorkflowDecision.parse(step["decision"]),

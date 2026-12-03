@@ -52,6 +52,20 @@ open class Neo4jNotificationRepository(
     override fun findDeliveries(notificationId: UUID): List<NotificationDelivery> =
         deliveryNodeRepository.findByNotificationId(notificationId.toString()).map { it.toDomain() }
 
+    override fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ): Notification? =
+        notificationNodeRepository.findVisible(userId.toString(), id.toString(), now)?.toDomain(objectMapper)
+
+    @Transactional
+    override fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification> =
+        notificationNodeRepository.resolveByIdempotencyKey(idempotencyKey, now).map { it.toDomain(objectMapper) }
+
     override fun findInbox(
         userId: UUID,
         now: Instant,

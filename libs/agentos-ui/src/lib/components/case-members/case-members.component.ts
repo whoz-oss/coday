@@ -13,7 +13,7 @@ import {
   untracked,
 } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { MemberItem, MemberItemRoleEnum, UserMembershipRoleRoleEnum } from '@whoz-oss/agentos-api-client'
+import { AgentConfig, MemberItem, MemberItemRoleEnum, UserMembershipRoleRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
   AutocompleteInputComponent,
   AutocompleteItem,
@@ -21,7 +21,11 @@ import {
   CopyButtonComponent,
 } from '@whoz-oss/design-system'
 import { forkJoin, of } from 'rxjs'
-import { catchError } from 'rxjs/operators'
+import { catchError, map, tap } from 'rxjs/operators'
+import { AgentStateService } from '../../services/agent-state.service'
+import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
+import { CaseInvitedAgent, MAX_INVITED_AGENTS } from '../../services/case-agent-room.models'
+import { sameAgentNames } from '../../services/case-agent-room.utils'
 import { CaseMemberUpdateEntry, CaseMemberStateService } from '../../services/case-member-state.service'
 import { UserStateService } from '../../services/user-state.service'
 import {
@@ -34,6 +38,7 @@ import {
   MemberRoleEntry,
   memberLabel,
 } from '../namespace-members/namespace-members.util'
+import { CaseAgentAutocompleteDataSource } from './case-agent.data-source'
 import { GuestCandidateAutocompleteDataSource } from './guest-candidate.data-source'
 
 /** A member currently in the list, with a display label and their (exclusive) role. */
@@ -64,6 +69,10 @@ interface SelectedMember {
  * people, but cannot address an agent nor see the namespace files. The invitation goes through a confirmation that
  * states what the guest will see, since anything the agents took from the namespace files into the case is visible
  * to them. A guest cannot be given the Admin role.
+ *
+ * The third list, Agents, is the "room" of the case: the agents invited to listen to the discussion silently and raise
+ * their hand when they spot a risk or a blind spot. They are picked among the agents the user may use in the namespace,
+ * and saved with the roster: only what changed is sent (the members, the agents, or both).
  */
 @Component({
   selector: 'agentos-case-members',
@@ -76,6 +85,8 @@ export class CaseMembersComponent {
   private readonly destroyRef = inject(DestroyRef)
   private readonly memberState = inject(CaseMemberStateService)
   private readonly userState = inject(UserStateService)
+  private readonly agentRoom = inject(CaseAgentRoomStateService)
+  private readonly agentState = inject(AgentStateService)
 
   /** Link to the case, to give to a guest: they cannot find it in a list, the namespace not being theirs. */
   protected get caseLink(): string {
@@ -110,6 +121,39 @@ export class CaseMembersComponent {
     () => new Set(this.selectedMembers().map((m) => m.userId))
   )
 
+  // ---------------------------------------------------------------------------
+  // Invited agents (the room)
+  // ---------------------------------------------------------------------------
+
+  /** The agents invited into the case, as edited and not saved yet. */
+  protected readonly selectedAgents = signal<CaseInvitedAgent[]>([])
+  private originalAgentNames: string[] = []
+
+  /** The agents the user may invite: the effective agents of the namespace. */
+  private readonly candidateAgents = signal<AgentConfig[]>([])
+
+  protected readonly agentDataSource = new CaseAgentAutocompleteDataSource(
+    () => this.candidateAgents(),
+    () => new Set(this.selectedAgents().map((agent) => agent.name))
+  )
+
+  protected readonly maxInvitedAgents = MAX_INVITED_AGENTS
+  protected readonly agentLimitReached = computed(() => this.selectedAgents().length >= MAX_INVITED_AGENTS)
+
+  protected onAgentSelected(item: AutocompleteItem): void {
+    if (this.agentLimitReached() || this.selectedAgents().some((agent) => agent.name === item.id)) return
+    this.selectedAgents.update((agents) => [...agents, { name: item.id, description: item.description ?? null }])
+  }
+
+  protected removeAgent(name: string): void {
+    this.selectedAgents.update((agents) => agents.filter((agent) => agent.name !== name))
+  }
+
+  private applyAgents(agents: CaseInvitedAgent[]): void {
+    this.originalAgentNames = agents.map((agent) => agent.name)
+    this.selectedAgents.set(agents)
+  }
+
   constructor() {
     effect(() => {
       this.caseId() // tracked — re-runs when caseId changes
@@ -121,15 +165,19 @@ export class CaseMembersComponent {
     this.isLoading.set(true)
     this.errorMessage.set(null)
 
-    // The current user marks the read-only self row: make sure it is loaded.
-    if (!this.userState.currentUser()) {
-      this.userState
-        .loadMe()
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({ error: (err) => console.error('[CaseMembers] Failed to load current user', err) })
-    }
+    // The current user marks the read-only self row, and the agents the user may invite are resolved from their
+    // identity (AgentStateService reads it synchronously): load it first, and load the rest once it is known.
+    const currentUser$ = this.userState.currentUser() ? of(this.userState.currentUser()) : this.userState.loadMe()
 
-    this.loadMembersAndCandidates()
+    currentUser$
+      .pipe(
+        catchError((err) => {
+          console.error('[CaseMembers] Failed to load current user', err)
+          return of(null)
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => this.loadMembersAndCandidates())
   }
 
   private loadMembersAndCandidates(): void {
@@ -142,15 +190,34 @@ export class CaseMembersComponent {
       })
     )
 
+    // The room is an addition to the roster: a failing read (an older server, a missing right) leaves the panel usable
+    // with no agents, never blocks the members.
+    const invitedAgents$ = this.agentRoom.listAgents(this.caseId()).pipe(
+      catchError((err) => {
+        console.warn('[CaseMembers] Failed to load the invited agents', err)
+        return of([] as CaseInvitedAgent[])
+      })
+    )
+    const agentCandidates$ = this.agentState.listEffective(this.namespaceId()).pipe(
+      catchError((err) => {
+        console.warn('[CaseMembers] Failed to load the agents that can be invited', err)
+        return of([] as AgentConfig[])
+      })
+    )
+
     forkJoin({
       members: this.memberState.listMembers(this.caseId()),
       candidates: candidates$,
+      invitedAgents: invitedAgents$,
+      agentCandidates: agentCandidates$,
     })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ members, candidates }) => {
+        next: ({ members, candidates, invitedAgents, agentCandidates }) => {
           this.applyMembers(members)
           this.candidateUsers.set(candidates)
+          this.applyAgents(invitedAgents)
+          this.candidateAgents.set(agentCandidates)
           this.isLoading.set(false)
         },
         error: (err) => {
@@ -315,8 +382,11 @@ export class CaseMembersComponent {
       this.originalMembers,
       this.selectedMembers().map((m) => ({ userId: m.userId, role: m.role }))
     )
+    const membersChanged = toUpsert.length > 0 || toRemove.length > 0
+    const agentNames = this.selectedAgents().map((agent) => agent.name)
+    const agentsChanged = !sameAgentNames(this.originalAgentNames, agentNames)
 
-    if (toUpsert.length === 0 && toRemove.length === 0) {
+    if (!membersChanged && !agentsChanged) {
       this.isSubmitting.set(false)
       this.closeRequested.emit()
       return
@@ -327,20 +397,41 @@ export class CaseMembersComponent {
       ...toRemove.map((userId) => ({ userId })),
     ]
 
-    this.memberState
-      .updateMembers(this.caseId(), updateEntries)
+    // Each part is saved on its own and reports its failure as a message, so that one refused part neither cancels
+    // the other request in flight nor loses what the other one saved: the panel closes only when both went through.
+    const members$ = membersChanged
+      ? this.memberState.updateMembers(this.caseId(), updateEntries).pipe(
+          tap((refreshed) => this.applyMembers(refreshed)),
+          map((): string | null => null),
+          catchError((err: HttpErrorResponse) => of(this.describeError(err)))
+        )
+      : of<string | null>(null)
+    const agents$ = agentsChanged
+      ? this.agentRoom.updateAgents(this.caseId(), agentNames).pipe(
+          tap((refreshed) => this.applyAgents(refreshed)),
+          map((): string | null => null),
+          catchError((err: HttpErrorResponse) => of(this.describeAgentError(err)))
+        )
+      : of<string | null>(null)
+
+    forkJoin([members$, agents$])
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (refreshed) => {
-          this.applyMembers(refreshed)
-          this.isSubmitting.set(false)
-          this.closeRequested.emit()
-        },
-        error: (err: HttpErrorResponse) => {
-          this.isSubmitting.set(false)
-          this.errorMessage.set(this.describeError(err))
-        },
+      .subscribe(([membersFailure, agentsFailure]) => {
+        this.isSubmitting.set(false)
+        const failure = membersFailure ?? agentsFailure
+        if (failure) this.errorMessage.set(failure)
+        else this.closeRequested.emit()
       })
+  }
+
+  private describeAgentError(err: HttpErrorResponse): string {
+    if (err.status === 400) {
+      return err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+    }
+    if (err.status === 403) {
+      return 'Only a case admin can invite agents into this case.'
+    }
+    return 'An unexpected error occurred while saving the invited agents. Please try again.'
   }
 
   private describeError(err: HttpErrorResponse): string {

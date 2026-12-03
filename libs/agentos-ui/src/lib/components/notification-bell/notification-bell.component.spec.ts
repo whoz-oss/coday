@@ -133,6 +133,22 @@ describe('NotificationBellComponent', () => {
       expect(entries[1].classList).not.toContain('notification-bell__item--unread')
     })
 
+    it('says an entry is resolved once the action it asked for was done, and not before', () => {
+      inbox.items.set([
+        item('a', {
+          typeId: 'agent.question',
+          title: 'An agent asks you a question',
+          resolvedAt: '2026-12-02T10:05:00Z',
+        }),
+        item('b', { typeId: 'agent.question', title: 'An agent asks you a question' }),
+      ])
+      openPanel()
+
+      const entries = element().querySelectorAll('.notification-bell__item')
+      expect(entries[0].textContent).toContain('Resolved')
+      expect(entries[1].textContent).not.toContain('Resolved')
+    })
+
     it('says there is nothing when the inbox is empty', () => {
       openPanel()
 

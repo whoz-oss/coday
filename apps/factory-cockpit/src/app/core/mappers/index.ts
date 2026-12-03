@@ -52,6 +52,9 @@ export {
   filterEventsForSelection,
 } from './phase-detail'
 
+export { mapSnapshotToRelaunchContext } from './relaunch'
+export type { RelaunchContext } from './relaunch'
+
 // Workflow / session
 export {
   mapProjectionToSessionDetail,

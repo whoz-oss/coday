@@ -142,6 +142,7 @@ class DelegationToolRuntimeSpec :
                 agentName: String,
                 task: String,
                 userId: UUID,
+                modelName: String?,
             ): CaseRuntime {
                 val user = Actor("user", "User", ActorRole.USER)
                 runtime.addUserMessage(user, listOf(MessageContent.Text("@$agentName $task")))

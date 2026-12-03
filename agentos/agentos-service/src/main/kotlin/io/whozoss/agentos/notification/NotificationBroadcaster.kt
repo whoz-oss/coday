@@ -7,10 +7,17 @@ import kotlinx.coroutines.flow.asSharedFlow
 import org.springframework.stereotype.Component
 import java.util.UUID
 
-/** A notification was persisted for [userId]: a wake-up hint, the inbox stays the record. */
+/** What happened to the notification: it was persisted, or an existing one changed (for example it was resolved). */
+enum class NotificationSignalKind {
+    CREATED,
+    UPDATED,
+}
+
+/** A notification was persisted or changed for [userId]: a wake-up hint, the inbox stays the record. */
 data class NotificationSignal(
     val userId: UUID,
     val notificationId: UUID,
+    val kind: NotificationSignalKind = NotificationSignalKind.CREATED,
 )
 
 /**

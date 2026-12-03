@@ -227,6 +227,51 @@ describe('FactoryStore', () => {
     })
   })
 
+  describe('run relaunch', () => {
+    it('loads relaunch context from the scoped detail', () => {
+      flushNamespaces()
+      let context: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe((value) => (context = value))
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: { ...snapshot, state: 'existing' } })
+      expect(context).toEqual(expect.objectContaining({ workflowId: 'wf-1', title: 'Real workflow', ticket: 'ABC-1' }))
+    })
+
+    it('reports a removed source instead of loading an empty context', () => {
+      flushNamespaces()
+      let error: unknown
+      store.loadRelaunchContext('wf-1', 'ns-1').subscribe({ error: (value) => (error = value) })
+      http.expectOne((r) => r.url === '/api/factory/workflows/wf-1').flush({ data: { state: 'removed' } })
+      expect(error).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
+    })
+
+    it('propagates the result and refreshes on success', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      let result: unknown
+      store.relaunchRun('wf-1', {}, 'key').subscribe((value) => (result = value))
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/relaunch'))
+      request.flush({ data: { workflowId: 'new', namespaceId: 'ns-1', sourceWorkflowId: 'wf-1' } })
+      expect(result).toEqual(expect.objectContaining({ workflowId: 'new' }))
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('propagates a backend error and rejects a missing namespace', () => {
+      flushNamespaces()
+      let missing: unknown
+      store.relaunchRun('missing', {}, 'key').subscribe({ error: (error) => (missing = error) })
+      expect(missing).toEqual(expect.objectContaining({ code: 'NAMESPACE_UNAVAILABLE' }))
+      let failure: unknown
+      store.relaunchRun('wf-1', {}, 'key', 'ns-1').subscribe({ error: (error) => (failure = error) })
+      http
+        .expectOne((r) => r.url.endsWith('/wf-1/relaunch'))
+        .flush({ error: { code: 'WORKFLOW_REMOVED', message: 'Removed' } }, { status: 409, statusText: 'Conflict' })
+      expect(failure).toEqual(expect.objectContaining({ code: 'WORKFLOW_REMOVED' }))
+    })
+  })
+
   describe('run rename', () => {
     it('puts the new name through PUT /title and refreshes the authoritative state', () => {
       flushInitialWorkflows([snapshot])

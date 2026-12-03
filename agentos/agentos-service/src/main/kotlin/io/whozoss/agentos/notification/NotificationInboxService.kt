@@ -46,6 +46,17 @@ class NotificationInboxService(
     fun unreadCount(user: User): NotificationUnreadCountDto =
         NotificationUnreadCountDto(repository.countUnread(user.id, Instant.now(clock)))
 
+    /** @throws ResourceNotFoundException when the notification is not the caller's, unknown, expired or not shown. */
+    fun get(
+        user: User,
+        id: UUID,
+    ): NotificationItemDto {
+        val notification =
+            repository.findVisible(user.id, id, Instant.now(clock))
+                ?: throw ResourceNotFoundException("Notification not found")
+        return toItem(user, notification)
+    }
+
     /** @throws ResourceNotFoundException when the notification is not the caller's, unknown or expired. */
     fun markRead(
         user: User,
@@ -72,6 +83,7 @@ class NotificationInboxService(
             title = type?.title ?: notification.typeId.value,
             createdAt = notification.createdAt,
             readAt = notification.readAt,
+            resolvedAt = notification.resolvedAt,
             expiresAt = notification.expiresAt,
             entity = notification.entity?.takeIf { canSeeEntity }?.let { NotificationEntityDto(it.type, it.id) },
             // Access lost since the notification was sent: nothing that names the case, its title or who added whom.

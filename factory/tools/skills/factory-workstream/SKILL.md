@@ -38,6 +38,10 @@ Inspect the response: queued or accepted creation is not completed execution. Pr
 
 On an ambiguous transport failure, retry only the identical request with the identical key, or reconcile through available state. Never switch keys to bypass a collision or create another run merely because the first response was lost. Escalate unresolved collisions instead.
 
+## Relaunch a workflow
+
+Inspect the existing workflow and confirm with the user before using `relaunch_workflow` to start a NEW independent run for the same subject. Unlike `request_agent_retry`, the source is never modified. Use one stable `Idempotency-Key` per logical relaunch; omitted title or initialRequest is inherited, blank clears it. Fragments and removed runs are refused. A queued run is not a completed run. If the recorded inputs no longer satisfy the pinned definition, `RELAUNCH_INPUTS_INCOMPATIBLE` is returned; start a fresh run with `start_workflow` instead.
+
 ## Request a governed retry
 
 1. Inspect current workflow state and blockers to understand why retrying is appropriate. Do not retry solely because the agent is idle or a response was delayed.

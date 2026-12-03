@@ -366,6 +366,15 @@ class FilesystemAgentConfigRepositoryUnitSpec :
         // subAgents field
         // -------------------------------------------------------------------------
 
+        "loads delegation models from YAML and drops blanks" {
+            val root = tempDir()
+            writeYaml(agentsDir(root), "agent.yaml", "name: Agent\ndelegationModels: [small, '  ', ' Large ']")
+            val delegate = mockk<AgentConfigRepository>()
+            every { delegate.findByParent(namespaceId, withDisabled = true) } returns emptyList()
+            val result = buildRepo(delegate, nsRepoWith(namespaceId, root.toString())).findByParent(namespaceId)
+            result.single().delegationModels shouldBe listOf("small", "Large")
+        }
+
         "findByParent maps subAgents list from YAML" {
             val root = tempDir()
             writeYaml(

@@ -969,6 +969,15 @@ describe('FactoryApiService', () => {
     })
   })
 
+  it('posts an encoded relaunch with namespace and idempotency key', () => {
+    service.relaunchWorkflowRun('wf/1', { namespaceId: 'ns-1', title: 'New' }, 'key-1').subscribe()
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/relaunch')
+    expect(request.request.body).toEqual({ namespaceId: 'ns-1', title: 'New' })
+    expect(request.request.headers.get('Idempotency-Key')).toBe('key-1')
+    expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+    request.flush({ data: { workflowId: 'new', namespaceId: 'ns-1', sourceWorkflowId: 'wf/1' } })
+  })
+
   describe('workflow launch', () => {
     it('creates and durably submits through the canonical collection endpoint', () => {
       service
