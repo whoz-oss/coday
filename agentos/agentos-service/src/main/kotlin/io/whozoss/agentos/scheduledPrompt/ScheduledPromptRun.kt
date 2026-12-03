@@ -19,6 +19,14 @@ enum class RunStatus {
     FAILED,
 }
 
+/** What started a [ScheduledPromptRun]. */
+enum class RunTrigger {
+    /** Claimed by the scheduler for a due slot. */
+    SCHEDULE,
+    /** Started on demand by a user ("run now"). Never consumes the occurrence quota. */
+    MANUAL,
+}
+
 /**
  * Represents a single execution attempt of a [ScheduledPrompt].
  *
@@ -35,6 +43,8 @@ enum class RunStatus {
  * [attempt] starts at 0 for the first try; future retry logic may increment it.
  * [finishedAt] and [error] are populated when the run reaches a terminal state.
  * [correlationId] is a short human-readable tag for log correlation.
+ * [trigger] tells whether the scheduler or a user started the run; MANUAL runs are not counted
+ * against the occurrence quota.
  */
 data class ScheduledPromptRun(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -47,4 +57,5 @@ data class ScheduledPromptRun(
     val attempt: Int = 0,
     val finishedAt: Instant? = null,
     val error: String? = null,
+    val trigger: RunTrigger = RunTrigger.SCHEDULE,
 ) : Entity
