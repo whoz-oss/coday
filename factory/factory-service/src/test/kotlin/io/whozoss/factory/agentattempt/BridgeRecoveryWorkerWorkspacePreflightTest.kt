@@ -151,7 +151,7 @@ class BridgeRecoveryWorkerWorkspacePreflightTest : Neo4jDomainIntegrationTest() 
             AgentOsExecutionVerdict.Indeterminate("not started"),
             null,
         )
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(emptyMap()),
             null,
         )

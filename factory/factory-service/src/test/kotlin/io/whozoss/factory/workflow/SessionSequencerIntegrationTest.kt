@@ -456,7 +456,7 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
             CaseHandle(binding.caseId, binding.namespaceId, false)
         }
         var answered = false
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } answers {
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } answers {
             AgentOsObservationResult(if (answered) AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "done"))
                 else AgentOsExecutionVerdict.WaitingHuman("question"))
         }
@@ -543,7 +543,7 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
         }
         // Fake the remote worker only: submit through the real result service, then let the
         // production finalization and accepted-result release hook fence/release the occupation.
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } answers {
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } answers {
             val token = firstArg<io.whozoss.factory.adapter.agentos.TurnToken>()
             val attempt = durableAttempts.findLatestForStep(scope, namespace, workflowId,
                 if (token.attemptId == CapabilityExecutionService.stableAttemptId(workflowId, "entry")) "entry" else "child")!!

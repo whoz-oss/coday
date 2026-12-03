@@ -1467,6 +1467,10 @@ class SessionRunService(
                 progress.statuses[stepId] = WorkflowStatuses.WAITING_HUMAN
                 progress.waitingQuestions[stepId] = buildMap {
                     update.questionRef?.let { put("questionRef", it) }
+                    update.waitKind?.let { put("waitKind", it) }
+                    update.agentName?.let { put("agentName", it) }
+                    update.maxIterationsReached?.let { put("maxIterationsReached", it) }
+                    update.toolName?.let { put("toolName", it) }
                     update.text?.let { put("text", it) }
                     update.type?.let { put("type", it) }
                     if (update.options.isNotEmpty()) put("options", update.options)

@@ -134,6 +134,10 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  /** Steps whose agent continuation is in flight: the guard is per step, so another step is never blocked. */
+  readonly continuingAgentStepIds = signal<ReadonlySet<string>>(new Set())
+  readonly continueAgentFeedback = signal<StepFeedback | null>(null)
+  private readonly continueAgentKeys = new Map<string, { payload: string; key: string }>()
   /** Run currently being renamed, and the last rename that failed (shown under the rename field). */
   readonly renamingRunId = signal<string | null>(null)
   readonly renameFeedback = signal<{ workflowId: string; message: string } | null>(null)
@@ -1210,6 +1214,66 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
+  /**
+   * Continue an agent paused on its iteration limit, for an explicitly authorized `continue_agent` action. The
+   * in-flight guard is per step. A stable idempotency key is kept for the same
+   * workflow/step/{namespaceId, pauseEventId, expectedRevision} fingerprint, and only reused after a transport
+   * error (no HTTP answer: the outcome is unknown). Any HTTP answer (success, 409, 400, 503…) is a definite
+   * outcome, so the key is dropped and the next click uses a fresh one.
+   */
+  continueAgent(
+    workflowId: string,
+    payload: { stepId: string; pauseEventId: string; expectedRevision: number },
+    namespaceId?: string
+  ): void {
+    if (this.continuingAgentStepIds().has(payload.stepId)) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns) return
+
+    const fingerprint = JSON.stringify({
+      namespaceId: ns,
+      pauseEventId: payload.pauseEventId,
+      expectedRevision: payload.expectedRevision,
+    })
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.continueAgentKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateContinueAgentKey()
+    this.continueAgentKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.setContinuingAgent(payload.stepId, true)
+    if (this.continueAgentFeedback()?.stepId === payload.stepId) this.continueAgentFeedback.set(null)
+
+    this.api
+      .continueAgent(
+        workflowId,
+        payload.stepId,
+        { namespaceId: ns, pauseEventId: payload.pauseEventId, expectedRevision: payload.expectedRevision },
+        idempotencyKey
+      )
+      .subscribe({
+        next: () => {
+          this.setContinuingAgent(payload.stepId, false)
+          this.continueAgentKeys.delete(target)
+          this.refreshAfterAction(workflowId)
+        },
+        error: (error: FactoryApiError) => {
+          this.setContinuingAgent(payload.stepId, false)
+          // status 0 = transport error: the command may have been received, keep the key for the retry.
+          if (error.status !== 0) this.continueAgentKeys.delete(target)
+          this.continueAgentFeedback.set(stepCommandFeedback(payload.stepId, error, 'continuation'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
+        },
+      })
+  }
+
+  private setContinuingAgent(stepId: string, inFlight: boolean): void {
+    this.continuingAgentStepIds.update((current) => {
+      const next = new Set(current)
+      if (inFlight) next.add(stepId)
+      else next.delete(stepId)
+      return next
+    })
+  }
+
   /** Cancel a durable agent attempt, then re-fetch the authoritative state. */
   cancelAttempt(
     workflowId: string,
@@ -1497,6 +1561,12 @@ function generateRetryKey(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
   if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
   return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateContinueAgentKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
+  return `agent-continuation-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function generateResearchResumptionKey(): string {

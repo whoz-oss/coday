@@ -146,6 +146,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       researchResumptionFeedback: signal(null),
       retryingStepId: signal(null),
       retryFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
     }
     TestBed.configureTestingModule({
       imports: [SessionPageComponent],
