@@ -345,6 +345,11 @@ class OAuthFlowService(
             is OAuthMcpDiscoverableAuthSetting -> discoverMcpEndpoints(authSetting.resourceUrl)
             else -> null
         }?.also { endpoints ->
+            // A setting outside a provider's policy never uses that provider's endpoints, even when a third-party
+            // discovery document names them. No-op for a governed setting.
+            connectionPolicies.requireEndpointOwner(authSetting, endpoints.authorizationEndpoint)
+            connectionPolicies.requireEndpointOwner(authSetting, endpoints.tokenEndpoint)
+            endpoints.registrationEndpoint?.let { connectionPolicies.requireEndpointOwner(authSetting, it) }
             connectionPolicies.requireEndpoint(authSetting, "authorization", endpoints.authorizationEndpoint)
             connectionPolicies.requireEndpoint(authSetting, "token", endpoints.tokenEndpoint)
             endpoints.registrationEndpoint?.let { connectionPolicies.requireEndpoint(authSetting, "registration", it) }
@@ -363,15 +368,24 @@ class OAuthFlowService(
     }
 
     private fun policyClient(setting: AuthSetting): OkHttpClient = when {
-        !connectionPolicies.isGoverned(setting) -> httpClient
-        else -> httpClient.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        connectionPolicies.isGoverned(setting) -> governedClient(setting)
+        !connectionPolicies.hasProviderDomains() -> httpClient
+        // Not governed: redirects stay allowed, but a network interceptor sees every hop. A 307/308 keeps POST and its
+        // body, so a third-party token endpoint redirecting to a provider would have AgentOS send the code there itself.
+        else -> httpClient.newBuilder().addNetworkInterceptor { chain ->
+            connectionPolicies.requireEndpointOwner(setting, chain.request().url.toString())
+            chain.proceed(chain.request())
+        }.build()
+    }
+
+    private fun governedClient(setting: AuthSetting): OkHttpClient =
+        httpClient.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .callTimeout(20, TimeUnit.SECONDS).addInterceptor { chain ->
                 val url = chain.request().url.toString()
                 val kind = when (chain.request().method) { "GET" -> "discovery"; else -> "token" }
                 connectionPolicies.requireEndpoint(setting, kind, url)
                 chain.proceed(chain.request())
             }.build()
-    }
 
     private fun discoverEndpoints(discoveryUrl: String, client: OkHttpClient): OAuthEndpoints? =
         try {
