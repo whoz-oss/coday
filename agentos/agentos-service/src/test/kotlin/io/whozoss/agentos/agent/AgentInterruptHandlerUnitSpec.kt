@@ -10,18 +10,18 @@ import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEventCodes
-import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionType
+import io.whozoss.agentos.sdk.caseEvent.WarnEvent
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.FlowCollector
+import mu.KLogger
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.retry.TransientAiException
 import org.springframework.http.HttpHeaders
 import org.springframework.web.reactive.function.client.WebClientResponseException
-import kotlinx.coroutines.CancellationException
 import java.nio.charset.StandardCharsets
-import io.whozoss.agentos.sdk.caseEvent.QuestionType
-import io.whozoss.agentos.sdk.entity.EntityMetadata
-import kotlinx.coroutines.flow.FlowCollector
-import mu.KLogger
 import java.util.UUID
 
 /**

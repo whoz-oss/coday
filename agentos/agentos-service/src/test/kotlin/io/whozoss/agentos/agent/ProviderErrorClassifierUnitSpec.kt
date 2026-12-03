@@ -26,6 +26,41 @@ class ProviderErrorClassifierUnitSpec : StringSpec({
                 ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, 400)
         }
     }
+    "explicit input and context overflow wording is recognized on eligible statuses" {
+        val bodies = listOf(
+            "prompt is too long: 210000 tokens > 200000 maximum",
+            """{"error":{"code":"context_length_exceeded"}}""",
+            "This model's maximum context length is 8192 tokens",
+            "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)",
+            "Input is too long for requested model",
+        )
+        bodies.forEach { body ->
+            ProviderErrorClassifier.classify(response(400, body).unwrapToProviderAiException(false)!!) shouldBe
+                ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, 400)
+        }
+        ProviderErrorClassifier.classify(response(413, "prompt is too long").unwrapToProviderAiException(false)!!) shouldBe
+            ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, 413)
+        ProviderErrorClassifier.classify(NonTransientAiException("input is 100 tokens, which exceeds the model's maximum")) shouldBe
+            ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, null)
+    }
+    "rate limits, output limits and unrelated client failures are never context overflow" {
+        val examples = listOf(
+            429 to "Rate limit reached: too many tokens per minute",
+            429 to "prompt is too long",
+            400 to "max_tokens: 200000 exceeds the maximum allowed number of output tokens 64000",
+            400 to "max_tokens is too large: 9000",
+            401 to "maximum context length",
+            404 to "maximum context length",
+            413 to "Request Entity Too Large",
+            400 to "unrelated rejection",
+        )
+        examples.forEach { (status, body) ->
+            ProviderErrorClassifier.classify(response(status, body).unwrapToProviderAiException(false)!!) shouldBe
+                ProviderErrorClassification(ErrorEventCodes.PROVIDER_CLIENT_ERROR, status)
+        }
+        ProviderErrorClassifier.classify(response(500, "prompt is too long").unwrapToProviderAiException(false)!!) shouldBe
+            ProviderErrorClassification(ErrorEventCodes.PROVIDER_SERVER_ERROR, 500)
+    }
     "other client and server responses keep their status" {
         listOf(400, 401, 429).forEach { status ->
             ProviderErrorClassifier.classify(response(status, "rejected").unwrapToProviderAiException(false)!!) shouldBe
@@ -36,7 +71,7 @@ class ProviderErrorClassifierUnitSpec : StringSpec({
     }
     "blocking exception messages and unknown status are classified" {
         ProviderErrorClassifier.classify(NonTransientAiException("400 - exceeds the model's maximum")) shouldBe
-            ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, 400)
+            ProviderErrorClassification(ErrorEventCodes.PROVIDER_CLIENT_ERROR, 400)
         ProviderErrorClassifier.classify(NonTransientAiException("rejected")) shouldBe
             ProviderErrorClassification(ErrorEventCodes.PROVIDER_CLIENT_ERROR, null)
         ProviderErrorClassifier.classify(TransientAiException("HTTP 503 - overloaded")) shouldBe

@@ -9,8 +9,8 @@ import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
-import io.whozoss.agentos.util.unwrapToProviderAiException
 import io.whozoss.agentos.util.sanitizeProviderBody
+import io.whozoss.agentos.util.unwrapToProviderAiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.FlowCollector
 import mu.KLogger
@@ -198,8 +198,10 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
 
 private fun Throwable.springAiProviderExceptionInChain(): Exception? {
     val chain = generateSequence(this) { it.cause }.take(10).toList()
-    return if (chain.any { it is CancellationException }) null else
-        chain.firstOrNull { it is TransientAiException || it is NonTransientAiException } as? Exception
+    return when {
+        chain.any { it is CancellationException } -> null
+        else -> chain.firstOrNull { it is TransientAiException || it is NonTransientAiException } as? Exception
+    }
 }
 
 /**
