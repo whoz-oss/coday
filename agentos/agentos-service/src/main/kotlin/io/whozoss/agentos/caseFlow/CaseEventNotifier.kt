@@ -169,9 +169,10 @@ class CaseEventNotifier(
         conversation: List<CaseEvent>,
     ) {
         val question = conversation.filterIsInstance<QuestionEvent>().firstOrNull { it.id == event.questionId }
-        val addressedTo = question?.userId
-        // Same legitimacy rule as the runtime: an answer of someone else does not close a question addressed to a user.
-        val legitimate = addressedTo == null || parseUuid(event.actor.id) == addressedTo
+        // Same rule as the runtime (CaseRuntime.findLegitimateAnswerIndex): an answer to a question we cannot see
+        // resolves nothing, and an answer of someone else does not close a question addressed to a user.
+        val legitimate =
+            question != null && (question.userId == null || parseUuid(event.actor.id) == question.userId)
         if (legitimate) resolver.resolve("$QUESTION_KEY:${event.questionId}")
     }
 

@@ -299,15 +299,25 @@ describe('CompanionStateService', () => {
     expect(browserNotify).toHaveBeenCalledTimes(1)
   })
 
-  it('shows nothing for a notification the Companion has no card for', () => {
+  it('shows no card for a type the Companion does not display (case.added)', () => {
     mainCase()
 
     created(item('n-a', 'case.added', { caseTitle: 'Plan' }))
-    created(question('n-r', {}, 'case-1'))
-    items.set('n-r', { ...question('n-r'), resolvedAt: '2026-12-02T10:05:00Z' })
-    signals$.next('n-r')
 
-    expect(service.groups()[0]?.notifications.map((n) => n.id)).toEqual(['n-r'])
+    expect(getNotification).toHaveBeenCalledWith('n-a')
+    expect(service.groups()).toEqual([])
+    expect(browserNotify).not.toHaveBeenCalled()
+  })
+
+  it('shows no card for a notification already resolved when it is fetched', () => {
+    mainCase()
+
+    created({ ...question('n-r'), resolvedAt: '2026-12-02T10:05:00Z' })
+
+    expect(getNotification).toHaveBeenCalledWith('n-r')
+    expect(service.groups()).toEqual([])
+    expect(browserNotify).not.toHaveBeenCalled()
+    expect(playAlertBeep).not.toHaveBeenCalled()
   })
 
   it('shows nothing, and does not throw, when the notification cannot be fetched', () => {

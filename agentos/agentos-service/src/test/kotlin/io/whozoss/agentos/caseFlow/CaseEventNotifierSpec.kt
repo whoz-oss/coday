@@ -276,6 +276,16 @@ class CaseEventNotifierSpec :
             f.resolved shouldBe listOf("agent.question:${q.id}")
         }
 
+        "an answer to a question that is not in the conversation resolves nothing" {
+            val f = Fixture()
+            val case = f.newCase()
+            val unknownQuestion = question(case.id)
+
+            f.notifier.onStored(unknownQuestion.createAnswer(ownerActor, "main"), listOf(message(case.id)))
+
+            f.resolved shouldBe emptyList()
+        }
+
         "a resolved confirmation closes the notification of its pending event" {
             val f = Fixture()
             val case = f.newCase()
