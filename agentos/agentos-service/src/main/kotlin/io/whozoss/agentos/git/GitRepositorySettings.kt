@@ -41,4 +41,16 @@ data class GitRepositorySettings(
      * when both are. Snapshots frozen before this field existed carry only the id and read unchanged.
      */
     val serviceAuthSettingName: String? = null,
+    /**
+     * Raw expression of the Git root of the main clone: an absolute path, or one starting with
+     * `{{NAMESPACE_CONFIG_PATH}}`. Never computed, and kept unresolved: [GitWorkspaceLocations] resolves
+     * it against the namespace's config path when it is needed. Null while the admin has not set it,
+     * in which case no new case is equipped. Snapshots frozen before this field existed read null.
+     */
+    val gitRootPath: String? = null,
+    /**
+     * Raw expression of the folder that holds the case worktrees, same syntax as [gitRootPath].
+     * Null means the default derived from the Git root. Snapshots frozen before this field read null.
+     */
+    val worktreesPath: String? = null,
 )

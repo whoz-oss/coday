@@ -226,7 +226,9 @@ agentos:
     # A declared token whose value is empty (the environment variable is not set) removes the integrations that
     # carry it from the run, with a warning, rather than handing the plugin a literal {{NAME}}. An undeclared
     # {{SOMETHING}} is plain text and left untouched. CASE_EXCHANGE, NAMESPACE_EXCHANGE and NAMESPACE_CONFIG_PATH
-    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories).
+    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories, the
+    # last one is the configuration directory of the namespace; each of them is resolved on every run by its own
+    # customizer).
     #
     # Another entry can be added without editing this file, with the environment variable
     # AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_<NAME> (relaxed binding), e.g. AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_NAMESPACE_PATH=/data/ns,

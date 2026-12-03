@@ -2,111 +2,72 @@ package io.whozoss.agentos.git
 
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
-import io.whozoss.agentos.exchange.ExchangeStorageService
-import io.whozoss.agentos.exchange.ExchangeRootResolver
-import io.whozoss.agentos.exchange.ResolvedExchangeRoot
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.exchange.ExchangeStorageService
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Component
-import java.time.Instant
 import java.util.UUID
 
 /**
- * Resolves the directory a case's files actually live in.
+ * Resolves the Git workspace of a case's family: the single entry point to "where is this family's
+ * worktree" for the Git tools, the config path token, the workspace endpoints, the status monitor, the
+ * cleanup and the launch gate.
  *
- * One seam for REST and for the agent tools, so a user and an agent looking at "the files of this
- * case" always see the same directory. Without it the two layers compute the path independently
- * and drift the moment a family is equipped.
+ * It is deliberately **not** an [io.whozoss.agentos.exchange.ExchangeRootResolver]. Every case owns its
+ * exchange directory, equipped family or not: file access never depends on the case hierarchy nor on
+ * the state of a worktree, and takes no family lock. What the family shares is the worktree, and that is
+ * this class's business alone.
  *
- * For an ordinary family this is the historic per-case directory. For an equipped family it is the
- * root case's Exchange directory — documents and repo/ — for every descendant, which is what makes grooming,
- * development and review sub-cases work on the same files and the same branch.
+ * From a case it walks to the root of the family ([resolveRootCase]), reads the binding of that root, and
+ * answers a [CaseWorkspace], or null for an ordinary family. The legacy worktree path (`repo/` in the
+ * root case's exchange) is computed from [ExchangeStorageService.caseRoot] of the **root** case, with no
+ * exchange resolver involved.
  *
- * Active only with `agentos.git.workspaces.enabled`, as the primary resolver; otherwise [io.whozoss.agentos.exchange.DefaultExchangeRootResolver]
- * serves every case.
+ * Active only with `agentos.git.workspaces.enabled`.
  */
 @Component
-@Primary
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
-class GitExchangeRootResolver(
+class CaseWorkspaceResolver(
     private val caseRepository: CaseRepository,
     private val bindingService: CaseResourceBindingService,
     private val exchangeStorageService: ExchangeStorageService,
-) : ExchangeRootResolver {
-    override fun resolve(case: Case): ResolvedExchangeRoot = resolveGit(case).exchange
-
-    /** The family is found through the parent chain, so the case itself is read. */
-    override fun resolve(
-        caseId: UUID,
-        namespaceId: UUID,
-        caseCreatedAt: Instant,
-    ): ResolvedExchangeRoot = resolve(requireCase(caseId))
-
-    override fun <T> withFileMutation(
-        case: Case,
-        action: (ResolvedExchangeRoot) -> T,
-    ): T {
-        val git = resolveGit(case)
-        val workspaceId = git.binding?.rootCaseId
-        return if (workspaceId == null) {
-            action(git.exchange)
-        } else {
-            WorkspaceLifecycleLocks.tryWithRoot(
-                workspaceId,
-                onBusy = { throw ConflictException("The workspace is busy; retry the file operation shortly") },
-            ) {
-                // Preparation or cleanup may have changed the case or its workspace since the first read.
-                val current =
-                    caseRepository.findByIds(listOf(case.id)).firstOrNull()
-                        ?: throw ResourceNotFoundException("Case not found: ${case.id}")
-                val resolved = resolve(current)
-                resolved.requireUsable()
-                action(resolved)
-            }
-        }
-    }
-    /**
-     * Where [case]'s files live, and the workspace backing it when the family is equipped.
-     */
-    fun resolveGit(case: Case): GitExchangeRoot {
+) {
+    /** The workspace of [case]'s family, or null when the family is not equipped. */
+    fun resolve(case: Case): CaseWorkspace? {
         val rootCase = resolveRootCase(case)
-        val binding = bindingService.findByRootCaseId(rootCase.id)
-
-        return when (binding) {
-            null ->
-                GitExchangeRoot(
-                    path = exchangeStorageService.caseRoot(case.namespaceId, case.id, case.metadata.created),
-                    binding = null,
-                    ownerCaseId = case.id,
-                )
-
-            else ->
-                GitExchangeRoot(
-                    path =
-                        exchangeStorageService.caseRoot(
-                            rootCase.namespaceId,
-                            rootCase.id,
-                            rootCase.metadata.created,
-                        ),
-                    binding = binding,
-                    ownerCaseId = rootCase.id,
-                )
-        }
+        return bindingService.findByRootCaseId(rootCase.id)?.let { workspaceOf(it, rootCase) }
     }
 
     /** Convenience for callers holding only an id. */
-    fun resolveGit(caseId: UUID): GitExchangeRoot = resolveGit(requireCase(caseId))
+    fun resolve(caseId: UUID): CaseWorkspace? = resolve(requireCase(caseId))
+
+    /**
+     * The workspace of the family rooted at [rootCaseId], whose binding is already in hand: no ancestry
+     * walk, only the root case is read (soft-deleted included, a deleted root still anchors its family).
+     */
+    fun of(binding: CaseResourceBinding): CaseWorkspace = workspaceOf(binding, requireCase(binding.rootCaseId))
+
+    private fun workspaceOf(
+        binding: CaseResourceBinding,
+        rootCase: Case,
+    ): CaseWorkspace =
+        CaseWorkspace(
+            binding = binding,
+            worktreePath =
+                binding
+                    .worktreeDirectory(exchangeStorageService.caseRoot(rootCase.namespaceId, rootCase.id, rootCase.metadata.created))
+                    .toAbsolutePath()
+                    .normalize(),
+        )
 
     /**
      * Walk up to the technical root of the family (`parentCaseId == null`).
      *
      * Ancestors are read **including soft-deleted ones**: deleting a parent does not delete its
-     * children, and a family whose root was removed must keep resolving to the same directory
-     * rather than having every descendant silently fall back to its own — which would strand the
-     * shared worktree while agents kept writing elsewhere.
+     * children, and a family whose root was removed must keep resolving to the same workspace rather
+     * than every descendant silently losing it while its worktree still exists.
      *
      * The walk is bounded: a cycle introduced by a bad write must not spin here.
      */
@@ -140,12 +101,14 @@ class GitExchangeRootResolver(
     ): List<Case> {
         // Parents already read, including those that could not be: each is read at most once.
         val known: MutableMap<UUID, Case?> = candidates.associateByTo(mutableMapOf()) { it.id }
+
         fun parent(id: UUID): Case? =
             if (id in known) {
                 known[id]
             } else {
                 caseRepository.findByIds(listOf(id), withRemoved = true).firstOrNull().also { known[id] = it }
             }
+
         fun belongs(case: Case): Boolean {
             val lineage =
                 generateSequence(case) { current -> current.takeIf { it.id != rootCase.id }?.parentCaseId?.let(::parent) }

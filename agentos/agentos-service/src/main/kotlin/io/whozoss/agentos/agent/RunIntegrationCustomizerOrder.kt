@@ -14,6 +14,15 @@ object RunIntegrationCustomizerOrder {
     /** Binds the `GIT` integration to the family's worktree. */
     const val GIT_TOOLS: Int = 100
 
+    /**
+     * Resolves `{{NAMESPACE_CONFIG_PATH}}` in every integration's parameters. After the `GIT` binding and
+     * before the exchange paths. Nothing depends on it for the tokens themselves, which are disjoint, but
+     * the `GIT` customizer overwrites the parameters it owns on `GIT` configs, so running after it means a
+     * token it did not write is expanded from what it left; and the exchange tokens, which can drop an
+     * integration on a permission, run on configs whose config path token is already settled.
+     */
+    const val NAMESPACE_CONFIG_PATH: Int = 150
+
     /** Resolves the exchange path tokens in every integration's parameters. */
     const val EXCHANGE_PATHS: Int = 200
 
