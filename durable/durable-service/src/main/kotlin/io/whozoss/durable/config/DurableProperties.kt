@@ -249,15 +249,12 @@ data class DurableProperties(
     )
 
     /**
-     * Jira through an AgentOS integration (app tool calls, with the watch owner's credentials).
-     * `rest` (default): the Jira Cloud REST API v3 exposed by an `HTTP_API` integration named `JIRA`
-     * (tools `JIRA__<operationId>`, see agentos-config/integrations/JIRA.yaml). `mcp`: the Atlassian MCP server
-     * (Rovo, `https://mcp.atlassian.com/v1/mcp`), kept as an alternative. Its tool names and payloads were verified
-     * against the live server (tools `ATLASSIAN__searchJiraIssuesUsingJql`, `getJiraIssue`, `transitionJiraIssue`,
-     * `addOrEditJiraIssueComment`, `createJiraIssue`; table in the KDoc of `McpJiraApi`).
+     * Jira through an AgentOS integration (app tool calls, with the watch owner's credentials): the Jira Cloud REST
+     * API v3 exposed by an `HTTP_API` integration, `ATLASSIAN_JIRA` by default (tools `<integration>__<operationId>`,
+     * see agentos-config/integrations/JIRA.yaml). The name can be changed at runtime on the Admin page.
      */
     data class Jira(
-        /** AgentOS integration name; blank = `JIRA` (rest) or `ATLASSIAN` (mcp). Tool names are `<integration>__<operation>`. */
+        /** AgentOS integration name; blank = `ATLASSIAN_JIRA`. Tool names are `<integration>__<operation>`. */
         val integration: String = "",
         /** Public site of the tickets (`https://acme.atlassian.net`), for their `browse` link; blank = the site of the pasted URL. */
         val siteUrl: String = "",
@@ -275,13 +272,14 @@ data class DurableProperties(
     }
 
     /**
-     * GitHub issues and Actions runs through the AgentOS `HTTP_API` integration `GITHUB_API` (read-only, tools
-     * `GITHUB_API__<operationId>`, see agentos-config/integrations/GITHUB_API.yaml), with the watch owner's connection.
+     * GitHub issues and Actions runs through an AgentOS `HTTP_API` integration, `GITHUB` by default (read-only, tools
+     * `<integration>__<operationId>`, contract in agentos-config/integrations/GITHUB_API.yaml; the name can be changed
+     * on the Admin page), with the watch owner's connection.
      * coday-durable stores no GitHub token itself; AgentOS sends the `GITHUB_TOKEN` Auth Setting of the watch owner to GitHub (external
      * credential, required: without it every GitHub read fails with an actionable message).
      */
     data class Github(
-        /** AgentOS integration name; blank = `GITHUB_API`. Tools are `<integration>__<operationId>`. */
+        /** AgentOS integration name; blank = `GITHUB`. Tools are `<integration>__<operationId>`. */
         val integration: String = "",
         /**
          * Web hosts whose URLs are recognised and parsed (comma separated). A pasted address is only parsed, never

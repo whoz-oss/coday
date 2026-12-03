@@ -7,11 +7,11 @@ import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.agentos.AppTools
 
 /**
- * A tiny stateful GitHub behind the AgentOS app tool call (`GITHUB_API__<operationId>`), the shape of the answers being the ones of
+ * A tiny stateful GitHub behind the AgentOS app tool call (`GITHUB__<operationId>`), the shape of the answers being the ones of
  * the integration after its `keepPaths`. Every call is recorded as (owner, operation, payload). Paginates like GitHub (`per_page`,
  * `page`), so truncation and quotas can be tested; a run or an issue absent from the state answers 404.
  */
-class FakeGithub(private val integration: String = "GITHUB_API") : AppTools {
+class FakeGithub(private val integration: String = "GITHUB") : AppTools {
     private val mapper = ObjectMapper()
     val calls = mutableListOf<Triple<String?, String, Map<String, Any?>>>()
 
