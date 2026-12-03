@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
-import { DAY_OF_WEEK_FULL_LABELS, ScheduledPrompt, SchedulerUnit } from '@whoz-oss/agentos-api-client'
+import { ScheduledPrompt } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
+import { nextRunLabel, scheduleLabel } from '../../utils/schedule-label'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
 import { TableFilterComponent } from '../table-filter/table-filter.component'
 
@@ -63,15 +64,14 @@ export class PlatformScheduledPromptsComponent {
       })
   }
 
-  /** e.g. "Every week (Monday, Wednesday) at 09:00 UTC". */
+  /** e.g. "Every week (Monday, Wednesday) at 09:00 UTC", "Every 15 minutes". */
   protected scheduleLabel(prompt: ScheduledPrompt): string {
-    const { recurrence } = prompt
-    const unit = recurrence.unit === SchedulerUnit.WEEK ? 'week' : 'month'
-    const days =
-      recurrence.unit === SchedulerUnit.WEEK && recurrence.days?.length
-        ? ` (${recurrence.days.map((day) => DAY_OF_WEEK_FULL_LABELS[day] ?? day).join(', ')})`
-        : ''
-    return `Every ${unit}${days} at ${recurrence.timeUtc} UTC`
+    return scheduleLabel(prompt.recurrence)
+  }
+
+  /** Next run in local time with its UTC equivalent, or "—" when the prompt is disabled or has none. */
+  protected nextRunLabel(prompt: ScheduledPrompt): string {
+    return (prompt.enabled && nextRunLabel(prompt.nextRunAt)) || '—'
   }
 
   protected openCreateForm(): void {
