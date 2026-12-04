@@ -112,7 +112,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "reserved-evidence")
         assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
         val workflowId = data(created.body)["workflowId"] as String
-        for (kind in listOf("branch-preparation", "oracle-result", "human-decision", "sub-case-retry")) {
+        for (kind in listOf("branch-preparation", "oracle-result", "human-decision", "sub-case-retry", "worktree-occupancy", "failed-step-retry")) {
             val response = restTemplate.exchange(
                 "/api/factory/workflows/$workflowId/evidence",
                 HttpMethod.POST,
@@ -129,6 +129,33 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         }
         val evidence = service.listEvidence(scope, namespace, workflowId, null).data as Map<*, *>
         assertThat(evidence["items"] as List<*>).isEmpty()
+    }
+
+    @Test
+    fun `public evidence keys do not collide with internal keys but repeated public keys still do`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "public-evidence-key")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val workflowId = data(created.body)["workflowId"] as String
+        val key = "poll-timeout:$workflowId:ci:legacy"
+        val request = HttpEntity(mapOf(
+            "execution" to mapOf("namespaceId" to namespace, "runtimeId" to "factory-dashboard", "kind" to "agentos", "agentId" to "factory-agent"),
+            "evidence" to mapOf("workflowId" to workflowId, "kind" to "session-step", "outcome" to "failed", "idempotencyKey" to key),
+        ), headers())
+        val path = "/api/factory/workflows/$workflowId/evidence"
+        val first = restTemplate.exchange(path, HttpMethod.POST, request, jsonType())
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val recorded = data(first.body)["evidence"] as Map<*, *>
+        assertThat(recorded["idempotencyKey"]).isEqualTo("public:$key")
+        val internal = io.whozoss.factory.workflow.domain.WorkflowEvidenceItem(
+            "trusted-timeout", namespace, workflowId, "ci", "session-step", "failed",
+            mapOf("kind" to "factory-session-sequencer"), mapOf("code" to "POLL_TIMEOUT_EXCEEDED"), key, null,
+        )
+        assertThat(service.appendEvidence(scope, namespace, workflowId, internal).status).isEqualTo(201)
+        val second = restTemplate.exchange(path, HttpMethod.POST, request, jsonType())
+        assertThat(second.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((second.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("IDEMPOTENCY_KEY_COLLISION")
     }
 
     @Test

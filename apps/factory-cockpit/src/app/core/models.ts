@@ -491,6 +491,7 @@ export type AllowedActionType =
  */
 export interface AllowedAction {
   type: AllowedActionType
+  stepKind?: 'agent' | 'code'
   label?: string
   interactionId?: string
   stepId?: string

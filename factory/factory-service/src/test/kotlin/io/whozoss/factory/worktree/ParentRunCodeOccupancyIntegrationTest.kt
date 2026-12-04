@@ -60,7 +60,12 @@ class ParentRunCodeOccupancyIntegrationTest : Neo4jDomainIntegrationTest() {
         val fixture=fixture("timeout","sleep 2",50)
         val outcome=fixture.execute().outcome as CapabilityOutcome.CodeExecuted
         assertThat(outcome.timedOut).isTrue()
-        assertThat(occupancyRepository.find(LocalWorktreeResourceIdentityResolver().resolve(root))!!.status.name).isEqualTo("ACTIVE")
+        val retained = occupancyRepository.find(LocalWorktreeResourceIdentityResolver().resolve(root))!!
+        assertThat(retained.status.name).isEqualTo("ACTIVE")
+        val acquired = evidence.list(scope, namespace, fixture.workflowId).single { it.kind == "worktree-occupancy" }
+        assertThat(acquired.source?.get("kind")).isEqualTo("factory-code-occupancy")
+        assertThat(acquired.facts["ownerId"]).isEqualTo(retained.ownerId)
+        assertThat((acquired.facts["generation"] as Number).toLong()).isEqualTo(retained.generation)
     }
 
     @Test fun `manifest refusal before spawn releases occupation`() {

@@ -180,6 +180,7 @@ class WorkflowActionsServiceTest {
 
         val retry = result.allowedActions.single { it.type == WorkflowActionTypes.RETRY }
         assertThat(retry.stepId).isEqualTo("frontend-build")
+        assertThat(retry.stepKind).isEqualTo("agent")
         assertThat(retry.expectedRevision).isEqualTo(6)
         assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.RETRY && it.stepId != "frontend-build" }).isTrue()
         assertThat(result.blockers.filter { it.code == WorkflowBlockerCodes.STEP_BLOCKED }.map { it.stepId })

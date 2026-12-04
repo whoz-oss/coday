@@ -103,8 +103,11 @@ The OpenAPI document is `factory/factory-service/openapi/factory-workstream-http
   The run is not attributed to an AgentOS case. Factory namespaces the caller's `Idempotency-Key` by the user:
   identical key/payload replays return the same run; divergent payloads are refused.
 - **`relaunch_workflow`** is lookup-only and starts an independent run from the pinned source without modifying it.
-- **`request_agent_retry`** opens at most one retry request per step: a repeated call returns the existing one
-  (`200`, `idempotent: true`).
+- **`request_agent_retry`** queues the same governed retry as the Cockpit (201). Use the advertised action's `stepId`,
+  `expectedRevision` and `type` (`retry` or `retry_in_sub_case`); code steps take no additional context. No separate
+  human approval is required. Use a stable `Idempotency-Key` for replays (`200`, `idempotent: true`). Without a key,
+  Factory derives one from the caller, action type, step and revision. A code retry can release the previous execution's
+  retained worktree occupancy under the caller's identity; that does not attest that the previous writer stopped.
 - **`get_required_human_actions`** is information only (`answerableFromThisChannel: false`). Human validations
   stay in Factory.
 - Membership resolves the authenticated organization, not an implicit workstream. Agents select the assignment's namespace explicitly; resolution never crosses organizations. Attach this integration only to trusted steering agents.

@@ -31,6 +31,7 @@ import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.ProjectionPublishResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
@@ -379,10 +380,8 @@ class WorkflowFailedStepRetryTest {
     }
 
     @Test
-    fun `a code step a human step and a step that did not fail are refused`() {
-        stubHappyPath(instance(statuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED) + ("H" to WorkflowStatuses.FAILED)))
-
-        assertThat(errorCodeOf { retry(stepId = "C", key = "k-code") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+    fun `a human step and a step that did not fail are refused`() {
+        stubHappyPath(instance(statuses = defaultStatuses + ("H" to WorkflowStatuses.FAILED)))
         assertThat(errorCodeOf { retry(stepId = "H", key = "k-human") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
         // D is an agent step but completed: not retryable.
         assertThat(errorCodeOf { retry(stepId = "D", key = "k-done") }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
@@ -400,6 +399,54 @@ class WorkflowFailedStepRetryTest {
         stubHappyPath(instance(extraInstance = mapOf("relations" to mapOf("runId" to "run-1"))))
         assertThat(errorCodeOf { retry(key = "k-relation") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
         assertThat(routerCalls).isEqualTo(0)
+    }
+
+    private fun codeFailure(code: String, source: String = "factory-session-sequencer", executionId: String? = null) =
+        WorkflowEvidenceItem("failure-c", namespace, workflowId, "C", "session-step", WorkflowStatuses.FAILED,
+            mapOf("kind" to source), mapOf("code" to code, "executionId" to executionId), null, null)
+
+    @Test
+    fun `classic code retry audits and re-arms with no poll or agent attempt and replays by key`() {
+        stubHappyPath(instance(statuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)))
+        val target = state("C", WorkflowStatuses.FAILED)
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            target.copy(payload = target.payload + ("poll" to mapOf("pollCount" to 12))),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns listOf(codeFailure("POLL_TIMEOUT_EXCEEDED"))
+        val audit = slot<WorkflowEvidenceItem>()
+        every { evidenceRepository.append(scope, namespace, workflowId, capture(audit)) } answers { EvidenceAppendResult.Created(audit.captured) }
+        every { submissions.submit(scope, namespace, workflowId, "/repo", any(), null) } returns
+            SessionRunSubmissionService.SubmissionResult("code-sub", queued = true, idempotent = false, status = "pending")
+
+        val result = retry(stepId = "C", context = null)
+        assertThat(result.status).isEqualTo(201)
+        val response = result.data as Map<*, *>
+        assertThat(response["stepKind"]).isEqualTo("code")
+        assertThat(response["queued"]).isEqualTo(true)
+        assertThat(audit.captured.facts).containsEntry("previousFailureEvidenceId", "failure-c")
+            .containsEntry("previousFailureCode", "POLL_TIMEOUT_EXCEEDED")
+        assertThat(upserts.single().payload).doesNotContainKeys("poll", "completedAt")
+        assertThat(upserts.single().status).isEqualTo(WorkflowStatuses.READY)
+        assertThat(routerCalls).isZero()
+        assertThat(retry(stepId = "C", context = " ").status).isEqualTo(200)
+        assertThatThrownBy { retry(stepId = "C", context = "changed") }.isInstanceOf(IdempotencyKeyCollisionException::class.java)
+        verify(exactly = 1) { evidenceRepository.append(scope, namespace, workflowId, any()) }
+    }
+
+    @Test
+    fun `code retry refuses prompt text untrusted evidence and automatic oracle failures`() {
+        stubHappyPath(instance(statuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)))
+        assertThat(errorCodeOf { retry(stepId = "C") }).isEqualTo(WorkflowErrorCodes.INVALID_REQUEST)
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns
+            listOf(codeFailure("POLL_TIMEOUT_EXCEEDED", "factory-control-plane"))
+        assertThat(errorCodeOf { retry(stepId = "C", context = null) }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+        for (code in listOf("VERIFICATION_PASSED", "CI_CHECKS_PASSED")) {
+            every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns listOf(codeFailure(code))
+            assertThat(errorCodeOf { retry(stepId = "C", context = null) }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        }
+        assertThat(updatedInstance).isEmpty()
+        assertThat(upserts).isEmpty()
+        verify(exactly = 0) { evidenceRepository.append(scope, namespace, workflowId, any()) }
     }
 
     private val firstExecution = OutcomeExecutionLedger.entry(workflowId, "A", 1, 1, null) + ("status" to "failed")

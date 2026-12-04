@@ -58,6 +58,7 @@ import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -438,6 +439,33 @@ class CapabilityExecutionService(
                     message = "The parent Run worktree is occupied by another writer.",
                 ),
             )
+        }
+
+        if (occupancy != null) {
+            val evidenceKey = "worktree-occupancy:$ownerId"
+            try {
+                newTransaction {
+                    val result = evidenceRepository.append(scope, namespaceId, workflowId, WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
+                        stepId = step.id, kind = WORKTREE_OCCUPANCY_EVIDENCE_KIND, outcome = "acquired",
+                        source = mapOf("kind" to "factory-code-occupancy"),
+                        facts = mapOf(
+                            "stepId" to step.id,
+                            "executionId" to currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId"),
+                            "environmentId" to occupancy.environmentId,
+                            "resourceIdentity" to occupancy.resourceIdentity,
+                            "ownerKind" to occupancy.ownerKind,
+                            "ownerId" to occupancy.ownerId,
+                            "generation" to occupancy.generation,
+                        ).filterValues { it != null },
+                        idempotencyKey = evidenceKey, createdAt = null,
+                    ))
+                    check(result !is EvidenceAppendResult.Collision) { "TRUSTED_EVIDENCE_KEY_COLLISION: $evidenceKey" }
+                }
+            } catch (error: Exception) {
+                runCatching { occupancyService!!.release(occupancy) }.onFailure(error::addSuppressed)
+                throw error
+            }
         }
 
         val modifiedFiles = acceptedFrontendModifiedFiles(scope, namespaceId, workflowId, step)
@@ -3074,6 +3102,7 @@ class CapabilityExecutionService(
     }
 
     companion object {
+        const val WORKTREE_OCCUPANCY_EVIDENCE_KIND = "worktree-occupancy"
         /** Evidence kind carrying the durable, structured outputs of an agent step. */
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
         /** Evidence kind of the deterministic GitHub PR checks step. */

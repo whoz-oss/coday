@@ -25,6 +25,7 @@ import io.whozoss.factory.workflow.domain.WorkflowTicket
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
 import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
+import io.whozoss.factory.workflow.service.RetryChannels
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.web.WorkflowDataEnvelope
 import io.whozoss.factory.workstream.WorkstreamService
@@ -40,7 +41,6 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Dedicated facade of the conversational `FACTORY_WORKSTREAM` HTTP_API integration.
@@ -56,8 +56,8 @@ import java.util.concurrent.ConcurrentHashMap
  * launch initializes a missing mapping; reads, retry and relaunch are lookup-only.
  * Workflow and step identifiers supplied by the model are references.
  *
- * Human validations stay in Factory: this facade lists pending human actions for
- * information only and can never answer them.
+ * Governed retries queue directly, using the same commands as the Cockpit.
+ * Human validations are listed for information only and cannot be answered here.
  */
 @RestController
 @RequestMapping("/api/factory/workstream-service")
@@ -72,7 +72,6 @@ class WorkstreamServiceController(
     private val sessionProperties: SessionProperties,
 ) {
 
-    private val retryLocks = ConcurrentHashMap<String, Any>()
 
     // ----- reads ---------------------------------------------------------
 
@@ -146,11 +145,19 @@ class WorkstreamServiceController(
                 "status" to projection?.get("status"),
                 "steps" to steps,
                 "blockers" to actions.blockers.take(MAX_ITEMS).map(::blockerView),
-                // Only retry is advertised: it is the one action this facade can execute.
+                // Expose the same retry targets the Cockpit offers, including sub-case recovery.
                 "allowedActions" to actions.allowedActions
-                    .filter { it.type == WorkflowActionTypes.RETRY }
-                    .take(MAX_ITEMS)
-                    .map { mapOf("type" to it.type, "stepId" to it.stepId, "expectedRevision" to it.expectedRevision) },
+                    .filter { it.type in RETRY_TYPES }
+                    .map { action ->
+                        buildMap {
+                            put("type", action.type)
+                            put("stepId", action.stepId)
+                            put("stepKind", action.stepKind)
+                            put("expectedRevision", action.expectedRevision)
+                            action.attemptId?.let { put("attemptId", it) }
+                            action.caseId?.let { put("caseId", it) }
+                        }
+                    },
                 "attempts" to attempts.take(MAX_ITEMS).map { it.toDto() },
                 "attemptsTruncated" to (attempts.size > MAX_ITEMS),
             ),
@@ -391,12 +398,13 @@ class WorkstreamServiceController(
     }
 
     @PostMapping("/workflows/{workflowId}/retries", produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(operationId = "request_agent_retry", summary = "Request a governed retry of a blocked step.")
+    @Operation(operationId = "request_agent_retry", summary = "Request a governed retry of a failed step.")
     fun requestRetry(
         @RequestParam(name = "namespaceId") namespaceId: String,
         @PathVariable workflowId: String,
         @RequestBody(required = false) body: Map<String, Any?>?,
         @Parameter(hidden = true) user: AuthenticatedUser,
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
     ): ResponseEntity<WorkflowDataEnvelope<Map<String, Any?>>> {
         val caller = resolveCaller(user, namespaceId)
         val id = requireWorkflowId(workflowId)
@@ -409,25 +417,43 @@ class WorkstreamServiceController(
             ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "stepId is required.")
         val expectedRevision = (request["expectedRevision"] as? Number)?.toInt()
             ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "expectedRevision is required.")
-        val reasonCode = (request["reasonCode"] as? String)?.takeIf { REASON_PATTERN.matches(it) }
-            ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "reasonCode is invalid.")
-
-        // Factory-owned idempotence: at most one open retry request per step. A
-        // repeated call returns the existing request instead of opening another.
-        val lock = retryLocks.computeIfAbsent("${caller.scope.organizationId}|${caller.scope.workstreamId}|$namespace|$id|$stepId") { Any() }
-        return synchronized(lock) {
-            val existing = openInteractions(caller.scope, namespace, id).firstOrNull {
-                it["interactionType"] == "retry" && it["stepId"] == stepId && it["status"] == "waiting"
-            }
-            if (existing != null) {
-                ResponseEntity.ok(WorkflowDataEnvelope(retryView(id, stepId, existing, idempotent = true)))
-            } else {
-                val opened = workflowService.openRetry(caller.scope, namespace, id, stepId, expectedRevision, reasonCode)
-                val interaction = (opened.data as? Map<*, *>)?.get("interaction") as? Map<*, *>
-                    ?: throw workflowException(WorkflowErrorCodes.HUMAN_INTERACTION_FAILURE, "The retry request was not recorded.")
-                ResponseEntity.status(opened.status).body(WorkflowDataEnvelope(retryView(id, stepId, interaction, idempotent = false)))
-            }
+        if (request.containsKey("reasonCode") && (request["reasonCode"] as? String)?.matches(REASON_PATTERN) != true) {
+            throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "reasonCode is invalid.")
         }
+        val context = if (request.containsKey("additionalContext")) {
+            (request["additionalContext"] as? String)?.takeIf { it.length <= 4000 }
+                ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "additionalContext is invalid.")
+        } else null
+        val type = if (request.containsKey("type")) {
+            (request["type"] as? String)?.takeIf { it in RETRY_TYPES }
+                ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "type is invalid.")
+        } else WorkflowActionTypes.RETRY
+        val key = if (idempotencyKey == null) {
+            "svc-retry:${caller.userId}:$type:$stepId:$expectedRevision"
+        } else {
+            val supplied = idempotencyKey.trim().takeIf { KEY_PATTERN.matches(it) }
+                ?: throw workflowException(WorkflowErrorCodes.INVALID_RETRY_REQUEST, "Idempotency-Key is invalid.")
+            "svc:${caller.userId}:$supplied"
+        }
+        val subCase = type == WorkflowActionTypes.RETRY_IN_SUB_CASE
+        val result = if (subCase) {
+            workflowService.retryFailedStepInSubCase(caller.scope, namespace, id, stepId, expectedRevision, context, caller.userId, key, RetryChannels.WORKSTREAM)
+        } else {
+            workflowService.retryFailedStep(caller.scope, namespace, id, stepId, expectedRevision, context, caller.userId, key, RetryChannels.WORKSTREAM)
+        }
+        val response = result.data as Map<*, *>
+        val view = buildMap {
+            put("status", "accepted")
+            put("workflowId", id)
+            put("stepId", stepId)
+            put("type", type)
+            put("stepKind", if (subCase) "agent" else response["stepKind"] ?: "agent")
+            for (field in listOf("attemptId", "executionId", "caseId", "revision", "submissionId", "queued", "idempotent")) {
+                response[field]?.let { put(field, it) }
+            }
+            put("message", "Retry of step $stepId queued.")
+        }
+        return ResponseEntity.status(result.status).body(WorkflowDataEnvelope(view))
     }
 
     // ----- helpers -------------------------------------------------------
@@ -451,17 +477,6 @@ class WorkstreamServiceController(
         ((workflowService.listInteractions(scope, namespace, workflowId, openOnly = true).data as? Map<*, *>)?.get("items") as? List<*>)
             .orEmpty()
             .filterIsInstance<Map<*, *>>()
-
-    private fun retryView(workflowId: String, stepId: String, interaction: Map<*, *>, idempotent: Boolean): Map<String, Any?> =
-        linkedMapOf(
-            "status" to "pending-human",
-            "workflowId" to workflowId,
-            "stepId" to stepId,
-            "interactionId" to interaction["interactionId"],
-            "revision" to interaction["revision"],
-            "idempotent" to idempotent,
-            "message" to "Retry requested for step $stepId; awaiting human approval in Factory.",
-        )
 
     private fun blockerView(blocker: WorkflowBlockerDto): Map<String, Any?> = buildMap {
         put("code", blocker.code)
@@ -499,6 +514,7 @@ class WorkstreamServiceController(
         val REASON_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
         val START_FIELDS = setOf("workflowType", "title", "ticket", "initialRequest", "definitionVersion", "definitionHash")
         val RELAUNCH_FIELDS = setOf("title", "initialRequest")
-        val RETRY_FIELDS = setOf("stepId", "expectedRevision", "reasonCode")
+        val RETRY_FIELDS = setOf("stepId", "expectedRevision", "reasonCode", "additionalContext", "type")
+        val RETRY_TYPES = setOf(WorkflowActionTypes.RETRY, WorkflowActionTypes.RETRY_IN_SUB_CASE)
     }
 }
