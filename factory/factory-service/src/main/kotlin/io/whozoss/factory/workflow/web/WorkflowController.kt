@@ -14,6 +14,7 @@ import io.whozoss.factory.agentattempt.service.BridgeCancellationService
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.config.SessionProperties
 import io.whozoss.factory.error.ErrorResponse
+import io.whozoss.factory.capability.NeedsResearchRouter
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.web.AuthenticatedUser
@@ -913,6 +914,42 @@ class WorkflowController(
         )
         @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> =
+        retryFailedStepRequest(workflowId, stepId, body, idempotencyKey, user, service::retryFailedStep)
+
+    /**
+     * Conflicts: `REVISION_CONFLICT`, `IDEMPOTENCY_KEY_COLLISION`, `INTERACTION_STALE`, `ACTION_NOT_ALLOWED`,
+     * `WORKFLOW_SEALED`, or `SUB_CASE_RECOVERY_REFUSED` with `details.reason`.
+     */
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/sub-case-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Retry a CONTEXT_TOO_LARGE step in a new sub-case.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = FailedStepRetryRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "Sub-case retry created."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay of an identical sub-case retry."),
+        ApiResponse(responseCode = "400", description = "INVALID_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "Refused, see error.code and error.details.reason", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun retryFailedStepInSubCase(
+        @PathVariable workflowId: String,
+        @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(required = true, description = "Client-chosen key making the command replay-safe (1 to 128 characters).")
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> =
+        retryFailedStepRequest(workflowId, stepId, body, idempotencyKey, user, service::retryFailedStepInSubCase)
+
+    private fun retryFailedStepRequest(
+        workflowId: String,
+        stepId: String,
+        body: Map<String, Any?>?,
+        idempotencyKey: String?,
+        user: AuthenticatedUser,
+        retry: (TenantScope, String, String, String, Int, String?, String, String) -> WorkflowHttpResult,
     ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
         val request = requireBody(body)
         if (request.keys.any { it !in setOf("namespaceId", "expectedRevision", "additionalContext") }) {
@@ -928,11 +965,7 @@ class WorkflowController(
         val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
         val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
-        return respond(
-            service.retryFailedStep(
-                caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, rawContext, caller.actorId, key,
-            ),
-        )
+        return respond(retry(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, rawContext, caller.actorId, key))
     }
 
     // ----- lifecycle -----------------------------------------------------
@@ -1383,7 +1416,7 @@ class WorkflowController(
         }
         val kind = evidence["kind"] as? String
         if (kind.isNullOrBlank()) throw workflowException(WorkflowErrorCodes.INVALID_EVIDENCE)
-        if (kind in setOf("oracle-result", "human-decision", "branch-preparation")) {
+        if (kind in setOf("oracle-result", "human-decision", "branch-preparation", NeedsResearchRouter.SUB_CASE_RETRY_EVIDENCE_KIND)) {
             throw workflowException(
                 WorkflowErrorCodes.FACTORY_ONLY_EVIDENCE,
                 "$kind evidence is produced only by a trusted Factory control-plane route.",

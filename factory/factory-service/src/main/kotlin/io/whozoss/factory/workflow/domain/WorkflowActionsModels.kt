@@ -19,6 +19,7 @@ package io.whozoss.factory.workflow.domain
 object WorkflowActionTypes {
     const val REPLY = "reply"
     const val RETRY = "retry"
+    const val RETRY_IN_SUB_CASE = "retry_in_sub_case"
     const val RESUME_RESEARCH = "resume_research"
     const val CANCEL_ATTEMPT = "cancel_attempt"
     const val CONTINUE_AGENT = "continue_agent"
