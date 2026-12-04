@@ -24,14 +24,15 @@ interface NamespaceApi : EntityCrudApi<NamespaceDto> {
     fun listAll(): List<NamespaceListItem>
 
     /**
-     * PUT /api/namespaces/{id}/star — star the namespace for the caller only. Idempotent.
-     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     * PUT /api/namespaces/{id}/star — make this the caller's default namespace, replacing the previous favorite.
+     * Idempotent. Returns 403 without READ (including unknown ids for non super-admins), or 404 if an authorized
+     * request targets an unknown or removed namespace.
      */
     fun starNamespace(id: UUID)
 
     /**
-     * DELETE /api/namespaces/{id}/star — remove the namespace from the caller's starred ones. Idempotent.
-     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     * DELETE /api/namespaces/{id}/star — retained for compatibility; always returns 409 (403 without READ).
+     * The favorite can be replaced with [starNamespace], but not cleared.
      */
     fun unstarNamespace(id: UUID)
 

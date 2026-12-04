@@ -558,6 +558,35 @@ class Neo4jPersistenceConfiguration {
         }
 
     /**
+     * One-time reset of namespace favorites (WZ-36505). The namespace list resolves and persists the new default
+     * on the next load. The migration flag prevents subsequent startups from clearing new choices.
+     */
+    @Bean
+    fun resetNamespaceFavorites(neo4jClient: Neo4jClient): CommandLineRunner =
+        CommandLineRunner {
+            val result = neo4jClient.query(
+                """
+                MERGE (flag:CompletedMigration {id: 'singleNamespaceFavorite20261204'})
+                ON CREATE SET flag.isNew = true
+                WITH flag
+                WHERE flag.isNew = true
+                REMOVE flag.isNew
+                WITH count(flag) AS guard
+                MATCH (:User)-[w:WATCHES]->(:Namespace)
+                WHERE guard > 0 AND w.favorite = true
+                SET w.favorite = false
+                RETURN count(w) AS reset
+                """.trimIndent(),
+            ).fetch().one()
+            val count = result.map { it["reset"] as Long }.orElse(0L)
+            if (count > 0L) {
+                logger.info { "[Migration] Reset $count namespace favorites for the single favorite namespace" }
+            } else {
+                logger.debug { "[Migration] singleNamespaceFavorite20261204: nothing to reset or already applied" }
+            }
+        }
+
+    /**
      * One-time initialisation: creates `[:WATCHES]` edges with `readAt = now` for every
      * `(User)-[:ADMIN|MEMBER]->(Case)` relation in the database that has no WATCHES edge yet.
      *

@@ -4,6 +4,8 @@ import com.ninjasquad.springmockk.MockkBean
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.mockk.every
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -21,6 +23,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -48,6 +51,8 @@ class MethodSecurityIntegrationSpec : StringSpec() {
     override fun extensions() = listOf(SpringExtension)
 
     @Autowired lateinit var mockMvc: MockMvc
+
+    @Autowired lateinit var namespaceService: NamespaceService
 
     @MockkBean(relaxed = true) lateinit var userService: UserService
 
@@ -123,6 +128,15 @@ class MethodSecurityIntegrationSpec : StringSpec() {
             every { permissionService.hasPermission(regularUser.id.toString(), EntityType.CASE, caseId.toString(), Action.READ) } returns false
             mockMvc.perform(get("/api/cases/$caseId"))
                 .andExpect(status().isNotFound)
+        }
+
+        "namespace star requires READ for existing and unknown namespaces" {
+            val existing = namespaceService.create(Namespace(metadata = EntityMetadata(), name = "protected-star"))
+            every { userService.getCurrentUser() } returns regularUser
+            listOf(existing.id, UUID.randomUUID()).forEach { id ->
+                every { permissionService.hasPermission(regularUser.id.toString(), EntityType.NAMESPACE, id.toString(), Action.READ) } returns false
+                mockMvc.perform(put("/api/namespaces/$id/star")).andExpect(status().isForbidden)
+            }
         }
 
         "endpoint without @PreAuthorize is reachable for any caller" {

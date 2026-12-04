@@ -3,6 +3,7 @@ package io.whozoss.agentos.namespace
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -88,62 +89,77 @@ class NamespaceController(
         val favorites = favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE)
         val personalKey = PersonalNamespaceProvisioner.namespaceExternalId(currentUser.externalId)
         if (currentUser.isAdmin) {
-            return namespaceService
-                .findAll()
-                .filter { it.metadata.removed != true }
-                .map {
-                    it.toListItem(
-                        role = SUPER_ADMIN,
-                        adminCaseListingEffective = namespaceService.resolveAdminCaseListing(it),
-                        favorite = it.metadata.id.toString() in favorites,
-                        personal = it.externalId == personalKey,
-                    )
-                }
+            val namespaces = namespaceService.findAll().filter { it.metadata.removed != true }
+            val favoriteId = resolveFavorite(userId, namespaces, favorites, personalKey)
+            return namespaces.map {
+                it.toListItem(
+                    role = SUPER_ADMIN,
+                    adminCaseListingEffective = namespaceService.resolveAdminCaseListing(it),
+                    favorite = it.metadata.id == favoriteId,
+                    personal = it.externalId == personalKey,
+                )
+            }
         }
         val readableIds = namespaceService.findIdsVisibleTo(userId, Action.READ)
         if (readableIds.isEmpty()) return emptyList()
         val namespaces = namespaceService.findByIds(readableIds)
         val adminIdsSet = namespaceService.findIdsVisibleTo(userId, Action.WRITE).toSet()
+        val favoriteId = resolveFavorite(userId, namespaces, favorites, personalKey)
         return namespaces.map { ns ->
             ns.toListItem(
                 role = if (ns.metadata.id in adminIdsSet) ADMIN else MEMBER,
                 adminCaseListingEffective = namespaceService.resolveAdminCaseListing(ns),
-                favorite = ns.metadata.id.toString() in favorites,
+                favorite = ns.metadata.id == favoriteId,
                 personal = ns.externalId == personalKey,
             )
         }
     }
 
-    /** PUT /api/namespaces/{id}/star — star the namespace for the current user. */
+    /** Resolve a visible favorite and repair stale storage without overwriting a concurrent explicit choice. */
+    private fun resolveFavorite(
+        userId: String,
+        visible: List<Namespace>,
+        favorites: Set<String>,
+        personalKey: String,
+    ): UUID? {
+        val ordered = visible.sortedWith(
+            compareBy<Namespace> { it.externalId != personalKey }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+                .thenBy { it.metadata.id.toString() },
+        )
+        fun pick(stored: Set<String>): UUID? =
+            (ordered.firstOrNull { it.metadata.id.toString() in stored } ?: ordered.firstOrNull())?.metadata?.id
+
+        val resolved = pick(favorites) ?: return null
+        if (favorites == setOf(resolved.toString())) return resolved
+        val written = runCatching {
+            favoriteService.replaceFavoriteIfUnchanged(userId, EntityType.NAMESPACE, resolved.toString(), favorites)
+        }.onFailure { logger.warn(it) { "Could not persist the resolved favorite namespace $resolved of user $userId" } }
+            .getOrDefault(true) // Best effort: still return the resolved favorite when the write fails.
+        return if (written) resolved else pick(favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE))
+    }
+
+    /** PUT /api/namespaces/{id}/star — make the namespace the caller's favorite. */
     @PutMapping("/{id}/star")
     @ResponseStatus(HttpStatus.OK)
     @PreAuthorize("hasPermission(#id, 'Namespace', 'READ')")
     override fun starNamespace(
         @PathVariable id: UUID,
-    ) = setFavorite(id, favorite = true)
+    ) {
+        val userId = userService.getCurrentUser().id.toString()
+        if (!favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, id.toString())) {
+            throw ResourceNotFoundException("Namespace not found: $id")
+        }
+        logger.info { "User $userId set namespace $id as favorite" }
+    }
 
-    /** DELETE /api/namespaces/{id}/star — remove the namespace from the current user's starred ones. */
+    /** DELETE /api/namespaces/{id}/star — refused: the favorite may be replaced but not cleared. */
     @DeleteMapping("/{id}/star")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasPermission(#id, 'Namespace', 'READ')")
     override fun unstarNamespace(
         @PathVariable id: UUID,
-    ) = setFavorite(id, favorite = false)
-
-    /**
-     * The right to star a namespace is the right to read it (`@PreAuthorize` above), so the favorite store
-     * only needs both nodes to exist: false means the user or the namespace is missing or removed.
-     */
-    private fun setFavorite(
-        id: UUID,
-        favorite: Boolean,
-    ) {
-        val userId = userService.getCurrentUser().id.toString()
-        if (!favoriteService.setFavorite(userId, EntityType.NAMESPACE, id.toString(), favorite)) {
-            throw ResourceNotFoundException("Namespace not found: $id")
-        }
-        logger.info { "User $userId ${if (favorite) "starred" else "unstarred"} namespace $id" }
-    }
+    ): Unit = throw ConflictException("A favorite namespace cannot be cleared, only replaced: star another namespace")
 
     @GetMapping("/{id}")
     @PreAuthorize("hasPermission(#id, 'Namespace', 'READ')")

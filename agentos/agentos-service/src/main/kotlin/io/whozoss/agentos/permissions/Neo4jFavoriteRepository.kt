@@ -48,13 +48,6 @@ class Neo4jFavoriteRepository(
                     }
                 }
 
-                EntityType.NAMESPACE -> {
-                    when (favorite) {
-                        true -> namespaceNodeNeo4jRepository.mergeFavorite(userId = userId, namespaceId = entityId) > 0
-                        false -> namespaceNodeNeo4jRepository.clearFavorite(userId = userId, namespaceId = entityId) > 0
-                    }
-                }
-
                 else -> {
                     logger.warn { "setFavorite not supported for entityType=$entityType" }
                     false
@@ -62,6 +55,39 @@ class Neo4jFavoriteRepository(
             }
         } catch (e: Exception) {
             logger.error(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" }
+            throw e
+        }
+
+    override fun replaceFavorite(userId: String, entityType: EntityType, entityId: String): Boolean =
+        try {
+            when (entityType) {
+                EntityType.NAMESPACE -> namespaceNodeNeo4jRepository.replaceFavorite(userId, entityId) > 0
+                else -> {
+                    logger.warn { "replaceFavorite not supported for entityType=$entityType" }
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            logger.error(e) { "Error replacing favorite for user=$userId on $entityType:$entityId" }
+            throw e
+        }
+
+    override fun replaceFavoriteIfUnchanged(
+        userId: String,
+        entityType: EntityType,
+        entityId: String,
+        expectedIds: Set<String>,
+    ): Boolean =
+        try {
+            when (entityType) {
+                EntityType.NAMESPACE -> namespaceNodeNeo4jRepository.replaceFavoriteIfUnchanged(userId, entityId, expectedIds.toList()) > 0
+                else -> {
+                    logger.warn { "replaceFavoriteIfUnchanged not supported for entityType=$entityType" }
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            logger.error(e) { "Error repairing favorite for user=$userId on $entityType:$entityId" }
             throw e
         }
 
