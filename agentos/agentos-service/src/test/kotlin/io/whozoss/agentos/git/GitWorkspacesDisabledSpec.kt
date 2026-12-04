@@ -15,6 +15,7 @@ import io.whozoss.agentos.integrationConfig.EnvironmentTokenRunIntegration
 import io.whozoss.agentos.integrationConfig.DefaultNamespaceConfigPathResolver
 import io.whozoss.agentos.integrationConfig.NamespaceConfigPathResolver
 import io.whozoss.agentos.integrationConfig.NamespaceConfigPathRunIntegration
+import io.whozoss.agentos.integrationConfig.UserExternalIdRunIntegration
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
@@ -96,13 +97,14 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
                 listOf(DefaultNamespaceConfigPathResolver::class)
         }
 
-        "without agentos.git.workspaces.enabled the config path, exchange path and environment tokens still resolve, and nothing else" {
+        "without agentos.git.workspaces.enabled the config path, exchange path, user externalId and environment tokens still resolve, and nothing else" {
             // {{CASE_EXCHANGE}} answers through ExchangeRootResolver, which DefaultExchangeRootResolver
             // serves with or without Git workspaces: pointing a BASH integration at the case's own
             // directory must not require equipping anything.
             context.getBeanNamesForType(ExchangePathRunIntegration::class.java).toList().shouldHaveSize(1)
             // The {{NAMESPACE_CONFIG_PATH}} token means the namespace's configPath with or without Git
             // (NamespaceConfigPathRunIntegration), so it resolves on such an instance too.
+            // {{USER_EXTERNAL_ID}} is the run user's externalId, unrelated to Git, so it resolves here too.
             // The environment tokens ({{FACTORY_URL}}...)) are operator-declared values with no relation
             // to Git, so they resolve on such an instance too.
             // The assertion this replaced was shouldBeEmpty() on every RunIntegrationCustomizer.
@@ -116,6 +118,7 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
                 listOf(
                     NamespaceConfigPathRunIntegration::class,
                     ExchangePathRunIntegration::class,
+                    UserExternalIdRunIntegration::class,
                     EnvironmentTokenRunIntegration::class,
                 )
         }

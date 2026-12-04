@@ -26,6 +26,9 @@ object RunIntegrationCustomizerOrder {
     /** Resolves the exchange path tokens in every integration's parameters. */
     const val EXCHANGE_PATHS: Int = 200
 
+    /** Resolves the user's external identity after exchange paths and before environment tokens. */
+    const val USER_EXTERNAL_ID: Int = 250
+
     /**
      * Resolves the operator-declared environment tokens (`{{FACTORY_URL}}`...) in every integration's
      * parameters. After the exchange paths, but nothing depends on it: the values are controlled by the

@@ -15,3 +15,9 @@ fun interface RunIntegrationCustomizer {
         context: AgentExecutionContext,
     ): List<IntegrationConfig>
 }
+
+/** Folds [configs] through every customizer of this list, in its order, each one seeing what the previous returned. */
+fun List<RunIntegrationCustomizer>.customize(
+    configs: List<IntegrationConfig>,
+    context: AgentExecutionContext,
+): List<IntegrationConfig> = fold(configs) { current, customizer -> customizer.customize(current, context) }

@@ -225,10 +225,10 @@ agentos:
     #
     # A declared token whose value is empty (the environment variable is not set) removes the integrations that
     # carry it from the run, with a warning, rather than handing the plugin a literal {{NAME}}. An undeclared
-    # {{SOMETHING}} is plain text and left untouched. CASE_EXCHANGE, NAMESPACE_EXCHANGE and NAMESPACE_CONFIG_PATH
-    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories, the
-    # last one is the configuration directory of the namespace; each of them is resolved on every run by its own
-    # customizer).
+    # {{SOMETHING}} is plain text and left untouched. CASE_EXCHANGE, NAMESPACE_EXCHANGE, NAMESPACE_CONFIG_PATH
+    # and USER_EXTERNAL_ID are reserved and ignored with a warning. They resolve to the case and namespace
+    # exchange directories, the namespace configuration directory and the externalId of the user the integration
+    # runs for, respectively, each on every run by its own customizer.
     #
     # Another entry can be added without editing this file, with the environment variable
     # AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_<NAME> (relaxed binding), e.g. AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_NAMESPACE_PATH=/data/ns,
@@ -238,6 +238,10 @@ agentos:
     environment-tokens:
       # Where the Factory is: set by the Coday launcher for the managed Factory, to be set by hand otherwise.
       "[FACTORY_URL]": ${FACTORY_URL:}
+      # An HTTP_API integration calling the Factory on behalf of the user of the run:
+      #   baseUrl: "{{FACTORY_URL}}"
+      #   defaultHeaders: { "X-External-User-Id": "{{USER_EXTERNAL_ID}}" }
+      # {{USER_EXTERNAL_ID}} is resolved on every run to the externalId of that user; it is never declared here.
   query-user:
     # Declare that a platform-scoped 'QUERY_USER' integration configuration should exist. When true
     # (shipped default), QueryUserConfigSeeder creates it at startup if absent, with autoGrant=true
