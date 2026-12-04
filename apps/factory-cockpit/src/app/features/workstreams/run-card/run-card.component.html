@@ -76,7 +76,9 @@
   @if (r.run; as summary) {
     <section class="run" aria-label="Run summary">
       @if (summary.status === 'running') {
-        @if (summary.waitingHuman) {
+        @if (summary.correctionExhausted; as c) {
+          <div class="run-notice"><sf-status-chip tone="amber" size="sm" icon="rule">Budget exhausted ({{ c.cycleNumber }}/{{ c.maxCycles }}) · decision required · {{ c.triggeringStepId }}</sf-status-chip></div>
+        } @else if (summary.waitingHuman) {
           <div class="run-notice">
             <sf-status-chip tone="amber" size="sm" icon="person_alert">
               Waiting for reply{{ summary.currentPhase ? ' · ' + summary.currentPhase : '' }}

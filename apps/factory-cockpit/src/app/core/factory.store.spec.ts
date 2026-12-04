@@ -1707,6 +1707,34 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([])
   })
 
+  describe('correction decision', () => {
+    const intent = { interactionId: 'i', stepId: 'build', expectedRevision: 7, decision: 'continue_correction' as const, guidance: ' focus ' }
+    it('guards concurrent requests and reuses the key after transport failure', () => {
+      flushInitialWorkflows([snapshot]); flushEnrichment()
+      store.decideCorrection('wf-1', intent)
+      store.decideCorrection('wf-1', intent)
+      const requests = http.match((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(requests).toHaveLength(1)
+      const key = requests[0]!.request.headers.get('Idempotency-Key')
+      expect(requests[0]!.request.body.guidance).toBe('focus')
+      requests[0]!.error(new ProgressEvent('error'))
+      store.decideCorrection('wf-1', intent)
+      const replay = http.expectOne((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+      replay.flush({ data: {} })
+      flushRunEnrichment('wf-1', false); flushInitialWorkflows([])
+    })
+    it('rejects oversized guidance and refreshes on conflict', () => {
+      flushInitialWorkflows([snapshot]); flushEnrichment()
+      store.decideCorrection('wf-1', { ...intent, guidance: 'x'.repeat(4001) })
+      http.expectNone((r) => r.url.endsWith('/correction-decisions'))
+      store.decideCorrection('wf-1', intent)
+      http.expectOne((r) => r.url.endsWith('/correction-decisions')).flush({ error: { code: 'REVISION_CONFLICT' } }, { status: 409, statusText: 'Conflict' })
+      expect(store.correctionDecisionFeedback()?.kind).toBe('conflict')
+      flushRunEnrichment('wf-1', false); flushInitialWorkflows([])
+    })
+  })
+
   describe('continueAgent', () => {
     const continuation = { stepId: 'build', pauseEventId: 'pause-1', expectedRevision: 7 }
     const continuationUrl = (stepId: string) => (r: { url: string }) =>

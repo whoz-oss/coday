@@ -318,7 +318,10 @@ class OutcomeTransitionService(
         for (state in repository.findStepStates(scope, namespace, workflow)) {
             if (state.stepId == root || (state.status !in setOf("pending", "ready", "waiting_external") &&
                     !(state.stepId == releaseClaimedStepId && state.status == "running"))) continue
-            val payload = (state.payload - "poll") + mapOf("cause" to "correction_stopped", "rootStepId" to root, "executed" to false)
+            val stateExecution = state.payload["execution"] as? Map<*, *>
+            val blockedExecution = stateExecution?.entries?.associate { it.key.toString() to it.value }?.plus("status" to "blocked")
+            val payload = (state.payload - "poll") + mapOf("cause" to "correction_stopped", "rootStepId" to root, "executed" to false) +
+                (blockedExecution?.let { mapOf("execution" to it) } ?: emptyMap())
             if (!repository.blockStepIfUnchanged(scope, namespace, workflow, state.stepId, state.revision, listOf(state.status), payload)) continue
             val executionId = (state.payload["execution"] as? Map<*, *>)?.get("executionId")
             ledger = ledger.map { if (it["executionId"] == executionId) it + ("status" to "blocked") else it }

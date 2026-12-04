@@ -37,6 +37,7 @@ export interface RunSummary {
    * sandbox badge is not affected — only the run detail chip changes.
    */
   waitingHuman?: boolean
+  correctionExhausted?: { cycleNumber: number; maxCycles: number; triggeringStepId: string }
   goal: string
   /** Run-wide real cost; null when analytics are unavailable. */
   costUsd: number | null
@@ -480,6 +481,11 @@ export type AllowedActionType =
   | 'continue_cost'
   | 'stop_cost'
   | 'continue_agent'
+  | 'continue_correction'
+  | 'stop_correction'
+  | 'recheck_ci'
+
+export type CorrectionDecision = 'continue_correction' | 'stop_correction' | 'recheck_ci'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current

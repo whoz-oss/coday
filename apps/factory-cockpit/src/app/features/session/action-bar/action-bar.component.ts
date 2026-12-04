@@ -2,11 +2,19 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 
-import { AgentQuestion, AllowedAction, HumanInteraction, StopFeedback, WorkflowBlocker } from '../../../core/models'
+import { AgentQuestion, AllowedAction, CorrectionCycle, CorrectionDecision, HumanInteraction, StopFeedback, WorkflowBlocker } from '../../../core/models'
 import { blockerGroupTitle, blockerIcon, classifyBlockers } from '../../../core/blocker-classification'
 import { buildAgentOsCaseUrl } from '../../../core/factory.store'
 import { StepFeedback } from '../../../core/step-command-feedback'
 import { StepContextFormComponent } from '../step-context-form/step-context-form.component'
+
+export interface CorrectionDecisionIntent {
+  interactionId: string
+  stepId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
 
 export interface ReplyIntent {
   interactionId: string
@@ -66,6 +74,10 @@ export interface ContinueCostIntent {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ActionBarComponent {
+  readonly correction = input<CorrectionCycle | undefined>()
+  readonly decidingCorrectionInteractionId = input<string | null>(null)
+  readonly correctionDecisionFeedback = input<StepFeedback | null>(null)
+  readonly correctionDecisionRequested = output<CorrectionDecisionIntent>()
   readonly allowedActions = input<AllowedAction[]>([])
   readonly blockers = input<WorkflowBlocker[]>([])
   readonly interactions = input<HumanInteraction[]>([])
@@ -100,6 +112,27 @@ export class ActionBarComponent {
   readonly cancelAttempt = output<CancelIntent>()
   readonly continueCost = output<ContinueCostIntent>()
   readonly stopCost = output<void>()
+
+  protected readonly correctionGroups = computed(() => {
+    const groups = new Map<string, AllowedAction[]>()
+    for (const action of this.allowedActions()) {
+      if (!action.interactionId || !['continue_correction', 'stop_correction', 'recheck_ci'].includes(action.type)) continue
+      groups.set(action.interactionId, [...(groups.get(action.interactionId) ?? []), action])
+    }
+    return [...groups.entries()].map(([id, actions]) => ({ id, actions }))
+  })
+
+  protected correctionBlocker(stepId?: string): string | undefined {
+    return this.blockers().find((blocker) => blocker.stepId === stepId && blocker.details === 'CORRECTION_EXHAUSTED')?.label
+  }
+
+  protected requestCorrection(action: AllowedAction): void {
+    if (!action.interactionId || !action.stepId || action.expectedRevision === undefined || this.decidingCorrectionInteractionId()) return
+    const decision = action.type as CorrectionDecision
+    const guidance = this.draftFor(action.interactionId).trim()
+    this.correctionDecisionRequested.emit({ interactionId: action.interactionId, stepId: action.stepId,
+      expectedRevision: action.expectedRevision, decision, ...(decision === 'continue_correction' && guidance ? { guidance } : {}) })
+  }
 
   protected readonly replyActions = computed(() =>
     this.allowedActions().filter(

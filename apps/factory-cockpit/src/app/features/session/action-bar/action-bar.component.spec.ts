@@ -58,6 +58,36 @@ describe('ActionBarComponent', () => {
     expect(buttons(host)).toHaveLength(0)
   })
 
+  describe('correction decision', () => {
+    const actions: AllowedAction[] = [
+      { type: 'continue_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Continue (+1 cycle)' },
+      { type: 'stop_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Stop run' },
+    ]
+    it('renders only authorized buttons and sends guidance only on continue', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const host = render(actions)
+      const textarea = host.querySelector('textarea') as HTMLTextAreaElement
+      textarea.value = '  focus on X  '
+      textarea.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+      const choices = host.querySelectorAll<HTMLButtonElement>('.correction-decision button')
+      expect(choices).toHaveLength(2)
+      choices[0]!.click()
+      choices[1]!.click()
+      expect(emitted).toEqual([
+        { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'continue_correction', guidance: 'focus on X' },
+        { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'stop_correction' },
+      ])
+    })
+    it('never creates a card from a blocker alone and disables actions while in flight', () => {
+      expect(render([], [{ code: 'WAITING_HUMAN_INTERACTION', stepId: 'review', label: 'Budget exhausted', details: 'CORRECTION_EXHAUSTED' }]).querySelector('.correction-decision')).toBeNull()
+      fixture.componentRef.setInput('decidingCorrectionInteractionId', 'i')
+      const host = render(actions)
+      expect(Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button')).every((button) => button.disabled)).toBe(true)
+    })
+  })
+
   describe('agent continuation', () => {
     const limitBlocker: WorkflowBlocker = {
       code: 'WAITING_HUMAN_INTERACTION',

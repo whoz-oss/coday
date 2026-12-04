@@ -39,6 +39,7 @@ import {
 import {
   AgentQuestion,
   CostSummary,
+  CorrectionDecision,
   FactoryRun,
   GetActionsResponse,
   ParentRunDetail,
@@ -134,6 +135,9 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  readonly decidingCorrectionInteractionId = signal<string | null>(null)
+  readonly correctionDecisionFeedback = signal<StepFeedback | null>(null)
+  private readonly correctionDecisionKeys = new Map<string, { payload: string; key: string }>()
   /** Steps whose agent continuation is in flight: the guard is per step, so another step is never blocked. */
   readonly continuingAgentStepIds = signal<ReadonlySet<string>>(new Set())
   readonly continueAgentFeedback = signal<StepFeedback | null>(null)
@@ -1114,6 +1118,30 @@ export class FactoryStore implements OnDestroy {
           if (conflict) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  decideCorrection(workflowId: string, intent: { interactionId: string; stepId: string; expectedRevision: number;
+    decision: CorrectionDecision; guidance?: string }, namespaceId?: string): void {
+    if (this.decidingCorrectionInteractionId()) return
+    const ns = namespaceId?.trim() || this.namespaceFor(workflowId)
+    const guidance = (intent.guidance ?? '').trim()
+    if (!ns || guidance.length > 4000) return
+    const body = { namespaceId: ns, interactionId: intent.interactionId, expectedRevision: intent.expectedRevision,
+      decision: intent.decision, ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}) }
+    const fingerprint = JSON.stringify(body)
+    const target = `${workflowId}:${intent.interactionId}`
+    const previous = this.correctionDecisionKeys.get(target)
+    const key = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.correctionDecisionKeys.set(target, { payload: fingerprint, key })
+    this.decidingCorrectionInteractionId.set(intent.interactionId)
+    this.correctionDecisionFeedback.set(null)
+    this.api.decideCorrection(workflowId, body, key).subscribe({
+      next: () => { this.decidingCorrectionInteractionId.set(null); this.correctionDecisionKeys.delete(target); this.refreshAfterAction(workflowId) },
+      error: (error: FactoryApiError) => { this.decidingCorrectionInteractionId.set(null);
+        this.correctionDecisionFeedback.set(stepCommandFeedback(intent.stepId, error, 'decision'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
   }
 
   /**

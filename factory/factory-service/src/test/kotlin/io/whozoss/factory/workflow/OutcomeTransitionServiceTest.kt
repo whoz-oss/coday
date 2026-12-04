@@ -288,6 +288,30 @@ class OutcomeTransitionServiceTest {
     }
 
     @Test
+    fun `continue extends exhausted budget and carries human guidance`() {
+        fixture()
+        val region = CanonicalHash.sha256Hex("review")
+        instance = instance.copy(projection = instance.projection + mapOf(
+            "correctionCounts" to mapOf(region to 2), "correction" to mapOf("status" to "waiting_human",
+                "cycleId" to "cycle", "cycleNumber" to 2, "maxCycles" to 2, "triggeringStepId" to "review",
+                "returnTargetStepId" to "review", "resultId" to "result"),
+            "correctionContext" to mapOf("instruction" to "Fix it")))
+        every { interactions.update(any(), any(), any(), any(), any(), any()) } returns true
+        val interaction = HumanInteractionRecord("i", "ns", "wf", "review", "correction_exhausted", "waiting", 1,
+            mapOf("executionId" to "exec", "correction" to mapOf("cycleId" to "cycle")))
+        service.decide(scope, "ns", "wf", listOf(step), interaction, OutcomeTransitionService.CorrectionDecision.CONTINUE,
+            "focus on X", "alice", "/repo", null)
+        assertThat((instance.projection["correctionCounts"] as Map<*, *>)[region]).isEqualTo(3)
+        assertThat((instance.projection["correctionBudgetExtensions"] as Map<*, *>)[region]).isEqualTo(1)
+        assertThat((instance.projection["correction"] as Map<*, *>)["maxCycles"]).isEqualTo(3)
+        val context = instance.projection["correctionContext"] as Map<*, *>
+        assertThat((context["humanGuidance"] as Map<*, *>)["text"]).isEqualTo("focus on X")
+        assertThat(context["instruction"].toString()).contains("focus on X")
+        verify(exactly = 1) { submissions.submit(scope, "ns", "wf", "/repo", "correction-continue:i", null) }
+        verify(exactly = 1) { interactions.update(scope, "ns", "wf", "i", 1, match { it.status == "closed" }) }
+    }
+
+    @Test
     fun `stopped correction never advances`() {
         fixture()
         instance = instance.copy(projection = instance.projection + ("correction" to mapOf("status" to "stopped")))
