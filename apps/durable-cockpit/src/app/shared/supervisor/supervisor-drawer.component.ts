@@ -9,7 +9,7 @@ import {
   inject,
   signal,
 } from '@angular/core'
-import { DatePipe } from '@angular/common'
+import { DatePipe, NgTemplateOutlet } from '@angular/common'
 import {
   DEFAULT_DRAWER_WIDTH,
   MAX_DRAWER_WIDTH,
@@ -17,7 +17,14 @@ import {
   SupervisorDrawerService,
 } from './supervisor-drawer.service'
 import { NarrativeBlock, NarrativeRun, formatDuration, formatTokens, narrativeBlocks, toolCallIcon } from './narrative'
-import { SupervisorEntry } from '../../core/models'
+import {
+  SupervisorChatItem,
+  SupervisorToolGroupSummary,
+  groupSupervisorMessages,
+  summarizeSupervisorToolGroup,
+  supervisorToolRunKey,
+} from './supervisor-tool-groups'
+import { SupervisorEntry, SupervisorToolCall } from '../../core/models'
 
 /**
  * The right-hand Agent drawer: what the supervisor did (compact tool call pills, then the narrative of the latest sweep), the `THE AGENT ASKS`
@@ -25,7 +32,7 @@ import { SupervisorEntry } from '../../core/models'
  */
 @Component({
   selector: 'dc-supervisor-drawer',
-  imports: [DatePipe],
+  imports: [DatePipe, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <aside class="drawer" [class.resizing]="resizing()" aria-label="Supervisor agent">
@@ -56,6 +63,7 @@ import { SupervisorEntry } from '../../core/models'
           </span>
         }
         <button
+          type="button"
           class="btn btn-secondary btn-icon btn-sm close"
           (click)="drawer.toggle()"
           title="Close"
@@ -99,21 +107,13 @@ import { SupervisorEntry } from '../../core/models'
         @for (e of entries(); track e.id) {
           <section class="entry">
             <div class="entry-head muted">{{ e.watchName }} · {{ e.at | date: 'dd/MM HH:mm' }}</div>
-            <div class="pills">
-              @for (c of e.toolCalls; track $index) {
-                <span class="pill" [class]="'pill ' + c.status" [title]="c.summary">
-                  <span class="material-icons ico" aria-hidden="true">{{ icon(c.tool) }}</span>
-                  <b>{{ c.tool }}</b>
-                  <span class="pill-summary">{{ c.summary }}</span>
-                  @if (duration(c.durationMs); as d) {
-                    <span class="muted">{{ d }}</span>
-                  }
-                  @if (tokens(c.tokens); as t) {
-                    <span class="muted">{{ t }}</span>
-                  }
-                </span>
-              }
-            </div>
+            @if (e.toolCalls.length > 1) {
+              <ng-container *ngTemplateOutlet="toolGroupCard; context: { groupId: 'entry-' + e.id, calls: e.toolCalls }" />
+            } @else if (e.toolCalls[0]; as firstCall) {
+              <div class="pills">
+                <ng-container *ngTemplateOutlet="toolPill; context: { $implicit: firstCall }" />
+              </div>
+            }
             @if (e.narrative) {
               <div class="narrative">
                 @for (b of blocks(e); track $index) {
@@ -152,26 +152,19 @@ import { SupervisorEntry } from '../../core/models'
           }
         }
 
-        @if (messages().length > 0 || drawer.busy()) {
+        @if (chatItems().length > 0 || drawer.busy()) {
           <section class="chat" aria-label="Conversation">
-            @for (m of messages(); track m.id) {
-              @if (m.role === 'tool' && m.toolCall; as tc) {
-                <div class="pill tool-msg" [class]="'pill tool-msg ' + tc.status" [title]="tc.summary">
-                  <span class="material-icons ico" [class.spin]="tc.status === 'running'" aria-hidden="true">{{
-                    tc.status === 'running' ? 'sync' : icon(tc.tool)
-                  }}</span>
-                  <b>{{ tc.tool }}</b>
-                  <span class="pill-summary">{{ tc.summary }}</span>
-                  @if (duration(tc.durationMs); as d) {
-                    <span class="muted">{{ d }}</span>
-                  }
-                </div>
+            @for (item of chatItems(); track trackChatItem(item)) {
+              @if (item.kind === 'toolGroup') {
+                <ng-container *ngTemplateOutlet="toolGroupCard; context: { groupId: item.groupId, calls: item.calls }" />
+              } @else if (item.kind === 'tool') {
+                <ng-container *ngTemplateOutlet="toolPill; context: { $implicit: item.toolCall }" />
               } @else {
-                <div class="msg" [class]="'msg ' + m.role">
+                <div class="msg" [class]="'msg ' + item.message.role">
                   <span class="msg-role muted">{{
-                    m.role === 'user' ? 'You' : m.role === 'agent' ? 'Agent' : 'Supervisor'
+                    item.message.role === 'user' ? 'You' : item.message.role === 'agent' ? 'Agent' : 'Supervisor'
                   }}</span>
-                  <span class="msg-text">{{ m.content }}</span>
+                  <span class="msg-text">{{ item.message.content }}</span>
                 </div>
               }
             }
@@ -184,6 +177,61 @@ import { SupervisorEntry } from '../../core/models'
           </section>
         }
       </div>
+
+      <ng-template #toolGroupCard let-groupId="groupId" let-calls="calls">
+        @let summary = toolGroupSummary(calls);
+        <div class="tool-group" [class]="'tool-group ' + summary.status">
+          <button
+            type="button"
+            class="tool-group-header"
+            (click)="toggleToolGroup(groupId)"
+            [attr.aria-expanded]="isToolGroupExpanded(groupId)"
+            [title]="summary.detail || summary.label"
+          >
+            <span class="material-icons ico" [class.spin]="summary.status === 'running'" aria-hidden="true">{{
+              summary.status === 'running' ? 'sync' : icon(summary.liveTool ?? calls[0]?.tool ?? '')
+            }}</span>
+            <span class="tool-group-label">{{ summary.label }}</span>
+            <span class="tool-group-count">
+              {{ summary.total }} {{ summary.total === 1 ? 'tool' : 'tools' }}
+              @if (summary.failed > 0) {
+                · {{ summary.failed }} failed
+              }
+            </span>
+            @if (summary.detail) {
+              <span class="tool-group-detail">{{ summary.detail }}</span>
+            }
+            @if (summary.totalDuration; as d) {
+              <span class="muted tool-group-duration">{{ d }}</span>
+            }
+            <span class="tool-group-chevron" aria-hidden="true">{{ isToolGroupExpanded(groupId) ? '▼' : '▶' }}</span>
+          </button>
+
+          @if (isToolGroupExpanded(groupId)) {
+            <div class="tool-group-calls">
+              @for (c of calls; track $index) {
+                <ng-container *ngTemplateOutlet="toolPill; context: { $implicit: c }" />
+              }
+            </div>
+          }
+        </div>
+      </ng-template>
+
+      <ng-template #toolPill let-tc>
+        <div class="pill" [class]="'pill ' + tc.status" [title]="tc.summary">
+          <span class="material-icons ico" [class.spin]="tc.status === 'running'" aria-hidden="true">{{
+            tc.status === 'running' ? 'sync' : icon(tc.tool)
+          }}</span>
+          <b>{{ tc.tool }}</b>
+          <span class="pill-summary">{{ tc.summary }}</span>
+          @if (duration(tc.durationMs); as d) {
+            <span class="muted">{{ d }}</span>
+          }
+          @if (tokens(tc.tokens); as t) {
+            <span class="muted">{{ t }}</span>
+          }
+        </div>
+      </ng-template>
 
       <footer class="prompt">
         <textarea
@@ -322,18 +370,95 @@ import { SupervisorEntry } from '../../core/models'
       font-family: var(--font-heading, ui-monospace, monospace);
       font-size: 12px;
     }
-    .pill.ok .ico {
+    .pill.ok .ico,
+    .tool-group.ok > .tool-group-header .ico {
       color: var(--color-success, #2e9d4a);
     }
     .pill.held .ico,
-    .pill.asked .ico {
+    .pill.asked .ico,
+    .tool-group.held > .tool-group-header .ico {
       color: var(--color-warning, #d99a00);
     }
-    .pill.failed .ico {
+    .pill.failed .ico,
+    .tool-group.failed > .tool-group-header .ico {
       color: var(--color-error, #ec3013);
     }
-    .pill.running .ico {
+    .pill.running .ico,
+    .tool-group.running > .tool-group-header .ico {
       color: var(--color-accent, #5980a6);
+    }
+    .tool-group {
+      min-width: 0;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-md, 0);
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.04));
+      font-family: var(--font-heading, ui-monospace, monospace);
+      font-size: 12px;
+      overflow: hidden;
+    }
+    .tool-group-header {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      min-width: 0;
+      padding: 5px 10px;
+      border: none;
+      background: transparent;
+      color: var(--color-text, #1d1f20);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .tool-group-header:hover {
+      background: color-mix(in srgb, var(--color-text, #1d1f20) 5%, transparent);
+    }
+    .tool-group-label {
+      flex-shrink: 0;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .tool-group-count {
+      flex-shrink: 0;
+      padding: 1px 6px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-pill, 0);
+      color: var(--color-text-secondary, #5c5c5f);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .tool-group-detail {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--color-text-secondary, #5c5c5f);
+      font-size: 11px;
+    }
+    .tool-group-duration {
+      flex-shrink: 0;
+      margin-left: auto;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .tool-group-chevron {
+      flex-shrink: 0;
+      margin-left: auto;
+      font-size: 10px;
+      color: var(--color-text-secondary, #5c5c5f);
+    }
+    .tool-group-detail ~ .tool-group-duration,
+    .tool-group-detail ~ .tool-group-chevron,
+    .tool-group-duration ~ .tool-group-chevron {
+      margin-left: 0;
+    }
+    .tool-group-calls {
+      display: grid;
+      gap: 4px;
+      padding: 6px 8px 8px 14px;
+      border-top: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      background: var(--color-bg, #f2f2f3);
     }
     .thinking-badge {
       display: inline-flex;
@@ -457,6 +582,9 @@ export class SupervisorDrawerComponent implements OnDestroy {
   protected readonly minWidth = MIN_DRAWER_WIDTH
   protected readonly maxWidth = MAX_DRAWER_WIDTH
 
+  /** Ids of the tool groups the user expanded (collapsed by default). */
+  protected readonly expandedToolGroups = signal<Set<string>>(new Set())
+
   @ViewChild('feedContainer') private feedContainer?: ElementRef<HTMLElement>
   private stickToBottom = true
   private lastSignature = ''
@@ -466,6 +594,8 @@ export class SupervisorDrawerComponent implements OnDestroy {
   /** The feed, newest first, as the service answers it. */
   protected readonly entries = computed(() => this.drawer.feed()?.entries ?? [])
   protected readonly messages = computed(() => this.drawer.feed()?.messages ?? [])
+  /** Conversation messages with consecutive tool calls folded into expandable groups. */
+  protected readonly chatItems = computed<SupervisorChatItem[]>(() => groupSupervisorMessages(this.messages()))
 
   protected readonly icon = toolCallIcon
   protected readonly duration = formatDuration
@@ -484,6 +614,38 @@ export class SupervisorDrawerComponent implements OnDestroy {
         }
       }
     })
+  }
+
+  protected trackChatItem(item: SupervisorChatItem): string {
+    switch (item.kind) {
+      case 'message':
+        return item.message.id
+      case 'tool':
+        // Same key as the group that starts with this call, so the row survives a second call joining it.
+        return supervisorToolRunKey(item.message.id)
+      case 'toolGroup':
+        return item.groupId
+    }
+  }
+
+  protected toggleToolGroup(groupId: string): void {
+    this.expandedToolGroups.update((set) => {
+      const next = new Set(set)
+      if (next.has(groupId)) {
+        next.delete(groupId)
+      } else {
+        next.add(groupId)
+      }
+      return next
+    })
+  }
+
+  protected isToolGroupExpanded(groupId: string): boolean {
+    return this.expandedToolGroups().has(groupId)
+  }
+
+  protected toolGroupSummary(calls: SupervisorToolCall[]): SupervisorToolGroupSummary {
+    return summarizeSupervisorToolGroup(calls)
   }
 
   protected onFeedScroll(): void {
