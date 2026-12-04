@@ -1,8 +1,8 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 
-/** What the namespace menu shows: the personal namespace first (then a separator), the others below. */
+/** What the namespace menu shows: the favorite first (then a separator), the others below. */
 export interface NamespaceMenuModel {
-  personal: NamespaceListItem | null
+  favorite: NamespaceListItem | null
   others: NamespaceListItem[]
 }
 
@@ -16,33 +16,13 @@ const fold = (text: string): string =>
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
 
-/**
- * The ordering and filtering rule of the namespace menu.
- *
- * - the personal namespace of the caller comes first, and is never among the others;
- * - with a query: every namespace whose name contains it (case and accent insensitive), starred or not;
- * - without a query: the starred namespaces, plus the open one so that the user always sees where they are;
- *   a user who starred nothing gets every namespace, so the menu is never empty for them;
- * - the others are in alphabetical order.
- */
-export function buildNamespaceMenu(
-  namespaces: readonly NamespaceListItem[],
-  query: string,
-  selectedId: string | null
-): NamespaceMenuModel {
-  const personalItem = namespaces.find((ns) => ns.personal === true) ?? null
-  const rest = namespaces.filter((ns) => ns !== personalItem)
+/** Pin the matching favorite first. List all other matches with the personal namespace first, then by name. */
+export function buildNamespaceMenu(namespaces: readonly NamespaceListItem[], query: string): NamespaceMenuModel {
+  const favorite = namespaces.find((ns) => ns.favorite === true) ?? null
   const needle = fold(query.trim())
-
-  if (needle) {
-    const matches = (ns: NamespaceListItem): boolean => fold(ns.name).includes(needle)
-    return {
-      personal: personalItem && matches(personalItem) ? personalItem : null,
-      others: rest.filter(matches).sort(compareNamespaceNames),
-    }
-  }
-
-  const anyStarred = namespaces.some((ns) => ns.favorite === true)
-  const others = anyStarred ? rest.filter((ns) => ns.favorite === true || ns.id === selectedId) : rest
-  return { personal: personalItem, others: [...others].sort(compareNamespaceNames) }
+  const matches = (ns: NamespaceListItem): boolean => !needle || fold(ns.name).includes(needle)
+  const others = namespaces
+    .filter((ns) => ns !== favorite && matches(ns))
+    .sort((a, b) => Number(b.personal === true) - Number(a.personal === true) || compareNamespaceNames(a, b))
+  return { favorite: favorite && matches(favorite) ? favorite : null, others }
 }

@@ -248,6 +248,8 @@ class NamespaceControllerSpec : StringSpec({
         every { favoriteService.listFavoriteIds(superAdminId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
 
         controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
     }
 
     "listAll flags as favorite only the namespaces the caller starred, for a regular user" {
@@ -260,6 +262,8 @@ class NamespaceControllerSpec : StringSpec({
         every { favoriteService.listFavoriteIds(regularUserId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
 
         controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
     }
 
     "listAll flags as personal only the caller's own personal namespace, not another user's seen by a super-admin" {

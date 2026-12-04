@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, PageComponent, SectionHeaderComponent, TableDirective } from '@whoz-oss/design-system'
-import { BehaviorSubject, switchMap } from 'rxjs'
+import { BehaviorSubject, finalize, switchMap, tap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
 import { ShellContextService } from '../../services/shell-context.service'
@@ -19,10 +19,9 @@ const byName = (a: NamespaceListItem, b: NamespaceListItem): number =>
  * NamespaceListComponent — table view of the namespaces the user can reach.
  *
  * Responsibilities:
- * - Load and display the namespaces in alphabetical order, with a local filter
+ * - Display the favorite first, then the other namespaces alphabetically, with a local filter
  * - Open a namespace (its cases) from its row or its Open action, configure it (its settings shell) or create one
- * - Star or unstar a namespace for the current user, so that one can be added to the short list of the namespace
- *   selector without knowing its name
+ * - Make a namespace the user's favorite and default when accessing Coday
  * - Delete with the inline two-step confirmation shared by every list
  *
  * Create and edit logic live in NamespaceFormComponent (edit is reached from the namespace settings).
@@ -50,12 +49,21 @@ export class NamespaceListComponent {
   /** Trigger to refresh the list (emitting a new value forces re-subscription). */
   private readonly refresh$ = new BehaviorSubject<void>(undefined)
 
+  private readonly favoriteSavePending = signal<string | null>(null)
+  private listGeneration = 0
+
+  protected readonly starLabel = 'Default namespace when accessing Coday'
   protected readonly isLoading = signal(true)
   protected readonly deletion = createRowDeletionState()
   protected readonly namespaces = signal<NamespaceListItem[]>([])
-  /** Message of the last refused star request, shown until the next successful one. */
+  /** Message of the last refused star request, cleared at the next attempt. */
   protected readonly starError = signal<string | null>(null)
-  protected readonly rowFilter = createRowFilter(this.namespaces, (ns) =>
+  protected readonly orderedNamespaces = computed(() => {
+    const list = this.namespaces()
+    const favorite = list.find((ns) => ns.favorite)
+    return favorite ? [favorite, ...list.filter((ns) => ns !== favorite)] : list
+  })
+  protected readonly rowFilter = createRowFilter(this.orderedNamespaces, (ns) =>
     [ns.name, ns.description, ns.defaultAgentName].filter(Boolean).join(' ')
   )
 
@@ -79,6 +87,7 @@ export class NamespaceListComponent {
       )
       .subscribe({
         next: (namespaces) => {
+          this.listGeneration++
           this.namespaces.set([...namespaces].sort(byName))
           this.shellContext.rememberNamespaceNames(namespaces)
           this.isLoading.set(false)
@@ -105,25 +114,37 @@ export class NamespaceListComponent {
 
   // --- Star ---
 
-  /**
-   * Star or unstar a namespace for the current user. The row is patched at once and put back, with a message, if the
-   * server refuses.
-   */
-  protected toggleStar(ns: NamespaceListItem): void {
-    const starred = !ns.favorite
-    const patch = (favorite: boolean): void =>
-      this.namespaces.update((list) => list.map((item) => (item.id === ns.id ? { ...item, favorite } : item)))
-    patch(starred)
+  protected setFavorite(ns: NamespaceListItem): void {
+    if (this.favoriteSavePending()) return
+    const confirmed = this.namespaces().find((item) => item.favorite)?.id ?? null
+    if (confirmed === ns.id) return
+    const generation = this.listGeneration
+    const markFavorite = (id: string | null): void =>
+      this.namespaces.update((list) =>
+        list.map((item) => (Boolean(item.favorite) === (item.id === id) ? item : { ...item, favorite: item.id === id }))
+      )
+    this.favoriteSavePending.set(ns.id)
+    markFavorite(ns.id)
     this.starError.set(null)
-    const request = starred
-      ? this.namespaceController.starNamespace(ns.id)
-      : this.namespaceController.unstarNamespace(ns.id)
-    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      error: () => {
-        patch(!starred)
-        this.starError.set(`Updating the favorite of "${ns.name}" failed. Try again.`)
-      },
-    })
+    this.namespaceController
+      .starNamespace(ns.id)
+      .pipe(
+        tap({
+          complete: () => {
+            if (this.listGeneration !== generation && this.namespaces().some((item) => item.id === ns.id)) {
+              markFavorite(ns.id)
+            }
+          },
+        }),
+        finalize(() => this.favoriteSavePending.set(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        error: () => {
+          if (this.listGeneration === generation) markFavorite(confirmed)
+          this.starError.set(`Changing the default namespace to "${ns.name}" failed. Try again.`)
+        },
+      })
   }
 
   // --- Delete ---

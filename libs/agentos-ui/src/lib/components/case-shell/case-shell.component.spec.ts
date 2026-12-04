@@ -796,7 +796,7 @@ describe('CaseShellComponent', () => {
     const favoriteOf = (component: CaseShellComponent, id: string): boolean | undefined =>
       component['namespaces']().find((item) => item.id === id)?.favorite
 
-    it('stars at once and calls starNamespace', () => {
+    it('replaces the favorite at once and calls starNamespace', () => {
       const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
 
       component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
@@ -804,17 +804,17 @@ describe('CaseShellComponent', () => {
       expect(namespaceControllerMock.starNamespace).toHaveBeenCalledWith('ns-a')
       expect(namespaceControllerMock.unstarNamespace).not.toHaveBeenCalled()
       expect(favoriteOf(component, 'ns-a')).toBe(true)
-      expect(favoriteOf(component, 'ns-b')).toBe(true)
+      expect(favoriteOf(component, 'ns-b')).toBe(false)
     })
 
-    it('unstars and calls unstarNamespace', () => {
+    it('does not make a request when clicking the favorite', () => {
       const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
 
       component['onNamespaceStarToggled']({ id: 'ns-b', starred: false })
 
-      expect(namespaceControllerMock.unstarNamespace).toHaveBeenCalledWith('ns-b')
+      expect(namespaceControllerMock.unstarNamespace).not.toHaveBeenCalled()
       expect(namespaceControllerMock.starNamespace).not.toHaveBeenCalled()
-      expect(favoriteOf(component, 'ns-b')).toBe(false)
+      expect(favoriteOf(component, 'ns-b')).toBe(true)
     })
 
     it('applies the star before the server answers', () => {
@@ -829,22 +829,32 @@ describe('CaseShellComponent', () => {
       expect(favoriteOf(component, 'ns-a')).toBe(true)
     })
 
-    it.each([
-      { starred: true, id: 'ns-a', before: false },
-      { starred: false, id: 'ns-b', before: true },
-    ])('reverts and alerts when the server refuses (starred=$starred)', ({ starred, id, before }) => {
+    it('ignores overlapping clicks, restores the confirmed favorite on failure, and accepts a retry', () => {
       const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
       const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
-      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: twoNamespaces })
-      const failing = throwError(() => new Error('boom'))
-      namespaceControllerMock.starNamespace.mockReturnValue(failing)
-      namespaceControllerMock.unstarNamespace.mockReturnValue(failing)
+      const component = makeComponent({ ns: 'ns-a' }, [], {
+        namespaces: [...twoNamespaces, { id: 'ns-c', name: 'Charlie', role: R.MEMBER, favorite: false }],
+      })
+      const pending = new Subject<void>()
+      namespaceControllerMock.starNamespace.mockReturnValueOnce(pending)
 
-      component['onNamespaceStarToggled']({ id, starred })
+      component['onNamespaceStarToggled']({ id: 'ns-a', starred: true })
+      component['onNamespaceStarToggled']({ id: 'ns-c', starred: true })
+      expect(namespaceControllerMock.starNamespace).toHaveBeenCalledTimes(1)
+      expect(namespaceControllerMock.starNamespace).toHaveBeenCalledWith('ns-a')
+      expect(favoriteOf(component, 'ns-a')).toBe(true)
+      expect(favoriteOf(component, 'ns-c')).toBe(false)
 
-      expect(favoriteOf(component, id)).toBe(before)
+      pending.error(new Error('boom'))
+      expect(favoriteOf(component, 'ns-a')).toBe(false)
+      expect(favoriteOf(component, 'ns-b')).toBe(true)
       expect(errorSpy).toHaveBeenCalled()
-      expect(alertSpy).toHaveBeenCalled()
+      expect(alertSpy).toHaveBeenCalledWith('Could not change the default namespace. Please try again.')
+
+      component['onNamespaceStarToggled']({ id: 'ns-c', starred: true })
+      expect(namespaceControllerMock.starNamespace).toHaveBeenCalledTimes(2)
+      expect(favoriteOf(component, 'ns-c')).toBe(true)
+      expect(namespaceControllerMock.unstarNamespace).not.toHaveBeenCalled()
     })
 
     it('keeps the selected namespace object when a star patches the list', () => {
@@ -866,7 +876,17 @@ describe('CaseShellComponent', () => {
       { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
     ]
 
-    it('opens the personal namespace when there is one', () => {
+    const withFavorite = list.map((ns) => ({ ...ns, favorite: ns.id === 'ns-a' }))
+
+    it('opens the favorite even when there is a personal namespace', () => {
+      makeComponent({}, [], { namespaces: withFavorite })
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-a' },
+        replaceUrl: true,
+      })
+    })
+
+    it('opens the personal namespace when there is one and no favorite', () => {
       makeComponent({}, [], { namespaces: list })
 
       expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
@@ -891,7 +911,7 @@ describe('CaseShellComponent', () => {
     })
 
     it('keeps the namespace of the URL when it exists', () => {
-      const component = makeComponent({ ns: 'ns-z' }, [], { namespaces: list })
+      const component = makeComponent({ ns: 'ns-z' }, [], { namespaces: withFavorite })
 
       expect(component['selectedNamespace']()?.id).toBe('ns-z')
       expect(routerMock.navigate).not.toHaveBeenCalled()

@@ -41,7 +41,13 @@ describe('backTarget', () => {
     expect(service.backTarget()).toEqual({ id: 'b', name: 'Beta' })
   })
 
-  it('falls back to the first namespace, like the cases view, when none was visited', () => {
+  it('uses the favorite as the back target when no namespace was visited', () => {
+    const { service } = setup({ list: of([{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta', favorite: true }]) })
+    service.loadBackTarget()
+    expect(service.backTarget()).toEqual({ id: 'b', name: 'Beta' })
+  })
+
+  it('falls back to the first namespace when no favorite was returned', () => {
     const { service, listAllNamespace } = setup()
 
     service.loadBackTarget()

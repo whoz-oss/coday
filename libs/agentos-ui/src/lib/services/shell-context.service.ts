@@ -33,7 +33,7 @@ export class ShellContextService {
 
   /**
    * Where "Back to …" leads: the active namespace, or — when none was visited yet — the one the cases view would pick
-   * by itself (the first of the list). Null while it is not resolved, or when the user has no namespace at all: the
+   * by itself (the favorite). Null while it is not resolved, or when the user has no namespace at all: the
    * link is then not shown rather than labelled with something meaningless.
    */
   readonly backTarget = computed<BackTarget | null>(() => {
@@ -55,7 +55,7 @@ export class ShellContextService {
 
   /**
    * Make sure `backTarget` gets resolved when nothing was visited yet (a settings page opened directly, or reached
-   * before the cases view): load the namespaces once, name them all and take the first as default, like the cases
+   * before the cases view): load the namespaces once, name them all and take the favorite as default, like the cases
    * view does. No-op when a target is already known or a request is in flight.
    */
   loadBackTarget(): void {
@@ -64,7 +64,7 @@ export class ShellContextService {
     this.namespaceApi.listAllNamespace().subscribe({
       next: (namespaces) => {
         this.rememberNamespaceNames(namespaces)
-        this.defaultNamespaceId.set(namespaces[0]?.id ?? null)
+        this.defaultNamespaceId.set((namespaces.find((ns) => ns.favorite) ?? namespaces[0])?.id ?? null)
       },
       // Let a later page try again (AgentOS may have been booting).
       error: () => (this.backTargetRequested = false),
@@ -78,7 +78,7 @@ export class ShellContextService {
 
   /**
    * Query params of the cases view to return to: `?ns=` plus `&case=` when the remembered case belongs to that
-   * namespace. Empty when no namespace is known — the cases view then picks the first one itself.
+   * namespace. Empty when no namespace is known — the cases view then picks the favorite itself.
    * Reads signals: call it from a `computed()` or a template to stay up to date.
    */
   workQueryParams(namespaceId: string | null = this.namespaceState.activeNamespaceId()): Params {

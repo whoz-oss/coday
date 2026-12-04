@@ -16,9 +16,8 @@ import { buildNamespaceMenu } from './namespace-menu'
  * NamespaceMenuComponent — the content of the namespace picker, shared by the expanded sidebar, the compact rail and
  * the mobile top bar (the three keep only their own positioning container, trigger and backdrop).
  *
- * Presentational: it shows the personal namespace first, a separator, then the starred namespaces (see
- * {@link buildNamespaceMenu}), with a filter that searches all of them and a star toggle on each entry. It owns the
- * filter text only; selection, starring and configuration are emitted for the shell to act on.
+ * Presentational: it pins the favorite first and lists the other namespaces below. The star chooses the default
+ * namespace; the menu owns only the filter text and emits selection, favorite and configuration requests.
  */
 @Component({
   selector: 'agentos-namespace-menu',
@@ -40,12 +39,13 @@ export class NamespaceMenuComponent {
   readonly closeRequested = output<void>()
 
   protected readonly query = signal('')
-  protected readonly model = computed(() => buildNamespaceMenu(this.namespaces(), this.query(), this.selectedId()))
+  protected readonly starLabel = 'Default namespace when accessing Coday'
+  protected readonly model = computed(() => buildNamespaceMenu(this.namespaces(), this.query()))
 
-  /** The personal namespace (if any), then the others: a separator goes between them. */
+  /** The favorite (if visible), then the others: a separator goes between them. */
   protected readonly entries = computed(() => {
-    const { personal, others } = this.model()
-    return personal ? [personal, ...others] : others
+    const { favorite, others } = this.model()
+    return favorite ? [favorite, ...others] : others
   })
 
   private readonly filterInput = viewChild<ElementRef<HTMLInputElement>>('filterInput')
@@ -61,6 +61,7 @@ export class NamespaceMenuComponent {
 
   protected onStarClick(event: Event, ns: NamespaceListItem): void {
     event.stopPropagation()
-    this.starToggled.emit({ id: ns.id, starred: !ns.favorite })
+    if (ns.favorite) return
+    this.starToggled.emit({ id: ns.id, starred: true })
   }
 }

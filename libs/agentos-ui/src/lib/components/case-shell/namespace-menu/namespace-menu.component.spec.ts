@@ -39,30 +39,30 @@ describe('NamespaceMenuComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule())
 
-  it('lists the personal namespace first, then a separator, then the starred ones', () => {
+  it('lists the favorite first, then a separator, then the other namespaces', () => {
     const el = render([
       ns('b', 'Bravo', { favorite: true }),
-      ns('x', 'Hidden'),
+      ns('x', 'Extra'),
       ns('me', 'Me', { personal: true }),
-      ns('a', 'Alpha', { favorite: true }),
+      ns('a', 'Alpha'),
     ])
 
-    expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Bravo'])
+    expect(itemNames(el)).toEqual(['Bravo', 'Me', 'Alpha', 'Extra'])
     const separators = el.querySelectorAll('[role=separator]')
     expect(separators).toHaveLength(1)
-    // the separator sits right after the first row (the personal namespace)
+    // The separator sits right after the favorite.
     expect(el.querySelector('.namespace-menu__row + [role=separator]')).not.toBeNull()
   })
 
-  it('shows no separator when only the personal namespace is listed', () => {
-    const el = render([ns('me', 'Me', { personal: true })])
+  it('shows no separator when only the favorite is listed', () => {
+    const el = render([ns('me', 'Me', { favorite: true })])
 
     expect(itemNames(el)).toEqual(['Me'])
     expect(el.querySelector('[role=separator]')).toBeNull()
   })
 
-  it('shows no separator when there is no personal namespace', () => {
-    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })])
+  it('shows no separator when there is no favorite', () => {
+    const el = render([ns('a', 'Alpha'), ns('b', 'Bravo')])
 
     expect(itemNames(el)).toEqual(['Alpha', 'Bravo'])
     expect(el.querySelector('[role=separator]')).toBeNull()
@@ -70,7 +70,7 @@ describe('NamespaceMenuComponent', () => {
 
   it('filters across all the namespaces, starred or not, when typing', () => {
     const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo'), ns('c', 'Brasserie')])
-    expect(itemNames(el)).toEqual(['Alpha'])
+    expect(itemNames(el)).toEqual(['Alpha', 'Brasserie', 'Bravo'])
 
     type(el, 'bra')
 
@@ -87,7 +87,7 @@ describe('NamespaceMenuComponent', () => {
   })
 
   it('marks the open namespace', () => {
-    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })], { selectedId: 'b' })
+    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')], { selectedId: 'b' })
 
     const active = el.querySelectorAll('.namespace-menu__item--active')
     expect(active).toHaveLength(1)
@@ -105,16 +105,18 @@ describe('NamespaceMenuComponent', () => {
   })
 
   describe('star', () => {
-    it('emits the inverted value and does not select the namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })])
+    it('does nothing when clicking the favorite', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
       const toggles: Array<{ id: string; starred: boolean }> = []
       const selected: NamespaceListItem[] = []
       fixture.componentInstance.starToggled.subscribe((event) => toggles.push(event))
       fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
 
-      el.querySelector<HTMLButtonElement>('button[aria-label="Unstar Alpha"]')!.click()
+      const star = el.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!
+      expect(star.disabled).toBe(false)
+      star.click()
 
-      expect(toggles).toEqual([{ id: 'a', starred: false }])
+      expect(toggles).toEqual([])
       expect(selected).toEqual([])
     })
 
@@ -122,17 +124,23 @@ describe('NamespaceMenuComponent', () => {
       const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
       const toggles: Array<{ id: string; starred: boolean }> = []
       fixture.componentInstance.starToggled.subscribe((event) => toggles.push(event))
+      const selected = jest.fn()
+      fixture.componentInstance.namespaceSelected.subscribe(selected)
       type(el, 'bravo')
 
-      el.querySelector<HTMLButtonElement>('button[aria-label="Star Bravo"]')!.click()
+      el.querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!.click()
 
       expect(toggles).toEqual([{ id: 'b', starred: true }])
+      expect(selected).not.toHaveBeenCalled()
     })
 
     it('reflects the state in aria-pressed', () => {
       const el = render([ns('a', 'Alpha', { favorite: true })])
 
-      expect(el.querySelector('.namespace-menu__star')!.getAttribute('aria-pressed')).toBe('true')
+      const star = el.querySelector<HTMLButtonElement>('.namespace-menu__star')!
+      expect(star.getAttribute('aria-pressed')).toBe('true')
+      expect(star.getAttribute('aria-label')).toBe('Default namespace when accessing Coday')
+      expect(star.title).toBe('Default namespace when accessing Coday')
     })
 
     it('stays open: nothing asks to close the menu', () => {

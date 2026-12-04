@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
+import { catchError, debounceTime, filter, finalize, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -50,7 +50,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
  *   ?ns=<namespaceId>   → active namespace
  *   ?case=<caseId>      → active case (renders CaseChatComponent when present)
  *
- * When no ?ns is present, auto-selects the first available namespace.
+ * When no ?ns is present, auto-selects the favorite namespace.
  */
 @Component({
   selector: 'agentos-case-shell',
@@ -273,13 +273,14 @@ export class CaseShellComponent {
       .subscribe((width) => localStorage.setItem('agentos.sidebar.width', String(width)))
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
-    // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
+    // Without ?ns, open the favorite (or fall back to personal, then name order) and update the URL.
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
-      const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
+      const defaultNamespace =
+        nsList.find((ns) => ns.favorite) ?? nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
@@ -353,24 +354,32 @@ export class CaseShellComponent {
     void this.router.navigate(['/agentos', nsId, 'edit'])
   }
 
-  /**
-   * Star or unstar a namespace for the current user. The list is patched at once and put back if the server refuses,
-   * so the star never lags behind the click.
-   */
+  /** Ignore further star clicks while a favorite save is in flight. */
+  private readonly favoriteSavePending = signal<string | null>(null)
+
   protected onNamespaceStarToggled(event: { id: string; starred: boolean }): void {
-    const patch = (favorite: boolean): void =>
-      this.namespaces.update((list) => list.map((ns) => (ns.id === event.id ? { ...ns, favorite } : ns)))
-    patch(event.starred)
-    const request = event.starred
-      ? this.namespaceController.starNamespace(event.id)
-      : this.namespaceController.unstarNamespace(event.id)
-    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      error: (err) => {
-        patch(!event.starred)
-        console.error(`[CaseShell] Failed to update star for namespace ${event.id}:`, err)
-        alert('Could not update the favorite namespace. Please try again.')
-      },
-    })
+    if (this.favoriteSavePending()) return
+    const confirmed = this.namespaces().find((ns) => ns.favorite)?.id ?? null
+    if (confirmed === event.id) return
+    const markFavorite = (id: string | null): void =>
+      this.namespaces.update((list) =>
+        list.map((ns) => (Boolean(ns.favorite) === (ns.id === id) ? ns : { ...ns, favorite: ns.id === id }))
+      )
+    this.favoriteSavePending.set(event.id)
+    markFavorite(event.id)
+    this.namespaceController
+      .starNamespace(event.id)
+      .pipe(
+        finalize(() => this.favoriteSavePending.set(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        error: (err) => {
+          markFavorite(confirmed)
+          console.error(`[CaseShell] Failed to set namespace ${event.id} as favorite:`, err)
+          alert('Could not change the default namespace. Please try again.')
+        },
+      })
   }
 
   protected toggleNsMenu(event?: Event): void {
