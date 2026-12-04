@@ -103,7 +103,7 @@ class OutcomeTransitionCiTest {
         assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
         assertThat((instance.projection["correction"] as Map<*, *>)["status"]).isEqualTo("waiting_human")
         verify(exactly = 1) { interactions.insert(scope, match {
-            val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") }
+            val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") as? String }
             it.interactionType == "correction_exhausted" && actions != null && "recheck_ci" in actions
         }) }
         verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
@@ -211,7 +211,8 @@ class OutcomeTransitionCiTest {
         assertThat(instance.projection["status"]).isEqualTo("ready")
         val projectedCi = (instance.projection["steps"] as List<*>).map { it as Map<*, *> }.single { it["id"] == "ci" }
         assertThat(projectedCi["status"]).isEqualTo("ready")
-        assertThat(projectedCi).doesNotContainKey("poll").doesNotContainKey("startedAt")
+        assertThat(projectedCi.containsKey("poll")).isFalse()
+        assertThat(projectedCi.containsKey("startedAt")).isFalse()
         assertThat(projectedCi["executionId"]).isEqualTo(ciHistory.last()["executionId"])
 
         assertThat(outcome.submission).isNotNull()
@@ -243,7 +244,7 @@ class OutcomeTransitionCiTest {
         assertThat(instance.projection["status"]).isEqualTo("waiting_human")
         verify(exactly = 1) {
             interactions.insert(scope, match {
-                val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") }
+                val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") as? String }
                 it.interactionType == "correction_exhausted" && actions != null && "recheck_ci" in actions
             })
         }
