@@ -36,6 +36,13 @@ import java.util.UUID
  * Lazy: nothing is read at construction. The customizer only calls it when a config of the run carries
  * the token, and it reads the case and its binding only then.
  *
+ * Only the **value** of the token follows the worktree. The configurations that carry it (agents,
+ * integrations, skills, prompts) are still read from the namespace's `configPath`, in the main clone,
+ * never from the worktree: the worktree is where agents write freely, and the configuration decides what
+ * they may run, so reading it from there would let an agent widen its own tools for its next run. It is
+ * also frozen at the case base, and the configuration is a namespace setting used outside any case. See
+ * `docs/git-workspaces.md`.
+ *
  * Installed only with `agentos.git.workspaces.enabled`. Without it, the default resolver answers.
  */
 @Component
