@@ -35,6 +35,15 @@ data class ConnectionPolicy(
      * can only narrow it: a service is available to a plugin when the setting requests all of its scopes.
      */
     val serviceScopes: Map<String, Set<String>> = emptyMap(),
+    /**
+     * Domains of the provider. An Auth Setting with an endpoint (authorization, token, discovery or MCP resource URL)
+     * whose host is one of them, or a subdomain of one, is governed by this policy, so judged against its exact
+     * endpoints even when it matches none of them, in every mode.
+     * Bare DNS names of at least two labels, matched on the parsed host and on a label boundary:
+     * `accounts.google.com` matches `google.com`; `evilgoogle.com` and `google.com.evil.io` do not.
+     * Two policies cannot declare overlapping domains: one provider, one policy.
+     */
+    val providerDomains: Set<String> = emptySet(),
 )
 
 /** Immutable startup snapshot; all matching bindings intersect, never override. */
@@ -47,6 +56,7 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         registrationUrls = p.registrationUrls.map(::endpoint).toSet(),
         allowedScopes = (p.allowedScopes + p.serviceScopes.values.flatten()).toSet(),
         serviceScopes = p.serviceScopes.mapValues { it.value.toSet() },
+        providerDomains = p.providerDomains.map { it.lowercase().trimEnd('.') }.toSet(),
         allowedIntegrationTypes = p.allowedIntegrationTypes.toSet(), resourceOrigins = p.resourceOrigins.map { origin(it, true) }.toSet(),
     ) }
     private val names = config.authSettingNames.mapValues { it.value.toSet() }
@@ -58,6 +68,11 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         check(policies.values.all { p -> p.serviceScopes.all { (service, scopes) ->
             service.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && scopes.isNotEmpty() && scopes.all { it.isNotBlank() && it.none(Char::isWhitespace) }
         } }) { DENIED }
+        // A provider domain is a bare DNS name: no wildcard, scheme, path, port or userinfo.
+        check(policies.values.all { p -> p.providerDomains.all { DOMAIN.matches(it) } }) { DENIED }
+        // One provider, one policy: overlapping domains would make two policies intersect and both become unusable.
+        val declared = policies.flatMap { (id, p) -> p.providerDomains.map { id to it } }
+        check(declared.none { (a, da) -> declared.any { (b, db) -> a != b && (inDomains(da, setOf(db)) || inDomains(db, setOf(da))) } }) { DENIED }
         // The server-owned ceilings are what every governed connection is judged against: record what was loaded.
         if (policies.isNotEmpty()) {
             AuditLog.record("connection.policy.loaded", "SUCCESS", mapOf(
@@ -94,13 +109,16 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
     /** Whether any policy is configured: without one nothing is governed, so there is nothing to audit. */
     fun hasPolicies(): Boolean = policies.isNotEmpty()
 
+    /** Whether any policy declares provider domains: only then can an ungoverned connection reach a governed provider. */
+    fun hasProviderDomains(): Boolean = policies.values.any { it.providerDomains.isNotEmpty() }
+
     /**
      * The loaded policies by id, as normalized at startup (the service scopes are part of the allowed scopes). Read
      * only; used to compare them with what the plugins declare ([ConnectionPolicyPluginCheck]).
      */
     fun policies(): Map<String, ConnectionPolicy> = policies
 
-    /** The IDs of the policies that govern [setting], by explicit binding or by its endpoints. */
+    /** The IDs of the policies that govern [setting], by explicit binding, by its endpoints or by their domain. */
     fun policyIds(setting: AuthSetting): Set<String> = selectedIds(setting)
 
     /** Whether any policy lets [integrationType] use a governed connection: its configuration is then audited. */
@@ -119,7 +137,22 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
                 data[key]?.let { url -> runCatching { endpoint(url) in allowed }.getOrDefault(false) } == true
             }
         }.keys
-        return explicit + classified
+        // Domain classification catches what exact URLs miss: any endpoint on a provider domain binds its policy.
+        val byDomain = policies.filterValues { p ->
+            p.providerDomains.isNotEmpty() && ENDPOINT_KEYS.any { key -> data[key]?.let { owned(it, p.providerDomains) } == true }
+        }.keys
+        return explicit + classified + byDomain
+    }
+
+    /**
+     * Refuses a real endpoint of [setting] (returned by a discovery document, or a redirect hop) on the domain of a
+     * policy that does not govern [setting]. No-op for a URL on no provider domain, and for a governed setting.
+     */
+    fun requireEndpointOwner(setting: AuthSetting, url: String) {
+        val owners = policies.filterValues { it.providerDomains.isNotEmpty() && owned(url, it.providerDomains) }.keys
+        if (owners.isEmpty()) return
+        val selected = selectedIds(setting)
+        check(owners.all { it in selected }) { DENIED }
     }
 
     fun requireSetting(setting: AuthSetting) {
@@ -186,6 +219,24 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
 
     companion object {
         const val DENIED = "CONNECTION_POLICY_DENIED"
+
+        /** The Auth Setting fields that hold an endpoint URL, for every OAuth type. */
+        val ENDPOINT_KEYS = listOf("authorizationUrl", "tokenUrl", "discoveryUrl", "resourceUrl")
+
+        /** A bare lower-case DNS name of at least two labels (same rule as GooglePolicy.DOMAIN, copied: no plugin dependency). */
+        private val DOMAIN = Regex("(?=.{1,253}\$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+
+        /** Host as the HTTP client connects to it: parsed by OkHttp, lower-cased, final dot removed. */
+        private fun hostOf(raw: String): String? = raw.trim().toHttpUrlOrNull()?.host?.lowercase()?.trimEnd('.')
+
+        /** [host] is one of [domains] or a subdomain of one (suffix match on a label boundary only). */
+        private fun inDomains(host: String, domains: Set<String>) = domains.any { host == it || host.endsWith(".$it") }
+
+        /** An unparsable URL that names a provider domain counts as the provider's: governed, hence refused. */
+        private fun owned(raw: String, domains: Set<String>): Boolean = when (val host = hostOf(raw)) {
+            null -> domains.any { raw.contains(it, ignoreCase = true) }
+            else -> inDomains(host, domains)
+        }
         private val OAUTH_TYPES = setOf(AuthType.OAUTH_REGISTERED, AuthType.OAUTH_CUSTOM, AuthType.OAUTH_DISCOVERABLE, AuthType.OAUTH_MCP_DISCOVERABLE)
         private fun scopes(value: String?) = value?.trim()?.takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.toSet().orEmpty()
         private fun endpoint(raw: String): String {
@@ -193,7 +244,9 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
             check(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
                 url.fragment == null && raw == raw.trim() && !raw.contains('\\')) { DENIED }
             // Reject ambiguous dot segments and encoded path separators rather than repairing them.
-            check(!Regex("(?i)%2e|%2f|%5c|(?:^|/)\\.\\.?(?:/|$)").containsMatchIn(java.net.URI(raw).rawPath.orEmpty())) { DENIED }
+            // A URL OkHttp accepts but java.net.URI does not (non-ASCII host, for instance) is refused, never thrown as is.
+            check(runCatching { !Regex("(?i)%2e|%2f|%5c|(?:^|/)\\.\\.?(?:/|$)").containsMatchIn(java.net.URI(raw).rawPath.orEmpty()) }
+                .getOrDefault(false)) { DENIED }
             return url.toString()
         }
         private fun origin(raw: String, configured: Boolean = false): String {
