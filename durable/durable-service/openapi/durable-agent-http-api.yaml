@@ -393,7 +393,7 @@ paths:
                   type: boolean
                   description: 'Optional Git worktree choice: omit/null to use the namespace default, true to require a worktree, false for a plain case without worktree.'
       responses:
-        '201': { description: The newly launched AgentOS case (`caseId`, `namespaceId`, `agentName`, `status`). }
+        '201': { description: 'The newly launched AgentOS case (caseId, namespaceId, agentName, status).' }
         '400': { description: Invalid input or unknown/ambiguous agent in the target namespace. }
         '403': { description: The user cannot use the target namespace. }
   /api/durable/steering/cases/{caseId}:
