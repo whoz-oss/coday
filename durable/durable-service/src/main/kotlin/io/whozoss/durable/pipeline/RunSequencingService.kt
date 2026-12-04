@@ -127,7 +127,6 @@ class RunSequencingService(
 
     private val lock = Any()
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
-    private val seenEvents = mutableMapOf<String, MutableSet<String>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
     @Volatile
     private var selectedModelOverride: String? = null
@@ -640,33 +639,38 @@ class RunSequencingService(
         }
     }
 
-    /** The new messages and tool calls of the case, kept in the log, plus whether the case is currently RUNNING. */
+    /**
+     * Rebuilds the tail of the supervisor conversation directly from AgentOS case events (oldest first) while keeping
+     * local code-only messages (`supervisor` replies and their prompts) that were never posted to AgentOS.
+     *
+     * Rebuilding from the authoritative event list instead of appending with a `seenEvents` gate prevents a subtle
+     * eviction bug: when a case has more than [MAX_MESSAGES] events (for example many tool calls), re-upserting older
+     * tool calls used to evict newer agent replies from the capped `messageLog`, while `seenEvents` prevented those
+     * replies from ever being re-added on the next poll.
+     */
     private fun syncCase(target: SupervisorTarget) {
         val events = runCatching { cases.events(target.caseId, target.owner) }.getOrNull() ?: return
-        val first = synchronized(lock) { seenEvents[target.logKey] == null }
         val lastStatus = events.lastOrNull { it.type == "CaseStatusEvent" }?.status
         val isRunning = lastStatus == "RUNNING"
-        synchronized(lock) { caseBusy[target.logKey] = isRunning }
 
-        // Pair ToolRequestEvent with its ToolResponseEvent (by toolRequestId) so we can show live running -> done/failed pills!
+        // Pair ToolRequestEvent with its ToolResponseEvent (by toolRequestId) so we can show live running -> done/failed pills.
         val responsesByReqId = events.filter { it.type == "ToolResponseEvent" && !it.toolRequestId.isNullOrBlank() }
             .associateBy { it.toolRequestId!! }
 
+        val fromCase = linkedMapOf<String, SupervisorMessage>()
         events.forEach { event ->
             val id = event.id ?: return@forEach
             val eventAt = event.timestamp?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: clock.instant()
             when (event.type) {
                 "MessageEvent" -> {
                     if (event.text.isBlank()) return@forEach
-                    val isNew = synchronized(lock) { seenEvents.getOrPut(target.logKey) { mutableSetOf() }.add(id) }
-                    if (!isNew) return@forEach
                     val role = if (event.role == "AGENT") "agent" else "user"
                     val content = if (role == "user") {
                         event.text.substringAfter("\n\nUser: ", event.text).substringAfter("[durable-supervisor-event] ", event.text.substringAfter("\n\nUser: ", event.text))
                     } else {
                         event.text
                     }
-                    append(target.logKey, role, content.take(MESSAGE_CHARS), id, eventAt)
+                    fromCase[id] = SupervisorMessage(id, role, content.take(MESSAGE_CHARS), eventAt)
                 }
                 "ToolRequestEvent" -> {
                     val toolName = (event.toolName ?: "tool").substringAfter("__")
@@ -684,13 +688,28 @@ class RunSequencingService(
                         summary = argsBrief,
                         durationMs = resp?.durationMs,
                     )
-                    // Always upsert tool requests so a "running" pill updates to "ok" / "failed" with its duration once ToolResponseEvent lands.
-                    synchronized(lock) { seenEvents.getOrPut(target.logKey) { mutableSetOf() }.add(id) }
-                    append(target.logKey, "tool", "$toolName $argsBrief".trim(), "tool-$reqId", eventAt, pill)
+                    val toolId = "tool-$reqId"
+                    val existing = fromCase[toolId]
+                    fromCase[toolId] = SupervisorMessage(toolId, "tool", "$toolName $argsBrief".trim(), existing?.at ?: eventAt, pill)
                 }
             }
         }
-        if (first) logger.debug { "[Supervisor] case ${target.caseId} read for the first time" }
+
+        val caseMessages = fromCase.values.toList()
+        synchronized(lock) {
+            caseBusy[target.logKey] = isRunning
+            val existing = messageLog[target.logKey].orEmpty()
+            // Preserve local-only entries (e.g. direct sequencing commands answered in code, never stored in AgentOS).
+            val localOnly = existing.filter { msg ->
+                msg.id !in fromCase && msg.role != "agent" && msg.role != "tool"
+            }
+            val merged = if (localOnly.isEmpty()) {
+                caseMessages
+            } else {
+                (caseMessages + localOnly).sortedBy { it.at }
+            }
+            messageLog[target.logKey] = merged.takeLast(MAX_MESSAGES).toMutableList()
+        }
     }
 
     private fun caseIdOf(watch: Watch): String =
@@ -811,7 +830,7 @@ class RunSequencingService(
         private const val MAX_CANDIDATES = 50
         private const val MAX_ENTRIES = 30
         private const val SWEEPS_PER_WATCH = 3
-        private const val MAX_MESSAGES = 100
+        private const val MAX_MESSAGES = 300
         private const val MESSAGE_CHARS = 4000
         private const val DIGEST_ITEMS = 15
         private const val DIGEST_CHARS = 2000

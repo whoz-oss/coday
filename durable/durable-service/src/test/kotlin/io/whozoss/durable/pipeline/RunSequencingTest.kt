@@ -1,5 +1,6 @@
 package io.whozoss.durable.pipeline
 
+import io.whozoss.durable.agentos.CaseEventView
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.DurableSettings
@@ -389,6 +390,51 @@ class RunSequencingTest {
 
         // Read again: no duplicate.
         assertEquals(2, supervisor.feed("w1").messages.size)
+    }
+
+    @Test
+    fun `agent replies stay visible across repeated polls even when the case has more than MAX_MESSAGES tool calls`() {
+        val supervisor = service()
+        supervisor.message("w1", "check everything", "follow-up")
+        val caseId = agentOs.caseId()
+        val events = agentOs.cases.getValue(caseId).events
+
+        // Fill the case with many tool calls exceeding the messageLog cap, followed by the agent's final reply.
+        repeat(350) { i ->
+            events += CaseEventView(
+                id = "req-$i",
+                type = "ToolRequestEvent",
+                toolRequestId = "call-$i",
+                toolName = "FACTORY_WORKSTREAM__get_workflow",
+                toolArgs = """{"workflowId":"wf-$i"}""",
+                timestamp = now.plusSeconds(i.toLong() + 1).toString(),
+            )
+            events += CaseEventView(
+                id = "res-$i",
+                type = "ToolResponseEvent",
+                toolRequestId = "call-$i",
+                toolName = "FACTORY_WORKSTREAM__get_workflow",
+                toolSuccess = true,
+                durationMs = 15,
+                timestamp = now.plusSeconds(i.toLong() + 1).toString(),
+            )
+        }
+        events += CaseEventView(
+            id = "agent-final",
+            type = "MessageEvent",
+            role = "AGENT",
+            text = "All workflows checked, ready to proceed.",
+            timestamp = now.plusSeconds(400).toString(),
+        )
+        events += CaseEventView(id = "idle-end", type = "CaseStatusEvent", status = "IDLE")
+
+        // Poll multiple times: the agent's final reply must remain at the end of the feed every time.
+        repeat(3) {
+            val feed = supervisor.feed("w1")
+            val last = feed.messages.last()
+            assertEquals("agent", last.role)
+            assertEquals("All workflows checked, ready to proceed.", last.content)
+        }
     }
 
     @Test
