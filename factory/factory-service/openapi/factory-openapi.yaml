@@ -751,8 +751,8 @@ paths:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "400":
           description: "INVALID_REQUEST (unknown field, context over 4000 characters,\
-            \ additionalContext on a code step, missing Idempotency-Key, repository root\
-            \ not resolvable)"
+            \ additionalContext on a code step, missing Idempotency-Key, repository\
+            \ root not resolvable)"
           content:
             application/json:
               schema:
