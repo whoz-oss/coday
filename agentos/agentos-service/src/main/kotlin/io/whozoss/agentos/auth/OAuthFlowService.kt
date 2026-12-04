@@ -50,7 +50,7 @@ class OAuthFlowService(
         caseId: UUID,
         agentId: UUID,
         agentName: String,
-        emitEvent: (CaseEvent) -> CaseEvent,
+        emitEvent: ((CaseEvent) -> CaseEvent)?,
     ): Credential? {
         val authSettingId = authSetting.metadata.id
         logger.debug { "[OAuth] resolveOAuthCredential: authSetting=${authSetting.name} (${authSetting.authType}), userId=$userId" }
@@ -93,7 +93,7 @@ class OAuthFlowService(
             logger.debug { "[OAuth] resolveOAuthCredential: no existing credential for ${authSetting.name}" }
         }
 
-        return runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, emitEvent)
+        return emitEvent?.let { runInteractiveFlow(userId, authSetting, namespaceId, caseId, agentId, agentName, it) }
     }
 
     private suspend fun runInteractiveFlow(

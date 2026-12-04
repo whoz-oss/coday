@@ -30,6 +30,7 @@ sealed interface LoopRunOutcome {
         val maxItems: Int,
         val targetAgent: String,
         val interrupted: Boolean,
+        val unknownOutcome: Int = 0,
     ) : LoopRunOutcome {
         val started: Int get() = startedCaseIds.size
 
@@ -42,6 +43,7 @@ sealed interface LoopRunOutcome {
                 if (unknownUser > 0) append("\n- Skipped, no matching user: $unknownUser")
                 if (noAgentAccess > 0) append("\n- Refused, user cannot access '$targetAgent': $noAgentAccess")
                 if (failed > 0) append("\n- Failed to start: $failed")
+                if (unknownOutcome > 0) append("\n- Could not determine whether a case was started: $unknownOutcome")
                 if (overLimit > 0) append("\n- Not processed, over the limit of $maxItems per run: $overLimit")
                 if (hasMorePages) append("\n- More results exist: only the first page was processed.")
                 if (interrupted) append("\n- Interrupted before all entities were processed.")

@@ -39,6 +39,14 @@ class InMemoryCaseEventList(
             logger.debug { "[Case ${event.caseId}] Event added: ${event::class.simpleName}" }
         }
 
+    override fun addIfAbsent(event: CaseEvent): Boolean =
+        lock.write {
+            if (eventsById.containsKey(event.id)) return@write false
+            events.insertChronologically(event)
+            eventsById[event.id] = event
+            true
+        }
+
     override fun getAll(): List<CaseEvent> = lock.read { events.toList() }
 
     override fun getById(id: UUID): CaseEvent? = lock.read { eventsById[id] }

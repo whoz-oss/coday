@@ -1,5 +1,6 @@
 package io.whozoss.agentos.context
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -48,6 +49,15 @@ class UserSessionContextResolverSpec : StringSpec({
         val result = resolver.resolve(userExternalId, namespaceId)
 
         result.shouldBeInstanceOf<UserContextResult.TransientFailure>()
+    }
+
+    "resolve lets an interruption of the provider propagate instead of reporting a transient failure" {
+        val provider = mockk<UserContextProvider>().also {
+            every { it.provideUserContext(userExternalId, namespaceId) } throws InterruptedException("deadline")
+        }
+        val resolver = UserSessionContextResolver(provider)
+
+        shouldThrow<InterruptedException> { resolver.resolve(userExternalId, namespaceId) }
     }
 
     "resolve returns PermanentFailure when provider returns PermanentFailure" {

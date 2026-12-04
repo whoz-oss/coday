@@ -17,6 +17,7 @@ import io.whozoss.agentos.queryUser.QueryUserConfigProperties
 import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.service.config.AgentOsPluginsConfigProperties
 import io.whozoss.agentos.userGroup.UserGroupToolConfigProperties
+import io.whozoss.agentos.workflow.LoopToolExecutionProperties
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.runApplication
@@ -49,6 +50,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     QueryUserConfigProperties::class,
     UserGroupToolConfigProperties::class,
     SchedulerProperties::class,
+    LoopToolExecutionProperties::class,
 )
 class AgentOSApplication
 

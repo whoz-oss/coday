@@ -3,6 +3,7 @@ package io.whozoss.agentos.context
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextProvider
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
+import io.whozoss.agentos.util.coRunCatching
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -45,12 +46,14 @@ class UserSessionContextResolver(
         namespaceId: UUID,
     ): UserContextResult =
         userContextProvider?.let { provider ->
-            runCatching {
+            coRunCatching {
                 provider.provideUserContext(
                     userExternalId = userExternalId,
                     namespaceId = namespaceId,
                 )
             }.getOrElse { e ->
+                // An interruption is how a deadline frees the thread blocked in the provider: never swallow it.
+                if (e is InterruptedException) throw e
                 logger.warn(e) {
                     "[UserSessionContextResolver] UserContextProvider threw unexpectedly" +
                         " for user='$userExternalId' namespace=$namespaceId" +

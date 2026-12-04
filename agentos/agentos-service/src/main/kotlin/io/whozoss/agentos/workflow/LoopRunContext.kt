@@ -10,6 +10,8 @@ import java.util.UUID
  *
  * @param triggerUser  The user who triggered the run, or null when it cannot be resolved.
  * @param tools        Tools resolved for the loop agent — the Search tool is looked up here.
+ * @param runId        A stable selection (or user message) ID, used to deduplicate requests on rehydration.
+ * @param publishEvent Adds an already persisted event to the case runtime and its live stream.
  */
 data class LoopRunContext(
     val namespaceId: UUID,
@@ -17,5 +19,7 @@ data class LoopRunContext(
     val agentName: String,
     val triggerUser: User?,
     val tools: Collection<StandardTool<*>>,
-    val caseEvents: List<CaseEvent>,
+    val agentId: UUID,
+    val runId: UUID,
+    val publishEvent: (CaseEvent) -> Unit,
 )
