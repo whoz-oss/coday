@@ -440,6 +440,7 @@ class WorkflowFailedStepRetryTest {
     @Test
     fun `code retry refuses prompt text untrusted evidence and automatic oracle failures`() {
         stubHappyPath(instance(statuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)))
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(state("C", WorkflowStatuses.FAILED))
         assertThat(errorCodeOf { retry(stepId = "C") }).isEqualTo(WorkflowErrorCodes.INVALID_REQUEST)
         every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns
             listOf(codeFailure("POLL_TIMEOUT_EXCEEDED", "factory-control-plane"))

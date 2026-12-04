@@ -86,7 +86,7 @@ class CodeStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         override fun getZone(): ZoneId = ZoneOffset.UTC
         override fun withZone(zone: ZoneId): Clock = this
     }
-    private val capability = mockk<CapabilityExecutionService>()
+    private val capability = mockk<CapabilityExecutionService>(relaxed = true)
     private val calls = mutableListOf<String>()
     private var green = false
     private var failCi = false
@@ -94,6 +94,10 @@ class CodeStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
 
     @BeforeEach
     fun configure() {
+        calls.clear()
+        green = false
+        failCi = false
+        failDesign = false
         workstreams.create(scope, Workstream(
             organizationId = scope.organizationId, workstreamId = scope.workstreamId,
             namespaceId = namespace, name = "Retry tests", status = WorkstreamStatus.ACTIVE,
@@ -187,8 +191,14 @@ class CodeStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         attempts.register(scope, DurableAgentAttempt(
             attemptId = "design-failed", namespaceId = namespace, workflowId = id, stepId = "design",
             attemptNumber = 1, agentName = "Dev", caseId = "design-case", brief = "Design", contextEnvelope = "{}",
-            status = AgentAttemptStatus.FAILED, failureCode = "AGENT_PROVIDER_ERROR",
         ))
+        attempts.claim(scope, namespace, id, "design", "design-failed", "owner-1")
+        attempts.transition(scope, namespace, id, "design", "design-failed", "owner-1", AgentAttemptStatus.STARTING)
+        attempts.transition(scope, namespace, id, "design", "design-failed", "owner-1", AgentAttemptStatus.RUNNING)
+        attempts.finalize(
+            scope, namespace, id, "design", "design-failed", "owner-1",
+            AgentAttemptStatus.FAILED, failureCode = "AGENT_PROVIDER_ERROR",
+        )
         val actions = request(HttpMethod.GET, "$cockpit/actions").body?.get("data") as Map<*, *>
         val expected = (actions["allowedActions"] as List<*>).filterIsInstance<Map<*, *>>()
             .single { it["type"] == "retry" }.filterKeys { it in setOf("type", "stepId", "stepKind", "expectedRevision") }
