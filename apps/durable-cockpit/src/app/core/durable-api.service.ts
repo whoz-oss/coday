@@ -251,9 +251,15 @@ export class DurableApiService {
   sendSupervisorMessage(
     content: string,
     watchId?: string,
-    whenBusy: 'follow-up' | 'interrupt' = 'follow-up'
+    whenBusy: 'follow-up' | 'interrupt' = 'follow-up',
+    answerToEventId?: string
   ): Observable<SupervisorMessageResult> {
-    return this.http.post<SupervisorMessageResult>(`${BASE}/supervisor/messages`, { watchId, content, whenBusy })
+    return this.http.post<SupervisorMessageResult>(`${BASE}/supervisor/messages`, {
+      watchId,
+      content,
+      whenBusy,
+      ...(answerToEventId ? { answerToEventId } : {}),
+    })
   }
 
   updateSupervisorModel(modelName: string, watchId?: string): Observable<{ modelName: string }> {

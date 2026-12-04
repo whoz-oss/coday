@@ -43,7 +43,8 @@ export class SupervisorDrawerService {
   readonly answering = signal<string | null>(null)
 
   readonly questions = computed(() => this.feed()?.questions ?? [])
-  readonly openQuestions = computed(() => this.questions().length)
+  readonly casePrompts = computed(() => this.feed()?.casePrompts ?? [])
+  readonly openQuestions = computed(() => this.questions().length + this.casePrompts().length)
   readonly busy = computed(() => this.sending() || this.feed()?.busy === true)
   readonly modelName = computed(() => this.feed()?.modelName ?? 'BIGGEST')
   readonly availableModels = computed(() => this.feed()?.availableModels ?? ['BIGGEST', 'BIG', 'SMALL'])
@@ -128,11 +129,16 @@ export class SupervisorDrawerService {
     })
   }
 
-  send(content: string, whenBusy: 'follow-up' | 'interrupt', done: () => void): void {
+  send(
+    content: string,
+    whenBusy: 'follow-up' | 'interrupt',
+    done: () => void,
+    answerToEventId?: string
+  ): void {
     const text = content.trim()
     if (!text || this.sending()) return
     this.sending.set(true)
-    this.api.sendSupervisorMessage(text, this.watchId() ?? undefined, whenBusy).subscribe({
+    this.api.sendSupervisorMessage(text, this.watchId() ?? undefined, whenBusy, answerToEventId).subscribe({
       next: (res) => {
         this.sending.set(false)
         this.error.set(null)

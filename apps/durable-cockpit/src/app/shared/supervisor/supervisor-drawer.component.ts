@@ -24,7 +24,7 @@ import {
   summarizeSupervisorToolGroup,
   supervisorToolRunKey,
 } from './supervisor-tool-groups'
-import { SupervisorEntry, SupervisorToolCall } from '../../core/models'
+import { SupervisorCasePrompt, SupervisorEntry, SupervisorToolCall } from '../../core/models'
 
 /**
  * The right-hand Agent drawer: what the supervisor did (compact tool call pills, then the narrative of the latest sweep), the `THE AGENT ASKS`
@@ -152,7 +152,7 @@ import { SupervisorEntry, SupervisorToolCall } from '../../core/models'
           }
         }
 
-        @if (chatItems().length > 0 || drawer.busy()) {
+        @if (chatItems().length > 0 || drawer.casePrompts().length > 0 || drawer.busy()) {
           <section class="chat" aria-label="Conversation">
             @for (item of chatItems(); track trackChatItem(item)) {
               @if (item.kind === 'toolGroup') {
@@ -162,11 +162,70 @@ import { SupervisorEntry, SupervisorToolCall } from '../../core/models'
               } @else {
                 <div class="msg" [class]="'msg ' + item.message.role">
                   <span class="msg-role muted">{{
-                    item.message.role === 'user' ? 'You' : item.message.role === 'agent' ? 'Agent' : 'Supervisor'
+                    item.message.role === 'user'
+                      ? 'You'
+                      : item.message.role === 'question'
+                        ? 'Agent asks'
+                        : item.message.role === 'agent'
+                          ? 'Agent'
+                          : 'Supervisor'
                   }}</span>
                   <span class="msg-text">{{ item.message.content }}</span>
                 </div>
               }
+            }
+            @for (p of drawer.casePrompts(); track p.eventId) {
+              <section class="asks case-prompt" [class.confirm]="p.kind === 'CONFIRMATION'" aria-label="Agent input required">
+                <div class="asks-head">
+                  {{ p.kind === 'CONFIRMATION' ? 'CONFIRMATION REQUIRED' : 'THE AGENT ASKS' }}
+                </div>
+                @if (p.toolName) {
+                  <div class="asks-ticket mono">
+                    <b>{{ p.toolName }}</b>
+                  </div>
+                }
+                <p class="asks-prompt">{{ p.prompt }}</p>
+                @if (p.inputPreview) {
+                  <pre class="case-prompt-args">{{ p.inputPreview }}</pre>
+                }
+                @if (p.options.length > 0) {
+                  <div class="row">
+                    @for (opt of p.options; track opt) {
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        [class.btn-primary]="$first"
+                        [class.btn-secondary]="!$first"
+                        [disabled]="drawer.sending()"
+                        (click)="replyToCasePrompt(p, opt)"
+                      >
+                        {{ opt }}
+                      </button>
+                    }
+                  </div>
+                }
+                @if (p.allowCustomAnswer) {
+                  <div class="case-prompt-custom">
+                    <input
+                      type="text"
+                      class="input"
+                      [attr.aria-label]="p.kind === 'CONFIRMATION' ? 'Custom confirmation reply' : 'Your answer'"
+                      [placeholder]="p.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'"
+                      [value]="promptDraft(p.eventId)"
+                      (input)="setPromptDraft(p.eventId, $any($event.target).value)"
+                      (keydown.enter)="submitCasePromptDraft(p)"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      [disabled]="!promptDraft(p.eventId).trim() || drawer.sending()"
+                      (click)="submitCasePromptDraft(p)"
+                    >
+                      Reply
+                    </button>
+                  </div>
+                }
+              </section>
             }
             @if (drawer.busy()) {
               <div class="thinking-row muted" role="status">
@@ -345,6 +404,32 @@ import { SupervisorEntry, SupervisorToolCall } from '../../core/models'
     }
     .asks-prompt {
       margin: 6px 0 10px;
+    }
+    .case-prompt.confirm {
+      border-color: var(--color-warning, #d99a00);
+      background: color-mix(in srgb, var(--color-warning, #d99a00) 9%, transparent);
+    }
+    .case-prompt.confirm .asks-head {
+      color: var(--color-warning, #b47b00);
+    }
+    .case-prompt-args {
+      margin: 0 0 10px;
+      padding: 6px 8px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      background: var(--color-bg, #f2f2f3);
+      font-family: var(--font-heading, ui-monospace, monospace);
+      font-size: 11px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .case-prompt-custom {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .case-prompt-custom .input {
+      flex: 1;
+      min-width: 0;
     }
     .entry {
       display: grid;
@@ -584,6 +669,8 @@ export class SupervisorDrawerComponent implements OnDestroy {
 
   /** Ids of the tool groups the user expanded (collapsed by default). */
   protected readonly expandedToolGroups = signal<Set<string>>(new Set())
+  /** Free-text drafts keyed by open casePrompt eventId. */
+  private readonly promptDrafts = signal<Record<string, string>>({})
 
   @ViewChild('feedContainer') private feedContainer?: ElementRef<HTMLElement>
   private stickToBottom = true
@@ -604,9 +691,10 @@ export class SupervisorDrawerComponent implements OnDestroy {
   constructor() {
     effect(() => {
       const msgs = this.messages()
+      const prompts = this.drawer.casePrompts()
       const busy = this.drawer.busy()
       const last = msgs[msgs.length - 1]
-      const sig = `${msgs.length}:${last?.id ?? ''}:${last?.toolCall?.status ?? ''}:${busy}`
+      const sig = `${msgs.length}:${last?.id ?? ''}:${last?.toolCall?.status ?? ''}:${prompts.length}:${prompts[prompts.length - 1]?.eventId ?? ''}:${busy}`
       if (sig !== this.lastSignature) {
         this.lastSignature = sig
         if (this.stickToBottom) {
@@ -671,6 +759,38 @@ export class SupervisorDrawerComponent implements OnDestroy {
 
   protected paragraphRuns(block: NarrativeBlock): NarrativeRun[] {
     return block.kind === 'paragraph' ? block.runs : []
+  }
+
+  protected promptDraft(eventId: string): string {
+    return this.promptDrafts()[eventId] ?? ''
+  }
+
+  protected setPromptDraft(eventId: string, value: string): void {
+    this.promptDrafts.update((cur) => ({ ...cur, [eventId]: value }))
+  }
+
+  protected replyToCasePrompt(prompt: SupervisorCasePrompt, answer: string): void {
+    const clean = answer.trim()
+    if (!clean) return
+    this.stickToBottom = true
+    const answerToEventId = prompt.kind === 'QUESTION' ? prompt.eventId : undefined
+    this.drawer.send(
+      clean,
+      this.whenBusy(),
+      () => {
+        this.promptDrafts.update((cur) => {
+          const next = { ...cur }
+          delete next[prompt.eventId]
+          return next
+        })
+        queueMicrotask(() => this.scrollToBottom())
+      },
+      answerToEventId
+    )
+  }
+
+  protected submitCasePromptDraft(prompt: SupervisorCasePrompt): void {
+    this.replyToCasePrompt(prompt, this.promptDraft(prompt.eventId))
   }
 
   protected send(): void {

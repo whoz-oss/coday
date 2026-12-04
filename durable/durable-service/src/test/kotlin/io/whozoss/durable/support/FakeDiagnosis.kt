@@ -93,22 +93,33 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
         return AgentOsCases.isUnambiguous(agents, name)
     }
 
-    override fun post(caseId: String, owner: String?, content: String) {
+    override fun post(caseId: String, owner: String?, content: String, answerToEventId: String?) {
         postAttempts += caseId to content
         when (postMode) {
             PostMode.REFUSED -> throw AgentOsCaseException("AgentOS 400 on the message", ambiguous = false)
             PostMode.LOST_TIMEOUT -> throw AgentOsCaseException("AgentOS gave no clear answer", ambiguous = true)
             PostMode.LANDS_THEN_TIMEOUT -> {
-                land(caseId, content)
+                land(caseId, content, answerToEventId)
                 throw AgentOsCaseException("AgentOS gave no clear answer", ambiguous = true)
             }
-            PostMode.OK -> land(caseId, content)
+            PostMode.OK -> land(caseId, content, answerToEventId)
         }
     }
 
-    private fun land(caseId: String, content: String) {
+    private fun land(caseId: String, content: String, answerToEventId: String? = null) {
         val case = cases[caseId] ?: throw AgentOsCaseException("AgentOS 404 on the message", ambiguous = false)
         journal += "post"
+        if (answerToEventId != null) {
+            case.events += CaseEventView(
+                id = "e${++counter}",
+                type = "AnswerEvent",
+                role = "USER",
+                text = content,
+                questionId = answerToEventId,
+            )
+            case.events += event("CaseStatusEvent", status = "RUNNING")
+            return
+        }
         case.events += event("MessageEvent", role = "USER", text = content)
         val mention = Regex("^@([\\w-]+)").find(content.trim())?.groupValues?.get(1).orEmpty()
         // AgentOS: a prefix match among the agents, else the namespace default agent.

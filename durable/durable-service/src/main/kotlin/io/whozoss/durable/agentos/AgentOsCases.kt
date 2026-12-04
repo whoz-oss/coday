@@ -19,14 +19,20 @@ data class CaseEventView(
     val status: String? = null,
     val text: String = "",
     val questionId: String? = null,
+    /** `QuestionEvent`: options offered to the user (`SINGLE_CHOICE` / `OPEN_CHOICE`) and the question type (`FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE`, `OAUTH_AUTHORIZE`). */
+    val options: List<String>? = null,
+    val questionType: String? = null,
     /** `AgentSelectedEvent`: the agent AgentOS selected for the turn (what really answers, whatever `@name` was written). */
     val agentName: String? = null,
-    /** `ToolRequestEvent` / `ToolResponseEvent`: tool identifier, name, args, success and duration. */
+    /** `ToolRequestEvent` / `ToolResponseEvent` / `PendingConfirmationEvent`: tool identifier, name, args, success and duration. */
     val toolRequestId: String? = null,
     val toolName: String? = null,
     val toolArgs: String? = null,
     val toolSuccess: Boolean? = null,
     val durationMs: Long? = null,
+    /** `ConfirmationResolvedEvent`: id of the `PendingConfirmationEvent` it closes, and whether it was confirmed. */
+    val pendingEventId: String? = null,
+    val confirmed: Boolean? = null,
     val timestamp: String? = null,
 )
 
@@ -70,10 +76,11 @@ interface AgentOsCases {
     fun agentAvailable(namespaceId: String, owner: String?, name: String): Boolean?
 
     /**
-     * Posts a user message (`@Agent ...`) in the case. Not idempotent by itself: the caller checks [events] for its own marker first, and never
-     * repeats a post that failed with an [AgentOsCaseException.ambiguous] outcome: it only looks for the marker of that message.
+     * Posts a user message (`@Agent ...`) in the case, or answers a `QuestionEvent` when [answerToEventId] is given.
+     * Not idempotent by itself: the caller checks [events] for its own marker first, and never repeats a post that
+     * failed with an [AgentOsCaseException.ambiguous] outcome: it only looks for the marker of that message.
      */
-    fun post(caseId: String, owner: String?, content: String)
+    fun post(caseId: String, owner: String?, content: String, answerToEventId: String? = null)
 
     /** The events of the case, oldest first (at most the last [MAX_EVENTS]). */
     fun events(caseId: String, owner: String?): List<CaseEventView>
@@ -171,11 +178,15 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
         null
     }
 
-    override fun post(caseId: String, owner: String?, content: String) {
+    override fun post(caseId: String, owner: String?, content: String, answerToEventId: String?) {
         try {
+            val payload = buildMap<String, Any> {
+                put("content", content)
+                if (!answerToEventId.isNullOrBlank()) put("answerToEventId", answerToEventId)
+            }
             rest.post().uri("/api/cases/{id}/messages", caseId).contentType(MediaType.APPLICATION_JSON)
                 .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
-                .body(mapOf("content" to content))
+                .body(payload)
                 .retrieve().toBodilessEntity()
         } catch (e: RestClientResponseException) {
             // A 4xx (a request timeout excepted) was refused before anything was stored: safe to repeat. Anything else may have landed.
@@ -222,21 +233,37 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
             "answer", "answerevent" -> "AnswerEvent"
             "tool_request", "toolrequestevent" -> "ToolRequestEvent"
             "tool_response", "toolresponseevent" -> "ToolResponseEvent"
+            "pending_confirmation", "pendingconfirmationevent" -> "PendingConfirmationEvent"
+            "confirmation_resolved", "confirmationresolvedevent" -> "ConfirmationResolvedEvent"
+            "warn", "warnevent" -> "WarnEvent"
+            "error", "errorevent" -> "ErrorEvent"
             else -> rawType
         }
+        val options = n.path("options").takeIf { it.isArray }?.mapNotNull { it.textValue()?.takeIf(String::isNotBlank) }
+            ?.takeIf { it.isNotEmpty() }
+        val text = textOf(n.path("content"))
+            .ifEmpty { textOf(n.path("output")) }
+            .ifEmpty { n.path("question").asText("") }
+            .ifEmpty { n.path("answer").asText("") }
+            .ifEmpty { n.path("resultText").asText("") }
+            .ifEmpty { n.path("message").asText("") }
         return CaseEventView(
             id = n.path("id").textValue(),
             type = normalizedType,
             role = n.path("actor").path("role").textValue()?.uppercase(),
             status = n.path("status").textValue()?.uppercase(),
-            text = textOf(n.path("content")).ifEmpty { textOf(n.path("output")) }.ifEmpty { n.path("question").asText("") },
+            text = text,
             questionId = n.path("questionId").textValue(),
+            options = options,
+            questionType = n.path("questionType").textValue()?.uppercase(),
             agentName = n.path("agentName").textValue(),
             toolRequestId = n.path("toolRequestId").textValue(),
             toolName = n.path("toolName").textValue(),
-            toolArgs = n.path("args").textValue(),
+            toolArgs = n.path("args").textValue() ?: n.path("inputJson").textValue(),
             toolSuccess = if (n.has("success")) n.path("success").asBoolean(true) else null,
             durationMs = if (n.has("durationMs") && !n.path("durationMs").isNull) n.path("durationMs").asLong() else null,
+            pendingEventId = n.path("pendingEventId").textValue(),
+            confirmed = if (n.has("confirmed")) n.path("confirmed").asBoolean() else null,
             timestamp = n.path("timestamp").textValue(),
         )
     }
