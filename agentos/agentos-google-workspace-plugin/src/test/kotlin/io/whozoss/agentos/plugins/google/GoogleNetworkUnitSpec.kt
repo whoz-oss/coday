@@ -91,6 +91,57 @@ class GoogleNetworkUnitSpec : StringSpec({
             bodies shouldBe listOf("""{"message":{"raw":"abc"}}""", "{}")
         } finally { holder.shutdown() }
     }
+    "a Drive upload reaches the create and update routes only, as multipart, with a fixed query" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { error("Unexpected network attempt") }.build()
+            val transport = GoogleHttpTransport(client, origin)
+            val body = GoogleUpload("multipart/related; boundary=agentos-abc", "x".toByteArray())
+            val query = mapOf("uploadType" to "multipart", "supportsAllDrives" to "true")
+            listOf(
+                GoogleRequest("/upload/drive/v3/files/f1", query, method = GoogleMethod.POST, upload = body),
+                GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.PATCH, upload = body),
+                GoogleRequest("/upload/drive/v3/files", query, upload = body),
+                GoogleRequest("/drive/v3/files/f1", query, method = GoogleMethod.PATCH, upload = body),
+                GoogleRequest("/drive/v3/files/f1/copy", query, method = GoogleMethod.POST, upload = body),
+                GoogleRequest("/upload/drive/v3/files/f1/permissions", query, method = GoogleMethod.PATCH, upload = body),
+                GoogleRequest("/upload/drive/v3/files/f1", query + ("addParents" to "other"), method = GoogleMethod.PATCH, upload = body),
+                GoogleRequest("/upload/drive/v3/files/f1", query + ("removeParents" to "DRIVE_B"), method = GoogleMethod.PATCH, upload = body),
+                GoogleRequest("/upload/drive/v3/files", mapOf("uploadType" to "resumable"), method = GoogleMethod.POST, upload = body),
+                GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.POST, upload = GoogleUpload("application/json", "{}".toByteArray())),
+                GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.POST, jsonBody = "{}", upload = body),
+                GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.POST, jsonBody = "{}"),
+                GoogleRequest("/calendar/v3/calendars/primary/events", method = GoogleMethod.PATCH, jsonBody = "{}"),
+            ).forEach { request ->
+                shouldThrow<Refusal> { transport.send(request, "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            }
+            shouldThrow<Refusal> {
+                transport.send(GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.POST,
+                    upload = GoogleUpload(body.contentType, ByteArray(GoogleRequest.MAX_UPLOAD_REQUEST_BYTES + 1))), "synthetic-token")
+            }.code shouldBe "LIMIT_EXCEEDED"
+        } finally { holder.shutdown() }
+    }
+    "a Drive upload and a Drive update are sent once, with the multipart body as it was built" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val seen = mutableListOf<Triple<String, String, String>>()
+            val client = holder.client.newBuilder().addInterceptor(Interceptor { chain ->
+                val request = chain.request()
+                seen.add(Triple(request.method, request.url.encodedPath, request.body!!.contentType().toString()))
+                Buffer().also { request.body!!.writeTo(it) }.readUtf8() shouldBe "--agentos-abc\r\nbody"
+                ok(chain, """{"id":"f1"}""")
+            }).build()
+            val transport = GoogleHttpTransport(client, origin)
+            val body = GoogleUpload("multipart/related; boundary=agentos-abc", "--agentos-abc\r\nbody".toByteArray())
+            val query = mapOf("uploadType" to "multipart", "supportsAllDrives" to "true", "fields" to "id")
+            transport.send(GoogleRequest("/upload/drive/v3/files", query, method = GoogleMethod.POST, upload = body), "synthetic-token").status shouldBe 200
+            transport.send(GoogleRequest("/upload/drive/v3/files/f1", query, method = GoogleMethod.PATCH, upload = body), "synthetic-token").status shouldBe 200
+            seen shouldBe listOf(
+                Triple("POST", "/upload/drive/v3/files", "multipart/related; boundary=agentos-abc"),
+                Triple("PATCH", "/upload/drive/v3/files/f1", "multipart/related; boundary=agentos-abc"),
+            )
+        } finally { holder.shutdown() }
+    }
     "transport talks to the origin it was given and to nothing else" {
         val holder = HttpClientHolder(OutboundUrlPolicy())
         try {
