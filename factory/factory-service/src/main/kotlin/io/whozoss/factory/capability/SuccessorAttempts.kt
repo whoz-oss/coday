@@ -10,10 +10,8 @@ import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.persistence.TenantScope
 
 /**
- * Building blocks shared by every flow that registers a successor attempt `N+1` on the SAME case family as its
- * predecessor: the NEEDS_RESEARCH router and the external-poll re-arm of an `IN_PROGRESS` agent step.
- *
- * Pure move out of [NeedsResearchRouter]: the behaviour of the NEEDS_RESEARCH flow is unchanged.
+ * Building blocks for a successor on the same case family, or in a sub-case of its root when
+ * `successorCaseId` is given to [issueCapability].
  */
 internal object SuccessorAttempts {
 
@@ -52,6 +50,7 @@ internal object SuccessorAttempts {
         namespaceId: String,
         workflowId: String,
         stepId: String,
+        successorCaseId: String? = null,
     ): String? {
         val service = resultService ?: return null
         val source = predecessor ?: return null
@@ -67,7 +66,7 @@ internal object SuccessorAttempts {
             scope,
             AgentStepResultCapabilityIdentity(
                 attemptId = successorId,
-                caseId = source.caseId,
+                caseId = successorCaseId ?: source.caseId,
                 agentName = source.agentName,
                 namespaceId = namespaceId,
                 workflowId = workflowId,
