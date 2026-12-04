@@ -11,6 +11,7 @@ import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.CaseHandle
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.TurnToken
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultObservedIdentity
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
@@ -216,8 +217,11 @@ class OutcomeManagedRetryIntegrationTest : Neo4jDomainIntegrationTest() {
                     AgentStepResultObservedIdentity(id, expectedCase, attempt.agentName, namespace), null)
                 assertThat(submitted.created).isTrue()
             }
-            AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate("OBSERVATION_TIMEOUT"))
+            val reason = if (businessFail) "OBSERVATION_TIMEOUT" else VerdictDeriver.AGENT_NO_STRUCTURED_RESULT
+            AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate(reason))
         }
+        every { adapter.reconcileResult(any()) } returns
+            AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate("NOT_QUIESCENT"))
         val execution = CapabilityExecutionService(
             resolver = CapabilityResolver(), workflowRepository = workflows, evidenceRepository = evidence,
             interactionRepository = interactions, attemptRepository = stepAttempts, durableAgentAttemptService = attempts,
@@ -232,6 +236,12 @@ class OutcomeManagedRetryIntegrationTest : Neo4jDomainIntegrationTest() {
             assertThat(finished.failureCode).isEqualTo("FACTORY_STEP_RESULT_FAILED")
         } else {
             assertThat(finished.status).isEqualTo(AgentAttemptStatus.INDETERMINATE)
+            val resultEvidence = evidence.list(scope, namespace, workflow, step).single {
+                it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.evidenceId == finished.resultEvidenceId
+            }
+            assertThat(resultEvidence.facts["reason"]).isEqualTo(VerdictDeriver.AGENT_NO_STRUCTURED_RESULT)
+            verify(exactly = 0) { adapter.reconcileResult(any()) }
+            verify(exactly = 0) { adapter.kill(any()) }
         }
         verify(exactly = 1) { adapter.createOrRecoverExecution(any(), any(), any()) }
     }

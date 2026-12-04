@@ -2410,10 +2410,10 @@ class WorkflowService(
                     val name = waiting?.get("agentName") as? String ?: "agent"
                     val message = when (kind) {
                         VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> {
-                            val count = waiting?.get("maxIterationsReached")?.let { " ($it iterations)" } ?: ""
+                            val count = waiting["maxIterationsReached"]?.let { " ($it iterations)" } ?: ""
                             "Agent '$name' reached its tool-call limit$count on step '$stepId'. Continue execution to let it finish."
                         }
-                        VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> "Agent '$name' is waiting for confirmation to run tool '${waiting?.get("toolName") ?: "tool"}' on step '$stepId'. Open the AgentOS case to review and confirm or decline."
+                        VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> "Agent '$name' is waiting for confirmation to run tool '${waiting["toolName"] ?: "tool"}' on step '$stepId'. Open the AgentOS case to review and confirm or decline."
                         else -> "Waiting for a human decision on step '$stepId'."
                     }
                     blocker(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION, stepId, message, kind)
