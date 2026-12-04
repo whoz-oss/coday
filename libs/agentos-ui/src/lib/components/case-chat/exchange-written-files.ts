@@ -6,7 +6,10 @@ import { ToolCall } from './case-chat.models'
  * The exchange tools that write a file. The prefixes mirror ExchangeIntegrationTypes.CASE_CONFIG_NAME and
  * NAMESPACE_CONFIG_NAME (backend), like `exchangeMutationScope`.
  */
-const WRITING_EXCHANGE_TOOL = /^(case|namespace)-exchange__(editFiles|moveFile)$/
+const WRITING_EXCHANGE_TOOL = /^(case|namespace)-exchange__(editFiles|moveFile|copyFile|embedImages)$/
+
+/** The service-side tool that copies or moves a file between the case and the namespace scopes. */
+const TRANSFER_EXCHANGE_TOOL = 'exchange__transferFile'
 
 /** Path relative to the scope root, as the exchange REST `path` parameter reads it; null when it is unusable. */
 function normalisedPath(raw: unknown): string | null {
@@ -18,7 +21,8 @@ function normalisedPath(raw: unknown): string | null {
 
 /**
  * The exchange files a tool call wrote: every `edits[].path` of a successful `<case|namespace>-exchange__editFiles`,
- * the `to` of a successful `<case|namespace>-exchange__moveFile`. Empty for anything else (pending, failed, other
+ * the `to` of a successful `moveFile` or `copyFile`, the `output` (else the `path`) of a successful `embedImages`, and
+ * the `to` of a successful `exchange__transferFile`, in its `toScope`. Empty for anything else (pending, failed, other
  * tools, unparsable arguments). Paths are normalised (leading `./` and `/` removed), deduplicated, in argument order;
  * empty paths and paths with a `..` segment are dropped.
  */
@@ -27,8 +31,9 @@ export function writtenExchangeFiles(
   args: string | null,
   success: boolean | undefined
 ): ExchangeFileRef[] {
+  if (success !== true || args === null) return []
   const match = WRITING_EXCHANGE_TOOL.exec(toolName)
-  if (!match || success !== true || args === null) return []
+  if (!match && toolName !== TRANSFER_EXCHANGE_TOOL) return []
   let parsed: unknown
   try {
     parsed = JSON.parse(args)
@@ -36,16 +41,35 @@ export function writtenExchangeFiles(
     return []
   }
   if (parsed === null || typeof parsed !== 'object') return []
-  const scope = match[1] === 'case' ? ExchangeFileEntryScopeEnum.CASE : ExchangeFileEntryScopeEnum.NAMESPACE
-  const input = parsed as { edits?: unknown; to?: unknown }
+  const input = parsed as {
+    edits?: unknown
+    to?: unknown
+    toScope?: unknown
+    path?: unknown
+    output?: unknown
+  }
+  let scope: ExchangeFileRef['scope']
   const candidates: unknown[] = []
-  if (match[2] === 'editFiles') {
-    if (!Array.isArray(input.edits)) return []
-    for (const edit of input.edits) {
-      if (edit !== null && typeof edit === 'object') candidates.push((edit as { path?: unknown }).path)
-    }
-  } else {
+  if (match === null) {
+    if (input.toScope === 'case') scope = ExchangeFileEntryScopeEnum.CASE
+    else if (input.toScope === 'namespace') scope = ExchangeFileEntryScopeEnum.NAMESPACE
+    else return []
     candidates.push(input.to)
+  } else {
+    scope = match[1] === 'case' ? ExchangeFileEntryScopeEnum.CASE : ExchangeFileEntryScopeEnum.NAMESPACE
+    switch (match[2]) {
+      case 'editFiles':
+        if (!Array.isArray(input.edits)) return []
+        for (const edit of input.edits) {
+          if (edit !== null && typeof edit === 'object') candidates.push((edit as { path?: unknown }).path)
+        }
+        break
+      case 'embedImages':
+        candidates.push(typeof input.output === 'string' && input.output.trim() ? input.output : input.path)
+        break
+      default:
+        candidates.push(input.to)
+    }
   }
   const files: ExchangeFileRef[] = []
   for (const candidate of candidates) {

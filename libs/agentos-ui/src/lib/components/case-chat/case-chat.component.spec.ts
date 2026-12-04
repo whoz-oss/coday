@@ -1067,6 +1067,31 @@ describe('CaseChatComponent — submit with attachments', () => {
     }
   })
 
+  it('refreshes the manifest of both scopes when a cross-scope transfer succeeds', () => {
+    const original = globalThis.EventSource
+    const source = Object.assign(new EventTarget(), { close: jest.fn() })
+    globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    const ref = makeComponent()
+    try {
+      ref.instance['connectSse']()
+
+      source.dispatchEvent(
+        new MessageEvent('ToolResponseEvent', {
+          data: JSON.stringify({ type: 'ToolResponseEvent', id: 'tool-transfer', toolName: 'exchange__transferFile' }),
+        })
+      )
+
+      expect(exchangeState.refreshManifest).toHaveBeenCalledTimes(1)
+      expect(exchangeState.refreshCase).not.toHaveBeenCalled()
+      expect(exchangeState.refreshNamespace).not.toHaveBeenCalled()
+    } finally {
+      ref.destroy()
+      globalThis.EventSource = original
+      log.mockRestore()
+    }
+  })
+
   it('refreshes the Files of the case, once, when teammates post messages that carry uploaded files', () => {
     jest.useFakeTimers()
     const original = globalThis.EventSource

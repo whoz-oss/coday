@@ -163,6 +163,19 @@ describe('toolActivityLabel', () => {
     expect(toolActivityLabel('GIT__git_status')).toBe('Checking the Git status')
   })
 
+  it('phrases the file transport tools', () => {
+    expect(toolActivityLabel('case-exchange__copyFile', '{"from":"img/a.png","to":"b.png"}')).toBe(
+      'Copying img/a.png'
+    )
+    expect(toolActivityLabel('case-exchange__copyFile')).toBe('Copying a file')
+    expect(toolActivityLabel('case-exchange__embedImages', '{"path":"report.html"}')).toBe(
+      'Embedding images in report.html'
+    )
+    expect(toolActivityLabel('case-exchange__embedImages')).toBe('Embedding images')
+    expect(toolActivityLabel('exchange__transferFile', '{"from":"a.png","to":"a.png"}')).toBe('Transferring a.png')
+    expect(toolActivityLabel('exchange__transferFile')).toBe('Transferring a file')
+  })
+
   it('builds a sentence from the name of a tool it does not know', () => {
     expect(toolActivityLabel('JIRA__createIssue', '{"title":"Fix the login"}')).toBe('Creating issue: Fix the login')
   })

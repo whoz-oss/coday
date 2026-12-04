@@ -44,6 +44,44 @@ describe('writtenExchangeFiles', () => {
     ])
   })
 
+  it('reads the destination of a copy, in the scope of the tool', () => {
+    const args = JSON.stringify({ from: 'img/a.png', to: 'report/a.png' })
+    expect(writtenExchangeFiles('case-exchange__copyFile', args, true)).toEqual([{ scope: CASE, path: 'report/a.png' }])
+    expect(writtenExchangeFiles('namespace-exchange__copyFile', args, true)).toEqual([
+      { scope: NAMESPACE, path: 'report/a.png' },
+    ])
+  })
+
+  it('reads the output of embedImages, else its path', () => {
+    expect(
+      writtenExchangeFiles('case-exchange__embedImages', JSON.stringify({ path: 'p.html', output: 'out.html' }), true)
+    ).toEqual([{ scope: CASE, path: 'out.html' }])
+    expect(writtenExchangeFiles('case-exchange__embedImages', JSON.stringify({ path: 'p.html' }), true)).toEqual([
+      { scope: CASE, path: 'p.html' },
+    ])
+    expect(
+      writtenExchangeFiles('namespace-exchange__embedImages', JSON.stringify({ path: 'p.html', output: ' ' }), true)
+    ).toEqual([{ scope: NAMESPACE, path: 'p.html' }])
+  })
+
+  it('reads the destination of a transfer in its toScope', () => {
+    const toCase = JSON.stringify({ fromScope: 'namespace', from: 'a.png', toScope: 'case', to: 'img/a.png' })
+    const toNamespace = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'namespace', to: 'shared/a.png' })
+    expect(writtenExchangeFiles('exchange__transferFile', toCase, true)).toEqual([{ scope: CASE, path: 'img/a.png' }])
+    expect(writtenExchangeFiles('exchange__transferFile', toNamespace, true)).toEqual([
+      { scope: NAMESPACE, path: 'shared/a.png' },
+    ])
+  })
+
+  it('offers nothing for a failed transfer or an unknown toScope', () => {
+    const args = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'namespace', to: 'a.png' })
+    expect(writtenExchangeFiles('exchange__transferFile', args, false)).toEqual([])
+    expect(writtenExchangeFiles('exchange__transferFile', args, undefined)).toEqual([])
+    const unknown = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'project', to: 'a.png' })
+    expect(writtenExchangeFiles('exchange__transferFile', unknown, true)).toEqual([])
+    expect(writtenExchangeFiles('exchange__transferFile', '{"to":"a.png"}', true)).toEqual([])
+  })
+
   it('offers nothing for a call that is pending or failed', () => {
     expect(writtenExchangeFiles('case-exchange__editFiles', edits('a.md'), undefined)).toEqual([])
     expect(writtenExchangeFiles('case-exchange__editFiles', edits('a.md'), false)).toEqual([])

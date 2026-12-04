@@ -188,6 +188,41 @@ in turn round-trips the agent's own choice in both directions: a built-in key ma
 re-importing an agent keeps its exchange stance. Granted tool names follow `<configName>__<tool>`
 (for example `case-exchange__editFiles`).
 
+### File operations
+
+The file-plugin tools exist once per granted scope, named `<configName>__<tool>`. The scope-bound tools
+work inside **one** scope; `exchange__transferFile` is the only way to go from one scope to the other.
+
+| Tool | Scope | What it does | Available when |
+|---|---|---|---|
+| `listFiles`, `readFile`, `readAsImage`, `readDocument`, `readSpreadsheet`, `searchFiles` | each granted scope | Read: list, read text, look at an image, read a document or a spreadsheet, search | the scope is granted |
+| `editFiles` | each granted scope | Writes or patches **text** files | the scope is writable |
+| `moveFile` | each granted scope | Moves or renames a file or folder, binary-safe. A refusal (destination exists, source missing, protected path) is an error result | the scope is writable |
+| `copyFile` | each granted scope | Copies one file to a new path of the same scope, **byte for byte** (images, PDFs, any binary). Create-only, no directory copy | the scope is writable |
+| `remove` | each granted scope | Removes a file | the scope is writable |
+| `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output`. Without `output` the file is rewritten in place and the change cannot be undone: pass `output` to keep the original | the scope is writable |
+| `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and for a move the source scope must also leave a way to remove (`moveFile` or `remove` in the allowlist) |
+
+"Writable" folds the invoking user's right (Case `WRITE`, Namespace `WRITE`) and the agent's own tool
+allowlist, the same rule as the `## File scopes` block. Every refusal is an explicit tool error with an
+`errorType` (`DESTINATION_EXISTS`, `NOT_FOUND`, `ACCESS_DENIED`, `SCOPE_READ_ONLY`, `INVALID_INPUT`...); no
+message carries an absolute server path. The sensitive-file deny-list, the reserved entries (`.git`) and the
+path containment apply to every operation above, `exchange__transferFile` included.
+`exchange__transferFile` is built per run by the service, not by the plugin (a plugin instance only knows one
+root), and is never registered globally. Transfers between arbitrary `FILE_ACCESS` integrations (project
+folders) are not covered.
+
+### Images in HTML
+
+To put an image into an HTML report, the agent copies it next to the page (`copyFile`, or
+`exchange__transferFile` from the other scope) and references it by relative path: that works once the page
+is downloaded. The Files preview shows an HTML file in a sandboxed `srcdoc` iframe that cannot load relative
+resources, so the agent then runs `embedImages` on the page: the images become `data:` URIs and the preview
+shows them. Only `src` attributes pointing to image files (png, jpg, gif, webp, svg, bmp, ico, up to 5 MB each
+and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched. The tool's
+report never repeats a `src` in full: an existing `data:` URI is only counted (`already embedded`), any other
+reference is cut to 120 characters, and at most 50 references are listed.
+
 ### Telling the two scopes apart
 
 An agent granted **both** scopes sees two sets of file tools whose names differ only by their prefix
@@ -201,7 +236,7 @@ namespace get rewritten by a run that only meant to produce its own.
 | Carrier | Where it lands | Why |
 |---|---|---|
 | `buildBlock` | a `## File scopes` block in the agent's instructions | the advanced intention prompt explicitly orders the model to reason from `<instructions>`, and prose can afford to say what a case and a namespace are |
-| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of `editFiles`, `moveFile` and `remove` | restates the decision where the choice is actually made |
+| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of every write tool (`editFiles`, `moveFile`, `remove`, `copyFile`, `embedImages`) | restates the decision where the choice is actually made |
 
 Both carriers are written **only when both scopes are granted**, which with both platform defaults on is
 now the usual case for an agent run by a user holding Namespace `READ`: one file surface cannot be confused
