@@ -394,7 +394,7 @@ paths:
     post:
       tags:
       - workstream-service
-      summary: Request a governed retry of a blocked step.
+      summary: Request a governed retry of a failed step.
       operationId: requestRetryWorkstreamService
       parameters:
       - name: namespaceId
@@ -405,6 +405,11 @@ paths:
       - name: workflowId
         in: path
         required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
         schema:
           type: string
       requestBody:
@@ -706,7 +711,7 @@ paths:
     post:
       tags:
       - workflows
-      summary: Retry a failed agent step as a new attempt of the same run and case.
+      summary: Retry a failed agent or code step as a new execution of the same run.
       operationId: retryFailedStepWorkflow
       parameters:
       - name: workflowId
@@ -733,7 +738,7 @@ paths:
         required: true
       responses:
         "201":
-          description: "Retry created: the step re-runs as the returned attempt."
+          description: "Retry created: the step is queued for another execution."
           content:
             application/json:
               schema:
@@ -746,17 +751,19 @@ paths:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "400":
           description: "INVALID_REQUEST (unknown field, context over 4000 characters,\
-            \ missing Idempotency-Key, repository root not resolvable)"
+            \ additionalContext on a code step, missing Idempotency-Key, repository\
+            \ root not resolvable)"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE\
-            \ (run still active, step not failed, attempt not finished or without\
-            \ frozen context), ACTION_NOT_ALLOWED (not an agent step, outcome-managed\
-            \ run or parent Run fragment) or WORKFLOW_SEALED (completed or cancelled\
-            \ run)"
+            \ (run still active, step not failed, stale execution or attempt, no frozen\
+            \ context), ACTION_NOT_ALLOWED (human step, parent Run fragment, CONTEXT_TOO_LARGE,\
+            \ exhausted correction budget, business FAIL or red CI routed by fail.return,\
+            \ branch preparation or automatic oracle) or WORKFLOW_SEALED (completed\
+            \ or cancelled run)"
           content:
             application/json:
               schema:
@@ -4039,6 +4046,8 @@ components:
         label:
           type: string
         pauseEventId:
+          type: string
+        stepKind:
           type: string
       required:
       - expectedRevision

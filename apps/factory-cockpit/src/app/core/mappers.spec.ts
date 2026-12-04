@@ -1797,6 +1797,20 @@ describe('mappers', () => {
       ])
     })
 
+    it('maps retry step kinds and ignores unknown kinds', () => {
+      expect(
+        extractAllowedActions([
+          { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+          { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+          { type: 'retry', stepId: 'legacy', stepKind: 'unknown' },
+        ])
+      ).toEqual([
+        { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+        { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+        { type: 'retry', stepId: 'legacy' },
+      ])
+    })
+
     it('accepts the { allowedActions } block and drops entries without a type', () => {
       expect(extractAllowedActions({ allowedActions: [{ type: 'retry', stepId: 'x' }, { stepId: 'y' }] })).toEqual([
         { type: 'retry', stepId: 'x' },

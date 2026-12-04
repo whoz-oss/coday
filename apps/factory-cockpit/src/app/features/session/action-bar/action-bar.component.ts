@@ -113,7 +113,19 @@ export class ActionBarComponent {
   protected readonly continueAgentActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'continue_agent')
   )
-  protected readonly retryActions = computed(() => this.allowedActions().filter((action) => action.type === 'retry'))
+  protected readonly retryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry' && action.stepKind !== 'code')
+  )
+  protected readonly codeRetryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry' && action.stepKind === 'code')
+  )
+  protected readonly codeRetryFailureCodes = computed(() =>
+    new Map(
+      this.blockers()
+        .filter((blocker) => blocker.code === 'ATTEMPT_FAILED')
+        .map((blocker) => [blocker.stepId, blocker.details])
+    )
+  )
   protected readonly subCaseRetryActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'retry_in_sub_case')
   )

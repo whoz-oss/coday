@@ -46,11 +46,10 @@ Inspect the existing workflow and confirm with the user before using `relaunch_w
 
 1. Inspect current workflow state and blockers to understand why retrying is appropriate. Do not retry solely because the agent is idle or a response was delayed.
 2. Check the advertised retry action for the target step and use its authoritative `expectedRevision`. Do not guess or blindly increment revisions.
-3. Call `FACTORY_WORKSTREAM__request_agent_retry` with the target identifiers and a factual reason expressed according to the tool contract.
-4. Interpret acceptance correctly: the current API opens a retry request with `pending-human` status. It does not prove that the worker restarted or that the step succeeded.
-5. Tell the user which approval remains pending in Factory. Do not repeatedly request retries in a loop.
+3. Call `FACTORY_WORKSTREAM__request_agent_retry` with the advertised `stepId`, `expectedRevision` and `type`. Code steps take no `additionalContext`. If retrying could release a retained worktree, make sure the previous execution is no longer writing before proceeding.
+4. A 201 means the retry was queued, not that it succeeded. No separate human approval is pending. Do not repeatedly request retries in a loop.
 
-The server returns an existing open retry request for repeated calls on the same step. This operation does not use the worker submission's idempotency key. After an ambiguous response, inspect current state before considering another request: the previous request may already have advanced or been resolved. On stale state, refresh and reassess the action rather than silently substituting a revision.
+Use a stable `Idempotency-Key` for the same logical request. Without a header, Factory derives one from the caller, action type, step and revision. On stale state, refresh and reassess the action rather than silently substituting a revision.
 
 ## Respect human decisions and errors
 
