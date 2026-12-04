@@ -77,6 +77,8 @@ data class AllowedActionDto(
      * limit). The continuation command is fenced on it. Null for every other action type.
      */
     val pauseEventId: String? = null,
+    /** `agent` or `code` for `retry` and `retry_in_sub_case`, null otherwise. */
+    val stepKind: String? = null,
 )
 
 /**

@@ -497,6 +497,7 @@ export type CorrectionDecision = 'continue_correction' | 'stop_correction' | 're
  */
 export interface AllowedAction {
   type: AllowedActionType
+  stepKind?: 'agent' | 'code'
   label?: string
   interactionId?: string
   stepId?: string

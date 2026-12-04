@@ -116,7 +116,7 @@ paths:
           required: true
           schema: { type: string, maxLength: 128 }
       responses:
-        '200': { description: 'Workflow state with steps, blockers, allowed actions and bounded attempts.' }
+        '200': { description: 'Workflow state with steps, blockers, retry and retry_in_sub_case actions, and bounded attempts.' }
   /api/factory/workstream-service/workflows/{workflowId}/attempts:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
@@ -201,16 +201,21 @@ paths:
       - $ref: '#/components/parameters/NamespaceId'
     post:
       operationId: request_agent_retry
-      summary: Request a governed retry of a blocked step.
+      summary: Request a governed retry of a failed step.
       description: >-
-        Only opens a retry request that a human approves in Factory. A repeated call for the same step
-        returns the existing open request instead of opening another. Requires an existing namespace
-        mapping; never initializes a missing workstream (WORKFLOW_NOT_FOUND).
+        Queues the same retry as the Cockpit for an eligible failed agent or code step of a failed run.
+        No separate human approval is required. A code retry may release an occupancy retained by the
+        previous execution under the caller's identity; this is not proof that the previous writer stopped.
+        Requires an existing namespace mapping (WORKFLOW_NOT_FOUND if unmapped).
       parameters:
         - name: workflowId
           in: path
           required: true
           schema: { type: string, maxLength: 128 }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$' }
       requestBody:
         required: true
         content:
@@ -218,15 +223,18 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [stepId, expectedRevision, reasonCode]
+              required: [stepId, expectedRevision]
               properties:
                 stepId: { type: string, maxLength: 128 }
                 expectedRevision: { type: integer, minimum: 1 }
-                reasonCode: { type: string, maxLength: 64 }
+                reasonCode: { type: string, maxLength: 64, deprecated: true, description: Accepted for compatibility and ignored. }
+                additionalContext: { type: string, maxLength: 4000, description: Optional context for an agent step only. }
+                type: { type: string, enum: [retry, retry_in_sub_case], default: retry }
       responses:
-        '200': { description: An open retry request already existed for this step. }
-        '201': { description: Retry requested; awaiting human approval in Factory. }
-        '409': { description: Stale revision or the step is not blocked. }
+        '200': { description: Idempotent replay of an accepted retry. }
+        '201': { description: Retry accepted and queued. }
+        '400': { description: INVALID_RETRY_REQUEST or INVALID_REQUEST. }
+        '409': { description: 'REVISION_CONFLICT, INTERACTION_STALE, ACTION_NOT_ALLOWED, WORKFLOW_SEALED, SUB_CASE_RECOVERY_REFUSED or IDEMPOTENCY_KEY_COLLISION.' }
   /api/factory/workstream-service/workstreams/{workstreamId}:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'

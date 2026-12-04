@@ -325,9 +325,11 @@ export interface FailedStepRetryRequest {
 export interface FailedStepRetryResponse {
   workflowId: string
   stepId: string
-  attemptId: string
-  previousAttemptId: string
-  attemptNumber: number
+  stepKind?: 'agent' | 'code'
+  previousFailureCode?: string
+  attemptId?: string
+  previousAttemptId?: string
+  attemptNumber?: number
   revision: number
   idempotent: boolean
   submissionId: string
@@ -336,6 +338,9 @@ export interface FailedStepRetryResponse {
 }
 
 export interface SubCaseRetryResponse extends FailedStepRetryResponse {
+  attemptId: string
+  previousAttemptId: string
+  attemptNumber: number
   caseId: string
   previousCaseId: string
   rootCaseId: string

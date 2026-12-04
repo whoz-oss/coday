@@ -452,6 +452,26 @@ describe('ActionBarComponent', () => {
     expect(emitted).toEqual([{ stepId: 'build', expectedRevision: 7, additionalContext: '' }])
   })
 
+  it('shows the code failure and retries with no prompt field or extra context', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))
+    const host = render(
+      [{ type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 }],
+      [{ code: 'ATTEMPT_FAILED', stepId: 'ci', label: 'Polling timed out', details: 'POLL_TIMEOUT_EXCEEDED' }]
+    )
+    const card = host.querySelector('.code-step-retry')
+    expect(card?.querySelector('.sf-mono')?.textContent).toContain('POLL_TIMEOUT_EXCEEDED')
+    expect(host.querySelector('textarea')).toBeNull()
+    card?.querySelector('button')?.click()
+    expect(emitted).toEqual([{ stepId: 'ci', expectedRevision: 9, additionalContext: '' }])
+  })
+
+  it.each(['agent', undefined] as const)('keeps the agent retry form for stepKind %s', (stepKind) => {
+    const host = render([{ type: 'retry', stepId: 'design', stepKind, expectedRevision: 9 }])
+    expect(host.querySelector('.failed-step-retry textarea')).not.toBeNull()
+    expect(host.querySelector('.code-step-retry')).toBeNull()
+  })
+
   it('emits a RetryIntent carrying the trimmed operator text and the expected revision', () => {
     const emitted: RetryIntent[] = []
     fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))

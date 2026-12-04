@@ -33,6 +33,7 @@ import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.config.ExternalPollingProperties
 import io.whozoss.factory.workflow.domain.nowIso
 import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -684,7 +685,8 @@ class SessionRunService(
                                 "status" to WorkflowStatuses.FAILED,
                                 "code" to code,
                                 "message" to message,
-                            ),
+                                "executionId" to statuses.executions[step.id]?.get("executionId"),
+                            ).filterValues { it != null },
                             idempotencyKey = null,
                             createdAt = null,
                         ),
@@ -1284,8 +1286,9 @@ class SessionRunService(
         lastReason: String?,
     ) {
         val executionId = statuses.executions[step.id]?.get("executionId") as? String
+        val evidenceKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}:${firstPollStartedAt ?: deadline}"
         val write = {
-            evidenceRepository.append(
+            val result = evidenceRepository.append(
                 scope, namespaceId, workflowId,
                 WorkflowEvidenceItem(
                     evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
@@ -1303,10 +1306,11 @@ class SessionRunService(
                         "executionId" to executionId,
                         "message" to "The external condition was still pending after ${pollingProperties.effectiveMaxWaitSeconds} seconds.",
                     ).filterValues { it != null },
-                    idempotencyKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}",
+                    idempotencyKey = evidenceKey,
                     createdAt = null,
                 ),
             )
+            check(result !is EvidenceAppendResult.Collision) { "TRUSTED_EVIDENCE_KEY_COLLISION: $evidenceKey" }
             transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision)
             setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
         }
@@ -1559,7 +1563,7 @@ class SessionRunService(
         logger.warn(error) { "Step '${step.id}' of workflow '$workflowId' failed: ${error.message ?: error.toString()}" }
         runCatching {
             newTransaction {
-                recordFailureEvidence(scope, namespaceId, workflowId, step, error)
+                recordFailureEvidence(scope, namespaceId, workflowId, step, error, statuses.executions[step.id]?.get("executionId"))
                 transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision)
                 setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
             }
@@ -1765,7 +1769,8 @@ class SessionRunService(
                             "message" to safeDiagnostic(error),
                             "cwd" to repoRoot.toAbsolutePath().normalize().toString(),
                             "workspaceProvenance" to "resolution-failed",
-                        ),
+                            "executionId" to statuses.executions[step.id]?.get("executionId"),
+                        ).filterValues { it != null },
                         idempotencyKey = null,
                         createdAt = null,
                     ),
@@ -1791,6 +1796,7 @@ class SessionRunService(
         workflowId: String,
         step: WorkflowStepDefinition,
         error: Exception,
+        executionId: Any?,
     ) {
         evidenceRepository.append(
             scope,
@@ -1809,7 +1815,8 @@ class SessionRunService(
                     "status" to WorkflowStatuses.FAILED,
                     "code" to if (error is ExternalWaitSchedulingException) "EXTERNAL_WAIT_SCHEDULING_FAILED" else "STEP_EXECUTION_ERROR",
                     "message" to SecretRedaction.redact(error.message ?: error.toString()).take(4_096),
-                ),
+                    "executionId" to executionId,
+                ).filterValues { it != null },
                 idempotencyKey = null,
                 createdAt = null,
             ),
