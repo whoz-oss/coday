@@ -6,6 +6,7 @@ import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 
 /** Thrown by [AgentOsExecutionAdapter.startTurn] when the case is not quiescent. */
@@ -258,6 +259,7 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
+        onPauseResumed: (CaseEventView) -> Unit,
     ): AgentOsExecutionVerdict {
         val caseId = turn.caseId
         val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == caseId }
@@ -275,6 +277,7 @@ class DefaultAgentOsExecutionAdapter(
             onEvent = { event -> observeModel(turn, listOf(event)) },
             onIntermediateVerdict = onIntermediateVerdict,
             onAnswerObserved = onAnswerObserved,
+            onPauseResumed = onPauseResumed,
         )
         when (verdict) {
             is AgentOsExecutionVerdict.WaitingHuman -> registry.markState(caseId, ActiveCaseState.WAITING_HUMAN)
@@ -322,14 +325,40 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
+        onPauseResumed: (CaseEventView) -> Unit,
     ): AgentOsObservationResult {
-        val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved)
+        val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved, onPauseResumed)
         val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
             ?: modelBaseline(turn) ?: turn.baseline
-        val events = persistedEvents(turn.caseId)
+        // Only the AgentOS history read is tolerated: a transport failure keeps the observed verdict without proof.
+        // An interruption is never swallowed, and a persistence failure of the model observer propagates as before.
+        val events = try {
+            persistedEvents(turn.caseId)
+        } catch (e: RestClientException) {
+            if (isThreadInterruption(e)) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            logger.warn {
+                "AgentOS history unavailable after observing case ${turn.caseId} (${describeFailure(e)}); " +
+                    "keeping the observed verdict without runtime proof"
+            }
+            return AgentOsObservationResult(verdict, null)
+        }
         observeModel(turn, events)
         val derived = VerdictDeriver.deriveWithProof(events, contextFor(turn.caseId), turn.attemptId, baseline)
         return AgentOsObservationResult(verdict, derived.runtimeProof)
+    }
+
+    override fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? {
+        val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
+            ?: modelBaseline(turn)
+            ?: turn.baseline.takeIf { it.isPositioned() }
+            ?: return null
+        if (!baseline.isPositioned()) return null
+        val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == turn.caseId }
+        return listEvents(turn.caseId, record?.externalUserId)
+            .filter { it.caseId == turn.caseId && !it.isTransient() && !EventCheckpoint.covers(baseline, it) }
     }
 
     override fun reconcileResult(turn: TurnToken): AgentOsObservationResult {
@@ -440,7 +469,8 @@ class DefaultAgentOsExecutionAdapter(
         caseId: String,
         attemptId: String,
         timeoutMs: Long,
-    ): AgentOsExecutionVerdict = observeTurn(caseId, attemptId, timeoutMs, { }, { })
+    ): AgentOsExecutionVerdict =
+        observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, { }, { }, { })
 
     override fun observeTurn(
         caseId: String,
@@ -448,10 +478,24 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
-    ): AgentOsExecutionVerdict = observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, onIntermediateVerdict, onAnswerObserved)
+    ): AgentOsExecutionVerdict =
+        observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, onIntermediateVerdict, onAnswerObserved, { })
 
     override fun reconcile(caseId: String): AgentOsExecutionVerdict =
         reconcile(TurnToken.unbaselined(caseId, attemptId = ""))
+
+    override fun postContinuation(caseId: String, content: String, actingUserId: String) {
+        require(content.isNotBlank()) { "content must not be blank" }
+        require(content.length <= MAX_ANSWER_LENGTH) { "content must contain at most $MAX_ANSWER_LENGTH characters" }
+        require(actingUserId.isNotBlank()) { "actingUserId must not be blank" }
+        client.post()
+            .uri("/api/cases/$caseId/messages")
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("X-External-User-Id", actingUserId)
+            .body(mapOf("content" to content))
+            .retrieve()
+            .toBodilessEntity()
+    }
 
     @Deprecated("Authenticated answers must supply answeringUserId")
     override fun answerQuestion(caseId: String, questionEventId: String, answer: String, attemptId: String) {

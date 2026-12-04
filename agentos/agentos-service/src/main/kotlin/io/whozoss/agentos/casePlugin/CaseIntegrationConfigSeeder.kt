@@ -26,8 +26,9 @@ import java.util.UUID
  * (`CASE: [ReadCase]`). Tools are named `CASE__ReadCase`, `CASE__FreeCaseStarter` (for the current user),
  * `CASE__FreeCaseStarterForUser` (for a user the caller names, ADMIN of the namespace only) and `CASE__ShareCase`
  * (gives users of the namespace access to a case), `CASE__ClearContext` and `CASE__CompactContext` (stop sending the
- * earlier turns of the current case to the LLM, the second one replacing them by a summary).
- * Together, six tools.
+ * earlier turns of the current case to the LLM, the second one replacing them by a summary) and `CASE__CurrentCase`
+ * (gives the ids of the current case and of its namespace).
+ * Together, seven tools.
  *
  * ## Parameters
  *
@@ -137,7 +138,8 @@ class CaseIntegrationConfigSeeder(
         private const val DEFAULT_DESCRIPTION =
             "Lets an agent read the transcript of another case (ReadCase), start a new case with another " +
                 "agent (FreeCaseStarter) and share a case with other members of the namespace (ShareCase). It can also clear " +
-                "(ClearContext) or compact (CompactContext) the context of its own case. " +
+                "(ClearContext) or compact (CompactContext) the context of its own case, and get the ids of the current case and " +
+                "namespace (CurrentCase). " +
                 "Created automatically from agentos.case-plugin.enabled-by-default; " +
                 "override it for a namespace with a configuration of the same name."
     }

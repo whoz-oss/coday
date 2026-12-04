@@ -139,7 +139,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             eventId = "runtime-idle-1",
             status = "IDLE",
         )
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")),
             runtimeProof,
         )
@@ -318,7 +318,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             val binding = firstArg<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>()
             CaseHandle(binding.caseId, binding.namespaceId, false)
         }
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Indeterminate("OBSERVATION_TIMEOUT", mapOf("source" to "test-timeout")),
             null,
         )
@@ -410,7 +410,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
             assertThat(attempts.find(scope, namespace, testWorkflowId, step.id, attemptId)!!.revision).isEqualTo(committed.revision)
             assertThat(evidenceRepository.list(scope, namespace, testWorkflowId).filter { it.kind == "agent-result" }).hasSize(1)
             verify(exactly = 1) { adapter.startTurn(any<io.whozoss.factory.adapter.agentos.TrustedCaseBinding>(), any(), any()) }
-            verify(exactly = 1) { adapter.observeTurnResult(any(), any(), any(), any()) }
+            verify(exactly = 1) { adapter.observeTurnResult(any(), any(), any(), any(), any()) }
             return
         }
         val preflightOrder = mutableListOf<String>()
@@ -481,7 +481,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
         }
         assertThat(occupancyRepository.find(terminal.occupancyResourceIdentity!!)!!.status)
             .isEqualTo(if (resultStatus == null) io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.ACTIVE else io.whozoss.factory.worktree.domain.WorktreeExecutionOccupancyStatus.RELEASED)
-        verify(exactly = if (resultStatus == null) 2 else 1) { adapter.observeTurnResult(any(), any(), any(), any()) }
+        verify(exactly = if (resultStatus == null) 2 else 1) { adapter.observeTurnResult(any(), any(), any(), any(), any()) }
         verify(exactly = 2) { acceptedResultService.acceptedResult(scope, namespace, testWorkflowId, step.id, attemptId) }
     }
 
@@ -509,7 +509,7 @@ class CapabilityValidationFinalizationRollbackIntegrationTest : Neo4jDomainInteg
         ))).isTrue()
         val identity = io.whozoss.factory.worktree.LocalWorktreeResourceIdentityResolver().resolve(worktreeRoot)
         val observed = mutableListOf<DurableAgentAttempt>()
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } answers {
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } answers {
             val turn = firstArg<io.whozoss.factory.adapter.agentos.TurnToken>()
             val current = attempts.findByWorkflow(scope, namespace, workflow).single { it.attemptId == turn.attemptId }
             val active = occupancyRepository.find(identity)!!

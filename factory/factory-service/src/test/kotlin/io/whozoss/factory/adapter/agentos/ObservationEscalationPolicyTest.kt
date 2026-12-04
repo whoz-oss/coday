@@ -28,7 +28,7 @@ class ObservationEscalationPolicyTest {
             reconcile(turn.caseId),
             if (reconcileProofs.isEmpty()) null else reconcileProofs.removeAt(0),
         )
-        override fun observeTurnResult(turn: TurnToken, timeoutMs: Long, onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit, onAnswerObserved: (CaseEventView) -> Unit): AgentOsObservationResult = AgentOsObservationResult(
+        override fun observeTurnResult(turn: TurnToken, timeoutMs: Long, onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit, onAnswerObserved: (CaseEventView) -> Unit, onPauseResumed: (CaseEventView) -> Unit): AgentOsObservationResult = AgentOsObservationResult(
             observeTurn(turn.caseId, turn.attemptId, timeoutMs),
             if (observeProofs.isEmpty()) null else observeProofs.removeAt(0),
         )

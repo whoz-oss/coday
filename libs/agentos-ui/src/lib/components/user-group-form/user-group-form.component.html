@@ -10,10 +10,10 @@
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
-        label="Name"
+        label="Group name"
         controlId="user-group-name"
         required
-        [error]="nameControl.invalid && nameControl.touched ? 'Name is required.' : null"
+        [error]="nameControl.invalid && nameControl.touched ? 'Group name is required.' : null"
       >
         <input
           dsControl

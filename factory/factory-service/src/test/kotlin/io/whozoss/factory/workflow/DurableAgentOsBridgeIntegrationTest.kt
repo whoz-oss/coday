@@ -1,14 +1,19 @@
 package io.whozoss.factory.workflow
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
+import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.CaseEventView
 import io.whozoss.factory.adapter.agentos.CaseHandle
+import io.whozoss.factory.adapter.agentos.TurnToken
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
+import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.agentattempt.service.BridgeRecoveryWorker
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.capability.CapabilityExecutionService
@@ -34,6 +39,7 @@ import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -50,6 +56,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.web.client.ResourceAccessException
 
 /**
  * Integration tests of the durable AgentOS-Factory bridge (Lot C / étapes 3, 6, 7).
@@ -100,6 +107,12 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
 
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    private lateinit var agentStepResultService: AgentStepResultService
+
+    @Autowired
+    private lateinit var objectMapper: ObjectMapper
 
     @TempDir
     lateinit var repoRoot: Path
@@ -163,6 +176,7 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         adapter: AgentOsExecutionAdapter,
         leaseTtlMs: Long? = 3_600_000L,
         environments: WorkEnvironmentRepository? = null,
+        resultService: AgentStepResultService? = null,
     ): CapabilityExecutionService =
         CapabilityExecutionService(
             CapabilityResolver(),
@@ -170,7 +184,7 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             evidenceRepository,
             interactionRepository,
             attemptRepository,
-            agentStepResultService = null,
+            agentStepResultService = resultService,
             transactionManager = transactionManager,
             durableAgentAttemptService = durableAgentAttemptService,
             agentOsExecutionAdapter = adapter,
@@ -178,12 +192,16 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             workEnvironmentRepository = environments,
         )
 
-    private fun sessionRunner(adapter: AgentOsExecutionAdapter, leaseTtlMs: Long? = 3_600_000L): SessionRunService =
+    private fun sessionRunner(
+        adapter: AgentOsExecutionAdapter,
+        leaseTtlMs: Long? = 3_600_000L,
+        resultService: AgentStepResultService? = null,
+    ): SessionRunService =
         SessionRunService(
             workflowRepository,
             evidenceRepository,
             interactionRepository,
-            bridgeService(adapter, leaseTtlMs),
+            bridgeService(adapter, leaseTtlMs, resultService = resultService),
             sseHub,
             oracleDefinitionRegistry = null,
             oracleExecutionService = null,
@@ -985,6 +1003,367 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
                 .single { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND }
                 .facts["outputs"],
         ).isEqualTo(outputs)
+    }
+
+    // ----- 12. Agent pause held in waiting_human (WZ-36492) --------------------
+
+    /** The callbacks [AgentOsExecutionAdapter.observeTurnResult] hands to the observed turn. */
+    private class ObservationCallbacks(
+        val onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
+        val onAnswerObserved: (CaseEventView) -> Unit,
+        val onPauseResumed: (CaseEventView) -> Unit,
+    )
+
+    /**
+     * Fake whose observation is driven by a script, so a test can fire `onIntermediateVerdict` / `onPauseResumed`
+     * exactly as the SSE client does, and inspect the attempt and the step between two callbacks.
+     *
+     * [script] receives the 1-based number of the observation. The adapter also counts the calls that a parked
+     * pause must never make: `kill`, `reconcileResult` and the AgentOS history read (`persistedTurnEvents`, which
+     * throws a transport failure when [failHistory] is set).
+     */
+    private inner class ScriptedObservationAdapter(
+        stepByCaseId: Map<String, String>,
+        private val failHistory: Boolean = false,
+        private val script: (observation: Int, callbacks: ObservationCallbacks) -> AgentOsExecutionVerdict,
+    ) : FakeAdapter(stepByCaseId, { AgentOsExecutionVerdict.Indeterminate("unscripted observation") }) {
+        val killCalls = AtomicInteger()
+        val reconcileResultCalls = AtomicInteger()
+        val historyReads = AtomicInteger()
+
+        override fun observeTurnResult(
+            turn: TurnToken,
+            timeoutMs: Long,
+            onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
+            onAnswerObserved: (CaseEventView) -> Unit,
+            onPauseResumed: (CaseEventView) -> Unit,
+        ): AgentOsObservationResult {
+            val observation = observeCalls.incrementAndGet()
+            val callbacks = ObservationCallbacks(onIntermediateVerdict, onAnswerObserved, onPauseResumed)
+            return AgentOsObservationResult(script(observation, callbacks))
+        }
+
+        override fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? {
+            historyReads.incrementAndGet()
+            if (failHistory) throw ResourceAccessException("AgentOS is unreachable", IOException("connection refused"))
+            return null
+        }
+
+        override fun reconcileResult(turn: TurnToken): AgentOsObservationResult {
+            reconcileResultCalls.incrementAndGet()
+            return AgentOsObservationResult(AgentOsExecutionVerdict.Indeterminate("reconcileResult must not run"))
+        }
+
+        override fun kill(caseId: String) {
+            killCalls.incrementAndGet()
+        }
+    }
+
+    /** The durable attempt and its projected step at one instant of an observation. */
+    private data class PauseSnapshot(
+        val attemptStatus: AgentAttemptStatus,
+        val capabilityToken: String?,
+        val refreshKey: String?,
+        val lastObservedEventId: String?,
+        val stepStatus: String,
+        val waitingQuestion: Map<*, *>?,
+    )
+
+    private fun pauseSnapshot(workflowId: String): PauseSnapshot {
+        val attempt = durableAgentAttemptService.find(
+            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+        )!!
+        val state = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == "A" }
+        return PauseSnapshot(
+            attemptStatus = attempt.status,
+            capabilityToken = attempt.capabilityToken,
+            refreshKey = attempt.capabilityToken?.let { agentStepResultService.resolveCapability(scope, it)?.refreshKey },
+            lastObservedEventId = attempt.lastObservedEventId,
+            stepStatus = state.status,
+            waitingQuestion = state.payload["waitingQuestion"] as? Map<*, *>,
+        )
+    }
+
+    private fun refreshKeyOf(workflowId: String, generation: String): String =
+        "agentos-query-user:${CapabilityExecutionService.stableAttemptId(workflowId, "A")}:$generation"
+
+    private fun caseEvent(id: String, type: String, caseId: String, extra: Map<String, Any?> = emptyMap()): CaseEventView =
+        CaseEventView(
+            eventId = id,
+            type = type,
+            caseId = caseId,
+            timestamp = "2026-01-01T00:00:00Z",
+            raw = mapOf<String, Any?>("id" to id, "type" to type, "caseId" to caseId) + extra,
+        )
+
+    /** A turn-starting user message: the resume of an iteration limit. */
+    private fun userMessage(id: String, caseId: String): CaseEventView =
+        caseEvent(id, CaseEventView.MESSAGE_EVENT, caseId, mapOf("actor" to mapOf("role" to "USER")))
+
+    /** The resolution of the pending tool confirmation [pendingEventId]: one resume of a confirmation. */
+    private fun confirmationResolved(id: String, pendingEventId: String, caseId: String): CaseEventView =
+        caseEvent(id, CaseEventView.CONFIRMATION_RESOLVED_EVENT, caseId, mapOf("pendingEventId" to pendingEventId))
+
+    /** What the SSE client hands to `onIntermediateVerdict` when the case is `IDLE` on a pause. */
+    private fun pauseVerdict(ref: String, waitKind: String): AgentOsExecutionVerdict.WaitingHuman =
+        AgentOsExecutionVerdict.WaitingHuman(
+            questionRef = ref,
+            evidence = mapOf<String, Any?>(
+                "questionRef" to ref,
+                "waitKind" to waitKind,
+                "agentName" to "architect",
+                "maxIterationsReached" to (50.takeIf { waitKind == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS }),
+                "toolName" to ("deploy".takeIf { waitKind == VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION }),
+            ),
+            waitKind = waitKind,
+        )
+
+    /** What the SSE client returns when the human-wait budget of a pause elapsed. */
+    private fun parkedTimeout(ref: String, waitKind: String): AgentOsExecutionVerdict.Indeterminate =
+        AgentOsExecutionVerdict.Indeterminate(
+            VerdictDeriver.HUMAN_WAIT_TIMEOUT,
+            mapOf("questionRef" to ref, "waitKind" to waitKind, "agentName" to "architect", "maxIterationsReached" to 50),
+        )
+
+    private fun submitPassResult(attempt: DurableAgentAttempt) {
+        agentStepResultService.submitTrusted(
+            scope,
+            attempt,
+            objectMapper.readTree("""{"status":"PASS","summary":"done","claims":{"modifiedFiles":[]}}"""),
+            attempt.agentName,
+            "pause-result:${attempt.attemptId}",
+        )
+    }
+
+    @Test
+    fun `a pause resumed through onPauseResumed goes through waiting_human then completes the run`() {
+        val workflowId = isolatedWorkflowId("wf-bridge-pause-resume")
+        startSession("bridge-pause-resume", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
+        val attemptId = CapabilityExecutionService.stableAttemptId(workflowId, "A")
+        val caseId = CapabilityExecutionService.stableCaseId(workflowId, "A")
+        var atPause: PauseSnapshot? = null
+        var afterResume: PauseSnapshot? = null
+        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
+            observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+            atPause = pauseSnapshot(workflowId)
+            observation.onPauseResumed(userMessage("resume-1", caseId))
+            afterResume = pauseSnapshot(workflowId)
+            AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "continued after the limit"))
+        }
+
+        val result = sessionRunner(adapter, resultService = agentStepResultService)
+            .runSession(scope, namespace, workflowId, repoRoot)
+
+        // The pause: the attempt and the step wait, and the step projects why.
+        val paused = requireNotNull(atPause)
+        assertThat(paused.attemptStatus).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(paused.stepStatus).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        val waiting = requireNotNull(paused.waitingQuestion)
+        assertThat(waiting["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        assertThat(waiting["questionRef"]).isEqualTo("limit-1")
+        assertThat(waiting["agentName"]).isEqualTo("architect")
+        assertThat((waiting["maxIterationsReached"] as Number).toInt()).isEqualTo(50)
+
+        // The resume: back to running, observed event recorded, capability refreshed for the pause reference.
+        val resumed = requireNotNull(afterResume)
+        assertThat(resumed.attemptStatus).isEqualTo(AgentAttemptStatus.RUNNING)
+        assertThat(resumed.stepStatus).isEqualTo(WorkflowStatuses.RUNNING)
+        assertThat(resumed.waitingQuestion).isNull()
+        assertThat(resumed.lastObservedEventId).isEqualTo("resume-1")
+        assertThat(resumed.capabilityToken).isNotNull().isNotEqualTo(paused.capabilityToken)
+        assertThat(resumed.refreshKey).isEqualTo(refreshKeyOf(workflowId, "limit-1"))
+
+        // The end: the attempt succeeded, the step and the run are completed, and only one turn was ever started.
+        assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(statusOf(workflowId, "A")).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!.status)
+            .isEqualTo(AgentAttemptStatus.SUCCEEDED)
+        assertThat(
+            evidenceRepository.list(scope, namespace, workflowId, "A")
+                .filter { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" },
+        ).hasSize(1)
+        assertThat(adapter.startTurns).hasSize(1)
+        assertThat(adapter.killCalls.get()).isZero()
+    }
+
+    @Test
+    fun `a timed-out pause stays in waiting_human and is never killed nor reconciled`() {
+        assertTimedOutPauseIsParked("wf-bridge-pause-park", failHistory = false)
+    }
+
+    @Test
+    fun `a timed-out pause stays parked when the AgentOS history read throws a RestClientException`() {
+        assertTimedOutPauseIsParked("wf-bridge-pause-park-down", failHistory = true)
+    }
+
+    /**
+     * HUMAN_WAIT_TIMEOUT with a pause `waitKind` (`parkedPause`): the pause is parked, never sealed. The attempt and
+     * the step stay `waiting_human`, the escalation chain (`kill`, `reconcileResult`) never runs, and the history
+     * read is skipped, so an unreachable AgentOS changes nothing.
+     */
+    private fun assertTimedOutPauseIsParked(base: String, failHistory: Boolean) {
+        val workflowId = isolatedWorkflowId(base)
+        startSession(base, workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
+        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A"), failHistory) { _, observation ->
+            observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+            parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        }
+
+        val result = sessionRunner(adapter, resultService = agentStepResultService)
+            .runSession(scope, namespace, workflowId, repoRoot)
+
+        assertThat(result.status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(statusOf(workflowId, "A")).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        val parked = pauseSnapshot(workflowId)
+        assertThat(parked.attemptStatus).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(parked.waitingQuestion!!["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        // No escalation: nothing was killed or reconciled, and the history was not even read.
+        assertThat(adapter.killCalls.get()).isZero()
+        assertThat(adapter.reconcileResultCalls.get()).isZero()
+        assertThat(adapter.reconcileCalls.get()).isZero()
+        assertThat(adapter.historyReads.get()).isZero()
+        // The parked pause is recorded as waiting, flagged as timed out, and never as a failure.
+        val evidence = evidenceRepository.list(scope, namespace, workflowId, "A")
+        assertThat(evidence.none { it.outcome == "fail" }).isTrue()
+        val waitingEvidence = evidence.single { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "waiting_human" }
+        assertThat((waitingEvidence.facts["evidence"] as Map<*, *>)["humanWaitTimedOut"]).isEqualTo(true)
+    }
+
+    @Test
+    fun `a parked pause with an accepted result completes the step on a second run without a second startTurn`() {
+        val workflowId = isolatedWorkflowId("wf-bridge-pause-accepted")
+        startSession("bridge-pause-accepted", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
+        val attemptId = CapabilityExecutionService.stableAttemptId(workflowId, "A")
+        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { observation, callbacks ->
+            if (observation == 1) {
+                callbacks.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+                parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+            } else {
+                // The observer finds the case still not quiescent: the accepted result is what decides.
+                AgentOsExecutionVerdict.Indeterminate(VerdictDeriver.NOT_QUIESCENT)
+            }
+        }
+        // Lease ttl 0: the parked attempt can be claimed again by the second run, like after an observer timeout.
+        val runner = sessionRunner(adapter, leaseTtlMs = 0L, resultService = agentStepResultService)
+
+        assertThat(runner.runSession(scope, namespace, workflowId, repoRoot).status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        val parked = durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!
+        assertThat(parked.status).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+
+        // The agent, resumed in AgentOS, submits its structured result: the paused step may resume.
+        submitPassResult(parked)
+        assertThat(bridgeService(adapter, resultService = agentStepResultService).canResumeWaitingAgentStep(scope, namespace, workflowId, "A"))
+            .isTrue()
+
+        val second = runner.runSession(scope, namespace, workflowId, repoRoot)
+
+        assertThat(second.status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(statusOf(workflowId, "A")).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!.status)
+            .isEqualTo(AgentAttemptStatus.SUCCEEDED)
+        // The turn was started once, by the first run only; the second run only observed.
+        assertThat(adapter.startTurns).hasSize(1)
+        assertThat(adapter.observeCalls.get()).isEqualTo(2)
+        assertThat(adapter.killCalls.get()).isZero()
+        assertThat(adapter.reconcileResultCalls.get()).isZero()
+    }
+
+    @Test
+    fun `an AMBIGUOUS confirmation pauses again on the same reference and is refreshed once per round`() {
+        val workflowId = isolatedWorkflowId("wf-bridge-pause-ambiguous")
+        startSession("bridge-pause-ambiguous", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
+        val caseId = CapabilityExecutionService.stableCaseId(workflowId, "A")
+        val confirmation = VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION
+        val snapshots = LinkedHashMap<String, PauseSnapshot>()
+        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
+            observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
+            snapshots["firstPause"] = pauseSnapshot(workflowId)
+            observation.onPauseResumed(confirmationResolved("resolved-1", "pending-1", caseId))
+            snapshots["firstResume"] = pauseSnapshot(workflowId)
+            // AMBIGUOUS answer: the same pending confirmation pauses the agent again.
+            observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
+            snapshots["secondPause"] = pauseSnapshot(workflowId)
+            observation.onPauseResumed(confirmationResolved("resolved-2", "pending-1", caseId))
+            snapshots["secondResume"] = pauseSnapshot(workflowId)
+            AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "confirmed"))
+        }
+
+        val result = sessionRunner(adapter, resultService = agentStepResultService)
+            .runSession(scope, namespace, workflowId, repoRoot)
+
+        val firstPause = snapshots.getValue("firstPause")
+        assertThat(firstPause.attemptStatus).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(firstPause.stepStatus).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(firstPause.waitingQuestion!!["waitKind"]).isEqualTo(confirmation)
+        assertThat(firstPause.waitingQuestion!!["toolName"]).isEqualTo("deploy")
+
+        // Round 1: resumed, refreshed with the id of the FIRST resume event.
+        val firstResume = snapshots.getValue("firstResume")
+        assertThat(firstResume.attemptStatus).isEqualTo(AgentAttemptStatus.RUNNING)
+        assertThat(firstResume.lastObservedEventId).isEqualTo("resolved-1")
+        assertThat(firstResume.refreshKey).isEqualTo(refreshKeyOf(workflowId, "resolved-1"))
+
+        // AC9: the re-pause with the SAME reference puts the attempt and the step back to waiting; no refresh yet.
+        val secondPause = snapshots.getValue("secondPause")
+        assertThat(secondPause.attemptStatus).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        assertThat(secondPause.stepStatus).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(secondPause.waitingQuestion!!["questionRef"]).isEqualTo("pending-1")
+        assertThat(secondPause.capabilityToken).isEqualTo(firstResume.capabilityToken)
+
+        // Round 2: refreshed again, with the id of the SECOND resume event: a distinct key and a new token.
+        val secondResume = snapshots.getValue("secondResume")
+        assertThat(secondResume.attemptStatus).isEqualTo(AgentAttemptStatus.RUNNING)
+        assertThat(secondResume.lastObservedEventId).isEqualTo("resolved-2")
+        assertThat(secondResume.refreshKey).isEqualTo(refreshKeyOf(workflowId, "resolved-2"))
+        assertThat(secondResume.refreshKey).isNotEqualTo(firstResume.refreshKey)
+        assertThat(secondResume.capabilityToken).isNotEqualTo(firstResume.capabilityToken)
+
+        assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(adapter.startTurns).hasSize(1)
+    }
+
+    @Test
+    fun `a question wait with an accepted result is never resumable, unlike a pause wait`() {
+        val workflowId = isolatedWorkflowId("wf-bridge-question-accepted")
+        startSession("bridge-question-accepted", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
+        val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.WaitingHuman("question-1", "Which port?") }
+
+        val result = sessionRunner(adapter, resultService = agentStepResultService)
+            .runSession(scope, namespace, workflowId, repoRoot)
+
+        assertThat(result.status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        val attempt = durableAgentAttemptService.find(
+            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+        )!!
+        assertThat(attempt.status).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
+        val state = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == "A" }
+        assertThat((state.payload["waitingQuestion"] as Map<*, *>)["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_QUESTION)
+
+        submitPassResult(attempt)
+        assertThat(agentStepResultService.acceptedResult(scope, namespace, workflowId, "A", attempt.attemptId)).isNotNull()
+        val service = bridgeService(adapter, resultService = agentStepResultService)
+        fun canResume() = service.canResumeWaitingAgentStep(scope, namespace, workflowId, "A")
+
+        // AC12: a question wait keeps its historical rule, the accepted result does not make it resumable.
+        assertThat(canResume()).isFalse()
+        // Same for a projected wait without a kind, and for a step that projects no wait at all.
+        workflowRepository.upsertStepState(
+            scope,
+            state.copy(payload = state.payload + ("waitingQuestion" to mapOf("questionRef" to "question-1"))),
+        )
+        assertThat(canResume()).isFalse()
+        workflowRepository.upsertStepState(scope, state.copy(payload = state.payload - "waitingQuestion"))
+        assertThat(canResume()).isFalse()
+        // Control: the very same attempt and accepted result ARE resumable once the step projects a pause.
+        workflowRepository.upsertStepState(
+            scope,
+            state.copy(
+                payload = state.payload + (
+                    "waitingQuestion" to mapOf("waitKind" to VerdictDeriver.WAIT_KIND_MAX_ITERATIONS, "questionRef" to "limit-1")
+                    ),
+            ),
+        )
+        assertThat(canResume()).isTrue()
     }
 
     // ----- 11. Finalization failure ⇒ reconcilable, no false success -----

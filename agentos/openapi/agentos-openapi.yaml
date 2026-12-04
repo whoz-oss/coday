@@ -4404,6 +4404,26 @@ paths:
       summary: Enable a scheduled prompt (idempotent)
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/{id}/run:
+    post:
+      operationId: runNowScheduledPrompt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptRun"
+          description: Accepted
+      summary: "Start one run of a scheduled prompt now, outside its schedule"
+      tags:
+      - scheduled-prompt-controller
   /api/skills:
     post:
       operationId: createSkill
@@ -4561,6 +4581,32 @@ paths:
                 $ref: "#/components/schemas/Skill"
           description: OK
       summary: Update a Skill
+      tags:
+      - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
       tags:
       - skill-controller
   /api/tools:
@@ -8311,15 +8357,22 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
+        interval:
+          type: integer
+          format: int32
         timeUtc:
           type: string
         unit:
           type: string
           enum:
+          - MINUTE
+          - HOUR
+          - DAY
           - WEEK
           - MONTH
       required:
       - days
+      - interval
       - timeUtc
       - unit
     RewindCaseRequest:
@@ -8453,6 +8506,28 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduledFor:
+          type: string
+          format: date-time
+        scheduledPromptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        trigger:
+          type: string
+      required:
+      - id
+      - scheduledFor
+      - scheduledPromptId
+      - status
+      - trigger
     ScheduledPromptSearchRequest:
       type: object
       properties:

@@ -146,6 +146,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       researchResumptionFeedback: signal(null),
       retryingStepId: signal(null),
       retryFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
     }
     TestBed.configureTestingModule({
       imports: [SessionPageComponent],
@@ -161,6 +163,50 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const fixture = TestBed.createComponent(SessionPageComponent)
     fixture.detectChanges()
     expect((fixture.nativeElement as HTMLElement).querySelector('[data-session-relaunch]')).toBeNull()
+  })
+
+  it('renders the routing and correction panels with the padded panel layout', () => {
+    const session = sessionBase()
+    session.routingSteps = [
+      { id: 'design', name: 'Design' },
+      { id: 'build', name: 'Build', dependsOn: ['design'], outcomeTransitions: { fail: { action: 'return', target: 'design' } } },
+    ]
+    session.correction = {
+      cycleId: 'c', cycleNumber: 1, maxCycles: 2, status: 'running',
+      triggeringStepId: 'build', returnTargetStepId: 'design',
+    }
+    const store = {
+      ...makeStore([runWithNs('ns-1')], session),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        { provide: ActivatedRoute, useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) } },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    const host = fixture.nativeElement as HTMLElement
+    const routing = host.querySelector('section[aria-label="Conditional routing state"]')!
+    const correction = host.querySelector('section[aria-label="Correction cycle"]')!
+    for (const panel of [routing, correction]) {
+      expect(panel.classList.contains('sf-panel')).toBe(true)
+      expect(panel.classList.contains('flow-panel')).toBe(true)
+    }
+    expect(routing.querySelector('p')?.classList.contains('sf-muted')).toBe(true)
+    expect(routing.querySelectorAll('sf-workflow-definition-diagram [data-step-node]')).toHaveLength(2)
   })
 
   it('returns run.namespaceId when the run is loaded — primary source', () => {

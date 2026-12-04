@@ -2993,6 +2993,102 @@ class CaseServiceImplSpec :
             }
         }
 
+        // -------------------------------------------------------------------------
+        // delete: the whole subtree goes with the case (#1922)
+        // -------------------------------------------------------------------------
+
+        "delete cascades to sub-cases at every depth" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val grandchild = service.create(Case(namespaceId = namespaceId, parentCaseId = child.id))
+
+                service.delete(root.id) shouldBe true
+
+                listOf(root, child, grandchild).forEach { deleted ->
+                    service.findById(deleted.id).shouldBeNull()
+                    service.findById(deleted.id, withRemoved = true).shouldNotBeNull().metadata.removed shouldBe true
+                }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete also removes sub-cases in a terminal status" {
+            val repository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = repository)
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val killed = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.KILLED))
+                val errored = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.ERROR))
+                val idle = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.IDLE))
+
+                service.delete(root.id) shouldBe true
+
+                listOf(killed, errored, idle).forEach { service.findById(it.id).shouldBeNull() }
+                // A sub-case that already ended keeps the status it ended with.
+                service.findById(killed.id, withRemoved = true).shouldNotBeNull().status shouldBe CaseStatus.KILLED
+                service.findById(errored.id, withRemoved = true).shouldNotBeNull().status shouldBe CaseStatus.ERROR
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete kills a running sub-case before removing it" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                service.findActiveRuntime(child.id).shouldNotBeNull()
+
+                service.delete(root.id) shouldBe true
+
+                service.findActiveRuntime(child.id).shouldBeNull()
+                service.findActiveRuntime(root.id).shouldBeNull()
+                val removedChild = service.findById(child.id, withRemoved = true).shouldNotBeNull()
+                removedChild.status shouldBe CaseStatus.KILLED
+                removedChild.metadata.removed shouldBe true
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleting a sub-case leaves its parent and siblings intact" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val sibling = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val grandchild = service.create(Case(namespaceId = namespaceId, parentCaseId = child.id))
+
+                service.delete(child.id) shouldBe true
+
+                service.findById(child.id).shouldBeNull()
+                service.findById(grandchild.id).shouldBeNull()
+                service.findById(root.id).shouldNotBeNull()
+                service.findById(sibling.id).shouldNotBeNull()
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete of an unknown or already removed case returns false and removes nothing else" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+
+                service.delete(UUID.randomUUID()) shouldBe false
+                service.delete(root.id) shouldBe true
+                service.delete(root.id) shouldBe false
+
+                service.findById(child.id).shouldBeNull()
+            } finally {
+                service.shutdown()
+            }
+        }
+
         "create refuses a worktree choice for a sub-case, which shares its root's" {
             listOf(true, false).forEach { worktree ->
                 val repository = spyk(InMemoryCaseRepository())
@@ -3056,6 +3152,7 @@ class CaseServiceImplSpec :
                     }
                     every { findActiveByParentCaseId(any()) } answers { delegate.findActiveByParentCaseId(firstArg()) }
                     every { findActiveDescendants(any()) } answers { delegate.findActiveDescendants(firstArg()) }
+                    every { findDescendants(any()) } answers { delegate.findDescendants(firstArg()) }
                     every { countAncestorDepth(any()) } answers { delegate.countAncestorDepth(firstArg()) }
                     every { linkParentToChild(any(), any()) } throws RuntimeException("simulated Neo4j link failure")
                 }

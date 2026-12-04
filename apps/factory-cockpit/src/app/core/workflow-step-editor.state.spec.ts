@@ -8,7 +8,7 @@ import {
   validateDraft,
   validateStructure,
 } from './workflow-step-editor.state'
-import { layoutDefinition } from '../features/workflows/workflow-definition-diagram.component'
+import { estimateCardHeight, layoutDefinition, stepCardLines } from '../features/workflows/workflow-definition-diagram.component'
 import { CODE_VERIFICATION_PRESETS, isCodeVerificationPreset } from './code-verification-presets'
 
 describe('workflow block composition', () => {
@@ -998,6 +998,78 @@ describe('step instruction editing', () => {
 })
 
 describe('workflow definition diagram', () => {
+  const returnToDesign = { action: 'return' as const, target: 'design' }
+  const steps: FullWorkflowStep[] = [
+    { id: 'design', name: 'Design a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Architect' }, status: 'running', activation: 'active' },
+    { id: 'build', name: 'Build a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Dev' }, dependsOn: ['design'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign, needsResearch: returnToDesign } },
+    { id: 'review', name: 'Review a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Reviewer' }, dependsOn: ['build'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign } },
+    { id: 'ci', name: 'Check a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'code', name: 'github-pr-checks' }, dependsOn: ['review'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign } },
+  ]
+  const context = {
+    executions: steps.map((step) => ({ executionId: step.id, stepId: step.id, executionNumber: 1, status: 'running' })),
+    correction: { cycleId: 'cycle', cycleNumber: 1, maxCycles: 2, status: 'running', triggeringStepId: 'review', returnTargetStepId: 'design' },
+  }
+
+  it('sizes the canvas to the run-detail cards', () => {
+    const layout = layoutDefinition(steps, context)
+    expect(layout.cardHeight).toBeGreaterThan(80)
+    for (const node of layout.nodes) {
+      expect(layout.cardHeight).toBeGreaterThanOrEqual(estimateCardHeight(node.step.name, stepCardLines(node.step, context)))
+      expect(node.y + layout.cardHeight).toBeLessThanOrEqual(layout.height - 24)
+    }
+    expect(layout.height).toBeGreaterThan(layoutDefinition(steps).height)
+  })
+
+  it('anchors return edges on the card bottoms and separates their lanes', () => {
+    const layout = layoutDefinition(steps, context)
+    const returns = layout.edges.filter((edge) => edge.kind !== 'dependency')
+    expect(returns).toHaveLength(4)
+    const endpoints: number[] = []
+    for (const edge of returns) {
+      const source = layout.nodes.find((node) => node.step.id === edge.from)!
+      const target = layout.nodes.find((node) => node.step.id === edge.to)!
+      const start = edge.path.match(/^M ([\d.]+) ([\d.]+)/)!
+      const end = edge.path.match(/ ([\d.]+) ([\d.]+)$/)!
+      expect(Number(start[2])).toBe(source.y + layout.cardHeight)
+      expect(Number(end[2])).toBe(target.y + layout.cardHeight)
+      expect(Number(start[1])).toBeGreaterThanOrEqual(source.x + 12)
+      expect(Number(start[1])).toBeLessThanOrEqual(source.x + 204)
+      expect(Number(end[1])).toBeGreaterThanOrEqual(target.x + 12)
+      expect(Number(end[1])).toBeLessThanOrEqual(target.x + 204)
+      endpoints.push(Number(end[1]))
+      expect(edge.y).toBeGreaterThan(Math.max(...layout.nodes.map((node) => node.y)) + layout.cardHeight)
+      expect(edge.y).toBeLessThan(layout.height)
+    }
+    expect(new Set(returns.map((edge) => edge.path)).size).toBe(4)
+    expect(new Set(endpoints).size).toBe(4)
+    for (let i = 0; i < returns.length; i++) {
+      for (let j = i + 1; j < returns.length; j++) expect(Math.abs(returns[i].y - returns[j].y)).toBeGreaterThanOrEqual(12)
+    }
+  })
+
+  it('reserves exactly the canvas padding without returns and space for return labels', () => {
+    const pair: FullWorkflowStep[] = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', dependsOn: ['a'] }]
+    const plain = layoutDefinition(pair)
+    expect(plain.height).toBe(Math.max(180, 24 + plain.cardHeight + 24))
+    const returned = layoutDefinition([pair[0], { ...pair[1], outcomeTransitions: { fail: { action: 'return', target: 'a' } } }])
+    expect(returned.height).toBeGreaterThanOrEqual(returned.edges.find((edge) => edge.kind === 'fail-return')!.y + 4)
+  })
+
+  it('stays deterministic and preserves column and row order with context', () => {
+    const layout = layoutDefinition(steps, context)
+    expect(layoutDefinition(steps, context)).toEqual(layout)
+    expect(layoutDefinition(steps).nodes.map((node) => [node.step.id, node.x])).toEqual(layout.nodes.map((node) => [node.step.id, node.x]))
+    expect(layout.nodes.map((node) => node.y)).toEqual(layoutDefinition(steps).nodes.map((node) => node.y))
+  })
+
+  it('keeps the visible card lines in order', () => {
+    expect(stepCardLines(steps[1], context)).toEqual([
+      'agent · Dev', 'running · active', 'FAIL → design · ≤2 cycles',
+      'NEEDS_RESEARCH → design · ≤2 cycles', 'execution 1 · cycle 0 · running',
+    ])
+    expect(stepCardLines({ id: 'x', name: 'X', responsibility: { kind: 'agent', name: 'Dev' } })).toEqual(['agent · Dev'])
+  })
+
   it('adds a FAIL return edge without changing DAG dependency layout', () => {
     const layout = layoutDefinition([
       { id: 'implement', name: 'Implement', dependsOn: [] },

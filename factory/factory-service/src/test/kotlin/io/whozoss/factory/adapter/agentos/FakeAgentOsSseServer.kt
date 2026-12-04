@@ -105,5 +105,65 @@ class FakeAgentOsSseServer : AutoCloseable {
 
         fun transientEvent(id: String, caseId: String, type: String, timestamp: String = "2026-01-01T00:00:00Z"): String =
             """{"id":"$id","type":"$type","caseId":"$caseId","timestamp":"$timestamp"}"""
+
+        /**
+         * An `AgentFinishedEvent`; with [maxIterationsReached] set it is the iteration-limit pause of the agent,
+         * without it a normal finish.
+         */
+        fun agentFinishedEvent(
+            id: String,
+            caseId: String,
+            agentName: String,
+            maxIterationsReached: Int? = null,
+            timestamp: String = "2026-01-01T00:00:01Z",
+        ): String {
+            val limit = maxIterationsReached?.let { ""","maxIterationsReached":$it""" }.orEmpty()
+            return """{"id":"$id","type":"AgentFinishedEvent","caseId":"$caseId","timestamp":"$timestamp",""" +
+                """"agentName":"$agentName"$limit}"""
+        }
+
+        /** An `AgentRunningEvent`: the owner agent of the confirmations that follow. */
+        fun agentRunningEvent(
+            id: String,
+            caseId: String,
+            agentName: String,
+            timestamp: String = "2026-01-01T00:00:01Z",
+        ): String =
+            """{"id":"$id","type":"AgentRunningEvent","caseId":"$caseId","timestamp":"$timestamp","agentName":"$agentName"}"""
+
+        /** A `PendingConfirmationEvent`: a tool waits for a human confirmation. */
+        fun pendingConfirmationEvent(
+            id: String,
+            caseId: String,
+            toolName: String,
+            timestamp: String = "2026-01-01T00:00:02Z",
+        ): String =
+            """{"id":"$id","type":"PendingConfirmationEvent","caseId":"$caseId","timestamp":"$timestamp","toolName":"$toolName"}"""
+
+        /** A `ConfirmationResolvedEvent` resolving the pending confirmation [pendingEventId]. */
+        fun confirmationResolvedEvent(
+            id: String,
+            caseId: String,
+            pendingEventId: String,
+            timestamp: String = "2026-01-01T00:00:03Z",
+        ): String =
+            """{"id":"$id","type":"ConfirmationResolvedEvent","caseId":"$caseId","timestamp":"$timestamp",""" +
+                """"pendingEventId":"$pendingEventId"}"""
+
+        /**
+         * A user `MessageEvent`. [startsAgentTurn] is only written when set: absent means the message starts an agent
+         * turn, `false` means it does not.
+         */
+        fun userMessageEvent(
+            id: String,
+            caseId: String,
+            text: String,
+            startsAgentTurn: Boolean? = null,
+            timestamp: String = "2026-01-01T00:00:03Z",
+        ): String {
+            val startsTurn = startsAgentTurn?.let { ""","startsAgentTurn":$it""" }.orEmpty()
+            return """{"id":"$id","type":"MessageEvent","caseId":"$caseId","timestamp":"$timestamp",""" +
+                """"actor":{"role":"USER"},"content":[{"content":"$text"}]$startsTurn}"""
+        }
     }
 }

@@ -263,6 +263,30 @@ export interface ResearchResumptionResponse {
   queued: boolean
 }
 
+/**
+ * Body of a governed agent-continuation command. `pauseEventId` and `expectedRevision` come from the backend
+ * `continue_agent` allowed action. `message` is optional (the backend defaults to "Continue", 2000 characters max).
+ */
+export interface ContinueAgentRequest {
+  namespaceId: string
+  pauseEventId: string
+  expectedRevision: number
+  message?: string
+}
+
+/**
+ * Answer of an agent continuation: 202 `accepted`, or 200 for an idempotent replay (`accepted`) or a pause that was
+ * already continued (`already_continued`).
+ */
+export interface ContinueAgentResponse {
+  workflowId: string
+  stepId: string
+  attemptId: string
+  pauseEventId: string
+  status: string
+  idempotent: boolean
+}
+
 /** Body of a governed failed-step retry command. `additionalContext` is optional (0 to 4000 characters). */
 export interface FailedStepRetryRequest {
   namespaceId: string
@@ -625,6 +649,27 @@ export class FactoryApiService {
     const namespaceId = requireNamespaceId(payload.namespaceId)
     return this.post<FailedStepRetryResponse>(
       `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/failed-step-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /**
+   * POST `/api/factory/workflows/:workflowId/steps/:stepId/agent-continuations`.
+   * Posts one "Continue" to an agent paused on its iteration limit. The idempotency key is caller-owned so an
+   * ambiguous transport failure can be retried without a second message to the agent.
+   */
+  continueAgent(
+    workflowId: string,
+    stepId: string,
+    payload: ContinueAgentRequest,
+    idempotencyKey: string
+  ): Observable<ContinueAgentResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<ContinueAgentResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/agent-continuations`,
       { ...payload, namespaceId },
       namespaceId,
       undefined,

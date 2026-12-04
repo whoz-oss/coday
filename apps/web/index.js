@@ -9,6 +9,7 @@ import {
   nxArgs,
   nxEnv,
   parseWorkspaceDir,
+  pinNx,
   resolveConfigDir,
   serverArgs,
   shouldRunDoctor,
@@ -146,6 +147,15 @@ function runNx() {
   }
 
   console.log(`Coday Web: runtime workspace ${workspaceDir} (logs in ${resolve(configDir, 'logs')})`);
+
+  // Pin the bundled Nx in the workspace, or Nx hands over to any other Nx found above <configDir>/runtime (#1605).
+  try {
+    pinNx(workspaceDir, dirname(require.resolve('nx/package.json')));
+  } catch (error) {
+    console.warn(
+      `Coday Web: could not pin the bundled Nx in ${workspaceDir} (${error.message}); an Nx installed above it may take over.`
+    );
+  }
 
   // 2. Run the continuous tasks. Nx draws one pane per process, in the terminal.
   const nx = spawn(process.execPath, [nxBin, ...nxArgs()], {

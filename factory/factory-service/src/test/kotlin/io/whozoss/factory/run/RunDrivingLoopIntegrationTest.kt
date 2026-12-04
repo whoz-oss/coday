@@ -352,7 +352,7 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
             observedBindings += binding
             CaseHandle(caseId = binding.caseId, namespaceId = binding.namespaceId, recovered = false)
         }
-        every { fakeAdapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { fakeAdapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(
                 outputs = mapOf("summary" to "agent step ok"),
                 evidence = mapOf("source" to "test"),
