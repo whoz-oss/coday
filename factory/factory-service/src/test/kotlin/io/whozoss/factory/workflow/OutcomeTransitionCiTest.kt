@@ -102,10 +102,11 @@ class OutcomeTransitionCiTest {
         instance = instance.copy(projection = instance.projection + ("correctionCounts" to mapOf(region to 2)))
         assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
         assertThat((instance.projection["correction"] as Map<*, *>)["status"]).isEqualTo("waiting_human")
-        verify(exactly = 1) { interactions.insert(scope, match {
-            val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") as? String }
-            it.interactionType == "correction_exhausted" && actions != null && "recheck_ci" in actions
-        }) }
+        val inserted = io.mockk.slot<HumanInteractionRecord>()
+        verify(exactly = 1) { interactions.insert(scope, capture(inserted)) }
+        assertThat(inserted.captured.interactionType).isEqualTo("correction_exhausted")
+        val actionIds = (inserted.captured.payload["actions"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }
+        assertThat(actionIds).contains("recheck_ci")
         verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 
@@ -192,13 +193,12 @@ class OutcomeTransitionCiTest {
         assertThat(ciHistory.last()["triggeringExecutionId"]).isEqualTo("exec-ci")
 
         // The CI step state is READY with the new execution and WITHOUT any poll.
-        verify(exactly = 1) {
-            repository.upsertStepState(scope, match {
-                it.stepId == "ci" && it.status == "ready" && it.payload.keys == setOf("execution") &&
-                    (it.payload["execution"] as Map<*, *>)["executionId"] == ciHistory.last()["executionId"]
-            })
-        }
-        verify(exactly = 0) { repository.upsertStepState(scope, match { it.stepId == "design" }) }
+        val upserted = io.mockk.slot<WorkflowStepStateRecord>()
+        verify(exactly = 1) { repository.upsertStepState(scope, capture(upserted)) }
+        assertThat(upserted.captured.stepId).isEqualTo("ci")
+        assertThat(upserted.captured.status).isEqualTo("ready")
+        assertThat(upserted.captured.payload.keys).isEqualTo(setOf("execution"))
+        assertThat((upserted.captured.payload["execution"] as Map<*, *>)["executionId"]).isEqualTo(ciHistory.last()["executionId"])
         verify(exactly = 0) { repository.replaceStepStateIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any()) }
 
         // Counters are untouched, only ciRechecks moves, and the run is ready again.
@@ -242,12 +242,11 @@ class OutcomeTransitionCiTest {
         assertThat(correction["status"]).isEqualTo("waiting_human")
         assertThat(correction["resultId"]).isEqualTo("ci:ev-ci-2")
         assertThat(instance.projection["status"]).isEqualTo("waiting_human")
-        verify(exactly = 1) {
-            interactions.insert(scope, match {
-                val actions = (it.payload["actions"] as? List<*>)?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") as? String }
-                it.interactionType == "correction_exhausted" && actions != null && "recheck_ci" in actions
-            })
-        }
+        val insertedAgain = io.mockk.slot<HumanInteractionRecord>()
+        verify(exactly = 1) { interactions.insert(scope, capture(insertedAgain)) }
+        assertThat(insertedAgain.captured.interactionType).isEqualTo("correction_exhausted")
+        val actionIds = (insertedAgain.captured.payload["actions"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("id") as? String }
+        assertThat(actionIds).contains("recheck_ci")
         verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 }

@@ -284,11 +284,10 @@ class OutcomeTransitionServiceTest {
         assertThat(correction["regionKey"]).isEqualTo(region)
         assertThat(correction["maxCycles"]).isEqualTo(3)
         assertThat(correction.containsKey("triggeringResultEvidenceId")).isTrue()
-        verify(exactly = 1) { interactions.insert(scope, match {
-            val actions = it.payload["actions"] as? List<*>
-            actions?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") } ==
-                listOf("continue_correction", "stop_correction")
-        }) }
+        val inserted = slot<HumanInteractionRecord>()
+        verify(exactly = 1) { interactions.insert(scope, capture(inserted)) }
+        val actionIds = (inserted.captured.payload["actions"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.get("id") }
+        assertThat(actionIds).isEqualTo(listOf("continue_correction", "stop_correction"))
     }
 
     @Test
