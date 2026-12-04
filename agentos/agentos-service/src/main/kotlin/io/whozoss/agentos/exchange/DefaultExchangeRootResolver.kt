@@ -6,8 +6,10 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Every case owns its date-sharded Exchange directory, with no database access. A provider that
- * shares a directory between cases replaces this resolver with a primary bean.
+ * Every case owns its date-sharded Exchange directory, with no database access and no dependency on
+ * the case hierarchy or on any Git workspace: an equipped family's cases each keep their own too. A
+ * provider that wanted to share a directory between cases would replace this resolver with a primary
+ * bean; none does today.
  */
 @Component
 class DefaultExchangeRootResolver(

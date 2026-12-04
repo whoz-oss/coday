@@ -309,10 +309,10 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
         }
 
         // -------------------------------------------------------------------------
-        // {{NAMESPACE_CONFIG_PATH}} token substitution in parameters
+        // {{NAMESPACE_CONFIG_PATH}} token: kept raw, resolved per run by NamespaceConfigPathRunIntegration
         // -------------------------------------------------------------------------
 
-        "findByNamespaceId substitutes the NAMESPACE_CONFIG_PATH token in parameters" {
+        "the filesystem cache keeps the raw NAMESPACE_CONFIG_PATH token in parameters" {
             val root = tempDir()
             writeYaml(
                 integrationsDir(root),
@@ -330,31 +330,10 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
 
             val result = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single()
 
-            result.parameters?.get("workingDirectory")?.textValue() shouldBe "${root}/../.."
+            result.parameters?.get("workingDirectory")?.textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}/../.."
         }
 
-        "findByNamespaceId does not normalize the substituted path -- '..' is left literal" {
-            val root = tempDir()
-            writeYaml(
-                integrationsDir(root),
-                "bash.yaml",
-                integrationYaml(
-                    name = "BASH_repo",
-                    integrationType = "BASH",
-                    parameters = "  script: \"{{NAMESPACE_CONFIG_PATH}}/../scripts/build.sh\"",
-                ),
-            )
-
-            val delegate = mockk<IntegrationConfigRepository>()
-            val nsRepo = nsRepoWith(namespaceId, root.toString())
-            every { delegate.findByNamespaceId(namespaceId) } returns emptyList()
-
-            val result = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single()
-
-            result.parameters?.get("script")?.textValue() shouldBe "$root/../scripts/build.sh"
-        }
-
-        "findByNamespaceId substitutes the token embedded in an array element (MCP args case)" {
+        "the raw token is kept whatever the nesting: embedded in a string, an array element, an array of objects" {
             val root = tempDir()
             writeYaml(
                 integrationsDir(root),
@@ -363,33 +342,12 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
                     appendLine("name: MCP_repo")
                     appendLine("integrationType: MCP_STDIO")
                     appendLine("parameters:")
+                    appendLine("  script: \"{{NAMESPACE_CONFIG_PATH}}/../scripts/build.sh\"")
                     appendLine("  args:")
                     appendLine("    - --flag")
                     appendLine("    - \"--config={{NAMESPACE_CONFIG_PATH}}/settings.json\"")
-                },
-            )
-
-            val delegate = mockk<IntegrationConfigRepository>()
-            val nsRepo = nsRepoWith(namespaceId, root.toString())
-            every { delegate.findByNamespaceId(namespaceId) } returns emptyList()
-
-            val result = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single()
-
-            result.parameters?.get("args")?.get(1)?.textValue() shouldBe "--config=$root/settings.json"
-        }
-
-        "findByNamespaceId substitutes the token nested in an array of objects (BASH tools[].command case)" {
-            val root = tempDir()
-            writeYaml(
-                integrationsDir(root),
-                "bash.yaml",
-                buildString {
-                    appendLine("name: BASH_repo")
-                    appendLine("integrationType: BASH")
-                    appendLine("parameters:")
                     appendLine("  tools:")
                     appendLine("    - name: build")
-                    appendLine("      description: Builds the project")
                     appendLine("      command: \"{{NAMESPACE_CONFIG_PATH}}/../scripts/build.sh\"")
                 },
             )
@@ -398,10 +356,12 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
             val nsRepo = nsRepoWith(namespaceId, root.toString())
             every { delegate.findByNamespaceId(namespaceId) } returns emptyList()
 
-            val result = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single()
+            val parameters = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single().parameters
 
-            result.parameters?.get("tools")?.get(0)?.get("command")?.textValue() shouldBe "$root/../scripts/build.sh"
-            result.parameters?.get("tools")?.get(0)?.get("name")?.textValue() shouldBe "build"
+            parameters?.get("script")?.textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}/../scripts/build.sh"
+            parameters?.get("args")?.get(1)?.textValue() shouldBe "--config={{NAMESPACE_CONFIG_PATH}}/settings.json"
+            parameters?.get("tools")?.get(0)?.get("command")?.textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}/../scripts/build.sh"
+            parameters?.get("tools")?.get(0)?.get("name")?.textValue() shouldBe "build"
         }
 
         "findByNamespaceId maps authSettingName from YAML" {
@@ -447,7 +407,7 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
             result.description shouldBe "{{NAMESPACE_CONFIG_PATH}}"
         }
 
-        "findByNamespaceId resolves configPath from the cache root, not from a nested file's parent directory" {
+        "findByNamespaceId keeps the token in a nested file's parameters as written, whatever the directory it sits in" {
             val root = tempDir()
             val nested = integrationsDir(root).resolve("team-a").also { Files.createDirectories(it) }
             writeYaml(
@@ -466,8 +426,8 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
 
             val result = buildRepo(delegate, nsRepo).findByNamespaceId(namespaceId).single()
 
-            // must resolve to the namespace configPath (root), NOT to integrations/ or integrations/team-a/
-            result.parameters?.get("path")?.textValue() shouldBe "$root/x"
+            // The cache substitutes nothing: neither root, integrations/ nor integrations/team-a/ appears.
+            result.parameters?.get("path")?.textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}/x"
         }
 
         "findByNamespaceId leaves parameters without the token unchanged" {
@@ -652,18 +612,18 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
             result.single().source shouldBe IntegrationConfigSource.FILESYSTEM
         }
 
-        "two namespaces defining an integration with the same name get distinct ids, each resolving to its own definition" {
+        "two namespaces defining an integration with the same name get distinct ids, each keeping its own definition" {
             val root1 = tempDir()
             val root2 = tempDir()
             writeYaml(
                 integrationsDir(root1),
                 "jira.yaml",
-                integrationYaml("JIRA", "JIRA", parameters = "  baseUrl: https://ns1.atlassian.net\n  path: \"{{NAMESPACE_CONFIG_PATH}}/x\""),
+                integrationYaml("JIRA", "JIRA", parameters = "  baseUrl: https://ns1.atlassian.net"),
             )
             writeYaml(
                 integrationsDir(root2),
                 "jira.yaml",
-                integrationYaml("JIRA", "JIRA", parameters = "  baseUrl: https://ns2.atlassian.net\n  path: \"{{NAMESPACE_CONFIG_PATH}}/x\""),
+                integrationYaml("JIRA", "JIRA", parameters = "  baseUrl: https://ns2.atlassian.net"),
             )
 
             val nsId1 = UUID.randomUUID()
@@ -697,13 +657,11 @@ class FilesystemIntegrationConfigRepositoryUnitSpec :
             found1 shouldHaveSize 1
             found1.single().namespaceId shouldBe nsId1
             found1.single().parameters?.get("baseUrl")?.textValue() shouldBe "https://ns1.atlassian.net"
-            found1.single().parameters?.get("path")?.textValue() shouldBe "$root1/x"
 
             val found2 = repo.findByIds(listOf(id2), false)
             found2 shouldHaveSize 1
             found2.single().namespaceId shouldBe nsId2
             found2.single().parameters?.get("baseUrl")?.textValue() shouldBe "https://ns2.atlassian.net"
-            found2.single().parameters?.get("path")?.textValue() shouldBe "$root2/x"
 
             repo.findByIds(listOf(id1, id2), false).map { it.id to it.parameters?.get("baseUrl")?.textValue() } shouldContainExactlyInAnyOrder
                 listOf(id1 to "https://ns1.atlassian.net", id2 to "https://ns2.atlassian.net")

@@ -7,7 +7,7 @@ the target project's `.editorconfig` applies) on the Kotlin files of a configure
 
 | Key                | Required | Description                                                                                   |
 |--------------------|----------|-----------------------------------------------------------------------------------------------|
-| `projectDirectory` | yes      | Absolute path of the project. No file outside it can be reached. Accepts `{{CASE_EXCHANGE}}`. |
+| `projectDirectory` | yes      | Absolute path of the project. No file outside it can be reached. Accepts `{{NAMESPACE_CONFIG_PATH}}` (which follows the case's Git worktree when it has one) and `{{CASE_EXCHANGE}}` (the case's own files). |
 
 An invalid config (missing, relative or nonexistent `projectDirectory`) registers no tool and logs an error.
 

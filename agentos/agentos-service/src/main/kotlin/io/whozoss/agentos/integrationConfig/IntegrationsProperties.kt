@@ -80,7 +80,8 @@ data class IntegrationsProperties(
      * ## Which keys count
      *
      * A key must match `[A-Z][A-Z0-9_]*`. A key that does not, and a key that collides with a token that has
-     * a meaning of its own (`CASE_EXCHANGE`, `NAMESPACE_EXCHANGE`, `NAMESPACE_CONFIG_PATH`), is ignored with a
+     * a meaning of its own (`CASE_EXCHANGE`, `NAMESPACE_EXCHANGE`, `NAMESPACE_CONFIG_PATH`, the last one resolved per
+     * run by [NamespaceConfigPathRunIntegration]), is ignored with a
      * warning logged once, at startup. A key whose value is blank (the environment variable is not set) is
      * kept: an integration that uses it is left out of the run rather than handed the literal token.
      *

@@ -47,16 +47,16 @@ object ExchangeIntegrationTypes {
      * `case-exchange__*` tools are rooted at. One vocabulary for the operator configuring an
      * integration and for the model reading a tool name.
      *
-     * They name the exchange root itself, with no cleverness about Git. In an equipped family the
-     * worktree is `repo/` underneath (see `docs/git-workspaces.md`), so an integration that must
-     * run inside it writes `{{CASE_EXCHANGE}}/repo`. A token whose value silently changed meaning
-     * depending on whether Git workspaces are enabled would be the kind of implicit behaviour this
-     * codebase avoids elsewhere.
+     * They name an exchange directory and nothing else. Every case has its own exchange, whether its
+     * family is equipped with a Git worktree or not: the worktree is not in it. An integration that must
+     * run in the code writes `{{NAMESPACE_CONFIG_PATH}}`, which follows the case's worktree when it has
+     * one (see [io.whozoss.agentos.integrationConfig.NamespaceConfigPathResolver]), and `{{CASE_EXCHANGE}}`
+     * for the case's own files.
      *
-     * They share the `{{TOKEN}}` spelling of
-     * [io.whozoss.agentos.plugin.filesystem.NAMESPACE_CONFIG_PATH_TOKEN] but not its lifecycle:
-     * that one is resolved once, when a filesystem YAML config is loaded; these are resolved on
-     * every run, for configs of every origin, because the case directory only exists per run.
+     * They share the `{{TOKEN}}` spelling and the lifecycle of
+     * [io.whozoss.agentos.plugin.filesystem.NAMESPACE_CONFIG_PATH_TOKEN]: both are resolved on every
+     * run, for configs of every origin, each by its own customizer, because what they stand for (the
+     * case directory here) only exists per run.
      */
     const val CASE_EXCHANGE_TOKEN = "{{CASE_EXCHANGE}}"
     const val NAMESPACE_EXCHANGE_TOKEN = "{{NAMESPACE_EXCHANGE}}"

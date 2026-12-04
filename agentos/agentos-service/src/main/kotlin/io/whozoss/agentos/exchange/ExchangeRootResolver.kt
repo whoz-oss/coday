@@ -7,9 +7,10 @@ import java.util.UUID
 /**
  * Where a case's Exchange files live, for the REST API and the agent tools alike.
  *
- * Without an optional environment, [DefaultExchangeRootResolver] returns each case's own
- * date-sharded directory, exactly as before this contract existed. An environment that shares a
- * directory between cases (a Git workspace, for a case family) provides its own implementation.
+ * [DefaultExchangeRootResolver] returns each case's own date-sharded directory, and it is the only
+ * implementation: a Git workspace is a separate concern (see `io.whozoss.agentos.git.CaseWorkspaceResolver`)
+ * and no longer takes part in resolving where a case's files are. The contract stays an interface for a
+ * provider that would need to share a directory between cases.
  */
 interface ExchangeRootResolver {
     fun resolve(case: Case): ResolvedExchangeRoot

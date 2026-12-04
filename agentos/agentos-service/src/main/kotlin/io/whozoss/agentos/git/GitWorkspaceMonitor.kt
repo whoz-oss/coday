@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 )
 class GitWorkspaceMonitor(
     private val bindings: CaseResourceBindingService,
-    private val roots: GitExchangeRootResolver,
+    private val workspaces: CaseWorkspaceResolver,
     private val statuses: GitWorkspaceStatusService,
     private val executor: GitWorkRunner = GitWorkRunner { it.run() },
     private val meterRegistry: MeterRegistry = SimpleMeterRegistry(),
@@ -72,7 +72,7 @@ class GitWorkspaceMonitor(
 
     private fun observe(binding: CaseResourceBinding) {
         try {
-            val repository = roots.resolveGit(binding.rootCaseId).repositoryPath.toAbsolutePath().normalize()
+            val repository = workspaces.of(binding).worktreePath
             // The service records an unavailable status rather than throwing: count both.
             if (statuses.refresh(binding, repository).summary?.error != null) countError()
         } catch (e: Exception) {

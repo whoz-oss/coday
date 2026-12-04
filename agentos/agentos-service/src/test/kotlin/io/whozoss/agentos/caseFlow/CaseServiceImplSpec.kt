@@ -40,9 +40,9 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.git.CaseResourceBinding
 import io.whozoss.agentos.git.CaseResourceStatus
+import io.whozoss.agentos.git.CaseWorkspace
+import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.git.GitCaseLaunchGate
-import io.whozoss.agentos.git.GitExchangeRoot
-import io.whozoss.agentos.git.GitExchangeRootResolver
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.git.InMemoryCaseResourceBindingService
 import io.whozoss.agentos.git.WorkspaceLifecycleLocks
@@ -687,7 +687,7 @@ class CaseServiceImplSpec :
             bindings: InMemoryCaseResourceBindingService,
         ): GitCaseLaunchGate =
             GitCaseLaunchGate(
-                GitExchangeRootResolver(
+                CaseWorkspaceResolver(
                     repository,
                     bindings,
                     ExchangeStorageService(
@@ -733,7 +733,7 @@ class CaseServiceImplSpec :
                     val repository = InMemoryCaseRepository()
                     val case = repository.save(Case(namespaceId = namespaceId, status = status))
                     val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
-                    val roots = mockk<GitExchangeRootResolver>()
+                    val roots = mockk<CaseWorkspaceResolver>()
                     val binding =
                         if (withWorkspace) {
                             CaseResourceBinding(
@@ -745,7 +745,7 @@ class CaseServiceImplSpec :
                         } else {
                             null
                         }
-                    every { roots.resolveGit(case.id) } returns GitExchangeRoot(Path.of("/tmp/case"), binding, case.id)
+                    every { roots.resolve(case.id) } returns binding?.let { CaseWorkspace(it, Path.of("/tmp/case/repo")) }
                     val agent = finishingAgent()
                     val service =
                         buildService(
@@ -835,17 +835,16 @@ class CaseServiceImplSpec :
                     }
                 }
             val repository = InMemoryCaseRepository()
-            val roots = mockk<GitExchangeRootResolver>()
-            every { roots.resolveGit(any<UUID>()) } returns
-                GitExchangeRoot(
-                    Path.of("/tmp/case"),
+            val roots = mockk<CaseWorkspaceResolver>()
+            every { roots.resolve(any<UUID>()) } returns
+                CaseWorkspace(
                     CaseResourceBinding(
                         rootCaseId = rootId,
                         namespaceId = namespaceId,
                         integrationConfigId = UUID.randomUUID(),
                         status = CaseResourceStatus.READY,
                     ),
-                    rootId,
+                    Path.of("/tmp/case/repo"),
                 )
             val gate = GitCaseLaunchGate(roots, repository)
             val agent = finishingAgent()

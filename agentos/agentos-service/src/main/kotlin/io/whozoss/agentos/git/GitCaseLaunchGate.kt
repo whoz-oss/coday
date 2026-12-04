@@ -26,38 +26,38 @@ import java.util.UUID
 @Component
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class GitCaseLaunchGate(
-    private val exchangeRootResolver: GitExchangeRootResolver,
+    private val workspaces: CaseWorkspaceResolver,
     private val caseRepository: CaseRepository,
 ) : CaseLaunchGate {
     override fun launchDecision(caseId: UUID): LaunchDecision {
         // A lookup failure propagates. Answering Wait would park the turn of any case,
         // equipped or not, with nothing left to resume it; the case service reports it instead.
-        val resolved = exchangeRootResolver.resolveGit(caseId)
+        val workspace = workspaces.resolve(caseId)
 
         // A terminal case with a binding must not run: the workspace may still exist but the
         // case itself is closed. Refuse rather than Wait so the caller cleans up immediately.
-        if (resolved.binding != null && caseRepository.findById(caseId)?.status?.isTerminal() != false) {
+        if (workspace != null && caseRepository.findById(caseId)?.status?.isTerminal() != false) {
             return LaunchDecision.Refuse("Case $caseId is in a terminal status and cannot run")
         }
 
         return when {
-            resolved.isPending -> {
-                val status = resolved.binding?.status
-                logger.info { "Case $caseId is waiting for workspace ${resolved.binding?.id} ($status)" }
-                LaunchDecision.Wait("Workspace ${resolved.binding?.id} is $status")
+            workspace == null -> LaunchDecision.Admit
+            workspace.isPending -> {
+                val status = workspace.binding.status
+                logger.info { "Case $caseId is waiting for workspace ${workspace.binding.id} ($status)" }
+                LaunchDecision.Wait("Workspace ${workspace.binding.id} is $status")
             }
-            resolved.isUsable -> LaunchDecision.Admit
+            workspace.isUsable -> LaunchDecision.Admit
             else -> {
                 // FAILED, DELETING, REMOVED, or any other non-usable, non-pending state.
                 // These will never become usable on their own: refuse immediately.
-                val status = resolved.binding?.status
-                LaunchDecision.Refuse("Workspace ${resolved.binding?.id} is $status and cannot be used")
+                LaunchDecision.Refuse("Workspace ${workspace.binding.id} is ${workspace.binding.status} and cannot be used")
             }
         }
     }
 
     override fun withAdmission(caseId: UUID, onAvailable: () -> Unit, action: () -> Unit) {
-        val rootId = exchangeRootResolver.resolveGit(caseId).binding?.rootCaseId
+        val rootId = workspaces.resolve(caseId)?.ownerCaseId
         if (rootId == null) action()
         else WorkspaceLifecycleLocks.tryWithRoot(
             rootId,
@@ -72,14 +72,14 @@ class GitCaseLaunchGate(
      */
     override fun keepOpenOnShutdown(caseId: UUID): Boolean =
         try {
-            exchangeRootResolver.resolveGit(caseId).binding != null
+            workspaces.resolve(caseId) != null
         } catch (e: ResourceNotFoundException) {
             logger.debug { "Case $caseId no longer exists at shutdown: ${e.message}" }
             false
         }
 
     override fun requireAccepting(caseId: UUID) {
-        exchangeRootResolver.resolveGit(caseId).binding?.let { binding ->
+        workspaces.resolve(caseId)?.binding?.let { binding ->
             if (binding.status.isRemovalStarted) {
                 throw ConflictException("The workspace is being removed or has been removed")
             }
@@ -97,7 +97,7 @@ class GitCaseLaunchGate(
      * run again, so we block only on the resource lifecycle — not on the case status.
      */
     override fun requireReopenable(caseId: UUID) {
-        exchangeRootResolver.resolveGit(caseId).binding?.let { binding ->
+        workspaces.resolve(caseId)?.binding?.let { binding ->
             if (binding.status.isRemovalStarted) {
                 throw ConflictException("The workspace is being removed or has been removed")
             }
