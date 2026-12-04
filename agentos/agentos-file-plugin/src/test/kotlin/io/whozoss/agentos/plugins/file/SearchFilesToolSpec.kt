@@ -1,9 +1,11 @@
 package io.whozoss.agentos.plugins.file
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.plugins.file.tools.SearchFilesTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.nio.file.Files
@@ -15,6 +17,16 @@ import kotlin.io.path.writeText
 class SearchFilesToolSpec : StringSpec() {
     private lateinit var tempDir: Path
     private val ctx = ToolContext(UUID.randomUUID(), null, null, emptyList())
+
+    /**
+     * The ripgrep search and the NIO one, which must give the same output. Each test writes its files again for
+     * the second one, so the directory is emptied in between. Where ripgrep is not installed, both are NIO.
+     */
+    private fun bothSearches(): Sequence<SearchFilesTool> =
+        sequenceOf<String?>("rg", null).map { ripgrep ->
+            tempDir.toFile().listFiles()?.forEach { it.deleteRecursively() }
+            SearchFilesTool(tempDir, ripgrep = ripgrep)
+        }
 
     init {
         beforeEach {
@@ -77,33 +89,94 @@ class SearchFilesToolSpec : StringSpec() {
             result.output shouldBe "No matching files found."
         }
 
-        "smart return - small total size should return content with headers" {
+        "a name search returns the matching paths, sorted, without their content" {
             val tool = SearchFilesTool(tempDir)
-            tempDir.resolve("small1.txt").writeText("Content 1")
             tempDir.resolve("small2.txt").writeText("Content 2")
+            tempDir.resolve("small1.txt").writeText("Content 1")
 
             val result = tool.execute(SearchFilesTool.Input(fileName = "small"), ctx)
 
             result.success shouldBe true
-            result.output shouldContain "=== small1.txt ==="
-            result.output shouldContain "Content 1"
-            result.output shouldContain "=== small2.txt ==="
-            result.output shouldContain "Content 2"
+            result.output shouldBe "small1.txt\nsmall2.txt"
         }
 
-        "smart return - large total size should return paths only" {
+        "a name search past 200 paths shows the first ones and gives the total" {
             val tool = SearchFilesTool(tempDir)
-            val largeContent = "x".repeat(150 * 1024) // 150 KB
-            tempDir.resolve("large1.txt").writeText(largeContent)
-            tempDir.resolve("large2.txt").writeText(largeContent)
+            (1..250).forEach { tempDir.resolve("item-%03d.txt".format(it)).writeText("x") }
 
-            val result = tool.execute(SearchFilesTool.Input(fileName = "large"), ctx)
+            val result = tool.execute(SearchFilesTool.Input(fileName = "item"), ctx)
 
             result.success shouldBe true
-            result.output shouldContain "large1.txt"
-            result.output shouldContain "large2.txt"
-            result.output shouldNotContain "==="
-            result.output shouldNotContain "xxx"
+            val lines = result.output.lines()
+            lines.take(SearchFilesTool.MAX_PATHS) shouldBe (1..SearchFilesTool.MAX_PATHS).map { "item-%03d.txt".format(it) }
+            lines.last() shouldStartWith "[truncated] 250 matching files; the first ${SearchFilesTool.MAX_PATHS} are shown."
+        }
+
+        "a content search returns each matching line as path:line:text, sorted by path then line" {
+            for (tool in bothSearches()) {
+                Files.createDirectories(tempDir.resolve("src/a"))
+                tempDir.resolve("src/a/Second.kt").writeText("val x = 1\nfun target() = x\n")
+                tempDir.resolve("src/First.kt").writeText("// TARGET here\nval y = 2\n    target(y)\n")
+                tempDir.resolve("src/Other.kt").writeText("nothing\n")
+
+                val result = tool.execute(SearchFilesTool.Input(fileContent = "target"), ctx)
+
+                result.success shouldBe true
+                result.output shouldBe
+                    "src/First.kt:1:// TARGET here\n" +
+                    "src/First.kt:3:    target(y)\n" +
+                    "src/a/Second.kt:2:fun target() = x"
+            }
+        }
+
+        "a content search past 100 lines shows the first ones and gives the totals" {
+            for (tool in bothSearches()) {
+                listOf("a.txt", "b.txt", "c.txt").forEach { name ->
+                    tempDir.resolve(name).writeText((1..50).joinToString("\n") { "match $it" })
+                }
+
+                val result = tool.execute(SearchFilesTool.Input(fileContent = "match"), ctx)
+
+                result.success shouldBe true
+                val lines = result.output.lines()
+                lines shouldHaveSize SearchFilesTool.MAX_MATCHES + 1
+                lines.first() shouldBe "a.txt:1:match 1"
+                lines[SearchFilesTool.MAX_MATCHES - 1] shouldBe "b.txt:50:match 50"
+                lines.last() shouldStartWith "[truncated] 150 matching lines in 3 files; the first ${SearchFilesTool.MAX_MATCHES} are shown."
+            }
+        }
+
+        "a long matching line is cut, a line break of a CRLF file is left out" {
+            for (tool in bothSearches()) {
+                tempDir.resolve("min.js").writeText("needle" + "y".repeat(5000) + "\r\nneedle again\r\n")
+
+                val result = tool.execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
+
+                result.success shouldBe true
+                val lines = result.output.lines()
+                lines[0] shouldBe "min.js:1:" + ("needle" + "y".repeat(5000)).take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
+                lines[1] shouldBe "min.js:2:needle again"
+            }
+        }
+
+        "a colon in a file name does not shift the line number" {
+            for (tool in bothSearches()) {
+                tempDir.resolve("a:12:b.txt").writeText("first\nthe needle\n")
+
+                val result = tool.execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
+
+                result.output shouldBe "a:12:b.txt:2:the needle"
+            }
+        }
+
+        "a text spanning several lines is reported on the line where it starts" {
+            val tool = SearchFilesTool(tempDir)
+            tempDir.resolve("multi.txt").writeText("one\ntwo start\nend three\n")
+
+            val result = tool.execute(SearchFilesTool.Input(fileContent = "start\nend"), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "multi.txt:2:two start"
         }
 
         "fileTypes filter should restrict by extension" {
@@ -286,7 +359,8 @@ class SearchFilesToolSpec : StringSpec() {
                     val result = tool.execute(input, ctx)
                     result.success shouldBe true
                     result.output shouldContain "config.txt"
-                    result.output shouldContain "public data"
+                    // A name search lists paths; a content search shows the matching line.
+                    if (input.fileContent != null) result.output shouldContain "public data"
                     result.output shouldNotContain "private metadata"
                     result.output shouldNotContain ".git"
                     result.output shouldNotContain "config-link"

@@ -13,7 +13,13 @@ import java.nio.file.Path
 import kotlin.io.path.fileSize
 
 /**
- * Read content from a text file.
+ * Read a text file, one window of numbered lines per call.
+ *
+ * Each line comes prefixed with its 1-based number and a tab, so that the model can quote `path:line` and come
+ * back to a precise place. A call returns at most [MAX_LINES] lines and about [MAX_OUTPUT_CHARS] characters, a
+ * line longer than [MAX_LINE_CHARS] is cut, and a `[truncated]` notice gives the next `startLine` whenever the
+ * window stops before the end of the file. Lines are split on `\n` only: a `\r` stays at the end of its line, so
+ * the text after the tab is exactly the file's and can be used as is in a patch.
  *
  * Text files only (UTF-8). Binary files return "[binary or unreadable file]".
  * For images and PDFs use [ReadAsImageTool]; for Word (.docx) use [ReadDocumentTool];
@@ -28,18 +34,35 @@ class ReadFileTool(
     companion object {
         private const val IO_TIMEOUT = 30L
         private const val DEFAULT_READ_MAX_SIZE = 10L * 1024 * 1024 // 10 MB
+
+        /** Lines of one call, the usual default window of coding agents' read tools. */
+        const val MAX_LINES = 2000
+
+        /** Characters of one call, the budget of [ReadDocumentTool] and [ReadSpreadsheetTool]. */
+        const val MAX_OUTPUT_CHARS = 100_000
+
+        /** Characters kept of one line: a minified file is one line, which would otherwise fill the whole budget. */
+        const val MAX_LINE_CHARS = 2000
+
+        private const val LINE_CUT = "…[line truncated]"
+        private const val BINARY = "[binary or unreadable file]"
+        private const val EMPTY = "[empty file]"
     }
 
     override val name: String = if (configName != null) "${configName}__readFile" else "FILES__readFile"
 
     override val description: String =
         """
-        Read content from a text file. Use searchFiles to find files.
+        Read a text file. Each line comes prefixed with its number and a tab ("12<tab>..."): the prefix is not part
+        of the file, leave it out of any edit. At most $MAX_LINES lines or ~$MAX_OUTPUT_CHARS characters per call, and
+        lines longer than $MAX_LINE_CHARS characters are cut: pass "startLine" and "lineCount" to read another part, as
+        instructed by the [truncated] notice. When you know which part you need, read only that part.
+        To find where something is, use searchFiles first.
         Text files only (UTF-8). For images and PDFs use readAsImage; for Word (.docx) use
         readDocument; for Excel spreadsheets (.xlsx) use readSpreadsheet.
         """.trimIndent()
 
-    override val version: String = "1.0.0"
+    override val version: String = "1.1.0"
 
     override val paramType: Class<Input> = Input::class.java
 
@@ -53,6 +76,16 @@ class ReadFileTool(
                 "filePath": {
                     "type": "string",
                     "description": "Relative file path (e.g. \"src/main.ts\", \"README.md\")"
+                },
+                "startLine": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based number of the first line to read. Default 1."
+                },
+                "lineCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Number of lines to read, at most $MAX_LINES. Default: up to $MAX_LINES."
                 }
             },
             "required": ["filePath"],
@@ -62,6 +95,8 @@ class ReadFileTool(
 
     data class Input(
         val filePath: String = "",
+        val startLine: Int? = null,
+        val lineCount: Int? = null,
     )
 
     override suspend fun execute(
@@ -71,7 +106,13 @@ class ReadFileTool(
         val params = input ?: Input()
 
         return try {
-            val content = runIOWithTimeout(IO_TIMEOUT) { readFile(params.filePath) }
+            require(params.startLine == null || params.startLine >= 1) {
+                "\"startLine\" must be at least 1 (got ${params.startLine})."
+            }
+            require(params.lineCount == null || params.lineCount >= 1) {
+                "\"lineCount\" must be at least 1 (got ${params.lineCount})."
+            }
+            val content = runIOWithTimeout(IO_TIMEOUT) { readFile(params) }
             ToolExecutionResult.success(content)
         } catch (e: TimeoutCancellationException) {
             ToolExecutionResult.error(
@@ -94,24 +135,63 @@ class ReadFileTool(
         }
     }
 
-    private fun readFile(filePath: String): String {
+    private fun readFile(params: Input): String {
         val resolver = BoundaryPathResolver(projectRoot, denyPatterns)
-        val resolved = resolver.resolve(filePath, createIntent = false)
+        val resolved = resolver.resolve(params.filePath, createIntent = false)
 
         // Check file size
         val size = resolved.fileSize()
         if (size > readMaxSizeBytes) {
             throw IllegalArgumentException(
-                "File exceeds maximum size of ${readMaxSizeBytes / 1024 / 1024} MB: $filePath",
+                "File exceeds maximum size of ${readMaxSizeBytes / 1024 / 1024} MB: ${params.filePath}",
             )
         }
 
         // Try to read as UTF-8 text
-        return try {
-            Files.readString(resolved, StandardCharsets.UTF_8)
-        } catch (e: MalformedInputException) {
-            "[binary or unreadable file]"
-        }
+        val content =
+            try {
+                Files.readString(resolved, StandardCharsets.UTF_8)
+            } catch (e: MalformedInputException) {
+                return BINARY
+            }
+        return numberedWindow(
+            content = content,
+            filePath = params.filePath,
+            startLine = params.startLine ?: 1,
+            lineCount = minOf(params.lineCount ?: MAX_LINES, MAX_LINES),
+        )
     }
 
+    private fun numberedWindow(
+        content: String,
+        filePath: String,
+        startLine: Int,
+        lineCount: Int,
+    ): String {
+        // A final "\n" ends the last line, it does not start a new one.
+        val lines = if (content.isEmpty()) emptyList() else content.removeSuffix("\n").split('\n')
+        if (lines.isEmpty() && startLine == 1) return EMPTY
+        require(startLine <= lines.size) { "startLine $startLine out of range: $filePath has ${lines.size} line(s)." }
+
+        val out = StringBuilder()
+        val lastWanted = minOf(lines.size, startLine - 1 + lineCount)
+        var next = startLine
+        while (next <= lastWanted) {
+            val line = lines[next - 1]
+            val shown = if (line.length > MAX_LINE_CHARS) line.clampedToLength(MAX_LINE_CHARS) + LINE_CUT else line
+            val entry = "$next\t$shown"
+            if (out.isNotEmpty() && out.length + 1 + entry.length > MAX_OUTPUT_CHARS) break
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(entry)
+            next++
+        }
+        val lastShown = next - 1
+        if (lastShown < lines.size) {
+            out.append(
+                "\n[truncated] lines $startLine-$lastShown of ${lines.size} shown; " +
+                    "call again with startLine=${lastShown + 1} to continue.",
+            )
+        }
+        return out.toString()
+    }
 }

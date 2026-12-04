@@ -27,7 +27,7 @@ internal fun String.withScopeGuidance(guidance: String?): String =
  * every request of every run of the agent carrying that description, rather than the cosmetic
  * truncation this clamp is for.
  */
-private fun String.clampedToLength(limit: Int): String = take(limit).trimEnd { it.isHighSurrogate() }
+internal fun String.clampedToLength(limit: Int): String = take(limit).trimEnd { it.isHighSurrogate() }
 
 /**
  * The longest scope guidance appended to a description.

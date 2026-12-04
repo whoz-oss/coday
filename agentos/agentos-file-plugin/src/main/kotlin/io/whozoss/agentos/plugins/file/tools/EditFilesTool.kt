@@ -91,7 +91,7 @@ class EditFilesTool(
                                     "properties": {
                                         "oldPart": {
                                             "type": "string",
-                                            "description": "Existing content to replace (must be unique and at least 15 chars)."
+                                            "description": "Existing content to replace, exactly as in the file, without the line numbers readFile shows (must be unique and at least 15 chars)."
                                         },
                                         "newPart": {
                                             "type": "string",
