@@ -146,6 +146,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       researchResumptionFeedback: signal(null),
       retryingStepId: signal(null),
       retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
       continuingAgentStepIds: signal(new Set<string>()),
       continueAgentFeedback: signal(null),
     }
@@ -185,6 +187,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       researchResumptionFeedback: signal(null),
       retryingStepId: signal(null),
       retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
       continuingAgentStepIds: signal(new Set<string>()),
       continueAgentFeedback: signal(null),
     }

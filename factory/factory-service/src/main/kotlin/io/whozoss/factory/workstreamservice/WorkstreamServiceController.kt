@@ -72,7 +72,6 @@ class WorkstreamServiceController(
     private val sessionProperties: SessionProperties,
 ) {
 
-
     // ----- reads ---------------------------------------------------------
 
     @GetMapping("/workflows", produces = [MediaType.APPLICATION_JSON_VALUE])

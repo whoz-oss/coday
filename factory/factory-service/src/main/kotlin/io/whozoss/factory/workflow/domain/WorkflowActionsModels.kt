@@ -25,6 +25,9 @@ object WorkflowActionTypes {
     const val CONTINUE_AGENT = "continue_agent"
     const val CONTINUE_COST = "continue_cost"
     const val STOP_COST = "stop_cost"
+    const val CONTINUE_CORRECTION = "continue_correction"
+    const val STOP_CORRECTION = "stop_correction"
+    const val RECHECK_CI = "recheck_ci"
 }
 
 /** Stable `code` values of a [WorkflowBlockerDto]. */
@@ -51,6 +54,7 @@ object WorkflowBlockerCodes {
  * to [type]:
  *  * `reply` -> [interactionId] (+ [stepId], [questionEventId] when projected),
  *  * `retry` -> [stepId],
+ *  * `continue_correction` / `stop_correction` / `recheck_ci` -> [interactionId], [stepId] and instance revision,
  *  * `continue_agent` -> [stepId], [attemptId], [caseId], [pauseEventId], with the attempt revision,
  *  * `cancel_attempt` -> [attemptId] (+ [stepId], [caseId]),
  *  * `continue_cost` / `stop_cost` -> [caseId].

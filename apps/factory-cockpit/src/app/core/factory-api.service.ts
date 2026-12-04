@@ -1,7 +1,14 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionDecision,
+  GetActionsResponse,
+  ParentRunDetail,
+  WorkflowBlocker,
+} from './models'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -243,6 +250,26 @@ export interface RelaunchWorkflowRunRequest {
 export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
   sourceWorkflowId: string
   namespaceId: string
+}
+
+export interface CorrectionDecisionRequest {
+  namespaceId: string
+  interactionId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
+
+export interface CorrectionDecisionResponse {
+  workflowId: string
+  interactionId: string
+  decision: CorrectionDecision
+  evidenceId: string
+  revision: number
+  status: string
+  idempotent: boolean
+  submissionId?: string
+  queued?: boolean
 }
 
 /** Body of a governed research-resumption command. */
@@ -623,6 +650,21 @@ export class FactoryApiService {
       {},
       namespaceId
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
+  }
+
+  decideCorrection(
+    workflowId: string,
+    payload: CorrectionDecisionRequest,
+    idempotencyKey: string
+  ): Observable<CorrectionDecisionResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<CorrectionDecisionResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
   }
 
   /**

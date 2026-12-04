@@ -458,7 +458,7 @@ class NeedsResearchRouter(
             append("do not reuse identifiers of the previous attempt. Submit NEEDS_RESEARCH again only if a blocker remains.")
         }
 
-    /** Reuses the frozen envelope with the successor's brief hash and any new execution pin. */
+    /** Keeps the predecessor envelope verbatim unless the brief changed, in which case only its hash/number are re-pinned. */
     private fun successorEnvelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int, stepExecutionId: String? = null): String? =
         SuccessorAttempts.envelope(predecessor, brief, attemptNumber, stepExecutionId)
 

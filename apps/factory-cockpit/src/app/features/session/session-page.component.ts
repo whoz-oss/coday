@@ -31,6 +31,7 @@ import {
   ActionBarComponent,
   AgentQuestionAnswerIntent,
   ContinueAgentIntent,
+  CorrectionDecisionIntent,
   CancelIntent,
   ReplyIntent,
   ResearchResumptionIntent,
@@ -319,6 +320,11 @@ export class SessionPageComponent implements OnDestroy {
       },
       this.currentNamespaceId()
     )
+  }
+
+  protected onCorrectionDecision(intent: CorrectionDecisionIntent): void {
+    const id = this.effectiveRunId()
+    if (id) this.store.decideCorrection(id, intent, this.currentNamespaceId())
   }
 
   protected onSubCaseRetry(intent: RetryIntent): void {

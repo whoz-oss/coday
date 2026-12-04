@@ -359,6 +359,31 @@ describe('FactoryApiService', () => {
   })
 
   describe('governed action POSTs', () => {
+    it('posts correction decisions with scoped identity and omits absent guidance', () => {
+      service
+        .decideCorrection(
+          'wf/1',
+          {
+            namespaceId: 'ns-1',
+            interactionId: 'i',
+            expectedRevision: 4,
+            decision: 'stop_correction',
+          },
+          'key-1'
+        )
+        .subscribe()
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/correction-decisions')
+      expect(request.request.body).toEqual({
+        namespaceId: 'ns-1',
+        interactionId: 'i',
+        expectedRevision: 4,
+        decision: 'stop_correction',
+      })
+      expect(request.request.headers.get('Idempotency-Key')).toBe('key-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: {} })
+    })
     it('posts a continuation with the exact body, encoded ids, namespace and idempotency key', () => {
       let result: unknown
       service
