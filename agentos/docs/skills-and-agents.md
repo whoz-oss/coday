@@ -4,8 +4,8 @@ When to create an agent, when to create a skill, and how the two combine.
 
 ## Agent or skill?
 
-An **agent** has instructions, a model and **integrations**. Integrations are the only way an agent gets tools:
-files, HTTP APIs, MCP servers such as Playwright, Git, BASH... The credentials come from the Auth Settings bound
+An **agent** has instructions, a model and **integrations**. Integrations are the only way an agent reaches
+external systems: files, HTTP APIs, MCP servers such as Playwright, Git, BASH... The credentials come from the Auth Settings bound
 to those integrations.
 
 A **skill** is a how-to: a name, a one-line description shown in the agent's catalogue, a markdown body and
