@@ -3019,6 +3019,26 @@ components:
           $ref: "#/components/schemas/ErrorDetail"
       required:
       - error
+    FailedStepRetryRequestDto:
+      type: object
+      description: Retry of a failed agent step. No other field is accepted.
+      properties:
+        namespaceId:
+          type: string
+          description: Namespace of the workflow.
+        expectedRevision:
+          type: integer
+          format: int32
+          description: "Instance revision the retry is fenced on, as advertised by\
+            \ the `retry` allowed action."
+        additionalContext:
+          type: string
+          description: "Optional information for the agent. Absent, null and blank\
+            \ all mean none. At most 4000 characters after trimming."
+          maxLength: 4000
+      required:
+      - expectedRevision
+      - namespaceId
     OracleRunRequest:
       type: object
       properties:
@@ -3069,26 +3089,6 @@ components:
       - status
       - stepId
       - workflowId
-    FailedStepRetryRequestDto:
-      type: object
-      description: Retry of a failed agent step. No other field is accepted.
-      properties:
-        namespaceId:
-          type: string
-          description: Namespace of the workflow.
-        expectedRevision:
-          type: integer
-          format: int32
-          description: "Instance revision the retry is fenced on, as advertised by\
-            \ the `retry` allowed action."
-        additionalContext:
-          type: string
-          description: "Optional information for the agent. Absent, null and blank\
-            \ all mean none. At most 4000 characters after trimming."
-          maxLength: 4000
-      required:
-      - expectedRevision
-      - namespaceId
     AgentContinuationRequestDto:
       type: object
       description: Continuation of an agent paused at its iteration limit. No other
