@@ -1,5 +1,6 @@
 package io.whozoss.durable.pipeline
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.agentos.AgentOsCaseException
 import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.agentos.AgentOsDirectory
@@ -59,15 +60,15 @@ data class SupervisorQuestionView(
     val questionId: String,
 )
 
-/** An unanswered `QuestionEvent` (`queryUser`) or `PendingConfirmationEvent` from the supervisor's AgentOS case. */
+/** An unanswered `QuestionEvent` (`queryUser`), `CONFIG_CHANGE` plan (`AGENTOS_CONFIG__propose`), or `PendingConfirmationEvent` from the supervisor's AgentOS case. */
 data class SupervisorCasePromptView(
-    /** `QUESTION` (AgentOS `QuestionEvent` from `queryUser`) or `CONFIRMATION` (AgentOS `PendingConfirmationEvent`). */
+    /** `QUESTION` (AgentOS `QuestionEvent`), `CONFIG_CHANGE` (AgentOS configuration plan card), or `CONFIRMATION` (AgentOS `PendingConfirmationEvent`). */
     val kind: String,
     /** Event id (`QuestionEvent.id` or `PendingConfirmationEvent.id`). */
     val eventId: String,
     /** Question text or confirmation description. */
     val prompt: String,
-    /** `FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE` (for `QUESTION`); null for `CONFIRMATION`. */
+    /** `FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE` (for `QUESTION`); null for `CONFIRMATION` / `CONFIG_CHANGE`. */
     val questionType: String? = null,
     /** Option buttons for `SINGLE_CHOICE` / `OPEN_CHOICE`, or default `["Yes, proceed", "No, cancel"]` for `CONFIRMATION`. */
     val options: List<String> = emptyList(),
@@ -76,6 +77,8 @@ data class SupervisorCasePromptView(
     /** For `CONFIRMATION`: the tool name awaiting confirmation and a bounded preview of its arguments. */
     val toolName: String? = null,
     val inputPreview: String? = null,
+    /** For `CONFIG_CHANGE`: the AgentOS `ConfigChangeViewDto` payload (summary, planHash, state, canApply, canReject, operations with before/after diffs, warnings). */
+    val configChange: JsonNode? = null,
 )
 
 /** [role]: user, supervisor (answers of the code), agent (answers of the AgentOS case), question (agent `queryUser`), answer (user answer), or tool (a live tool call in the AgentOS case). */
@@ -607,6 +610,37 @@ class RunSequencingService(
         return UUID.nameUUIDFromBytes("durable-watch-case|$namespaceId|${watch.id}".toByteArray()).toString()
     }
 
+    /** Applies a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) in the supervisor case, as the caller. */
+    fun applyConfigChange(
+        watchId: String?,
+        questionId: String,
+        expectedPlanHash: String,
+        secrets: Map<String, String> = emptyMap(),
+        callerOwner: String? = null,
+    ): JsonNode {
+        val cleanQuestionId = questionId.trim()
+        require(cleanQuestionId.isNotEmpty()) { "questionId is required" }
+        val cleanHash = expectedPlanHash.trim()
+        require(cleanHash.isNotEmpty()) { "expectedPlanHash is required" }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val resolved = resolveTarget(watch, callerOwner) ?: throw IllegalStateException("No supervisor agent case is configured.")
+        return cases.applyConfigChange(resolved.caseId, cleanQuestionId, resolved.owner, cleanHash, secrets)
+    }
+
+    /** Rejects a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) in the supervisor case, as the caller. */
+    fun rejectConfigChange(
+        watchId: String?,
+        questionId: String,
+        comment: String? = null,
+        callerOwner: String? = null,
+    ) {
+        val cleanQuestionId = questionId.trim()
+        require(cleanQuestionId.isNotEmpty()) { "questionId is required" }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val resolved = resolveTarget(watch, callerOwner) ?: throw IllegalStateException("No supervisor agent case is configured.")
+        cases.rejectConfigChange(resolved.caseId, cleanQuestionId, resolved.owner, comment)
+    }
+
     /** Changes the model (`modelName`) of the Supervisor agent in AgentOS and remembers the choice. */
     fun updateModel(watchId: String?, modelName: String, callerOwner: String? = null): String {
         val clean = modelName.trim()
@@ -703,6 +737,7 @@ class RunSequencingService(
             .mapTo(mutableSetOf()) { it.questionId!! }
         val resolvedConfirmationIds = events.filter { it.type == "ConfirmationResolvedEvent" && !it.pendingEventId.isNullOrBlank() }
             .mapTo(mutableSetOf()) { it.pendingEventId!! }
+        val configChangeQuestionIds = events.mapNotNull { it.configChangeQuestionId }.toSet()
 
         val fromCase = linkedMapOf<String, SupervisorMessage>()
         val openPrompts = mutableListOf<SupervisorCasePromptView>()
@@ -722,17 +757,33 @@ class RunSequencingService(
                 }
                 "QuestionEvent" -> {
                     if (event.text.isBlank()) return@forEach
-                    fromCase[id] = SupervisorMessage(id, "question", event.text.take(MESSAGE_CHARS), eventAt)
+                    val isConfigChange = id in configChangeQuestionIds
+                    if (!isConfigChange) {
+                        fromCase[id] = SupervisorMessage(id, "question", event.text.take(MESSAGE_CHARS), eventAt)
+                    }
                     if (id !in answeredQuestionIds && event.questionType != "OAUTH_AUTHORIZE") {
-                        val qType = event.questionType ?: if (event.options.isNullOrEmpty()) "FREE_TEXT" else "SINGLE_CHOICE"
-                        openPrompts += SupervisorCasePromptView(
-                            kind = "QUESTION",
-                            eventId = id,
-                            prompt = event.text.take(MESSAGE_CHARS),
-                            questionType = qType,
-                            options = event.options.orEmpty(),
-                            allowCustomAnswer = qType != "SINGLE_CHOICE",
-                        )
+                        if (isConfigChange) {
+                            val planView = runCatching { cases.viewConfigChange(target.caseId, id, target.owner) }
+                                .onFailure { logger.warn { "[Supervisor] Could not load config-change $id: ${it.message}" } }
+                                .getOrNull()
+                            openPrompts += SupervisorCasePromptView(
+                                kind = "CONFIG_CHANGE",
+                                eventId = id,
+                                prompt = planView?.path("summary")?.textValue()?.takeIf { it.isNotBlank() } ?: event.text.take(MESSAGE_CHARS),
+                                allowCustomAnswer = false,
+                                configChange = planView,
+                            )
+                        } else {
+                            val qType = event.questionType ?: if (event.options.isNullOrEmpty()) "FREE_TEXT" else "SINGLE_CHOICE"
+                            openPrompts += SupervisorCasePromptView(
+                                kind = "QUESTION",
+                                eventId = id,
+                                prompt = event.text.take(MESSAGE_CHARS),
+                                questionType = qType,
+                                options = event.options.orEmpty(),
+                                allowCustomAnswer = qType != "SINGLE_CHOICE",
+                            )
+                        }
                     }
                 }
                 "AnswerEvent" -> {

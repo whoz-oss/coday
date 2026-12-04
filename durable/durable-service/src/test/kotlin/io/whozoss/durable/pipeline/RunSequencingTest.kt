@@ -513,6 +513,75 @@ class RunSequencingTest {
     }
 
     @Test
+    fun `agent config-change proposal surfaces as CONFIG_CHANGE card and applies or rejects via AgentOS`() {
+        val supervisor = service()
+        supervisor.message("w1", "update the skill", "follow-up")
+        val caseId = agentOs.caseId()
+        val events = agentOs.cases.getValue(caseId).events
+        val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+
+        agentOs.configChangeViews["q-cfg-1"] = mapper.readTree(
+            """
+            {
+              "questionId": "q-cfg-1",
+              "caseId": "$caseId",
+              "agentName": "Supervisor",
+              "summary": "Update skill ticket-delivery-unblock",
+              "planHash": "hash-abc",
+              "state": "OPEN",
+              "canApply": true,
+              "canReject": true,
+              "operations": [
+                {
+                  "ref": "op1",
+                  "order": 1,
+                  "action": "UPDATE",
+                  "kind": "SKILL",
+                  "name": "ticket-delivery-unblock",
+                  "affects": "NAMESPACE",
+                  "status": "PENDING",
+                  "changes": [{"path": "/description", "before": "old", "after": "new", "remove": false}],
+                  "secretInputs": []
+                }
+              ],
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+        events += CaseEventView(
+            id = "tr-cfg-1",
+            type = "ToolResponseEvent",
+            toolRequestId = "req-cfg-1",
+            toolName = "AGENTOS_CONFIG__propose",
+            toolSuccess = true,
+            configChangeQuestionId = "q-cfg-1",
+            timestamp = now.plusSeconds(10).toString(),
+        )
+        events += CaseEventView(
+            id = "q-cfg-1",
+            type = "QuestionEvent",
+            text = "Update skill ticket-delivery-unblock. Review the plan in the AgentOS card, then apply or reject it.",
+            timestamp = now.plusSeconds(11).toString(),
+        )
+        events += CaseEventView(id = "idle-cfg", type = "CaseStatusEvent", status = "IDLE")
+
+        val feed = supervisor.feed("w1")
+        assertEquals(1, feed.casePrompts.size)
+        val card = feed.casePrompts.single()
+        assertEquals("CONFIG_CHANGE", card.kind)
+        assertEquals("q-cfg-1", card.eventId)
+        assertFalse(card.allowCustomAnswer)
+        assertEquals("hash-abc", card.configChange?.path("planHash")?.asText())
+        // Config-change questions are rendered by the rich card, not duplicated as a plain "question" text message.
+        assertTrue(feed.messages.none { it.id == "q-cfg-1" })
+
+        val report = supervisor.applyConfigChange("w1", "q-cfg-1", "hash-abc")
+        assertEquals("APPLIED", report.path("decision").asText())
+        assertEquals(listOf(Triple("q-cfg-1", "hash-abc", emptyMap())), agentOs.configChangeApplies)
+        assertTrue(supervisor.feed("w1").casePrompts.isEmpty())
+    }
+
+    @Test
     fun `without a configured agent a free message is answered honestly, the feed has no case`() {
         val supervisor = service(agent = "")
 

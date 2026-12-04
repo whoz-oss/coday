@@ -41,6 +41,7 @@ export class SupervisorDrawerService {
   readonly error = signal<string | null>(null)
   readonly sending = signal(false)
   readonly answering = signal<string | null>(null)
+  readonly configChangeBusy = signal<string | null>(null)
 
   readonly questions = computed(() => this.feed()?.questions ?? [])
   readonly casePrompts = computed(() => this.feed()?.casePrompts ?? [])
@@ -116,6 +117,49 @@ export class SupervisorDrawerService {
       error: (e) => {
         this.answering.set(null)
         this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  applyConfigChange(
+    questionId: string,
+    expectedPlanHash: string,
+    secrets: Record<string, string>,
+    done: () => void
+  ): void {
+    if (this.configChangeBusy()) return
+    this.configChangeBusy.set(questionId)
+    this.api.applySupervisorConfigChange(questionId, expectedPlanHash, secrets, this.watchId() ?? undefined).subscribe({
+      next: () => {
+        this.configChangeBusy.set(null)
+        this.error.set(null)
+        done()
+        this.refresh()
+        this.startFastPoll()
+      },
+      error: (e) => {
+        this.configChangeBusy.set(null)
+        this.error.set(errorMessage(e))
+        this.refresh()
+      },
+    })
+  }
+
+  rejectConfigChange(questionId: string, comment: string | undefined, done: () => void): void {
+    if (this.configChangeBusy()) return
+    this.configChangeBusy.set(questionId)
+    this.api.rejectSupervisorConfigChange(questionId, comment, this.watchId() ?? undefined).subscribe({
+      next: () => {
+        this.configChangeBusy.set(null)
+        this.error.set(null)
+        done()
+        this.refresh()
+        this.startFastPoll()
+      },
+      error: (e) => {
+        this.configChangeBusy.set(null)
+        this.error.set(errorMessage(e))
+        this.refresh()
       },
     })
   }

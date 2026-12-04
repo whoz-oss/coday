@@ -13,6 +13,7 @@ import {
   AgentOption,
   AuthorizationStart,
   CategoryBreakdown,
+  ConfigChangeReport,
   ConnectionsView,
   DashboardInspection,
   FactoryWorkstreamOption,
@@ -269,6 +270,28 @@ export class DurableApiService {
   /** Answers a `THE AGENT ASKS` card: SEQUENCE / PARALLEL / MUTE (HOLD is accepted for SEQUENCE). */
   answerSupervisorQuestion(incidentId: string, choice: string): Observable<SequencingAck> {
     return this.http.post<SequencingAck>(`${BASE}/supervisor/questions/${incidentId}/answer`, { choice })
+  }
+
+  /** Applies a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) shown in the supervisor drawer. */
+  applySupervisorConfigChange(
+    questionId: string,
+    expectedPlanHash: string,
+    secrets: Record<string, string>,
+    watchId?: string
+  ): Observable<ConfigChangeReport> {
+    return this.http.post<ConfigChangeReport>(`${BASE}/supervisor/config-changes/${questionId}/apply`, {
+      watchId,
+      expectedPlanHash,
+      secrets,
+    })
+  }
+
+  /** Rejects a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) shown in the supervisor drawer. */
+  rejectSupervisorConfigChange(questionId: string, comment?: string, watchId?: string): Observable<void> {
+    return this.http.post<void>(`${BASE}/supervisor/config-changes/${questionId}/reject`, {
+      watchId,
+      ...(comment?.trim() ? { comment: comment.trim() } : {}),
+    })
   }
 
   /** Makes an item wait for others to merge; an empty list releases it. */

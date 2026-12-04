@@ -24,7 +24,16 @@ import {
   summarizeSupervisorToolGroup,
   supervisorToolRunKey,
 } from './supervisor-tool-groups'
-import { SupervisorCasePrompt, SupervisorEntry, SupervisorToolCall } from '../../core/models'
+import {
+  ConfigChangeView,
+  ConfigFieldChange,
+  ConfigOperationView,
+  ConfigSecretInput,
+  SupervisorCasePrompt,
+  SupervisorEntry,
+  SupervisorToolCall,
+} from '../../core/models'
+import { DiffRow, diffLines } from './field-diff'
 
 /**
  * The right-hand Agent drawer: what the supervisor did (compact tool call pills, then the narrative of the latest sweep), the `THE AGENT ASKS`
@@ -175,57 +184,220 @@ import { SupervisorCasePrompt, SupervisorEntry, SupervisorToolCall } from '../..
               }
             }
             @for (p of drawer.casePrompts(); track p.eventId) {
-              <section class="asks case-prompt" [class.confirm]="p.kind === 'CONFIRMATION'" aria-label="Agent input required">
-                <div class="asks-head">
-                  {{ p.kind === 'CONFIRMATION' ? 'CONFIRMATION REQUIRED' : 'THE AGENT ASKS' }}
-                </div>
-                @if (p.toolName) {
-                  <div class="asks-ticket mono">
-                    <b>{{ p.toolName }}</b>
-                  </div>
-                }
-                <p class="asks-prompt">{{ p.prompt }}</p>
-                @if (p.inputPreview) {
-                  <pre class="case-prompt-args">{{ p.inputPreview }}</pre>
-                }
-                @if (p.options.length > 0) {
-                  <div class="row">
-                    @for (opt of p.options; track opt) {
+              @if (p.kind === 'CONFIG_CHANGE' && p.configChange; as plan) {
+                <section class="cfg-card" aria-label="Configuration plan">
+                  <header class="cfg-head">
+                    <div class="cfg-heading">
+                      <b>Configuration plan</b>
+                      <span class="muted">proposed by {{ plan.agentName }}</span>
+                    </div>
+                    <p class="cfg-summary">{{ plan.summary }}</p>
+                    <p class="cfg-counts muted">
+                      {{ plan.operations.length }} {{ plan.operations.length === 1 ? 'step' : 'steps' }}
+                      @if (configCounts(plan).pending > 0) {
+                        · {{ configCounts(plan).pending }} to apply
+                      }
+                      @if (configCounts(plan).done > 0) {
+                        · {{ configCounts(plan).done }} done
+                      }
+                      @if (configCounts(plan).blocked > 0) {
+                        · <span class="cfg-problem">{{ configCounts(plan).blocked }} blocked</span>
+                      }
+                    </p>
+                  </header>
+
+                  @for (w of plan.warnings ?? []; track w) {
+                    <p class="cfg-warning">{{ w }}</p>
+                  }
+
+                  <ol class="cfg-ops">
+                    @for (op of plan.operations; track op.ref) {
+                      <li class="cfg-op">
+                        <details open>
+                          <summary class="cfg-op-head">
+                            <span class="cfg-op-title">
+                              {{ op.order }}. {{ configActionLabel(op) }} <b>{{ op.name }}</b>
+                            </span>
+                            <span class="cfg-badge">{{ configScopeLabel(op) }}</span>
+                            <span
+                              class="cfg-status"
+                              [class.done]="op.status === 'APPLIED' || op.status === 'ALREADY_APPLIED'"
+                              [class.problem]="op.status === 'CONFLICT' || op.status === 'NOT_VISIBLE'"
+                              >{{ configStatusLabel(op) }}</span
+                            >
+                          </summary>
+                          <div class="cfg-op-body">
+                            @if (op.action === 'CREATE' && op.value) {
+                              <dl class="cfg-fields">
+                                @for (f of configFields(op); track f.key) {
+                                  <dt>{{ f.key }}</dt>
+                                  <dd>
+                                    @if (f.block) {
+                                      <pre class="cfg-pre">{{ f.text }}</pre>
+                                    } @else {
+                                      {{ f.text }}
+                                    }
+                                  </dd>
+                                }
+                              </dl>
+                            }
+                            @for (ch of op.changes ?? []; track ch.path) {
+                              <div class="cfg-change">
+                                <code class="cfg-path">{{ ch.path }}</code>
+                                @if (ch.remove) {
+                                  <span class="cfg-badge">removed</span>
+                                }
+                                <ol class="cfg-diff" [attr.aria-label]="'Changes to ' + ch.path">
+                                  @for (row of configDiffRows(ch); track $index) {
+                                    @if (row.kind === 'gap') {
+                                      <li class="cfg-line gap">
+                                        … {{ row.count }} unchanged {{ row.count === 1 ? 'line' : 'lines' }}
+                                      </li>
+                                    } @else {
+                                      <li class="cfg-line" [class]="row.kind">
+                                        <span class="cfg-sign" aria-hidden="true">{{
+                                          row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' '
+                                        }}</span>
+                                        <span class="cfg-text">{{ row.text }}</span>
+                                      </li>
+                                    }
+                                  }
+                                </ol>
+                              </div>
+                            }
+                          </div>
+                        </details>
+                      </li>
+                    }
+                  </ol>
+
+                  @if (plan.canApply && configPendingSecrets(plan).length > 0) {
+                    <fieldset class="cfg-secrets" [disabled]="drawer.configChangeBusy() === p.eventId">
+                      <legend>Secrets needed</legend>
+                      @for (s of configPendingSecrets(plan); track s.input.key) {
+                        <label class="cfg-secret">
+                          <span>{{ s.input.label }} <span class="muted">({{ s.op.name }})</span></span>
+                          <input
+                            type="password"
+                            class="input"
+                            autocomplete="off"
+                            [placeholder]="'Type ' + s.input.label"
+                            [value]="configSecretValue(p.eventId, s.input.key)"
+                            (input)="setConfigSecret(p.eventId, s.input.key, $any($event.target).value)"
+                          />
+                        </label>
+                      }
+                    </fieldset>
+                  }
+
+                  @if (plan.state !== 'OPEN') {
+                    <p class="muted cfg-state">Plan state: {{ plan.state.toLowerCase() }}</p>
+                  } @else if (rejectingPlanId() === p.eventId) {
+                    <div class="cfg-reject">
+                      <textarea
+                        class="input"
+                        rows="2"
+                        placeholder="Why do you reject this plan? (optional)"
+                        [value]="rejectComment()"
+                        (input)="rejectComment.set($any($event.target).value)"
+                      ></textarea>
+                      <div class="cfg-actions">
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          [disabled]="drawer.configChangeBusy() === p.eventId"
+                          (click)="cancelRejectConfig()"
+                        >
+                          Back
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-danger btn-sm"
+                          [disabled]="drawer.configChangeBusy() === p.eventId || drawer.busy()"
+                          (click)="confirmRejectConfig(p.eventId)"
+                        >
+                          Reject the plan
+                        </button>
+                      </div>
+                    </div>
+                  } @else if (plan.canApply || plan.canReject) {
+                    <div class="cfg-actions">
                       <button
                         type="button"
-                        class="btn btn-sm"
-                        [class.btn-primary]="$first"
-                        [class.btn-secondary]="!$first"
-                        [disabled]="drawer.sending()"
-                        (click)="replyToCasePrompt(p, opt)"
+                        class="btn btn-secondary btn-sm"
+                        [disabled]="drawer.configChangeBusy() === p.eventId || drawer.busy()"
+                        (click)="startRejectConfig(p.eventId)"
                       >
-                        {{ opt }}
+                        Reject
                       </button>
-                    }
+                      @if (plan.canApply) {
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-sm"
+                          [disabled]="!canApplyConfig(p.eventId, plan)"
+                          (click)="applyConfig(p.eventId, plan)"
+                        >
+                          {{ drawer.configChangeBusy() === p.eventId ? 'Applying…' : 'Apply' }}
+                        </button>
+                      }
+                    </div>
+                  } @else {
+                    <p class="muted cfg-state">Only the person this plan was proposed to can apply or reject it.</p>
+                  }
+                </section>
+              } @else {
+                <section class="asks case-prompt" [class.confirm]="p.kind === 'CONFIRMATION'" aria-label="Agent input required">
+                  <div class="asks-head">
+                    {{ p.kind === 'CONFIRMATION' ? 'CONFIRMATION REQUIRED' : 'THE AGENT ASKS' }}
                   </div>
-                }
-                @if (p.allowCustomAnswer) {
-                  <div class="case-prompt-custom">
-                    <input
-                      type="text"
-                      class="input"
-                      [attr.aria-label]="p.kind === 'CONFIRMATION' ? 'Custom confirmation reply' : 'Your answer'"
-                      [placeholder]="p.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'"
-                      [value]="promptDraft(p.eventId)"
-                      (input)="setPromptDraft(p.eventId, $any($event.target).value)"
-                      (keydown.enter)="submitCasePromptDraft(p)"
-                    />
-                    <button
-                      type="button"
-                      class="btn btn-primary btn-sm"
-                      [disabled]="!promptDraft(p.eventId).trim() || drawer.sending()"
-                      (click)="submitCasePromptDraft(p)"
-                    >
-                      Reply
-                    </button>
-                  </div>
-                }
-              </section>
+                  @if (p.toolName) {
+                    <div class="asks-ticket mono">
+                      <b>{{ p.toolName }}</b>
+                    </div>
+                  }
+                  <p class="asks-prompt">{{ p.prompt }}</p>
+                  @if (p.inputPreview) {
+                    <pre class="case-prompt-args">{{ p.inputPreview }}</pre>
+                  }
+                  @if (p.options.length > 0) {
+                    <div class="row">
+                      @for (opt of p.options; track opt) {
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          [class.btn-primary]="$first"
+                          [class.btn-secondary]="!$first"
+                          [disabled]="drawer.sending()"
+                          (click)="replyToCasePrompt(p, opt)"
+                        >
+                          {{ opt }}
+                        </button>
+                      }
+                    </div>
+                  }
+                  @if (p.allowCustomAnswer) {
+                    <div class="case-prompt-custom">
+                      <input
+                        type="text"
+                        class="input"
+                        [attr.aria-label]="p.kind === 'CONFIRMATION' ? 'Custom confirmation reply' : 'Your answer'"
+                        [placeholder]="p.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'"
+                        [value]="promptDraft(p.eventId)"
+                        (input)="setPromptDraft(p.eventId, $any($event.target).value)"
+                        (keydown.enter)="submitCasePromptDraft(p)"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-primary btn-sm"
+                        [disabled]="!promptDraft(p.eventId).trim() || drawer.sending()"
+                        (click)="submitCasePromptDraft(p)"
+                      >
+                        Reply
+                      </button>
+                    </div>
+                  }
+                </section>
+              }
             }
             @if (drawer.busy()) {
               <div class="thinking-row muted" role="status">
@@ -430,6 +602,160 @@ import { SupervisorCasePrompt, SupervisorEntry, SupervisorToolCall } from '../..
     .case-prompt-custom .input {
       flex: 1;
       min-width: 0;
+    }
+    .cfg-card {
+      display: grid;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--color-accent, #5980a6);
+      border-radius: var(--radius-md, 0);
+      background: color-mix(in srgb, var(--color-accent, #5980a6) 6%, var(--color-bg, #f2f2f3));
+      font-size: 12.5px;
+    }
+    .cfg-heading {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cfg-summary {
+      margin: 4px 0 2px;
+    }
+    .cfg-counts {
+      margin: 0;
+      font-size: 11px;
+    }
+    .cfg-problem {
+      color: var(--color-error, #ec3013);
+      font-weight: 600;
+    }
+    .cfg-warning {
+      margin: 0;
+      padding: 6px 8px;
+      border-left: 3px solid var(--color-warning, #d99a00);
+      background: color-mix(in srgb, var(--color-warning, #d99a00) 10%, transparent);
+      font-size: 12px;
+    }
+    .cfg-ops {
+      display: grid;
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .cfg-op {
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-sm, 0);
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.04));
+      overflow: hidden;
+    }
+    .cfg-op-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 6px 8px;
+      cursor: pointer;
+    }
+    .cfg-badge {
+      padding: 1px 6px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-pill, 0);
+      font-size: 10.5px;
+      color: var(--color-text-secondary, #5c5c5f);
+    }
+    .cfg-status {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--color-text-secondary, #5c5c5f);
+    }
+    .cfg-status.done {
+      color: var(--color-success, #2e9d4a);
+    }
+    .cfg-status.problem {
+      color: var(--color-error, #ec3013);
+    }
+    .cfg-op-body {
+      display: grid;
+      gap: 8px;
+      padding: 6px 8px 8px;
+      border-top: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+    }
+    .cfg-fields {
+      font-size: 11.5px;
+    }
+    .cfg-pre {
+      font-size: 11px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .cfg-change {
+      display: grid;
+      gap: 4px;
+    }
+    .cfg-path {
+      width: fit-content;
+      font-size: 11px;
+    }
+    .cfg-diff {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      max-height: 220px;
+      overflow: auto;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      background: var(--color-bg, #f2f2f3);
+      font-family: var(--font-heading, ui-monospace, monospace);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .cfg-line {
+      display: flex;
+      gap: 6px;
+      padding: 1px 6px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .cfg-line.added {
+      background: color-mix(in srgb, var(--color-success, #2e9d4a) 16%, transparent);
+    }
+    .cfg-line.removed {
+      background: color-mix(in srgb, var(--color-error, #ec3013) 16%, transparent);
+    }
+    .cfg-line.gap {
+      justify-content: center;
+      color: var(--color-text-secondary, #5c5c5f);
+      font-style: italic;
+    }
+    .cfg-sign {
+      flex: none;
+      user-select: none;
+      opacity: 0.75;
+    }
+    .cfg-secrets {
+      display: grid;
+      gap: 8px;
+      margin: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+    }
+    .cfg-secret {
+      display: grid;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .cfg-reject {
+      display: grid;
+      gap: 8px;
+    }
+    .cfg-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .cfg-state {
+      margin: 0;
+      font-size: 11.5px;
     }
     .entry {
       display: grid;
@@ -671,6 +997,10 @@ export class SupervisorDrawerComponent implements OnDestroy {
   protected readonly expandedToolGroups = signal<Set<string>>(new Set())
   /** Free-text drafts keyed by open casePrompt eventId. */
   private readonly promptDrafts = signal<Record<string, string>>({})
+  /** Secret inputs keyed by `<questionId>:<secretKey>` for open CONFIG_CHANGE cards. */
+  private readonly configSecrets = signal<Record<string, string>>({})
+  protected readonly rejectingPlanId = signal<string | null>(null)
+  protected readonly rejectComment = signal('')
 
   @ViewChild('feedContainer') private feedContainer?: ElementRef<HTMLElement>
   private stickToBottom = true
@@ -791,6 +1121,125 @@ export class SupervisorDrawerComponent implements OnDestroy {
 
   protected submitCasePromptDraft(prompt: SupervisorCasePrompt): void {
     this.replyToCasePrompt(prompt, this.promptDraft(prompt.eventId))
+  }
+
+  protected configCounts(plan: ConfigChangeView): { pending: number; done: number; blocked: number } {
+    const ops = plan.operations ?? []
+    return {
+      pending: ops.filter((op) => op.status === 'PENDING').length,
+      done: ops.filter((op) => op.status === 'APPLIED' || op.status === 'ALREADY_APPLIED').length,
+      blocked: ops.filter((op) => op.status === 'CONFLICT' || op.status === 'NOT_VISIBLE').length,
+    }
+  }
+
+  protected configActionLabel(op: ConfigOperationView): string {
+    const kind =
+      op.kind === 'AI_PROVIDER'
+        ? 'AI provider'
+        : op.kind === 'AI_MODEL'
+          ? 'AI model'
+          : op.kind.replace('_', ' ').toLowerCase()
+    const text = `${op.action.toLowerCase()} ${kind}`
+    return text.charAt(0).toUpperCase() + text.slice(1)
+  }
+
+  protected configScopeLabel(op: ConfigOperationView): string {
+    if (op.affects === 'CALLER_ONLY') return 'Only you'
+    if (op.affects === 'PLATFORM') return 'Whole platform'
+    return op.namespaceName ? `Members of ${op.namespaceName}` : 'Namespace members'
+  }
+
+  protected configStatusLabel(op: ConfigOperationView): string {
+    switch (op.status) {
+      case 'PENDING':
+        return 'To apply'
+      case 'APPLIED':
+      case 'ALREADY_APPLIED':
+        return 'Applied'
+      case 'CONFLICT':
+        return 'Changed since proposed'
+      default:
+        return 'Not visible'
+    }
+  }
+
+  protected configFields(op: ConfigOperationView): { key: string; text: string; block: boolean }[] {
+    return Object.entries(op.value ?? {}).map(([key, val]) => {
+      const text = this.formatConfigVal(val)
+      const block = (typeof val === 'object' && val !== null) || text.includes('\n')
+      return { key, text, block }
+    })
+  }
+
+  protected configDiffRows(change: ConfigFieldChange): DiffRow[] {
+    const beforeText = change.before === undefined || change.before === null ? null : this.formatConfigVal(change.before)
+    const afterText = change.remove ? null : this.formatConfigVal(change.after)
+    if (beforeText === null && afterText === null) return [{ kind: 'context', text: '—' }]
+    return diffLines(beforeText, afterText)
+  }
+
+  protected configPendingSecrets(plan: ConfigChangeView): { op: ConfigOperationView; input: ConfigSecretInput }[] {
+    return (plan.operations ?? [])
+      .filter((op) => op.status === 'PENDING')
+      .flatMap((op) => (op.secretInputs ?? []).map((input) => ({ op, input })))
+  }
+
+  protected configSecretValue(questionId: string, key: string): string {
+    return this.configSecrets()[`${questionId}:${key}`] ?? ''
+  }
+
+  protected setConfigSecret(questionId: string, key: string, value: string): void {
+    this.configSecrets.update((cur) => ({ ...cur, [`${questionId}:${key}`]: value }))
+  }
+
+  protected canApplyConfig(questionId: string, plan: ConfigChangeView): boolean {
+    if (!plan.canApply || this.drawer.configChangeBusy() === questionId || this.drawer.busy()) return false
+    return this.configPendingSecrets(plan).every((s) => !!this.configSecretValue(questionId, s.input.key).trim())
+  }
+
+  protected applyConfig(questionId: string, plan: ConfigChangeView): void {
+    if (!this.canApplyConfig(questionId, plan)) return
+    const secrets: Record<string, string> = {}
+    for (const s of this.configPendingSecrets(plan)) {
+      secrets[s.input.key] = this.configSecretValue(questionId, s.input.key)
+    }
+    this.stickToBottom = true
+    this.drawer.applyConfigChange(questionId, plan.planHash, secrets, () => {
+      this.configSecrets.update((cur) => {
+        const next: Record<string, string> = {}
+        for (const [k, v] of Object.entries(cur)) {
+          if (!k.startsWith(`${questionId}:`)) next[k] = v
+        }
+        return next
+      })
+      queueMicrotask(() => this.scrollToBottom())
+    })
+  }
+
+  protected startRejectConfig(questionId: string): void {
+    this.rejectingPlanId.set(questionId)
+    this.rejectComment.set('')
+  }
+
+  protected cancelRejectConfig(): void {
+    this.rejectingPlanId.set(null)
+    this.rejectComment.set('')
+  }
+
+  protected confirmRejectConfig(questionId: string): void {
+    this.stickToBottom = true
+    this.drawer.rejectConfigChange(questionId, this.rejectComment(), () => {
+      this.rejectingPlanId.set(null)
+      this.rejectComment.set('')
+      queueMicrotask(() => this.scrollToBottom())
+    })
+  }
+
+  private formatConfigVal(value: unknown): string {
+    if (value === undefined || value === null) return '—'
+    if (typeof value === 'string') return value
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+    return JSON.stringify(value, null, 2)
   }
 
   protected send(): void {

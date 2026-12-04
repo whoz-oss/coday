@@ -643,9 +643,57 @@ export interface SupervisorQuestion {
   questionId: string
 }
 
-/** An unanswered `queryUser` question (`QUESTION`) or tool confirmation (`CONFIRMATION`) from the supervisor's AgentOS case. */
+/** Mirrors AgentOS `ConfigFieldChangeDto`, `ConfigOperationViewDto` and `ConfigChangeViewDto`. */
+export interface ConfigFieldChange {
+  path: string
+  before?: unknown
+  after?: unknown
+  remove?: boolean
+}
+
+export interface ConfigSecretInput {
+  key: string
+  label: string
+}
+
+export interface ConfigOperationView {
+  ref: string
+  order: number
+  action: string
+  kind: string
+  name: string
+  affects?: string
+  namespaceName?: string | null
+  status: string
+  copyFrom?: string | null
+  deployTo?: string | null
+  value?: Record<string, unknown> | null
+  changes?: ConfigFieldChange[]
+  secretInputs?: ConfigSecretInput[]
+}
+
+export interface ConfigChangeView {
+  questionId: string
+  caseId: string
+  agentName: string
+  summary: string
+  planHash: string
+  state: 'OPEN' | 'IN_PROGRESS' | 'ANSWERED' | 'EXPIRED' | 'SUPERSEDED' | string
+  canApply: boolean
+  canReject?: boolean
+  operations: ConfigOperationView[]
+  warnings?: string[]
+}
+
+export interface ConfigChangeReport {
+  decision: 'APPLIED' | 'PARTIAL' | 'FAILED' | 'REJECTED' | string
+  results?: { ref: string; status: string; message?: string | null }[]
+  answerPosted?: boolean
+}
+
+/** An unanswered `queryUser` question (`QUESTION`), AgentOS configuration plan (`CONFIG_CHANGE`), or tool confirmation (`CONFIRMATION`). */
 export interface SupervisorCasePrompt {
-  kind: 'QUESTION' | 'CONFIRMATION' | string
+  kind: 'QUESTION' | 'CONFIG_CHANGE' | 'CONFIRMATION' | string
   eventId: string
   prompt: string
   questionType?: 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
@@ -653,6 +701,7 @@ export interface SupervisorCasePrompt {
   allowCustomAnswer: boolean
   toolName?: string
   inputPreview?: string
+  configChange?: ConfigChangeView | null
 }
 
 export interface SupervisorMessage {
