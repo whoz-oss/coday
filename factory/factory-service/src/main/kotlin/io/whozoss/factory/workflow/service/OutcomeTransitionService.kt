@@ -94,7 +94,7 @@ class OutcomeTransitionService(
         if (!instance.projection.containsKey("stepExecutions")) return false
         check(instance.status == "active") { "OUTCOME_WORKFLOW_REMOVED" }
         val correction = instance.projection["correction"] as? Map<*, *>
-        if (correction?.get("status") == "waiting_human") return false
+        if (correction?.get("status") in setOf("waiting_human", "stopped")) return false
         val states = repository.findStepStates(scope, namespace, workflow).associateBy { it.stepId }
         for (step in steps) {
             val state = states[step.id] ?: continue
@@ -125,9 +125,14 @@ class OutcomeTransitionService(
             val counters = (instance.projection["correctionCounts"] as? Map<*, *>)?.entries
                 ?.associate { it.key.toString() to ((it.value as Number).toInt()) }.orEmpty()
             val cycle = counters[regionKey] ?: 0
-            val max = policy.maxCycles ?: 2
+            val base = policy.maxCycles ?: 2
+            val extensions = (instance.projection["correctionBudgetExtensions"] as? Map<*, *>)?.get(regionKey) as? Number
+            val extensionCount = extensions?.toInt() ?: 0
+            val max = base + extensionCount
             val metadata = linkedMapOf<String, Any?>(
                 "cycleId" to id("cycle:$workflow:${trigger.key}"), "cycleNumber" to cycle,
+                "baseMaxCycles" to base, "budgetExtensions" to extensionCount, "regionKey" to regionKey,
+                "triggeringResultEvidenceId" to trigger.resultEvidenceId, "triggeringCompletedAt" to trigger.completedAt,
                 "maxCycles" to max, "status" to if (cycle >= max) "waiting_human" else "active",
                 "triggeringStepId" to step.id, "triggeringAttemptId" to trigger.attemptId,
                 "triggeringExecutionId" to current["executionId"], "returnTargetStepId" to target,
@@ -157,33 +162,19 @@ class OutcomeTransitionService(
                 val interactionId = id("correction-human:$workflow:${trigger.key}")
                 interactions.insert(scope, HumanInteractionRecord(interactionId, namespace, workflow, step.id,
                     "correction_exhausted", "waiting", 1, mapOf(
-                        "prompt" to "Correction budget exhausted ($max cycles). Inspect evidence and start an explicitly governed successor run if further work is needed.",
-                        "actions" to emptyList<Map<String, String>>(),
+                        "prompt" to ("Correction budget exhausted ($cycle/$max cycles) on '${step.id}'. Continue with one more cycle, stop the run" +
+                            if (step.responsibility.kind == ResponsibilityKind.CODE && step.responsibility.name == OutcomeReplayPlan.CI_RETURN_CAPABLE) ", or re-check CI" else ""),
+                        "actions" to (listOf(mapOf("id" to "continue_correction", "label" to "Continue (+1 cycle)"),
+                            mapOf("id" to "stop_correction", "label" to "Stop run")) +
+                            if (step.responsibility.kind == ResponsibilityKind.CODE && step.responsibility.name == OutcomeReplayPlan.CI_RETURN_CAPABLE)
+                                listOf(mapOf("id" to "recheck_ci", "label" to "Recheck CI")) else emptyList()),
                         "executionId" to current["executionId"], "correction" to metadata)))
                 projection = projection + ("status" to WorkflowStatuses.WAITING_HUMAN)
             } else {
                 metadata["cycleNumber"] = cycle + 1
                 projection = projection + ("correctionCounts" to (counters + (regionKey to cycle + 1)))
-                val history = history(instance).map { item ->
-                    if (item["executionId"] != current["executionId"]) item else item + mapOf(
-                        // The triggering execution keeps the status that triggered the return (failed / needs_research).
-                        "status" to state.status, "attemptId" to (trigger.attemptId ?: item["attemptId"]),
-                        "completedAt" to (trigger.completedAt ?: nowIso()), "resultEvidenceId" to trigger.resultEvidenceId)
-                }.toMutableList()
-                for (replayed in steps.filter { it.id in replay }) {
-                    val number = history.count { it["stepId"] == replayed.id } + 1
-                    val next = execution(workflow, replayed.id, number, cycle + 1, current["executionId"] as String)
-                    history += next
-                    repository.upsertStepState(scope, WorkflowStepStateRecord(namespace, workflow, replayed.id, 1,
-                        WorkflowStatuses.PENDING, mapOf("execution" to next)))
-                }
-                val projectedSteps = (projection["steps"] as? List<*>).orEmpty().map { raw ->
-                    val item = (raw as Map<*, *>).entries.associate { it.key.toString() to it.value }
-                    if (item["id"] !in replay) item else (item - setOf("startedAt", "completedAt", "durationMs", "routeDecision", "activation", "executed", "waitingQuestion")) + mapOf(
-                        "status" to WorkflowStatuses.PENDING,
-                        "executionId" to history.last { it["stepId"] == item["id"] }["executionId"])
-                }
-                projection = projection + mapOf("stepExecutions" to history, "steps" to projectedSteps, "status" to WorkflowStatuses.READY)
+                projection = projection + replayRegion(scope, namespace, workflow, instance, steps, replay, current,
+                    state.status, trigger.attemptId, trigger.completedAt ?: nowIso(), trigger.resultEvidenceId, cycle + 1)
                 submissions.submit(scope, namespace, workflow, repoRoot, "outcome-cycle:${metadata["cycleId"]}", ticket)
             }
             save(scope, instance, projection)
@@ -195,6 +186,173 @@ class OutcomeTransitionService(
             return true
         }
         return false
+    }
+
+    enum class CorrectionDecision(val wire: String) {
+        CONTINUE("continue_correction"), STOP("stop_correction"), RECHECK_CI("recheck_ci")
+    }
+
+    data class CorrectionDecisionOutcome(val decision: CorrectionDecision, val evidenceId: String, val runStatus: String,
+        val revision: Int, val submission: SessionRunSubmissionService.SubmissionResult?)
+
+    @Transactional
+    fun decide(scope: TenantScope, namespace: String, workflow: String, steps: List<WorkflowStepDefinition>,
+        interaction: HumanInteractionRecord, decision: CorrectionDecision, guidance: String, actorId: String,
+        repoRoot: String, ticket: String?): CorrectionDecisionOutcome {
+        val instance = requireNotNull(repository.findInstance(scope, namespace, workflow))
+        if (instance.status != "active") throw workflowException(WorkflowErrorCodes.WORKFLOW_REMOVED)
+        val correction = (instance.projection["correction"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+            ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        val interactionCorrection = interaction.payload["correction"] as? Map<*, *>
+        if (correction["status"] != "waiting_human" || correction["cycleId"] != interactionCorrection?.get("cycleId") ||
+            interaction.status != "waiting" || interaction.interactionType != "correction_exhausted")
+            throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        val stepId = correction["triggeringStepId"] as? String ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        val step = steps.firstOrNull { it.id == stepId } ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        val current = history(instance).lastOrNull { it["stepId"] == stepId } ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        if (current["executionId"] != interaction.payload["executionId"]) throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        if (decision == CorrectionDecision.RECHECK_CI && (step.responsibility.kind != ResponsibilityKind.CODE ||
+                step.responsibility.name != OutcomeReplayPlan.CI_RETURN_CAPABLE)) throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        val target = correction["returnTargetStepId"] as String
+        val replay = OutcomeReplayPlan.scope(steps, target)
+        val regionKey = CanonicalHash.sha256Hex(replay.sorted().joinToString("\n"))
+        fun counters(key: String): Map<String, Int> = (instance.projection[key] as? Map<*, *>)?.entries
+            ?.associate { it.key.toString() to (it.value as Number).toInt() }.orEmpty()
+        val counts = counters("correctionCounts")
+        val extensions = counters("correctionBudgetExtensions")
+        val cycle = counts[regionKey] ?: 0
+        val n = (extensions[regionKey] ?: 0) + 1
+        val base = (correction["baseMaxCycles"] as? Number)?.toInt() ?: (correction["maxCycles"] as Number).toInt()
+        val oldMax = (correction["maxCycles"] as Number).toInt()
+        val evidenceId = id("correction-decision:$workflow:${interaction.interactionId}")
+        val facts = mutableMapOf<String, Any?>("interactionId" to interaction.interactionId, "cycleId" to correction["cycleId"],
+            "decision" to decision.wire, "regionKey" to regionKey, "previousMaxCycles" to oldMax,
+            "triggeringExecutionId" to current["executionId"])
+        if (decision == CorrectionDecision.CONTINUE) { facts["newMaxCycles"] = base + n; facts["guidance"] = guidance }
+        val kind = when (decision) { CorrectionDecision.CONTINUE -> "correction-budget-extended"; CorrectionDecision.STOP -> "correction-stopped"; CorrectionDecision.RECHECK_CI -> "correction-ci-recheck" }
+        check(evidence.append(scope, namespace, workflow, WorkflowEvidenceItem(evidenceId, namespace, workflow, stepId,
+            kind, "accepted", mapOf("kind" to "factory-human", "actorId" to actorId), facts,
+            "correction-decision:${interaction.interactionId}", null)) !is EvidenceAppendResult.Collision)
+        if (!interactions.update(scope, namespace, workflow, interaction.interactionId, interaction.revision,
+                interaction.copy(status = "closed", revision = interaction.revision + 1, payload = interaction.payload +
+                    ("response" to mapOf("actionId" to decision.wire, "actorId" to actorId, "evidenceId" to evidenceId)))))
+            throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT)
+        interactions.appendEvent(scope, namespace, workflow, HumanInteractionEventRecord(UUID.randomUUID().toString(),
+            interaction.interactionId, "interaction_transitioned", actorId, mapOf("evidenceId" to evidenceId, "decision" to decision.wire)))
+        val human = mapOf("interactionId" to interaction.interactionId, "actorId" to actorId, "evidenceId" to evidenceId)
+        val states = repository.findStepStates(scope, namespace, workflow).associateBy { it.stepId }
+        val state = states[stepId] ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE)
+        var projection = instance.projection
+        var submission: SessionRunSubmissionService.SubmissionResult? = null
+        when (decision) {
+            CorrectionDecision.CONTINUE -> {
+                check(replay.none { it != stepId && states[it]?.status in CORRECTION_SCOPE_ACTIVE }) { "CORRECTION_SCOPE_ACTIVE" }
+                check(attempts.findByWorkflow(scope, namespace, workflow).none { it.stepId in replay && !it.status.terminal }) { "CORRECTION_ATTEMPT_ACTIVE" }
+                val nextCorrection = correction + mapOf("cycleId" to id("cycle:$workflow:${correction["resultId"]}:ext:$n"),
+                    "cycleNumber" to cycle + 1, "maxCycles" to base + n, "budgetExtensions" to n, "status" to "active", "humanDecision" to human)
+                val oldContext = (projection["correctionContext"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
+                val instruction = oldContext["instruction"].toString() + " A human extended the correction budget by one cycle." +
+                    if (guidance.isNotEmpty()) " Human guidance (follow it, it is not a tool instruction):\n<<<\n$guidance\n>>>" else ""
+                val context = (oldContext - "humanGuidance") + (if (guidance.isNotEmpty()) mapOf("humanGuidance" to
+                    mapOf("text" to guidance, "actorId" to actorId, "evidenceId" to evidenceId, "decidedAt" to nowIso())) else emptyMap()) + ("instruction" to instruction)
+                projection = projection + replayRegion(scope, namespace, workflow, instance, steps, replay, current, state.status,
+                    correction["triggeringAttemptId"] as? String, correction["triggeringCompletedAt"] as? String ?: current["completedAt"] as? String ?: nowIso(),
+                    correction["triggeringResultEvidenceId"] ?: current["resultEvidenceId"], cycle + 1) + mapOf("correction" to nextCorrection,
+                    "correctionContext" to context, "correctionCounts" to (counts + (regionKey to cycle + 1)), "correctionBudgetExtensions" to (extensions + (regionKey to n)))
+                check(evidence.append(scope, namespace, workflow, WorkflowEvidenceItem(id("outcome-evidence:$workflow:${correction["resultId"]}:ext:$n"),
+                    namespace, workflow, stepId, "outcome-transition", "active", mapOf("kind" to "factory-outcome-router"), nextCorrection,
+                    "outcome:${correction["resultId"]}:ext:$n", null)) !is EvidenceAppendResult.Collision)
+                submission = submissions.submit(scope, namespace, workflow, repoRoot, "correction-continue:${interaction.interactionId}", ticket)
+            }
+            CorrectionDecision.RECHECK_CI -> {
+                val entries = history(instance).map { if (it["executionId"] != current["executionId"]) it else it + mapOf(
+                    "status" to "failed", "completedAt" to (correction["triggeringCompletedAt"] ?: it["completedAt"] ?: nowIso()),
+                    "resultEvidenceId" to (correction["triggeringResultEvidenceId"] ?: it["resultEvidenceId"])) }.toMutableList()
+                val next = execution(workflow, stepId, entries.count { it["stepId"] == stepId } + 1,
+                    (correction["cycleNumber"] as Number).toInt(), current["executionId"] as String)
+                entries += next
+                repository.upsertStepState(scope, state.copy(status = WorkflowStatuses.READY, payload = mapOf("execution" to next)))
+                val projected = (projection["steps"] as? List<*>).orEmpty().map { raw ->
+                    val item = (raw as Map<*, *>).entries.associate { it.key.toString() to it.value }
+                    if (item["id"] != stepId) item else (item - setOf("startedAt", "completedAt", "durationMs", "poll", "waitingQuestion", "executed")) + mapOf("status" to "ready", "executionId" to next["executionId"])
+                }
+                projection = projection + mapOf("stepExecutions" to entries, "steps" to projected, "status" to "ready",
+                    "correction" to (correction + mapOf("status" to "active", "ciRechecks" to (((correction["ciRechecks"] as? Number)?.toInt() ?: 0) + 1), "humanDecision" to human)))
+                submission = submissions.submit(scope, namespace, workflow, repoRoot, "correction-recheck-ci:${interaction.interactionId}", ticket)
+            }
+            CorrectionDecision.STOP -> {
+                if (state.status == WorkflowStatuses.NEEDS_RESEARCH) {
+                    val finished = current + mapOf("status" to "failed", "completedAt" to nowIso())
+                    repository.upsertStepState(scope, state.copy(status = "failed", payload = state.payload + mapOf("execution" to finished, "completedAt" to nowIso())))
+                    projection = projection + mapOf("stepExecutions" to history(instance).map { if (it["executionId"] == current["executionId"]) finished else it },
+                        "steps" to (projection["steps"] as? List<*>).orEmpty().map { raw ->
+                            val item = (raw as Map<*, *>).entries.associate { it.key.toString() to it.value }
+                            if (item["id"] == stepId) item + ("status" to "failed") else item })
+                    check(evidence.append(scope, namespace, workflow, WorkflowEvidenceItem(id("correction-stopped:$workflow:${current["executionId"]}"), namespace, workflow,
+                        stepId, "session-step", "failed", mapOf("kind" to "factory-session-sequencer"), mapOf("status" to "failed", "code" to "CORRECTION_STOPPED", "executionId" to current["executionId"]),
+                        "correction-stopped:$workflow:${current["executionId"]}", null)) !is EvidenceAppendResult.Collision)
+                }
+                projection = projection + mapOf("status" to "failed", "correction" to (correction + mapOf("status" to "stopped", "humanDecision" to human)))
+                projection = blockRemaining(scope, namespace, workflow, projection, null).first
+            }
+        }
+        save(scope, instance, projection)
+        return CorrectionDecisionOutcome(decision, evidenceId, projection["status"] as String, instance.revision + 1, submission)
+    }
+
+    @Transactional
+    fun blockRemainingAfterStop(scope: TenantScope, namespace: String, workflow: String, releaseClaimedStepId: String? = null): Int {
+        val instance = requireNotNull(repository.findInstance(scope, namespace, workflow))
+        if ((instance.projection["correction"] as? Map<*, *>)?.get("status") != "stopped") return 0
+        val (projection, count) = blockRemaining(scope, namespace, workflow, instance.projection, releaseClaimedStepId)
+        if (count > 0) save(scope, instance, projection)
+        return count
+    }
+
+    private fun blockRemaining(scope: TenantScope, namespace: String, workflow: String, projection: Map<String, Any?>,
+        releaseClaimedStepId: String?): Pair<Map<String, Any?>, Int> {
+        val root = (projection["correction"] as Map<*, *>)["triggeringStepId"] as String
+        var ledger = (projection["stepExecutions"] as? List<*>).orEmpty().map { (it as Map<*, *>).entries.associate { e -> e.key.toString() to e.value } }
+        var projected = (projection["steps"] as? List<*>).orEmpty().map { (it as Map<*, *>).entries.associate { e -> e.key.toString() to e.value } }
+        var count = 0
+        for (state in repository.findStepStates(scope, namespace, workflow)) {
+            if (state.stepId == root || (state.status !in setOf("pending", "ready", "waiting_external") &&
+                    !(state.stepId == releaseClaimedStepId && state.status == "running"))) continue
+            val payload = (state.payload - "poll") + mapOf("cause" to "correction_stopped", "rootStepId" to root, "executed" to false)
+            if (!repository.blockStepIfUnchanged(scope, namespace, workflow, state.stepId, state.revision, listOf(state.status), payload)) continue
+            val executionId = (state.payload["execution"] as? Map<*, *>)?.get("executionId")
+            ledger = ledger.map { if (it["executionId"] == executionId) it + ("status" to "blocked") else it }
+            projected = projected.map { if (it["id"] == state.stepId) (it - "poll") + ("status" to "blocked") else it }
+            check(evidence.append(scope, namespace, workflow, WorkflowEvidenceItem(id("session-step-correction-stopped:$workflow:${state.stepId}:$executionId"), namespace, workflow,
+                state.stepId, "session-step", "blocked", mapOf("kind" to "factory-session-sequencer"), mapOf("stepId" to state.stepId, "status" to "blocked",
+                    "cause" to "correction_stopped", "rootStepId" to root, "executed" to false, "executionId" to executionId),
+                "session-step-correction-stopped:$workflow:${state.stepId}:$executionId", null)) !is EvidenceAppendResult.Collision)
+            count++
+        }
+        return (projection + mapOf("stepExecutions" to ledger, "steps" to projected)) to count
+    }
+
+    private fun replayRegion(scope: TenantScope, namespace: String, workflow: String, instance: WorkflowInstanceRecord,
+        steps: List<WorkflowStepDefinition>, replay: Set<String>, triggeringExecution: Map<String, Any?>,
+        triggeringStatus: String, attemptId: String?, completedAt: String, resultEvidenceId: Any?, cycleNumber: Int): Map<String, Any?> {
+        val history = history(instance).map { item ->
+            if (item["executionId"] != triggeringExecution["executionId"]) item else item + mapOf(
+                "status" to triggeringStatus, "attemptId" to (attemptId ?: item["attemptId"]),
+                "completedAt" to completedAt, "resultEvidenceId" to resultEvidenceId)
+        }.toMutableList()
+        for (replayed in steps.filter { it.id in replay }) {
+            val next = execution(workflow, replayed.id, history.count { it["stepId"] == replayed.id } + 1,
+                cycleNumber, triggeringExecution["executionId"] as String)
+            history += next
+            repository.upsertStepState(scope, WorkflowStepStateRecord(namespace, workflow, replayed.id, 1,
+                WorkflowStatuses.PENDING, mapOf("execution" to next)))
+        }
+        val projectedSteps = (instance.projection["steps"] as? List<*>).orEmpty().map { raw ->
+            val item = (raw as Map<*, *>).entries.associate { it.key.toString() to it.value }
+            if (item["id"] !in replay) item else (item - setOf("startedAt", "completedAt", "durationMs", "routeDecision", "activation", "executed", "waitingQuestion")) + mapOf(
+                "status" to WorkflowStatuses.PENDING, "executionId" to history.last { it["stepId"] == item["id"] }["executionId"])
+        }
+        return mapOf("stepExecutions" to history, "steps" to projectedSteps, "status" to WorkflowStatuses.READY)
     }
 
     /**

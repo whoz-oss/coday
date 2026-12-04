@@ -100,7 +100,10 @@ class OutcomeTransitionCiTest {
         instance = instance.copy(projection = instance.projection + ("correctionCounts" to mapOf(region to 2)))
         assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
         assertThat((instance.projection["correction"] as Map<*, *>)["status"]).isEqualTo("waiting_human")
-        verify(exactly = 1) { interactions.insert(scope, match { it.interactionType == "correction_exhausted" }) }
+        verify(exactly = 1) { interactions.insert(scope, match {
+            it.interactionType == "correction_exhausted" &&
+                (it.payload["actions"] as? List<*>)?.any { action -> (action as? Map<*, *>)?.get("id") == "recheck_ci" } == true
+        }) }
         verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 

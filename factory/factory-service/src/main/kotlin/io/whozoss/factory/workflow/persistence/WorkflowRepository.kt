@@ -140,6 +140,10 @@ interface WorkflowRepository {
     /** Insert or update a step state; on conflict the revision is incremented. */
     fun upsertStepState(scope: TenantScope, record: WorkflowStepStateRecord): WorkflowStepStateRecord
 
+    /** Block an unchanged step under a write lock; false means it was changed concurrently. */
+    fun blockStepIfUnchanged(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String,
+        expectedRevision: Int, fromStatuses: List<String>, payload: Map<String, Any?>): Boolean
+
     /** Compare-and-swap a step status at [expectedRevision]; `false` on stale revision. */
     fun updateStepStatus(
         scope: TenantScope,

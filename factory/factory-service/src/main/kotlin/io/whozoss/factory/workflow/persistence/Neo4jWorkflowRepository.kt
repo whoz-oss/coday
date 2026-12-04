@@ -273,6 +273,11 @@ class Neo4jWorkflowRepository(
         return node.toDomain(objectMapper)
     }
 
+    override fun blockStepIfUnchanged(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String,
+        expectedRevision: Int, fromStatuses: List<String>, payload: Map<String, Any?>): Boolean =
+        stepStates.blockIfUnchanged(WorkflowStepStateNode.compositeId(scope.organizationId, scope.workstreamId,
+            namespaceId, workflowId, stepId), expectedRevision, fromStatuses, objectMapper.writeJson(payload), Instant.now()) > 0
+
     override fun updateStepStatus(
         scope: TenantScope,
         namespaceId: String,

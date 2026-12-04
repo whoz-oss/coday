@@ -268,6 +268,35 @@ class OutcomeTransitionServiceTest {
     }
 
     @Test
+    fun `exhaustion advertises decisions and effective budget metadata`() {
+        fixture()
+        val region = CanonicalHash.sha256Hex("review")
+        instance = instance.copy(projection = instance.projection + mapOf(
+            "correctionCounts" to mapOf(region to 3), "correctionBudgetExtensions" to mapOf(region to 1)))
+        assertThat(service.advance(scope, "ns", "wf", listOf(step), "/repo", null)).isTrue()
+        val correction = instance.projection["correction"] as Map<*, *>
+        assertThat(correction["baseMaxCycles"]).isEqualTo(2)
+        assertThat(correction["budgetExtensions"]).isEqualTo(1)
+        assertThat(correction["regionKey"]).isEqualTo(region)
+        assertThat(correction["maxCycles"]).isEqualTo(3)
+        assertThat(correction).containsKey("triggeringResultEvidenceId")
+        verify(exactly = 1) { interactions.insert(scope, match {
+            val actions = it.payload["actions"] as? List<*>
+            actions?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") } ==
+                listOf("continue_correction", "stop_correction")
+        }) }
+    }
+
+    @Test
+    fun `stopped correction never advances`() {
+        fixture()
+        instance = instance.copy(projection = instance.projection + ("correction" to mapOf("status" to "stopped")))
+        assertThat(service.advance(scope, "ns", "wf", listOf(step), "/repo", null)).isFalse()
+        verify(exactly = 0) { interactions.insert(any(), any()) }
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `accepted failure from another execution never starts correction`() {
         fixture()
         val latest = attempts.findLatestForStep(scope, "ns", "wf", "review")!!

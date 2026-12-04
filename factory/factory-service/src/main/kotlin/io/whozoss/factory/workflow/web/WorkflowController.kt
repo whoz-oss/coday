@@ -854,6 +854,31 @@ class WorkflowController(
         )
     }
 
+    @PostMapping(path = ["/{workflowId}/correction-decisions"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Decide an exhausted correction budget.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = CorrectionDecisionRequestDto::class))])
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "Decision recorded or idempotent replay."),
+        ApiResponse(responseCode = "400", description = "INVALID_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "404", description = "INTERACTION_NOT_FOUND", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE, ACTION_NOT_ALLOWED or WORKFLOW_SEALED", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun decideCorrection(@PathVariable workflowId: String, @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(required = true) @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "interactionId", "expectedRevision", "decision", "guidance") } ||
+            (request.containsKey("guidance") && request["guidance"] !is String)) throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val interaction = (request["interactionId"] as? String)?.takeIf { it.isNotBlank() } ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val revision = (request["expectedRevision"] as? Number)?.toInt() ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val decision = request["decision"] as? String ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 } ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(service.decideCorrection(caller.scope, caller.namespaceId, workflowId, interaction, revision, decision,
+            request["guidance"] as? String, caller.actorId, key))
+    }
+
     // ----- failed-step retry ----------------------------------------------
 
     @PostMapping(path = ["/{workflowId}/steps/{stepId}/failed-step-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])

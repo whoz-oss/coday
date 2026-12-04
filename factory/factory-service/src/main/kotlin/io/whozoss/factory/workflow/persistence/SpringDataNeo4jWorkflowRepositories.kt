@@ -236,6 +236,21 @@ interface SpringDataNeo4jWorkflowStepStateRepository : Neo4jRepository<WorkflowS
         @Param("limit") limit: Int,
     ): List<WorkflowStepStateNode>
 
+    /** Locks before testing the revision so a concurrent claim cannot be overwritten. */
+    @Query(
+        """
+        MATCH (s:WorkflowStepState {id: ${'$'}id})
+        SET s.casLockedAt = ${'$'}updatedAt
+        WITH s
+        WHERE s.revision = ${'$'}expectedRevision AND s.status IN ${'$'}fromStatuses
+        SET s.status = 'blocked', s.payload = ${'$'}payload, s.revision = s.revision + 1, s.updatedAt = ${'$'}updatedAt
+        RETURN count(s) AS updated
+        """,
+    )
+    fun blockIfUnchanged(@Param("id") id: String, @Param("expectedRevision") expectedRevision: Int,
+        @Param("fromStatuses") fromStatuses: List<String>, @Param("payload") payload: String,
+        @Param("updatedAt") updatedAt: Instant): Long
+
     /** Compare-and-swaps a step status at [expectedRevision], incrementing it. */
     @Query(
         """

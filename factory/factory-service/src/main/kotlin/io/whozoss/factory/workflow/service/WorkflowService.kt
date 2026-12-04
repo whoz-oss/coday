@@ -146,6 +146,7 @@ class WorkflowService(
     private val needsResearchRouter: NeedsResearchRouter? = null,
     private val idempotencyRepository: IdempotencyRepository? = null,
     private val objectMapper: ObjectMapper? = null,
+    private val outcomeTransitionService: OutcomeTransitionService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -1212,7 +1213,7 @@ class WorkflowService(
         val interaction = interactionRepository.find(scope, namespaceId, workflowId, interactionId)
             ?: throw workflowException(WorkflowErrorCodes.INTERACTION_NOT_FOUND)
         if (interaction.interactionType == "correction_exhausted") {
-            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Correction budget exhausted; inspect evidence and create an explicitly authorized successor run. No automatic budget reset.")
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Use POST /workflows/{id}/correction-decisions for a correction budget decision.")
         }
         val pinnedExecution = interaction.payload["executionId"]
         val currentExecution = repository.findStepStates(scope, namespaceId, workflowId)
@@ -1486,6 +1487,50 @@ class WorkflowService(
             ),
         )
         return WorkflowHttpResult(201, mapOf("workflowId" to workflowId, "interaction" to interaction.toJson()))
+    }
+
+    @Transactional
+    fun decideCorrection(scope: TenantScope, namespaceId: String, workflowId: String, interactionId: String,
+        expectedRevision: Int, decision: String, guidance: String?, actorId: String, idempotencyKey: String): WorkflowHttpResult {
+        val normalized = guidance.orEmpty().trim()
+        val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val mapper = objectMapper ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val scopedKey = "correction-decision:${scope.workstreamId}:$namespaceId:$workflowId:$interactionId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(mapper.writeValueAsString(linkedMapOf("workflowId" to workflowId,
+            "namespaceId" to namespaceId, "interactionId" to interactionId, "expectedRevision" to expectedRevision,
+            "decision" to decision, "guidance" to normalized, "actorId" to actorId)))
+        idempotency.find(scope, scopedKey)?.let { cached ->
+            if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
+            return WorkflowHttpResult(200, response + ("idempotent" to true))
+        }
+        val choice = OutcomeTransitionService.CorrectionDecision.entries.firstOrNull { it.wire == decision }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        if (normalized.length > 4000 || (choice != OutcomeTransitionService.CorrectionDecision.CONTINUE && normalized.isNotEmpty()))
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val instance = activeInstance(scope, namespaceId, workflowId)
+        assertNotSealed(instance)
+        if (instance.revision != expectedRevision) throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT)
+        if (parentRunIdOf(instance) != null || !instance.projection.containsKey("stepExecutions"))
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        val interaction = interactionRepository.find(scope, namespaceId, workflowId, interactionId)
+            ?: throw workflowException(WorkflowErrorCodes.INTERACTION_NOT_FOUND)
+        val root = if (choice == OutcomeTransitionService.CorrectionDecision.STOP) "" else
+            requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the decision was not queued.")
+        val ticket = (instance.instance["ticket"] as? String) ?: ((instance.instance["relations"] as? Map<*, *>)?.get("ticket") as? String)
+        val router = outcomeTransitionService ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST)
+        val outcome = try { router.decide(scope, namespaceId, workflowId, resolveDefinition(scope, instance).steps,
+            interaction, choice, normalized, actorId, root, ticket) } catch (error: IllegalStateException) {
+            if (error.message == "OUTCOME_REVISION_CONFLICT") throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT)
+            throw error
+        }
+        val response = mutableMapOf<String, Any?>("workflowId" to workflowId, "interactionId" to interactionId,
+            "decision" to decision, "evidenceId" to outcome.evidenceId, "revision" to outcome.revision,
+            "status" to outcome.runStatus, "idempotent" to false)
+        outcome.submission?.let { response["submissionId"] = it.submissionId; response["queued"] = it.queued }
+        idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to outcome.revision))
+        return WorkflowHttpResult(200, response)
     }
 
     @Transactional
@@ -2179,7 +2224,24 @@ class WorkflowService(
         }
 
         // Open human interactions -> reply action (authorized callers only).
+        val correction = governedInstance?.projection?.get("correction") as? Map<*, *>
+        val definitionSteps = governedInstance?.let { runCatching { resolveDefinition(scope, it).steps }.getOrNull() }.orEmpty()
         interactions.forEach { interaction ->
+            if (interaction.interactionType == "correction_exhausted") {
+                val trigger = correction?.get("triggeringStepId")
+                val target = correction?.get("returnTargetStepId")
+                val ci = definitionSteps.any { it.id == trigger && it.responsibility.kind == ResponsibilityKind.CODE && it.responsibility.name == "github-pr-checks" }
+                blocker(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION, interaction.stepId,
+                    "Correction budget exhausted (${correction?.get("cycleNumber")}/${correction?.get("maxCycles")} cycles) on step '$trigger', which returns to '$target'. Decide: continue one more cycle, stop the run" + if (ci) " or re-check CI" else "", "CORRECTION_EXHAUSTED")
+                if (canReply && !runSealed && correction?.get("status") == "waiting_human" &&
+                    correction["cycleId"] == (interaction.payload["correction"] as? Map<*, *>)?.get("cycleId")) {
+                    val choices = listOf(WorkflowActionTypes.CONTINUE_CORRECTION to "Continue (+1 cycle)", WorkflowActionTypes.STOP_CORRECTION to "Stop run") +
+                        if (ci) listOf(WorkflowActionTypes.RECHECK_CI to "Recheck CI") else emptyList()
+                    choices.forEach { (type, label) -> actions.add(AllowedActionDto(type, interactionId = interaction.interactionId,
+                        stepId = interaction.stepId, expectedRevision = instanceRevision, label = label)) }
+                }
+                return@forEach
+            }
             blocker(
                 WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
                 interaction.stepId,
