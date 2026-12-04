@@ -16,6 +16,7 @@ import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import io.whozoss.factory.persistence.TenantScope
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 /**
@@ -100,6 +101,27 @@ class SuccessorAttemptsTest {
         assertThat(SuccessorAttempts.envelope(predecessor(envelopeJson = null), "new", 2)).isNull()
         assertThat(SuccessorAttempts.envelope(predecessor(envelopeJson = "not-json"), "new", 2)).isEqualTo("not-json")
         assertThat(SuccessorAttempts.envelope(predecessor(envelopeJson = ""), "new", 2)).isEqualTo("")
+    }
+
+    @Test
+    fun `a new execution is pinned in the frozen brief and envelope even if the text is unchanged`() {
+        val original = envelope.copy(inputs = envelope.inputs + ("stepExecutionId" to "old-execution"))
+        val source = predecessor("$frozenBrief Inputs: old-execution", original.toJson())
+        val brief = SuccessorAttempts.brief(source, successorId, null, "new-execution")!!
+        assertThat(brief).contains(successorId, "Inputs: new-execution").doesNotContain(predecessorId, "old-execution")
+        for (text in listOf(brief, source.brief!!)) {
+            val actual = AttemptContextEnvelope.fromJson(SuccessorAttempts.envelope(source, text, 2, "new-execution")!!)
+            assertThat(actual).isEqualTo(original.copy(attemptNumber = 2, briefHash = CanonicalJsonHash.sha256(text),
+                inputs = original.inputs + ("stepExecutionId" to "new-execution")))
+        }
+    }
+
+    @Test
+    fun `a new execution refuses an unreadable or blank envelope`() {
+        for (invalid in listOf("not-json", "")) {
+            assertThatThrownBy { SuccessorAttempts.envelope(predecessor(envelopeJson = invalid), "brief", 2, "new-execution") }
+                .isInstanceOf(IllegalStateException::class.java).hasMessage("Successor envelope cannot be pinned to the new execution")
+        }
     }
 
     // ----------------------------------------------------------- capability

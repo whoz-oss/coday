@@ -405,6 +405,32 @@ describe('ActionBarComponent', () => {
     expect(host.querySelector('button[type="submit"]')).toBeNull()
   })
 
+  it('shows and submits sub-case retry independently of the in-place retry', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.subCaseRetryRequested.subscribe((intent) => emitted.push(intent))
+    const retry: AllowedAction = { type: 'retry', stepId: 'build', expectedRevision: 7 }
+    const subCase: AllowedAction = {
+      type: 'retry_in_sub_case',
+      stepId: 'review',
+      expectedRevision: 7,
+      caseId: 'failed-case',
+    }
+    expect(render([retry]).querySelector('.sub-case-retry')).toBeNull()
+    expect(render([subCase]).querySelector('.failed-step-retry')).toBeNull()
+    const host = render([retry, subCase])
+    expect(host.querySelector('.failed-step-retry')).not.toBeNull()
+    const textarea = host.querySelector('.sub-case-retry textarea') as HTMLTextAreaElement
+    textarea.value = '  Use staging  '
+    textarea.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
+    const submit = host.querySelector('.sub-case-retry button[type="submit"]') as HTMLButtonElement
+    expect(submit.textContent?.trim()).toBe('Relaunch in new sub-case')
+    const link = host.querySelector('a[href*="failed-case"]')
+    expect(link?.textContent?.trim()).toBe('Open Case')
+    submit.click()
+    expect(emitted).toEqual([{ stepId: 'review', expectedRevision: 7, additionalContext: 'Use staging' }])
+  })
+
   it('shows and submits research resumption only for the server allowed action', () => {
     const emitted: ResearchResumptionIntent[] = []
     fixture.componentInstance.researchResumptionRequested.subscribe((intent) => emitted.push(intent))

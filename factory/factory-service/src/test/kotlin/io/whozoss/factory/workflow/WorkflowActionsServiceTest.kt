@@ -15,9 +15,11 @@ import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowBlockerCodes
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
+import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -186,7 +188,7 @@ class WorkflowActionsServiceTest {
 
     @Test
     fun `provider failure blocker carries the code and evidence message while retry remains available`() {
-        val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(failureCode = "CONTEXT_TOO_LARGE", resultEvidenceId = "ev")
+        val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(failureCode = "AGENT_PROVIDER_ERROR", resultEvidenceId = "ev")
         stubBaseline(steps = listOf(mapOf("id" to failed.stepId, "status" to "failed", "responsibility" to mapOf("kind" to "agent"))),
             workflowAttempts = listOf(failed), instance = runWithStatus("failed"))
         every { proxy.getRunCost(any(), reader) } returns null
@@ -196,8 +198,8 @@ class WorkflowActionsServiceTest {
         ))
         val result = service.workflowActions(scope, namespace, workflowId, true, reader)
         val blocker = result.blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED }
-        assertThat(blocker.message).contains("CONTEXT_TOO_LARGE", "context overflow")
-        assertThat(blocker.details).isEqualTo("CONTEXT_TOO_LARGE")
+        assertThat(blocker.message).contains("AGENT_PROVIDER_ERROR", "context overflow")
+        assertThat(blocker.details).isEqualTo("AGENT_PROVIDER_ERROR")
         assertThat(result.allowedActions.any { it.type == WorkflowActionTypes.RETRY }).isTrue()
     }
 
@@ -230,22 +232,74 @@ class WorkflowActionsServiceTest {
         assertThat(retry.attemptId).isEqualTo(failed.attemptId)
         assertThat(retry.caseId).isEqualTo(failed.caseId)
         assertThat(retry.expectedRevision).isEqualTo(7)
-        val classic = baseline.single { it.type == WorkflowActionTypes.RETRY }
+        assertThat(baseline).containsExactly(retry)
+        assertThat(actions(from = failed.copy(failureCode = "FACTORY_STEP_RESULT_FAILED")).map { it.type })
+            .containsExactly(WorkflowActionTypes.RETRY)
         for (ineligible in listOf(
-            actions(from = failed.copy(failureCode = "FACTORY_STEP_RESULT_FAILED")),
             actions(from = failed.copy(brief = null)),
             actions(from = failed.copy(contextEnvelope = null)),
             actions(audit = listOf(marker)),
         )) {
-            assertThat(ineligible.filter { it.stepId == failed.stepId }).containsExactly(classic)
+            assertThat(ineligible.filter { it.stepId == failed.stepId }).isEmpty()
         }
-        assertThat(actions(audit = listOf(marker.copy(source = mapOf("kind" to "factory-control-plane"))))).contains(retry, classic)
+        assertThat(actions(audit = listOf(marker.copy(source = mapOf("kind" to "factory-control-plane"))))).containsExactly(retry)
         for (run in listOf(
             instance.copy(instance = instance.instance + ("runId" to "parent")),
             instance.copy(projection = instance.projection + ("stepExecutions" to emptyList<Any>())),
         )) {
             assertThat(actions(workflowInstance = run).map { it.type }).doesNotContain(WorkflowActionTypes.RETRY, "retry_in_sub_case")
         }
+    }
+
+    @Test
+    fun `outcome retry actions trust the durable execution instead of the public projection row`() {
+        val source = attempt("case-a", AgentAttemptStatus.INDETERMINATE)
+        val stepId = source.stepId
+        val step = mapOf("id" to stepId, "name" to "Step A", "status" to "failed", "responsibility" to mapOf("kind" to "agent"))
+        val definition = WorkflowDefinitionRecord("wf-type", "1", "hash", mapOf("steps" to listOf(step)))
+        val first = mapOf("stepId" to stepId, "executionId" to "execution-1")
+        val second = first + ("executionId" to "execution-2")
+        val classic = runWithStatus("failed").let { it.copy(instance = it.instance + mapOf(
+            "workflowType" to "wf-type", "definitionVersion" to "1", "definitionHash" to "hash",
+        )) }
+        val managed = classic.copy(revision = 7, projection = mapOf("stepExecutions" to listOf(first)))
+        val pinned = source.copy(
+            brief = "brief", failureCode = "AGENT_INDETERMINATE", resultEvidenceId = "proof", rootCaseId = source.caseId,
+            contextEnvelope = AttemptContextEnvelope(
+                organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+                workflowId = workflowId, stepId = stepId, attemptNumber = 1, agentName = "agent", briefHash = "hash",
+                inputs = mapOf("stepExecutionId" to "execution-1"),
+            ).toJson(),
+        )
+        fun read(current: WorkflowInstanceRecord = managed, latest: DurableAgentAttempt = pinned) = run {
+            stubBaseline(steps = listOf(step + ("executionId" to "execution-2")), workflowAttempts = listOf(latest), instance = current)
+            every { repository.findDefinition(scope, "wf-type", "1") } returns definition
+            every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+                WorkflowStepStateRecord(namespace, workflowId, stepId, 1, "failed", mapOf("execution" to first)),
+            )
+            every { evidenceRepository.list(scope, namespace, workflowId) } returns listOf(
+                WorkflowEvidenceItem("proof", namespace, workflowId, stepId, "agent-result", "fail", null,
+                    mapOf("reason" to "AGENT_NO_STRUCTURED_RESULT"), null, null),
+            )
+            every { proxy.getRunCost(any(), reader) } returns null
+            service.workflowActions(scope, namespace, workflowId, true, reader)
+        }
+        val technical = read()
+        assertThat(technical.allowedActions.single().type).isEqualTo(WorkflowActionTypes.RETRY)
+        assertThat(technical.allowedActions.single().expectedRevision).isEqualTo(7)
+        val blocker = technical.blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED }
+        assertThat(blocker.message).contains("failed (AGENT_INDETERMINATE): AGENT_NO_STRUCTURED_RESULT")
+        assertThat(blocker.details).isEqualTo("AGENT_INDETERMINATE")
+        val overflow = pinned.copy(status = AgentAttemptStatus.FAILED, failureCode = "CONTEXT_TOO_LARGE")
+        assertThat(read(latest = overflow).allowedActions.map { it.type }).containsExactly("retry_in_sub_case")
+        assertThat(read(latest = overflow.copy(contextEnvelope = "{}")).allowedActions).isEmpty()
+        assertThat(read(latest = overflow.copy(brief = null)).allowedActions).isEmpty()
+        assertThat(read(latest = pinned.copy(brief = null)).allowedActions).isEmpty()
+        assertThat(read(classic, pinned.copy(brief = null)).allowedActions.map { it.type }).containsExactly(WorkflowActionTypes.RETRY)
+        assertThat(read(managed.copy(projection = mapOf("stepExecutions" to listOf(first, second)))).allowedActions).isEmpty()
+        val exhausted = managed.copy(instance = managed.instance + ("status" to "waiting_human"),
+            projection = managed.projection + ("correction" to mapOf("status" to "waiting_human")))
+        assertThat(read(exhausted).allowedActions).isEmpty()
     }
 
     @Test

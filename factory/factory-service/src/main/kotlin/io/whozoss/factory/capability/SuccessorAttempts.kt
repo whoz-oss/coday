@@ -20,15 +20,29 @@ internal object SuccessorAttempts {
      * successor's, plus an optional supplement. The predecessor's attempt id is a UUID, so a plain textual
      * replacement is exact.
      */
-    fun brief(predecessor: DurableAgentAttempt, successorId: String, supplement: String?): String? {
+    fun brief(predecessor: DurableAgentAttempt, successorId: String, supplement: String?, stepExecutionId: String? = null): String? {
         val frozen = predecessor.brief ?: return supplement
         // Never replace an empty id: String.replace("", x) would splice x between every character.
-        val base = if (predecessor.attemptId.isBlank()) frozen else frozen.replace(predecessor.attemptId, successorId)
+        val rewritten = if (predecessor.attemptId.isBlank()) frozen else frozen.replace(predecessor.attemptId, successorId)
+        val pinned = if (stepExecutionId == null) null else predecessor.contextEnvelope?.let {
+            runCatching { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] as? String }.getOrNull()
+        }
+        val base = if (stepExecutionId != null && !pinned.isNullOrBlank()) rewritten.replace(pinned, stepExecutionId) else rewritten
         return if (supplement == null) base else "$base\n\n$supplement"
     }
 
-    /** Keeps the predecessor envelope verbatim unless the brief changed, in which case only its hash/number are re-pinned. */
-    fun envelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int): String? {
+    /** Re-pins a new execution even if the brief did not change; classic successors keep the frozen-pair rules. */
+    fun envelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int, stepExecutionId: String? = null): String? {
+        if (stepExecutionId != null) {
+            val parsed = predecessor.contextEnvelope?.takeIf { it.isNotBlank() }?.let {
+                runCatching { AttemptContextEnvelope.fromJson(it) }.getOrNull()
+            } ?: error("Successor envelope cannot be pinned to the new execution")
+            return parsed.copy(
+                briefHash = CanonicalJsonHash.sha256(brief.orEmpty()),
+                attemptNumber = attemptNumber,
+                inputs = parsed.inputs + ("stepExecutionId" to stepExecutionId),
+            ).toJson()
+        }
         val envelope = predecessor.contextEnvelope ?: return null
         if (brief == null || brief == predecessor.brief || envelope.isBlank()) return envelope
         // An envelope that cannot be read is kept verbatim: the frozen pair is never replaced by a guess.

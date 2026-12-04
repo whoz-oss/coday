@@ -149,6 +149,7 @@
       (reply)="onReply($event)"
       (agentQuestionAnswered)="onAgentQuestionAnswered($event)"
       (retryRequested)="onRetry($event)"
+      (subCaseRetryRequested)="onSubCaseRetry($event)"
       (researchResumptionRequested)="onResearchResumption($event)"
       (cancelAttempt)="onCancelAttempt($event)"
       (continueCost)="onContinueCost()"
@@ -234,7 +235,9 @@
     @if (s.routingSteps; as routingSteps) {
       <section class="sf-panel flow-panel" aria-label="Conditional routing state">
         <h2>Routes and convergence</h2>
-        <p class="sf-muted">Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.</p>
+        <p class="sf-muted">
+          Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.
+        </p>
         <sf-workflow-definition-diagram
           [steps]="routingSteps"
           [selectedId]="selectedStepId()"

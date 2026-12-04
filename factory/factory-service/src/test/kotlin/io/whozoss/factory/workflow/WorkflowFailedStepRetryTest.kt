@@ -8,6 +8,7 @@ import io.mockk.verify
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultFinding
 import io.whozoss.factory.agentattempt.domain.AgentStepResultSubmitted
+import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.agentattempt.persistence.IdempotencyRecord
@@ -34,6 +35,7 @@ import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.ProjectionPublishResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
+import io.whozoss.factory.workflow.service.OutcomeExecutionLedger
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
 import io.whozoss.factory.workflow.service.WorkflowService
@@ -171,6 +173,7 @@ class WorkflowFailedStepRetryTest {
     private val previousResultSlot = slot<FailedAttemptSummary>()
     private val contextSlot = slot<String>()
     private var routerCalls = 0
+    private var executionPin: String? = null
 
     private fun stubHappyPath(current: WorkflowInstanceRecord = instance(), latest: DurableAgentAttempt? = predecessor) {
         every { repository.findInstance(scope, namespace, workflowId) } returns current
@@ -180,8 +183,9 @@ class WorkflowFailedStepRetryTest {
         every { results.acceptedResult(scope, namespace, workflowId, any(), any()) } returns null
         every { evidenceRepository.list(scope, namespace, workflowId, "A") } returns emptyList()
         every {
-            router.retryFailed(scope, namespace, workflowId, any(), any(), capture(previousResultSlot), capture(contextSlot), any())
+            router.retryFailed(scope, namespace, workflowId, any(), any(), capture(previousResultSlot), capture(contextSlot), any(), matchNullable { true })
         } answers {
+            executionPin = arg<String?>(8)
             routerCalls++
             "successor-1"
         }
@@ -386,9 +390,9 @@ class WorkflowFailedStepRetryTest {
     }
 
     @Test
-    fun `an outcome-managed run and a parent Run fragment are refused`() {
+    fun `an outcome-managed run without a current execution and a parent Run fragment are refused`() {
         stubHappyPath(instance(extraProjection = mapOf("stepExecutions" to emptyList<Any>())))
-        assertThat(errorCodeOf { retry(key = "k-outcome") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        assertThat(errorCodeOf { retry(key = "k-outcome") }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
 
         stubHappyPath(instance(extraInstance = mapOf("runId" to "run-1")))
         assertThat(errorCodeOf { retry(key = "k-fragment") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
@@ -396,6 +400,117 @@ class WorkflowFailedStepRetryTest {
         stubHappyPath(instance(extraInstance = mapOf("relations" to mapOf("runId" to "run-1"))))
         assertThat(errorCodeOf { retry(key = "k-relation") }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
         assertThat(routerCalls).isEqualTo(0)
+    }
+
+    private val firstExecution = OutcomeExecutionLedger.entry(workflowId, "A", 1, 1, null) + ("status" to "failed")
+    private val firstExecutionId = firstExecution["executionId"] as String
+
+    private fun pinnedAttempt(executionId: String = firstExecutionId) = predecessor.copy(
+        status = AgentAttemptStatus.INDETERMINATE, failureCode = "AGENT_INDETERMINATE",
+        contextEnvelope = AttemptContextEnvelope(
+            organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+            workflowId = workflowId, stepId = "A", attemptNumber = 1, agentName = "PersonaA", briefHash = "hash",
+            inputs = mapOf("stepExecutionId" to executionId),
+        ).toJson(),
+    )
+
+    private fun outcomeRun(status: String = "failed", extra: Map<String, Any?> = emptyMap()) = instance(
+        runStatus = status, extraProjection = mapOf("stepExecutions" to listOf(firstExecution), "correctionCounts" to mapOf("r" to 1)) + extra,
+    )
+
+    private fun stubOutcome(current: WorkflowInstanceRecord = outcomeRun(), latest: DurableAgentAttempt = pinnedAttempt()) {
+        stubHappyPath(current, latest)
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            state("A", "failed").copy(payload = mapOf("execution" to firstExecution, "poll" to "old-window")),
+        )
+    }
+
+    @Test
+    fun `outcome retry pins and publishes one fresh execution without spending correction budget`() {
+        stubOutcome()
+        val result = retry()
+        assertThat(result.status).isEqualTo(201)
+        val executionId = OutcomeExecutionLedger.id("execution:$workflowId:A:2")
+        assertThat(data(result)["executionId"]).isEqualTo(executionId)
+        assertThat(executionPin).isEqualTo(executionId)
+        val projection = published.single().projection
+        val history = OutcomeExecutionLedger.history(projection)
+        assertThat(history).hasSize(2)
+        assertThat(history.last()).containsEntry("executionId", executionId).containsEntry("cycleNumber", 1)
+            .containsEntry("status", "pending").containsEntry("retryOfExecutionId", firstExecutionId)
+        val step = (projection["steps"] as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == "A" }
+        assertThat(step["executionId"]).isEqualTo(executionId)
+        assertThat(upserts.single().payload).isEqualTo(mapOf("execution" to history.last()))
+        assertThat(projection["correctionCounts"]).isEqualTo(mapOf("r" to 1))
+        assertThat(data(retry())["executionId"]).isEqualTo(executionId)
+        assertThat(routerCalls).isEqualTo(1)
+    }
+
+    @Test
+    fun `a timed out outcome poll can retry with a fresh polling window`() {
+        val current = outcomeRun()
+        val projected = (current.projection["steps"] as List<*>).filterIsInstance<Map<*, *>>().map { raw ->
+            val item = raw.entries.associate { it.key.toString() to it.value }
+            if (item["id"] == "A") item + mapOf("poll" to mapOf("pollCount" to 9), "completedAt" to "old") else item
+        }
+        stubOutcome(current.copy(projection = current.projection + ("steps" to projected)),
+            pinnedAttempt().copy(failureCode = CapabilityExecutionService.AGENT_IN_PROGRESS_CODE))
+        assertThat(retry().status).isEqualTo(201)
+        assertThat(upserts.single().payload).doesNotContainKey("poll")
+        val step = (published.single().projection["steps"] as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == "A" }
+        assertThat(step.keys).doesNotContain("poll", "completedAt")
+    }
+
+    @Test
+    fun `classic context overflow is refused without calling the router`() {
+        stubHappyPath(latest = predecessor.copy(failureCode = "CONTEXT_TOO_LARGE"))
+        assertThatThrownBy { retry() }.isInstanceOfSatisfying(WorkflowException::class.java) {
+            assertThat(it.errorCode).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+            assertThat(it.statusCode).isEqualTo(409)
+        }
+        assertThat(routerCalls).isZero()
+    }
+
+    @Test
+    fun `sealed outcome runs take precedence over budget exhaustion and failed runs are revision fenced`() {
+        val exhausted = mapOf("correction" to mapOf("status" to "waiting_human"))
+        for (sealed in listOf("completed", "cancelled")) {
+            stubOutcome(outcomeRun(sealed, exhausted))
+            assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.WORKFLOW_SEALED)
+        }
+        stubOutcome(outcomeRun("waiting_human", exhausted))
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        stubOutcome()
+        assertThat(errorCodeOf { retry(revision = 6) }).isEqualTo(WorkflowErrorCodes.REVISION_CONFLICT)
+        assertThat(routerCalls).isZero()
+    }
+
+    @Test
+    fun `outcome retry requires a frozen pin that agrees with durable state and ledger`() {
+        stubOutcome(latest = pinnedAttempt("old-execution"))
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+        stubOutcome(latest = pinnedAttempt().copy(brief = null))
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+        stubOutcome(outcomeRun(extra = mapOf("stepExecutions" to listOf(firstExecution, firstExecution + ("executionId" to "another")))))
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+        stubOutcome(latest = pinnedAttempt().copy(status = AgentAttemptStatus.SUCCEEDED))
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        assertThat(routerCalls).isZero()
+    }
+
+    @Test
+    fun `only business fail return prevents manual retry of an otherwise eligible failure`() {
+        stubOutcome(latest = pinnedAttempt().copy(status = AgentAttemptStatus.FAILED, failureCode = "FACTORY_STEP_RESULT_FAILED"))
+        fun definitionWith(action: String) = definition.copy(definition = mapOf("steps" to listOf(
+            step("A") + ("outcomeTransitions" to mapOf("fail" to if (action == "return") {
+                mapOf("action" to action, "target" to "A")
+            } else mapOf("action" to action))),
+        )))
+        every { repository.findDefinition(scope, "wf-type", "1") } returns definitionWith("return")
+        assertThat(errorCodeOf { retry() }).isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        assertThat(routerCalls).isZero()
+        every { repository.findDefinition(scope, "wf-type", "1") } returns definitionWith("block")
+        assertThat(retry().status).isEqualTo(201)
     }
 
     @Test
@@ -505,6 +620,7 @@ class WorkflowFailedStepRetryTest {
         )
         every { interactionRepository.list(scope, namespace, workflowId, true) } returns emptyList<HumanInteractionRecord>()
         every { attempts.findByWorkflow(scope, namespace, workflowId) } returns attemptList
+        every { repository.findStepStates(scope, namespace, workflowId) } returns emptyList()
         every { evidenceRepository.list(scope, namespace, workflowId) } returns emptyList()
         every { proxy.getRunCost(any(), any()) } returns null
         return service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = "reader")
@@ -531,7 +647,7 @@ class WorkflowFailedStepRetryTest {
     }
 
     @Test
-    fun `retry is not offered on a cancelled or completed run, an outcome-managed run or a fragment`() {
+    fun `retry is not offered on a sealed run, an outcome-managed run without an execution, or a fragment`() {
         assertThat(actionsFor(instance(runStatus = WorkflowStatuses.CANCELLED))).isEmpty()
         assertThat(actionsFor(instance(runStatus = WorkflowStatuses.COMPLETED))).isEmpty()
         assertThat(actionsFor(instance(extraProjection = mapOf("stepExecutions" to emptyList<Any>())))).isEmpty()

@@ -297,7 +297,7 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `recovery transfers occupancy and the new capability accepts only the sub-case identity`() {
         val predecessor = seed()
-        assertThat(actions()).contains("retry_in_sub_case", "retry")
+        assertThat(actions()).contains("retry_in_sub_case").doesNotContain("retry")
         val successor = recover()
         assertThat(successor.status).isEqualTo(AgentAttemptStatus.PENDING)
         assertThat(successor.parentCaseId).isEqualTo(root)
@@ -441,7 +441,7 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(occupation()).isEqualTo(occupied)
 
         claimAndStart(successorId)
-        fail(successorId)
+        fail(successorId, "AGENT_PROVIDER_ERROR")
         val failedSteps = listOf(stepJson("failed"))
         val failed = pending.copy(
             revision = pending.revision + 1, instance = pending.instance + mapOf("status" to "failed", "steps" to failedSteps),
@@ -465,6 +465,22 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(classicAttempt.caseId).isEqualTo(child)
         assertThat(classicAttempt.parentCaseId).isEqualTo(root)
         assertThat(classicAttempt.attemptNumber).isEqualTo(3)
+    }
+
+    @Test
+    fun `a completed run stays sealed after recovery but replays the original request`() {
+        seed()
+        recover()
+        val pending = instance()
+        val completed = pending.copy(revision = pending.revision + 1, instance = pending.instance + ("status" to "completed"))
+        assertThat(workflows.updateInstance(scope, namespace, workflow, pending.revision, completed)).isTrue()
+        val fresh = post(completed.revision, "new-key")
+        assertThat(fresh.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((fresh.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_SEALED")
+        val replay = post()
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay)["idempotent"]).isEqualTo(true)
+        assertThat(allAttempts()).hasSize(2)
     }
 
     @Test
