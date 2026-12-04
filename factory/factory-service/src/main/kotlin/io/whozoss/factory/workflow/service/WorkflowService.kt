@@ -27,6 +27,8 @@ import io.whozoss.factory.workflow.domain.ProjectionValidation
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.WorkflowStepContract
 import io.whozoss.factory.workflow.domain.WorkflowDecision
+import io.whozoss.factory.environment.domain.WorkEnvironmentState
+import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
@@ -146,6 +148,7 @@ class WorkflowService(
     private val needsResearchRouter: NeedsResearchRouter? = null,
     private val idempotencyRepository: IdempotencyRepository? = null,
     private val objectMapper: ObjectMapper? = null,
+    private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -1672,7 +1675,7 @@ class WorkflowService(
      * new attempt `N+1` that carries the original brief, the previous attempt's result and the optional
      * [additionalContext] (0 to [MAX_RETRY_CONTEXT_LENGTH] characters). The rest of the run then continues normally.
      *
-     * This is the ONE governed exception to the terminal seal (see [assertNotSealed]): only a run whose status is
+     * This is a governed exception to the terminal seal (see [assertNotSealed]): only a run whose status is
      * `failed` can be reopened (the sequencer only marks a run `failed` once nothing else can progress), never a
      * `completed` or `cancelled` one, and never a run that is still active. It is fenced on the instance revision,
      * idempotent on [idempotencyKey], audited by the router's `failed-step-retry` evidence, and refused for
@@ -1720,6 +1723,43 @@ class WorkflowService(
             throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext must not exceed $MAX_RETRY_CONTEXT_LENGTH characters.")
         }
         val instance = activeInstance(scope, namespaceId, workflowId)
+        val (definition, step, predecessor) = requireRetryableFailedAgentStep(scope, namespaceId, workflowId, stepId, expectedRevision, instance)
+        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
+        // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
+        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
+        val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
+            .retryFailed(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
+        val rearmed = rearmStepAndSubmit(
+            scope, namespaceId, workflowId, instance, definition, stepId, expectedRevision, repoRoot,
+            operation = "retry-failed-step:$successorId",
+            missingStateMessage = "The failed step state is missing.",
+        )
+        val next = rearmed.next
+        val submission = rearmed.submission
+        val response = mapOf(
+            "workflowId" to workflowId,
+            "stepId" to stepId,
+            "attemptId" to successorId,
+            "previousAttemptId" to predecessor.attemptId,
+            "attemptNumber" to predecessor.attemptNumber + 1,
+            "revision" to next.revision,
+            "idempotent" to false,
+            "submissionId" to submission.submissionId,
+            "queued" to submission.queued,
+        )
+        idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to next.revision))
+        return WorkflowHttpResult(201, response)
+    }
+
+    private fun requireRetryableFailedAgentStep(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        instance: WorkflowInstanceRecord,
+    ): Triple<WorkflowPolicyDefinition, WorkflowStepDefinition, DurableAgentAttempt> {
         // The governed exception: ONLY a `failed` run is reopened by this command. `completed` and `cancelled`
         // stay sealed (WORKFLOW_SEALED); a run that is still active is refused, because re-arming a step in the
         // middle of a live run would overwrite its status and queue a second concurrent execution.
@@ -1755,31 +1795,102 @@ class WorkflowService(
         if (predecessor.brief == null || predecessor.contextEnvelope == null) {
             throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "The predecessor attempt has no frozen context and cannot be retried.")
         }
-        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
-        // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
+        return Triple(definition, step, predecessor)
+    }
+
+    private fun trustedSubCaseRetryMarker(evidence: List<WorkflowEvidenceItem>, stepId: String): WorkflowEvidenceItem? =
+        evidence.firstOrNull {
+            it.stepId == stepId && it.kind == NeedsResearchRouter.SUB_CASE_RETRY_EVIDENCE_KIND &&
+                it.source?.get("kind") == NeedsResearchRouter.SUB_CASE_RETRY_SOURCE_KIND
+        }
+
+    /** Rearms a context-overflow failure once, with a fresh conversation in a child of the existing root case. */
+    @Transactional
+    fun retryFailedStepInSubCase(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        additionalContext: String?,
+        actorId: String,
+        idempotencyKey: String,
+    ): WorkflowHttpResult {
+        val normalized = additionalContext.orEmpty().trim()
+        val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry idempotency store is unavailable.")
+        val mapper = objectMapper ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry serialization is unavailable.")
+        val scopedKey = "sub-case-retry:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "stepId" to stepId,
+                    "expectedRevision" to expectedRevision,
+                    "additionalContext" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        idempotency.find(scope, scopedKey)?.let { cached ->
+            if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
+            return WorkflowHttpResult(200, response + ("idempotent" to true))
+        }
+        if (normalized.length > MAX_RETRY_CONTEXT_LENGTH) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext must not exceed $MAX_RETRY_CONTEXT_LENGTH characters.")
+        }
+        val instance = activeInstance(scope, namespaceId, workflowId)
+        fun refuse(reason: String, attemptId: String?, rootStatus: String? = null): Nothing {
+            logger.warn { "Sub-case recovery refused: workflow=$workflowId step=$stepId attempt=$attemptId reason=$reason" }
+            val details = if (rootStatus == null) mapOf("reason" to reason) else mapOf("reason" to reason, "rootStatus" to rootStatus)
+            throw workflowException(WorkflowErrorCodes.SUB_CASE_RECOVERY_REFUSED, "Sub-case recovery refused; manual intervention is required.", details)
+        }
+        trustedSubCaseRetryMarker(evidenceRepository.list(scope, namespaceId, workflowId, stepId), stepId)?.let {
+            refuse("ALREADY_RECOVERED", it.facts["attemptId"] as? String)
+        }
+        val (definition, step, predecessor) = requireRetryableFailedAgentStep(scope, namespaceId, workflowId, stepId, expectedRevision, instance)
+        if (predecessor.status != AgentAttemptStatus.FAILED || predecessor.failureCode != VerdictDeriver.CONTEXT_TOO_LARGE) {
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a step that failed with CONTEXT_TOO_LARGE can be retried in a new sub-case.")
+        }
+        val root = predecessor.rootCaseId?.takeIf { it.isNotBlank() } ?: refuse("NO_ROOT_CASE", predecessor.attemptId)
+        predecessor.environmentRef?.let { ref ->
+            val environments = workEnvironmentRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The work environment repository is unavailable.")
+            val environment = environments.findByEnvironmentId(scope, ref)
+            if (environment == null || environment.lifecycleState != WorkEnvironmentState.READY) {
+                refuse("ENVIRONMENT_NOT_READY", predecessor.attemptId)
+            }
+            if (environment.revision != predecessor.expectedEnvironmentRevision) {
+                refuse("ENVIRONMENT_REVISION_MISMATCH", predecessor.attemptId)
+            }
+        }
         val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
-        val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
-            .retryFailed(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
+        val rootStatus = agentOsExecutionAdapter?.caseStatus(root, actorId) ?: refuse("ROOT_STATUS_UNAVAILABLE", predecessor.attemptId)
+        if (rootStatus != "IDLE") refuse("ROOT_NOT_IDLE", predecessor.attemptId, rootStatus)
+        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
+        val retry = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry is unavailable."))
+            .retryFailedInSubCase(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
         val rearmed = rearmStepAndSubmit(
             scope, namespaceId, workflowId, instance, definition, stepId, expectedRevision, repoRoot,
-            operation = "retry-failed-step:$successorId",
+            operation = "retry-sub-case:${retry.attemptId}",
             missingStateMessage = "The failed step state is missing.",
         )
-        val next = rearmed.next
-        val submission = rearmed.submission
         val response = mapOf(
             "workflowId" to workflowId,
             "stepId" to stepId,
-            "attemptId" to successorId,
+            "attemptId" to retry.attemptId,
             "previousAttemptId" to predecessor.attemptId,
             "attemptNumber" to predecessor.attemptNumber + 1,
-            "revision" to next.revision,
+            "caseId" to retry.caseId,
+            "previousCaseId" to retry.previousCaseId,
+            "rootCaseId" to retry.rootCaseId,
+            "revision" to rearmed.next.revision,
             "idempotent" to false,
-            "submissionId" to submission.submissionId,
-            "queued" to submission.queued,
+            "submissionId" to rearmed.submission.submissionId,
+            "queued" to rearmed.submission.queued,
         )
         idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
-        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to next.revision))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to rearmed.next.revision))
         return WorkflowHttpResult(201, response)
     }
 
@@ -2022,7 +2133,8 @@ class WorkflowService(
      * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
      * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
      * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
-     * retries share their predecessor's case and are deduplicated. The controller case is used only when no
+     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
+     * a child of the root and is aggregated through it. The controller case is used only when no
      * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
      */
     private fun resolveWorkflowUsageCaseIds(scope: TenantScope, namespaceId: String, workflowId: String): List<String> {
@@ -2268,6 +2380,22 @@ class WorkflowService(
                                 stepId = stepId,
                                 expectedRevision = instanceRevision,
                                 label = "Retry failed step '$stepId'",
+                            ),
+                        )
+                    }
+                    if (retryRunEligible && isAgentStep && latestAttempt?.status == AgentAttemptStatus.FAILED &&
+                        latestAttempt.failureCode == VerdictDeriver.CONTEXT_TOO_LARGE && !latestAttempt.rootCaseId.isNullOrBlank() &&
+                        latestAttempt.brief != null && latestAttempt.contextEnvelope != null &&
+                        trustedSubCaseRetryMarker(evidence, stepId) == null
+                    ) {
+                        actions.add(
+                            AllowedActionDto(
+                                type = WorkflowActionTypes.RETRY_IN_SUB_CASE,
+                                stepId = stepId,
+                                attemptId = latestAttempt.attemptId,
+                                caseId = latestAttempt.caseId,
+                                expectedRevision = instanceRevision,
+                                label = "Retry step '$stepId' in a new sub-case",
                             ),
                         )
                     }

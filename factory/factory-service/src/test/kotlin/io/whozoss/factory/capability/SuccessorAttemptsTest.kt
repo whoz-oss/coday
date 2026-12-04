@@ -135,6 +135,19 @@ class SuccessorAttemptsTest {
     }
 
     @Test
+    fun `a sub-case capability uses the new case rather than the predecessor case`() {
+        val identity = slot<AgentStepResultCapabilityIdentity>()
+        every { resultService.issue(scope, capture(identity), any(), any()) } returns IssuedCapability("token", "2030-01-01T00:00:00Z")
+
+        val token = SuccessorAttempts.issueCapability(
+            resultService, null, scope, predecessor(), successorId, "brief", "ns", "wf", "work", successorCaseId = "sub-case",
+        )
+
+        assertThat(token).isEqualTo("token")
+        assertThat(identity.captured.caseId).isEqualTo("sub-case")
+    }
+
+    @Test
     fun `an existing result row is not registered twice and a missing brief hashes the empty text`() {
         val identity = slot<AgentStepResultCapabilityIdentity>()
         every { stepAttempts.exists(scope, "ns", "wf", "work", successorId) } returns true

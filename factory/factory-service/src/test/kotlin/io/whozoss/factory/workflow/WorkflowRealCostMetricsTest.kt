@@ -54,6 +54,21 @@ class WorkflowRealCostMetricsTest {
     }
 
     @Test
+    fun `a sub-case retry adds its case to the lifetime usage query`() {
+        val usage = CumulativeUsageDto(12.5, 2, 100, 60, 20, 15, 5)
+        prepare(usage)
+        val first = DurableAgentAttempt("one", "root", "ns", "wf", "step", 1, "Dev", rootCaseId = "root")
+        val next = first.copy(attemptId = "retry", caseId = "sub-case", parentCaseId = "root", attemptNumber = 2)
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns listOf(first, next)
+        every { proxy.getCumulativeUsage(match { it.size == 2 && it.toSet() == setOf("root", "sub-case") }, "reader") } returns usage
+
+        val cost = service.metrics(scope, "ns", "wf", "self", "reader")["realCost"] as Map<*, *>
+
+        assertThat(cost["cost"]).isEqualTo(12.5)
+        verify(exactly = 1) { proxy.getCumulativeUsage(match { it.size == 2 && it.toSet() == setOf("root", "sub-case") }, "reader") }
+    }
+
+    @Test
     fun `a parent Run fragment without attempts reports unavailable instead of its shared root case`() {
         prepare(null, mapOf("runId" to "run-1", "controllerExecution" to mapOf("caseId" to "shared-root")))
         every { attempts.findByWorkflow(scope, "ns", "wf") } returns emptyList()

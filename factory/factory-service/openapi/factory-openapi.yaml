@@ -707,6 +707,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /api/factory/workflows/{workflowId}/steps/{stepId}/sub-case-retries:
+    post:
+      tags:
+      - workflows
+      summary: Retry a CONTEXT_TOO_LARGE step in a new sub-case.
+      operationId: retryFailedStepInSubCaseWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: stepId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        description: Client-chosen key making the command replay-safe (1 to 128 characters).
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FailedStepRetryRequestDto"
+        required: true
+      responses:
+        "201":
+          description: Sub-case retry created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "200":
+          description: Idempotent replay of an identical sub-case retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "400":
+          description: INVALID_REQUEST
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "Refused, see error.code and error.details.reason"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/steps/{stepId}/agent-continuations:
     post:
       tags:

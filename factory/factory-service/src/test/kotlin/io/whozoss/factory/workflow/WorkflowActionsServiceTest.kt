@@ -202,6 +202,53 @@ class WorkflowActionsServiceTest {
     }
 
     @Test
+    fun `sub-case retry is offered only for an eligible overflow with frozen context and no trusted marker`() {
+        val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(
+            failureCode = "CONTEXT_TOO_LARGE", rootCaseId = "case-a", brief = "brief", contextEnvelope = "{}",
+        )
+        val instance = runWithStatus("failed").copy(revision = 7)
+        val marker = WorkflowEvidenceItem(
+            "recovery", namespace, workflowId, failed.stepId, "sub-case-retry", "accepted",
+            mapOf("kind" to "factory-sub-case-retry"), emptyMap(), null, null,
+        )
+        fun actions(
+            from: DurableAgentAttempt = failed,
+            workflowInstance: WorkflowInstanceRecord = instance,
+            audit: List<WorkflowEvidenceItem> = emptyList(),
+        ) = run {
+            stubBaseline(
+                steps = listOf(mapOf("id" to failed.stepId, "status" to "failed", "responsibility" to mapOf("kind" to "agent"))),
+                workflowAttempts = listOf(from), instance = workflowInstance,
+            )
+            every { proxy.getRunCost(any(), reader) } returns null
+            every { evidenceRepository.list(scope, namespace, workflowId) } returns audit
+            service.workflowActions(scope, namespace, workflowId, true, reader).allowedActions
+        }
+        val baseline = actions()
+        val retry = baseline.single { it.type == "retry_in_sub_case" }
+        assertThat(retry.stepId).isEqualTo(failed.stepId)
+        assertThat(retry.attemptId).isEqualTo(failed.attemptId)
+        assertThat(retry.caseId).isEqualTo(failed.caseId)
+        assertThat(retry.expectedRevision).isEqualTo(7)
+        val classic = baseline.single { it.type == WorkflowActionTypes.RETRY }
+        for (ineligible in listOf(
+            actions(from = failed.copy(failureCode = "FACTORY_STEP_RESULT_FAILED")),
+            actions(from = failed.copy(brief = null)),
+            actions(from = failed.copy(contextEnvelope = null)),
+            actions(audit = listOf(marker)),
+        )) {
+            assertThat(ineligible.filter { it.stepId == failed.stepId }).containsExactly(classic)
+        }
+        assertThat(actions(audit = listOf(marker.copy(source = mapOf("kind" to "factory-control-plane"))))).contains(retry, classic)
+        for (run in listOf(
+            instance.copy(instance = instance.instance + ("runId" to "parent")),
+            instance.copy(projection = instance.projection + ("stepExecutions" to emptyList<Any>())),
+        )) {
+            assertThat(actions(workflowInstance = run).map { it.type }).doesNotContain(WorkflowActionTypes.RETRY, "retry_in_sub_case")
+        }
+    }
+
+    @Test
     fun `non provider failure retains the generic step blocker`() {
         val failed = attempt("case-a", AgentAttemptStatus.FAILED).copy(failureCode = "FACTORY_STEP_RESULT_FAILED")
         stubBaseline(steps = listOf(mapOf("id" to failed.stepId, "status" to "failed")), workflowAttempts = listOf(failed))
