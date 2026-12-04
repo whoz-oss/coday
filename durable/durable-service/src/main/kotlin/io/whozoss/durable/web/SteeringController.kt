@@ -2,6 +2,8 @@ package io.whozoss.durable.web
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.pipeline.DispatchedCaseStatusView
+import io.whozoss.durable.pipeline.DispatchedCaseView
 import io.whozoss.durable.pipeline.InspectResult
 import io.whozoss.durable.pipeline.SequencingAck
 import io.whozoss.durable.pipeline.SteeringItemDetail
@@ -31,6 +33,24 @@ data class SteeringSequenceRequest(val waitFor: List<String> = emptyList(), val 
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class SteeringResetWorkflowRequest(val workflowId: String? = null)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringAttachRunRequest(val workflowId: String = "", val note: String? = null)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringResolveItemRequest(val note: String? = null)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringWorkflowTypeRequest(val workflowType: String = "")
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringDispatchCaseRequest(
+    val namespaceId: String = "",
+    val agentName: String = "",
+    val prompt: String = "",
+    val title: String? = null,
+    val worktree: Boolean? = null,
+)
 
 /**
  * The business operations of the general Coday agent (`operationId`s in `openapi/durable-agent-http-api.yaml`, tagged
@@ -66,6 +86,19 @@ class SteeringController(
     fun startWatch(request: HttpServletRequest, @PathVariable id: String): SteeringWatchView =
         steering.startWatch(identity.owner(request), id)
 
+    /** Pauses one of the owner's watches (disables its ScheduledPrompt). */
+    @PostMapping("/watches/{id}/stop")
+    fun stopWatch(request: HttpServletRequest, @PathVariable id: String): SteeringWatchView =
+        steering.stopWatch(identity.owner(request), id)
+
+    /** Changes the Factory `workflowType` of one of the owner's watches. */
+    @PostMapping("/watches/{id}/workflow")
+    fun updateWatchWorkflow(
+        request: HttpServletRequest,
+        @PathVariable id: String,
+        @RequestBody body: SteeringWorkflowTypeRequest,
+    ): SteeringWatchView = steering.updateWatchWorkflow(identity.owner(request), id, body.workflowType)
+
     /** Runs the watch now (a manual sweep), instead of waiting for its next slot. Refused for a watch the user stopped. */
     @PostMapping("/watches/{id}/sweeps")
     fun sweepWatch(request: HttpServletRequest, @PathVariable id: String): SteeringSweepRunView =
@@ -100,6 +133,14 @@ class SteeringController(
     fun sequenceItem(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: SteeringSequenceRequest): SequencingAck =
         steering.sequenceItem(identity.owner(request), id, body.waitFor, body.reason)
 
+    /** Attaches an item to an existing Factory `workflowId` ("adopts" the run) and reconciles status + PR + Slack. */
+    @PostMapping("/items/{id}/attach-run")
+    fun attachRun(
+        request: HttpServletRequest,
+        @PathVariable id: String,
+        @RequestBody body: SteeringAttachRunRequest,
+    ): SteeringItemView = steering.attachRun(identity.owner(request), id, body.workflowId, body.note)
+
     /** Resets an item's Factory workflow (`workflowId = null`, new attempt on next sweep) or attaches it to a specific `workflowId`. */
     @PostMapping("/items/{id}/workflow")
     fun resetItemWorkflow(
@@ -107,4 +148,35 @@ class SteeringController(
         @PathVariable id: String,
         @RequestBody(required = false) body: SteeringResetWorkflowRequest?,
     ): SteeringItemView = steering.resetItemWorkflow(identity.owner(request), id, body?.workflowId)
+
+    /** Marks an item as RESOLVED (same as the cockpit Resolve button). */
+    @PostMapping("/items/{id}/resolve")
+    fun resolveItem(
+        request: HttpServletRequest,
+        @PathVariable id: String,
+        @RequestBody(required = false) body: SteeringResolveItemRequest?,
+    ): SteeringItemView = steering.resolveItem(identity.owner(request), id, body?.note)
+
+    /** Reopens an item (same as the cockpit Reopen button; re-arms a FAILED workflow for a new Factory run). */
+    @PostMapping("/items/{id}/reopen")
+    fun reopenItem(request: HttpServletRequest, @PathVariable id: String): SteeringItemView =
+        steering.reopenItem(identity.owner(request), id)
+
+    /** Launches an AgentOS case addressed to an agent in another authorised namespace. */
+    @PostMapping("/cases")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun dispatchCase(
+        request: HttpServletRequest,
+        @RequestBody body: SteeringDispatchCaseRequest,
+    ): DispatchedCaseView =
+        steering.dispatchCase(identity.owner(request), body.namespaceId, body.agentName, body.prompt, body.title, body.worktree)
+
+    /** Reads the status and recent messages of a case in an authorised namespace. */
+    @GetMapping("/cases/{caseId}")
+    fun getDispatchedCase(
+        request: HttpServletRequest,
+        @PathVariable caseId: String,
+        @RequestParam namespaceId: String,
+        @RequestParam(required = false) limit: Int?,
+    ): DispatchedCaseStatusView = steering.getDispatchedCase(identity.owner(request), namespaceId, caseId, limit)
 }

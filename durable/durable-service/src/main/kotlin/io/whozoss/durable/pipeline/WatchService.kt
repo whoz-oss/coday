@@ -155,6 +155,16 @@ class WatchService(
         return watches.save(get(id).copy(rules = rules, updatedAt = clock.instant()))
     }
 
+    /**
+     * Replaces the Factory workflow type of a watch, nothing else: rules, schedule, sources and status are untouched.
+     */
+    fun updateWorkflowType(id: String, workflowType: String): Watch {
+        val clean = workflowType.trim()
+        require(clean.isNotEmpty()) { "workflowType is required" }
+        val watch = get(id)
+        return watches.save(watch.copy(actions = watch.actions.copy(workflowType = clean), updatedAt = clock.instant()))
+    }
+
     private fun draftOf(input: WatchInput, owner: String?, inspection: InspectResult, now: Instant): Watch {
         val sources = sourcesOf(input, inspection.sources)
         checkSources(input.kind, sources)

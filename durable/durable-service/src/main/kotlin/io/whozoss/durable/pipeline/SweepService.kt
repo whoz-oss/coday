@@ -207,18 +207,37 @@ class SweepService(
         var prs = 0
         var failed = 0
         var resolved = 0
-        incidents.findByWatch(watch.id, setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW, IncidentStatus.TICKETED, IncidentStatus.DETECTED)).forEach { incident ->
+        incidents.findByWatch(
+            watch.id,
+            setOf(IncidentStatus.FIXING, IncidentStatus.IN_REVIEW, IncidentStatus.TICKETED, IncidentStatus.DETECTED, IncidentStatus.FAILED),
+        ).forEach { incident ->
             val ticketKey = incident.jiraKey ?: incident.externalKey
-            // If an item is FIXING (or even TICKETED/DETECTED when a run was started manually from the drawer), check Factory!
-            if (incident.status in setOf(IncidentStatus.FIXING, IncidentStatus.TICKETED, IncidentStatus.DETECTED) && (incident.workflowId != null || ticketKey != null)) {
-                val initialState = incident.workflowId?.let { wfId ->
-                    runCatching { factory.get(watch.factoryNamespaceId, wfId, watch.owner) }
-                        .onFailure { logger.warn { "[Sweep] Factory unreachable for $wfId: ${it.message}" } }
-                        .getOrNull()
+            // Check Factory for FIXING / TICKETED / DETECTED, and also for FAILED so that a run manually relaunched in Factory
+            // for the same ticket is automatically adopted instead of leaving the item stuck on the old failed run.
+            if (incident.status in setOf(IncidentStatus.FIXING, IncidentStatus.TICKETED, IncidentStatus.DETECTED, IncidentStatus.FAILED) && (incident.workflowId != null || ticketKey != null)) {
+                val initialState = if (incident.status == IncidentStatus.FAILED) {
+                    null
+                } else {
+                    incident.workflowId?.let { wfId ->
+                        runCatching { factory.get(watch.factoryNamespaceId, wfId, watch.owner) }
+                            .onFailure { logger.warn { "[Sweep] Factory unreachable for $wfId: ${it.message}" } }
+                            .getOrNull()
+                    }
                 }
-                // If the tracked workflow is still stuck in ready/pending (or absent) or a newer workflow was started for this ticket in another workstream, adopt it!
-                val latestMatch = if (ticketKey != null && (initialState == null || !initialState.exists || initialState.status in setOf("ready", "pending"))) {
-                    runCatching { factory.findLatestForTicket(watch.factoryNamespaceId, ticketKey, incident.workflowId, watch.owner) }.getOrNull()
+                // Adopt a newer workflow for this ticket when:
+                // - the item is FAILED (only adopt a DIFFERENT workflow that is not itself failed/cancelled), or
+                // - the tracked workflow is missing / stuck in ready or pending.
+                val latestMatch = if (
+                    ticketKey != null &&
+                    (incident.status == IncidentStatus.FAILED || initialState == null || !initialState.exists || initialState.status in setOf("ready", "pending"))
+                ) {
+                    runCatching { factory.findLatestForTicket(watch.factoryNamespaceId, ticketKey, incident.workflowId, watch.owner) }
+                        .getOrNull()
+                        ?.takeUnless { match ->
+                            incident.status == IncidentStatus.FAILED &&
+                                (match.workflowId == incident.workflowId ||
+                                    (match.pullRequestUrl == null && match.status?.lowercase() in DEAD_WORKFLOW_STATUSES))
+                        }
                 } else {
                     null
                 }
@@ -793,6 +812,42 @@ class SweepService(
             incident.copy(pullRequestUrl = url, pullRequestNumber = number)
                 .withStatus(IncidentStatus.IN_REVIEW, clock.instant(), "PR $url"),
         )
+    }
+
+    /**
+     * Attaches [incidentId] to an existing Factory [workflowId] ("adopts" the run) and immediately reconciles its
+     * status (`IN_REVIEW` if a PR already exists — with Slack alert if it is a new PR URL —, `FAILED`, or `FIXING`).
+     */
+    fun attachRun(incidentId: String, workflowId: String, note: String? = null): WorkItem {
+        val cleanWf = workflowId.trim()
+        require(cleanWf.isNotEmpty()) { "workflowId is required" }
+        val incident = incidents.findById(incidentId) ?: throw NotFoundException("Incident $incidentId not found")
+        val watch = watches.findById(incident.watchId) ?: throw NotFoundException("Watch ${incident.watchId} not found")
+        val now = clock.instant()
+        val state = runCatching { factory.get(watch.factoryNamespaceId, cleanWf, watch.owner) }
+            .onFailure { logger.warn { "[AttachRun] Factory unreachable for $cleanWf: ${it.message}" } }
+            .getOrNull()
+        val prUrl = state?.pullRequestUrl
+        val prNumber = state?.pullRequestNumber
+        val nextStatus = when {
+            prUrl != null -> IncidentStatus.IN_REVIEW
+            state?.status?.lowercase() in DEAD_WORKFLOW_STATUSES -> IncidentStatus.FAILED
+            else -> IncidentStatus.FIXING
+        }
+        val reason = note?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ("attached to workflow $cleanWf" + (state?.status?.let { " ($it)" } ?: ""))
+        val updated = incidents.save(
+            incident.copy(
+                workflowId = cleanWf,
+                pullRequestUrl = prUrl ?: incident.pullRequestUrl,
+                pullRequestNumber = prNumber ?: incident.pullRequestNumber,
+                attributes = state?.failureReason?.let { incident.attributes + ("workflowFailureReason" to it) } ?: incident.attributes,
+            ).withStatus(nextStatus, now, reason),
+        )
+        if (prUrl != null && prUrl != incident.pullRequestUrl) {
+            notifier.send(watch.actions.slackChannel, SlackMessages.pullRequest(watch, updated, state), watch.namespaceId, watch.owner)
+        }
+        return updated
     }
 
     /**

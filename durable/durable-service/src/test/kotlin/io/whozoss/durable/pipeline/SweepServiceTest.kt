@@ -415,4 +415,37 @@ class SweepServiceTest {
 
         assertEquals(null, mapper.readValue(stored, Watch::class.java).actions.factoryNamespaceId)
     }
+
+    @Test
+    fun `reconcile adopts a newly relaunched Factory workflow for a FAILED item and sends Slack alert on PR`() {
+        val first = service.run("w1", SweepTrigger.AGENT)
+        assertEquals(SweepStatus.COMPLETED, first.sweep.status)
+        val item = incidents.items.values.single { it.service == "api" }
+        assertEquals("wf-1", item.workflowId)
+
+        // Mark the first run failed.
+        factory.states["wf-1"] = WorkflowState(true, "failed", null, null, failureReason = "build broke")
+        clock.now = start.plus(Duration.ofMinutes(15))
+        datadog.events = emptyList()
+        service.run("w1", SweepTrigger.AGENT)
+        assertEquals(IncidentStatus.FAILED, incidents.findById(item.id)!!.status)
+
+        // A new run is launched manually in Factory for BUG-1 and already opened a PR.
+        factory.latestByTicket["BUG-1"] = io.whozoss.durable.factory.FactoryWorkflowMatch(
+            workflowId = "wf-manual-2",
+            namespaceId = "ns",
+            status = "completed",
+            pullRequestUrl = "https://github.com/acme/api/pull/42",
+            pullRequestNumber = 42,
+        )
+        notifier.messages.clear()
+        clock.now = start.plus(Duration.ofMinutes(30))
+        service.run("w1", SweepTrigger.AGENT)
+
+        val adopted = incidents.findById(item.id)!!
+        assertEquals("wf-manual-2", adopted.workflowId)
+        assertEquals(IncidentStatus.IN_REVIEW, adopted.status)
+        assertEquals("https://github.com/acme/api/pull/42", adopted.pullRequestUrl)
+        assertTrue(notifier.messages.any { "pull/42" in it.second })
+    }
 }

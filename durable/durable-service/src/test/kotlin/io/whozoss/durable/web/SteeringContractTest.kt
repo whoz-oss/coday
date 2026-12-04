@@ -14,8 +14,10 @@ import kotlin.test.assertTrue
  */
 class SteeringContractTest {
     private val steeringOperations = setOf(
-        "inspect_source", "propose_watch", "create_watch", "start_watch", "update_watch_rules", "sweep_watch",
-        "list_watches", "get_watch", "list_items", "get_item", "sequence_item", "reset_item_workflow",
+        "inspect_source", "propose_watch", "create_watch", "start_watch", "stop_watch", "update_watch_rules",
+        "update_watch_workflow", "sweep_watch", "list_watches", "get_watch", "list_items", "get_item",
+        "sequence_item", "attach_run", "reset_item_workflow", "resolve_item", "reopen_item",
+        "dispatch_case", "get_dispatched_case",
     )
     private val sweepOperations = setOf("run_log_sweep", "record_pull_request")
 
@@ -44,26 +46,28 @@ class SteeringContractTest {
     }
 
     @Test
-    fun `no operation can delete, stop, cancel or resume, and no steering route is a DELETE, PUT or PATCH`() {
-        val forbidden = Regex("(stop|delete|remove|cancel|resume|pause|disable|purge)", RegexOption.IGNORE_CASE)
+    fun `no operation can delete or purge, and no steering route is a DELETE, PUT or PATCH`() {
+        val forbidden = Regex("(delete|remove|cancel|purge)", RegexOption.IGNORE_CASE)
         operations().forEach { (method, path, id) ->
-            assertTrue(method in setOf("get", "post"), "$method $path ($id) is neither a read nor a creation")
-            assertTrue(!forbidden.containsMatchIn(id), "operation $id looks like a stop / delete / cancel")
+            assertTrue(method in setOf("get", "post"), "$method $path ($id) is neither a read nor a post")
+            assertTrue(!forbidden.containsMatchIn(id), "operation $id looks like a destructive delete / cancel")
             if (path.startsWith("/api/durable/steering/")) assertTrue(!forbidden.containsMatchIn(path), "route $path")
         }
     }
 
     @Test
-    fun `the steering controller has no stop, delete, cancel, update or resume handler`() {
+    fun `the steering controller exposes only the documented steering handlers`() {
         val methods = SteeringController::class.java.declaredMethods.map { it.name }.toSet()
         assertEquals(
             setOf(
-                "inspectSource", "proposeWatch", "createWatch", "startWatch", "updateWatchRules", "sweepWatch",
-                "listWatches", "getWatch", "listItems", "getItem", "sequenceItem", "resetItemWorkflow",
+                "inspectSource", "proposeWatch", "createWatch", "startWatch", "stopWatch", "updateWatchRules",
+                "updateWatchWorkflow", "sweepWatch", "listWatches", "getWatch", "listItems", "getItem",
+                "sequenceItem", "attachRun", "resetItemWorkflow", "resolveItem", "reopenItem",
+                "dispatchCase", "getDispatchedCase",
             ),
             methods,
         )
-        // The handlers of the cockpit (stop / delete / put) are not reachable through the steering prefix.
+        // The destructive handlers of the cockpit (delete / put) are not reachable through the steering prefix.
         val steeringPaths = operations().filter { it.second.startsWith("/api/durable/steering/") }
         assertEquals(steeringOperations, steeringPaths.map { it.third }.toSet())
     }

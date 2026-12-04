@@ -17,14 +17,21 @@ integrations:
     - propose_watch
     - create_watch
     - start_watch
+    - stop_watch
     - update_watch_rules
+    - update_watch_workflow
     - sweep_watch
     - list_watches
     - get_watch
     - list_items
     - get_item
     - sequence_item
+    - attach_run
     - reset_item_workflow
+    - resolve_item
+    - reopen_item
+    - dispatch_case
+    - get_dispatched_case
   # One-off work ("do this ticket"): start a run and read it. No retry, no cancel.
   FACTORY_WORKSTREAM:
     - start_workflow
