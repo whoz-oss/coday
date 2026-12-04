@@ -38,6 +38,7 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
         promptContent: { setValue: (v: string) => void }
         unit: { setValue: (v: SchedulerUnit) => void }
         days: { value: DayOfWeek[]; setValue: (v: DayOfWeek[]) => void }
+        worktree: { value: boolean; setValue: (v: boolean) => void }
       }
     }
     submit: () => void
@@ -54,10 +55,11 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     recurrence: { unit: SchedulerUnit.WEEK, days: [], timeUtc: '09:00' },
     planning: { startDate: '2026-06-02', endType: SchedulerEndType.NEVER },
     enabled: true,
+    worktree: false,
     removed: false,
   }
 
-  function setup(scheduledPromptId: string | null = null): void {
+  function setup(scheduledPromptId: string | null = null, platformMode = false): void {
     TestBed.configureTestingModule({
       imports: [ScheduledPromptFormComponent],
       providers: [
@@ -65,14 +67,17 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
           provide: ActivatedRoute,
           useValue: {
             snapshot: {
-              params: { namespaceId: 'ns-1' },
+              params: platformMode ? {} : { namespaceId: 'ns-1' },
               paramMap: { get: (key: string) => (key === 'scheduledPromptId' ? scheduledPromptId : null) },
             },
           },
         },
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: ScheduledPromptStateService, useValue: state },
-        { provide: AgentConfigControllerService, useValue: { listByParentAgentConfig: () => of([]) } },
+        {
+          provide: AgentConfigControllerService,
+          useValue: { listByParentAgentConfig: () => of([]), listPlatformAgentsAgentConfig: () => of([]) },
+        },
       ],
     })
     fixture = TestBed.createComponent(ScheduledPromptFormComponent)
@@ -155,6 +160,79 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
       expect(state.create).toHaveBeenCalledTimes(1)
       expect(state.create.mock.calls[0][0].recurrence.days).toEqual([])
       expect(state.create.mock.calls[0][0].recurrence.unit).toBe(SchedulerUnit.MONTH)
+    })
+  })
+
+  describe('Git worktree option', () => {
+    const worktreeCheckbox = (): HTMLInputElement | undefined =>
+      Array.from(root().querySelectorAll('label'))
+        .find((label) => label.textContent?.includes('Create a Git worktree'))
+        ?.querySelector('input[type="checkbox"]') ?? undefined
+
+    function fillRequiredFields(): void {
+      const { name, agentConfigId, promptContent } = internals().form.controls
+      name.setValue('Nightly')
+      agentConfigId.setValue('agent-1')
+      promptContent.setValue('Hello')
+    }
+
+    it('shows the option unchecked by default and sends worktree: false', () => {
+      setup()
+      fixture.detectChanges()
+
+      const checkbox = worktreeCheckbox()
+      expect(checkbox).toBeDefined()
+      expect(checkbox?.checked).toBe(false)
+
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create).toHaveBeenCalledTimes(1)
+      expect(state.create.mock.calls[0][0].worktree).toBe(false)
+    })
+
+    it('sends worktree: true once the option is checked', () => {
+      setup()
+      fixture.detectChanges()
+
+      internals().form.controls.worktree.setValue(true)
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].worktree).toBe(true)
+    })
+
+    it('hydrates the option from a stored prompt that asks for a worktree', () => {
+      state.getById.mockReturnValue(of({ ...weekPromptWithoutDays, worktree: true }))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.worktree.value).toBe(true)
+      expect(worktreeCheckbox()?.checked).toBe(true)
+    })
+
+    it('reads a stored prompt without the field as no worktree', () => {
+      const legacy: Partial<ScheduledPrompt> = { ...weekPromptWithoutDays }
+      delete legacy.worktree
+      state.getById.mockReturnValue(of(legacy))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.worktree.value).toBe(false)
+      expect(worktreeCheckbox()?.checked).toBe(false)
+    })
+
+    it('does not offer the option for a platform-scope prompt, and sends worktree: false', () => {
+      setup(null, true)
+      fixture.detectChanges()
+
+      expect(worktreeCheckbox()).toBeUndefined()
+
+      internals().form.controls.worktree.setValue(true)
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].worktree).toBe(false)
     })
   })
 

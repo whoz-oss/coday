@@ -174,6 +174,7 @@ All artifacts are published to GitHub Packages under the `whoz-oss.agentos` grou
 | `agentos-sdk` | Plugin SDK — interfaces and extension points | `agentosSdk` |
 | `agentos-service` | Spring Boot orchestration service (bootJar) | `agentosService` |
 | `agentos-datetime-plugin` | Date/time tools plugin | `agentosService` |
+| `agentos-math-plugin` | Math calculation tools plugin | `agentosService` |
 | `agentos-file-plugin` | File system tools plugin | `agentosService` |
 | `agentos-bash-plugin` | Bash command tools plugin | `agentosService` |
 | `agentos-tmux-plugin` | Tmux session management plugin | `agentosService` |

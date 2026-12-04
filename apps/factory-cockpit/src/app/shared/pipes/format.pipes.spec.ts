@@ -38,4 +38,15 @@ describe('TokensPipe', () => {
     expect(pipe.transform(2_000_000)).toBe('2.0M')
     expect(pipe.transform(42)).toBe('42')
   })
+
+  it('marks a lower bound with a ≥ prefix when unknownTokenCount > 0', () => {
+    expect(pipe.transform(606_500, 2)).toBe('≥ 606.5k')
+    expect(pipe.transform(2_000_000, 1)).toBe('≥ 2.0M')
+  })
+
+  it('renders a dash for unavailable tokens and an uncertainty marker when completeness is unknown', () => {
+    expect(pipe.transform(null)).toBe('—')
+    expect(pipe.transform(undefined, 3)).toBe('—')
+    expect(pipe.transform(42, null)).toBe('? 42')
+  })
 })

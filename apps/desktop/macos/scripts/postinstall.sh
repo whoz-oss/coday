@@ -135,7 +135,7 @@ fi
 
 BREW_PATH=$(run_as_user "command -v brew" 2>/dev/null || echo "/opt/homebrew/bin/brew")
 
-# Step 4: Install Node.js LTS if not present or too old (need >= 22)
+# Step 4: Install Node.js if not present or too old (need >= 22, installs node@26)
 NODE_BIN=$(run_as_user "which node 2>/dev/null" || true)
 if [ -n "$NODE_BIN" ]; then
     NODE_VERSION=$(run_as_user "$NODE_BIN --version 2>/dev/null" | sed 's/^v//' || echo "0")
@@ -152,9 +152,48 @@ else
     else
         echo "Node.js not found, installing..."
     fi
-    run_as_user "$BREW_PATH install node@24"
-    run_as_user "$BREW_PATH link --overwrite node@24"
+    run_as_user "$BREW_PATH install node@26"
+    run_as_user "$BREW_PATH link --overwrite node@26"
     echo "Node.js installed successfully"
+fi
+
+# Step 4b: Install pnpm 10 if not present or older (Coday Desktop runs `pnpm dlx @whoz-oss/coday-web`).
+# Installed through npm of the selected Node: corepack is not shipped with Node 25+.
+PNPM_VERSION=$(run_as_user "pnpm --version 2>/dev/null" || true)
+PNPM_MAJOR=$(echo "$PNPM_VERSION" | cut -d. -f1)
+if [ "$PNPM_MAJOR" -ge 10 ] 2>/dev/null; then
+    echo "pnpm already installed with suitable version: $PNPM_VERSION"
+else
+    echo "pnpm >= 10 not found (found: '${PNPM_VERSION:-none}'), installing pnpm@10..."
+    NPM_BIN=$(run_as_user "command -v npm 2>/dev/null" || true)
+    if [ -z "$NPM_BIN" ] && [ -n "$NODE_BIN" ] && [ -x "$(dirname "$NODE_BIN")/npm" ]; then
+        NPM_BIN="$(dirname "$NODE_BIN")/npm"
+    fi
+    if [ -z "$NPM_BIN" ]; then
+        NPM_BIN="$(run_as_user "$BREW_PATH --prefix node@26" 2>/dev/null || true)/bin/npm"
+    fi
+    if run_as_user "$NPM_BIN install -g pnpm@10"; then
+        echo "pnpm installed successfully: $(run_as_user 'pnpm --version' 2>/dev/null || echo unknown)"
+    else
+        echo "WARNING: pnpm@10 installation failed, Coday Desktop will fall back to npx"
+    fi
+fi
+
+# Step 4c: Install Java 25 (required by the AgentOS and Factory services) if not present.
+# Temurin pkg from the Adoptium API: Homebrew casks need an interactive sudo, we are root here.
+if /usr/libexec/java_home -v 25 &>/dev/null; then
+    echo "Java 25 already installed: $(/usr/libexec/java_home -v 25)"
+else
+    echo "Java 25 not found, installing Temurin 25..."
+    if [ "$(uname -m)" = "arm64" ]; then JAVA_ARCH="aarch64"; else JAVA_ARCH="x64"; fi
+    JAVA_PKG="/tmp/coday-temurin-25.pkg"
+    if curl -fsSL -o "$JAVA_PKG" "https://api.adoptium.net/v3/installer/latest/25/ga/mac/${JAVA_ARCH}/jdk/hotspot/normal/eclipse?project=jdk" \
+        && installer -pkg "$JAVA_PKG" -target /; then
+        echo "Java 25 installed successfully: $(/usr/libexec/java_home -v 25 2>/dev/null || echo unknown)"
+    else
+        echo "WARNING: Java 25 installation failed, the Coday web wizard will show how to install it"
+    fi
+    rm -f "$JAVA_PKG"
 fi
 
 # Step 5: Install ripgrep if not present

@@ -17,6 +17,8 @@ object WorkflowErrorCodes {
     const val INVALID_NAMESPACE_ID = "INVALID_NAMESPACE_ID"
     const val INVALID_WORKFLOW_ID = "INVALID_WORKFLOW_ID"
     const val INVALID_START_REQUEST = "INVALID_START_REQUEST"
+    /** A source run's recorded inputs do not satisfy its pinned definition. */
+    const val RELAUNCH_INPUTS_INCOMPATIBLE = "RELAUNCH_INPUTS_INCOMPATIBLE"
     const val INVALID_PROJECTION = "INVALID_PROJECTION"
     const val INVALID_TRANSITION_REQUEST = "INVALID_TRANSITION_REQUEST"
     const val UNTRUSTED_REQUEST_ID = "UNTRUSTED_REQUEST_ID"
@@ -31,6 +33,18 @@ object WorkflowErrorCodes {
     const val WORKFLOW_DEFINITION_INVALID = "WORKFLOW_DEFINITION_INVALID"
     const val WORKFLOW_DEFINITION_AMBIGUOUS = "WORKFLOW_DEFINITION_AMBIGUOUS"
     const val WORKFLOW_DEFINITION_MISMATCH = "WORKFLOW_DEFINITION_MISMATCH"
+
+    /**
+     * 409 — the workflow definition is archived (`DEPRECATED`): it cannot start a new run and an archived
+     * `type@version` is never reactivated by a re-registration. Existing runs that pin it are unaffected.
+     */
+    const val WORKFLOW_DEFINITION_DEPRECATED = "WORKFLOW_DEFINITION_DEPRECATED"
+
+    /**
+     * 409 — archiving a definition is refused because at least one non-terminal run (pending, ready, running,
+     * waiting, blocked or needs_research) pins it. Finished, failed, cancelled and destroyed runs never block.
+     */
+    const val WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN = "WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN"
 
     /**
      * 400 — the workflow definition declares an execution plugin
@@ -77,6 +91,24 @@ object WorkflowErrorCodes {
     const val ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND"
     const val UNSUPPORTED_STATE = "UNSUPPORTED_STATE"
     const val METRICS_DATA_INCOMPLETE = "METRICS_DATA_INCOMPLETE"
+
+    /** 409 — the agent pause is no longer the active one (resumed, replaced, attempt not waiting, or not verifiable). */
+    const val AGENT_CONTINUATION_STALE = "AGENT_CONTINUATION_STALE"
+
+    /** 409 — the pause cannot be continued from Factory (a tool confirmation or a question). */
+    const val AGENT_CONTINUATION_NOT_ALLOWED = "AGENT_CONTINUATION_NOT_ALLOWED"
+
+    /** 503 — AgentOS could not be reached to verify or post the continuation. Nothing was saved. */
+    const val AGENT_CONTINUATION_UNAVAILABLE = "AGENT_CONTINUATION_UNAVAILABLE"
+
+    /** 409 — the step has no durable attempt (same status as the answer route). */
+    const val AGENT_ATTEMPT_NOT_FOUND = "AGENT_ATTEMPT_NOT_FOUND"
+
+    /** 401 — the continuation needs an authenticated actor. */
+    const val AGENT_ACTOR_REQUIRED = "AGENT_ACTOR_REQUIRED"
+
+    /** 400 — the continuation message is invalid (longer than 2000 characters). */
+    const val INVALID_AGENT_CONTINUATION = "INVALID_AGENT_CONTINUATION"
 }
 
 /**
@@ -124,9 +156,11 @@ fun workflowStatusCode(code: String): Int = when (code) {
     WorkflowDefinitionErrorCodes.DEPENDENCY_CYCLE,
     WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY,
     WorkflowErrorCodes.UNSUPPORTED_STATE,
+    WorkflowErrorCodes.INVALID_AGENT_CONTINUATION,
     -> 400
     WorkflowErrorCodes.TRUST_CONTEXT_UNAVAILABLE,
     WorkflowErrorCodes.UNAUTHENTICATED_ACTOR,
+    WorkflowErrorCodes.AGENT_ACTOR_REQUIRED,
     -> 401
     WorkflowErrorCodes.FACTORY_ONLY_EVIDENCE,
     WorkflowErrorCodes.STOP_NOT_AUTHORIZED,
@@ -140,10 +174,16 @@ fun workflowStatusCode(code: String): Int = when (code) {
     WorkflowErrorCodes.WORKFLOW_PURGED,
     -> 410
     WorkflowErrorCodes.METRICS_DATA_INCOMPLETE -> 422
-    WorkflowErrorCodes.STOP_RUNTIME_UNAVAILABLE -> 503
+    WorkflowErrorCodes.STOP_RUNTIME_UNAVAILABLE,
+    WorkflowErrorCodes.AGENT_CONTINUATION_UNAVAILABLE,
+    -> 503
     // Explicit: a sealed (terminal-run) workflow rejects any further mutation
     // as a conflict, like every other optimistic-locking / state-machine code.
-    WorkflowErrorCodes.WORKFLOW_SEALED -> 409
+    WorkflowErrorCodes.WORKFLOW_SEALED,
+    WorkflowErrorCodes.AGENT_CONTINUATION_STALE,
+    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+    WorkflowErrorCodes.AGENT_ATTEMPT_NOT_FOUND,
+    -> 409
     else -> 409
 }
 

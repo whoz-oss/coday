@@ -79,6 +79,31 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
+  /api/factory/workflows/{workflowId}/title:
+    put:
+      tags:
+      - workflows
+      summary: Rename a run (display title only).
+      operationId: renameRunWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
   /api/factory/workflows/{workflowId}/projection:
     get:
       tags:
@@ -395,6 +420,72 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workstream-service/workflows/{workflowId}/relaunch:
+    post:
+      tags:
+      - workstream-service
+      summary: Relaunch a workflow as a new independent run.
+      operationId: relaunchWorkflowWorkstreamService
+      parameters:
+      - name: namespaceId
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "201":
+          description: New independent run created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+        "200":
+          description: Idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+        "400":
+          description: "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: WORKSTREAM_BOUNDARY_VIOLATION or WORKSTREAM_NAMESPACE_MAPPING_INVALID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows:
     get:
       tags:
@@ -616,6 +707,78 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /api/factory/workflows/{workflowId}/steps/{stepId}/agent-continuations:
+    post:
+      tags:
+      - workflows
+      summary: Continue an agent paused at its iteration limit.
+      operationId: continueAgentWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: stepId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        description: Client-chosen key making the command replay-safe (1 to 128 characters).
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentContinuationRequestDto"
+        required: true
+      responses:
+        "202":
+          description: "Continuation accepted: the message was posted to the agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "200":
+          description: "Idempotent replay of an identical continuation (`idempotent:\
+            \ true`), or the pause was already continued (`status: already_continued`):\
+            \ nothing was posted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "400":
+          description: "INVALID_REQUEST (unknown field, missing field or Idempotency-Key)\
+            \ or INVALID_AGENT_CONTINUATION (message over 2000 characters)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: "AGENT_ACTOR_REQUIRED or UNAUTHENTICATED: no authenticated\
+            \ actor"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "AGENT_CONTINUATION_STALE, AGENT_CONTINUATION_NOT_ALLOWED,\
+            \ REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, WORKFLOW_SEALED or AGENT_ATTEMPT_NOT_FOUND"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: "AGENT_CONTINUATION_UNAVAILABLE: AgentOS could not be reached;\
+            \ nothing was saved"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/start:
     post:
       tags:
@@ -744,6 +907,62 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workflows/{workflowId}/relaunch:
+    post:
+      tags:
+      - workflows
+      summary: "Relaunch a run as a new independent run with the same pinned definition,\
+        \ ticket and inputs."
+      operationId: relaunchRunWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "201":
+          description: New independent run created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "200":
+          description: Idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "400":
+          description: "INVALID_START_REQUEST, INVALID_WORKFLOW_ID or INVALID_NAMESPACE_ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/purge:
     post:
       tags:
@@ -1609,8 +1828,16 @@ paths:
     get:
       tags:
       - workflows
-      summary: List registered workflow definitions.
+      summary: List registered workflow definitions. Archived definitions are excluded
+        unless includeDeprecated is true.
       operationId: listWorkflowDefinition
+      parameters:
+      - name: includeDeprecated
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         "200":
           description: OK
@@ -2468,8 +2695,11 @@ paths:
     delete:
       tags:
       - workflows
-      summary: Delete a workflow definition by type and version.
-      operationId: deleteDefinitionWorkflowDefinition
+      summary: Archive a workflow definition. Refused while an active workflow uses
+        it or an active parent Run has it in its frozen catalog.
+      description: "The deleted=true response field is retained for compatibility\
+        \ and means archived, not physically removed."
+      operationId: archiveDefinitionWorkflowDefinition
       parameters:
       - name: workflowType
         in: path
@@ -2717,6 +2947,24 @@ components:
           additionalProperties: {}
       required:
       - data
+    ErrorDetail:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+      required:
+      - code
+      - message
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+      required:
+      - error
     OracleRunRequest:
       type: object
       properties:
@@ -2787,24 +3035,32 @@ components:
       required:
       - expectedRevision
       - namespaceId
-    ErrorDetail:
+    AgentContinuationRequestDto:
       type: object
+      description: Continuation of an agent paused at its iteration limit. No other
+        field is accepted.
       properties:
-        code:
+        namespaceId:
           type: string
+          description: Namespace of the workflow.
+        pauseEventId:
+          type: string
+          description: "Id of the paused agent event to continue, as advertised by\
+            \ the `continue_agent` allowed action."
+        expectedRevision:
+          type: integer
+          format: int32
+          description: "Attempt revision the continuation is fenced on, as advertised\
+            \ by the `continue_agent` allowed action."
         message:
           type: string
-        details: {}
+          description: "Optional message posted to the agent. Absent, null and blank\
+            \ all mean `Continue`. At most 2000 characters after trimming."
+          maxLength: 2000
       required:
-      - code
-      - message
-    ErrorResponse:
-      type: object
-      properties:
-        error:
-          $ref: "#/components/schemas/ErrorDetail"
-      required:
-      - error
+      - expectedRevision
+      - namespaceId
+      - pauseEventId
     ReleaseEnvironmentRequest:
       type: object
       properties:
@@ -3727,6 +3983,8 @@ components:
           type: integer
           format: int32
         label:
+          type: string
+        pauseEventId:
           type: string
       required:
       - expectedRevision

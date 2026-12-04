@@ -73,9 +73,14 @@ export class CompanionComponent {
     this.respond(n, option)
   }
 
-  private respond(n: { id: string; caseId: string; namespaceId: string }, content: string): void {
+  /**
+   * Answers the question or the confirmation of [n]. The answer is posted against the event the agent is waiting on
+   * (`sourceEventId`), not against the notification, whose id is another record's. The card goes at once; the
+   * notification is resolved by the server when the answer is stored, which clears it in the bell too.
+   */
+  private respond(n: QuestionNotification | ConfirmationNotification, content: string): void {
     this.companionState.removeNotification(n.caseId, n.id)
-    this.caseController.addMessageCase(n.caseId, { content, answerToEventId: n.id }).subscribe({
+    this.caseController.addMessageCase(n.caseId, { content, answerToEventId: n.sourceEventId }).subscribe({
       error: (err) => console.error('[Companion] failed to send response', err),
     })
   }

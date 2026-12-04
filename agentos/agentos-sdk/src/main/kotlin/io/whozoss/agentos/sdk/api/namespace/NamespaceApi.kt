@@ -24,6 +24,18 @@ interface NamespaceApi : EntityCrudApi<NamespaceDto> {
     fun listAll(): List<NamespaceListItem>
 
     /**
+     * PUT /api/namespaces/{id}/star — star the namespace for the caller only. Idempotent.
+     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     */
+    fun starNamespace(id: UUID)
+
+    /**
+     * DELETE /api/namespaces/{id}/star — remove the namespace from the caller's starred ones. Idempotent.
+     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     */
+    fun unstarNamespace(id: UUID)
+
+    /**
      * POST /api/namespaces/by-external-ids — look up namespaces by external identifier.
      *
      * Returns only namespaces the caller has READ on. Super-admins receive all matches.

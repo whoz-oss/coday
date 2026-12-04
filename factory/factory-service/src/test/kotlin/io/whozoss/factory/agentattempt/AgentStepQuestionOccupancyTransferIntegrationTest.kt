@@ -245,7 +245,7 @@ class AgentStepQuestionOccupancyTransferIntegrationTest : Neo4jDomainIntegration
             assertThat(binding.externalUserId).isEqualTo("alice")
             CaseHandle(binding.caseId, binding.namespaceId, false)
         }
-        every { adapter.observeTurnResult(any(), any(), any(), any()) } returns AgentOsObservationResult(
+        every { adapter.observeTurnResult(any(), any(), any(), any(), any()) } returns AgentOsObservationResult(
             AgentOsExecutionVerdict.Indeterminate("OBSERVATION_TIMEOUT"),
         )
         val results = mockk<AgentStepResultService>()

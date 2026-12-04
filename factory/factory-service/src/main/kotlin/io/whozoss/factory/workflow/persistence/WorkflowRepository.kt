@@ -44,7 +44,11 @@ interface WorkflowRepository {
     fun findDefinition(scope: OrganizationScope, workflowType: String, version: String): WorkflowDefinitionRecord?
     fun listDefinitions(scope: OrganizationScope): List<WorkflowDefinitionRecord>
     fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord)
-    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
+    /**
+     * Archives (soft-deletes) the definition: `false` when it does not exist, idempotent on an archived definition,
+     * refused while a non-terminal run pins it. The node is never physically removed.
+     */
+    fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean
 
     fun findDefinition(scope: TenantScope, workflowType: String, version: String): WorkflowDefinitionRecord? =
         findDefinition(OrganizationScope(scope.organizationId), workflowType, version)
@@ -52,8 +56,8 @@ interface WorkflowRepository {
         listDefinitions(OrganizationScope(scope.organizationId))
     fun saveDefinition(scope: TenantScope, record: WorkflowDefinitionRecord) =
         saveDefinition(OrganizationScope(scope.organizationId), record)
-    fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        deleteDefinition(OrganizationScope(scope.organizationId), workflowType, version)
+    fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
+        archiveDefinition(OrganizationScope(scope.organizationId), workflowType, version)
 
     /** Acquire all catalog pins in deterministic order before materializing any fragment in the same transaction. */
     fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) = Unit
@@ -199,6 +203,13 @@ interface WorkflowRepository {
     ): Boolean
 
     fun deleteProjectionLifecycle(scope: TenantScope, namespaceId: String, workflowId: String): Boolean
+
+    /**
+     * Sets the display title (rename) of an `active` projection without touching its revision, its projection
+     * document or the governed instance. `false` when no active projection matches. The title survives every later
+     * [publishProjection].
+     */
+    fun setProjectionDisplayTitle(scope: TenantScope, namespaceId: String, workflowId: String, title: String): Boolean
 }
 
 /** Port of the append-only evidence log (`workflow_evidence`). */

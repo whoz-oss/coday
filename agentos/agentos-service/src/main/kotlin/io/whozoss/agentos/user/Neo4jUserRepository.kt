@@ -44,6 +44,11 @@ open class Neo4jUserRepository(
     override fun findByExternalIds(externalIds: Set<String>): List<User> =
         userNodeNeo4jRepository.findActiveByExternalIds(externalIds).map { it.toDomain() }
 
+    override fun search(
+        query: String,
+        limit: Int,
+    ): List<User> = userNodeNeo4jRepository.searchActive(query.trim().lowercase(), limit).map { it.toDomain() }
+
     override fun count(): Long = userNodeNeo4jRepository.countActive()
 
     override fun delete(id: UUID): Boolean =

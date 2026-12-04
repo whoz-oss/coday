@@ -4,7 +4,7 @@
 
 AgentOS uses PF4J for plugin loading. Plugins are JARs placed in the `plugins/` directory. At startup, `PluginService` loads all JARs and the discovery services query each extension point.
 
-The `agentos-sdk` module defines four extension points:
+The `agentos-sdk` module defines four extension points that contribute definitions and tools, and two for notifications:
 
 | Interface | Contributes |
 |---|---|
@@ -12,6 +12,8 @@ The `agentos-sdk` module defines four extension points:
 | `AiModelPlugin` | `AiModel` list -> `AiModelRegistry` |
 | `AiProviderPlugin` | `AiProvider` list -> `AiProviderRegistry` |
 | `ToolPlugin` | `StandardTool<*>` list -> `ToolRegistry` |
+| `NotificationCatalogProvider` | Notification categories and types -> `NotificationCatalogRegistry` (see [declaring a notification type](notifications/declaring-a-notification-type.md)) |
+| `NotificationChannel` | A delivery channel for notifications -> `NotificationChannelRegistry` (a duplicate id stops the startup) |
 
 A tool whose work blocks the calling thread (child process, socket, file lock) extends `BlockingTool<T>` instead of implementing `StandardTool<T>.execute` itself: it implements `executeBlocking`, which runs on `Dispatchers.IO` and is interrupted when the run is cancelled. It must release what it started (kill the child process...) when interrupted.
 
@@ -31,6 +33,7 @@ The `ToolPlugin` implementations shipped with the service (`./gradlew deployPlug
 |---|---|---|
 | `agentos-bash-plugin` | `BASH` | Configured bash commands |
 | `agentos-datetime-plugin` | `DATETIME` | Date/time tools |
+| `agentos-math-plugin` | `MATH` | Exact arithmetic evaluation (`Calculate`) |
 | `agentos-file-plugin` | `FILE_ACCESS` | File system tools under a root path (`readOnly` keeps only the read tools) |
 | `agentos-mcp-plugin` | `MCP_STDIO`, `MCP_HTTP` | Tools of a local (stdio) or remote (HTTP) MCP server |
 | `agentos-google-workspace-plugin` | `GOOGLE_WORKSPACE` | Governed read-only Drive, Calendar and Gmail (see [google-workspace-governance.md](google-workspace-governance.md)) |
@@ -224,6 +227,18 @@ The `Credential.data` keys are the ones documented on the SDK `Credential` class
 `API_KEY` (the `AuthSetting` field is called `apiKey`), `token` for `BEARER_TOKEN`, `username` /
 `password` for `BASIC_AUTH`, and `accessToken` / `refreshToken` / `expiresAt` / `tokenType` / `scope`
 for `OAUTH_TOKENS`.
+
+### One resolution rule
+
+An Auth Setting is always referenced by **name** and resolved through the same four layers, for every consumer: user on this namespace > namespace > user > platform (`HTTP_API`, `MCP_*`, `BASH`, the `GIT` tools, and the namespace Git association). The only question left per consumer is *for whom* the name resolves:
+
+| Consumer | Resolves for |
+|---|---|
+| Integrations (`HTTP_API`, `MCP_*`, `BASH`, `GIT` tools) | the user running the case |
+| Namespace Git association, operations of a case family (base fetch, remote and PR observation) | the user who created the family's root case, the same identity whichever thread runs the operation |
+| Namespace Git association, namespace clone, and families created without a user (scheduled prompt, agent-started case) | nobody: only the shared layers apply, namespace > platform |
+
+The consequence is the same everywhere: a personal Auth Setting with the same name wins for that user. One `GITHUB_TOKEN` Auth Setting, defined at platform, namespace or user level, therefore serves the BASH `gh` commands (`$GITHUB_TOKEN`), the GIT tools and the Git association with the same precedence. The Git association only reads static secrets (`BEARER_TOKEN`, `API_KEY`, `BASIC_AUTH`) and never a per-user `Credential` row. An association saved before names existed references a namespace-shared setting by id; it is still read that way until it is saved again by name. See [git-workspaces.md](git-workspaces.md).
 
 ### Using the credential in BASH commands
 

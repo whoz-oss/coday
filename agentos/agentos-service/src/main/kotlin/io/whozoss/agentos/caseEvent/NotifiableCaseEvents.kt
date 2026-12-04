@@ -4,11 +4,12 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEventType
 
 /**
- * Event types a notification client (companion SSE stream or push dispatcher) cares
- * about — everything else (message tokens, tool I/O, etc.) is dropped.
+ * The case events the global stream ([GlobalCaseEventSseController]) lets through, everything else (message tokens, tool I/O, etc.)
+ * being dropped: a filter of the live UI stream.
  *
- * Shared by [GlobalCaseEventSseController] and push dispatchers so the channels
- * never drift apart on what counts as "notifiable."
+ * This is **not** the notification catalog: the user-facing alerts are notifications of the catalog, produced from the stored
+ * events by `CaseEventNotifier` (see the design of the notifications). The Companion no longer reads these frames; they stay on the
+ * stream for live UI.
  */
 val NOTIFIABLE_EVENT_TYPES: Set<CaseEventType> =
     setOf(

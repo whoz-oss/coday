@@ -56,10 +56,9 @@ class ConfigProposeTool(
         it no 'scope', namespaceId or userId.
         A namespace's Git repository, which gives each case its worktree, is an integration of type
         ${GitRepositoryIntegration.TYPE} (one per namespace, shared) with parameters ${GitRepositoryIntegration.PARAM_REPOSITORY_URL},
-        ${GitRepositoryIntegration.PARAM_MAIN_BRANCH}, ${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID} (id of a shared auth setting of
-        that namespace), ${GitRepositoryIntegration.PARAM_AUTO_WORKTREE}, ${GitRepositoryIntegration.PARAM_SETUP_COMMAND}.
+        ${GitRepositoryIntegration.PARAM_MAIN_BRANCH}, ${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME} (name of an auth setting, resolved like an integration's authSettingName), ${GitRepositoryIntegration.PARAM_AUTO_WORKTREE}, ${GitRepositoryIntegration.PARAM_SETUP_COMMAND}.
         To copy an integration exactly, give 'copyFrom' its id: the server copies its real parameters, which you never
-        see, and 'value' only overrides some fields (e.g. {"parameters": {"${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID}": {"${'$'}op": "<ref>"}}}).
+        see, and 'value' only overrides some fields (e.g. {"parameters": {"${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}": "<auth setting name>"}}).
         To use the id of an entity created earlier in the same plan, write {"${'$'}op": "<ref>"}.
         Never write a secret (API key, token, password, client secret): declare its path in 'secrets' and the user types it in the card.
         A new agent needs 'enabled' (true, or false for a draft nobody can use) and 'deployTo': NAMESPACE so members can

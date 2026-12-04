@@ -200,7 +200,7 @@ class WorkspaceDeltaAndValidatorIntegrationTest : Neo4jDomainIntegrationTest() {
             val b = invocation.args[0] as TrustedCaseBinding
             CaseHandle(b.caseId, b.namespaceId, false)
         }
-        every { fakeAdapter.observeTurnResult(any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { fakeAdapter.observeTurnResult(any(), any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Succeeded(
                 outputs = mapOf("summary" to "wrote SPEC.md"),
                 evidence = mapOf("source" to "test"),

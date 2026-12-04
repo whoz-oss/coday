@@ -7,9 +7,11 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { MessageAnnotationRequest } from './message-annotation-request'
 
 export interface AddMessageRequest {
   agentName?: string
+  annotations?: Array<MessageAnnotationRequest>
   answerToEventId?: string
   content: string
   mode?: AddMessageRequestModeEnum

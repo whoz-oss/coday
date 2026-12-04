@@ -2,6 +2,9 @@ package io.whozoss.factory.workflow.service
 
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.TurnToken
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
@@ -27,6 +30,7 @@ import io.whozoss.factory.workflow.domain.WorkflowDecision
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
+import io.whozoss.factory.proxy.CumulativeUsageDto
 import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.sdk.spi.FactoryWorkflowExecutionPolicy
 import io.whozoss.factory.workflow.domain.LegacyStepContract
@@ -45,10 +49,12 @@ import io.whozoss.factory.workflow.domain.WorkflowBlockerDto
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowExecution
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowLaunchInputs
 import io.whozoss.factory.workflow.domain.WorkflowPolicyDefinition
 import io.whozoss.factory.workflow.domain.WorkflowPolicyEvidence
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
@@ -79,8 +85,11 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClientException
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /** An HTTP-shaped service result: status + payload. */
 data class WorkflowHttpResult(val status: Int, val data: Any?)
@@ -168,14 +177,14 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Deletes a definition; `false` when no definition matches the given identity. */
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
-    fun listDefinitions(scope: TenantScope): Map<String, Any?> =
-        mapOf("items" to repository.listDefinitions(scope).map { definitionJson(it) })
+    fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: TenantScope, workflowType: String, version: String): Map<String, Any?>? =
@@ -186,26 +195,32 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
+    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
     @Transactional
-    fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.deleteDefinition(scope, workflowType, version)
+    fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
+        repository.archiveDefinition(scope, workflowType, version)
 
     @Transactional(readOnly = true)
-    fun listDefinitions(scope: OrganizationScope): Map<String, Any?> =
-        mapOf("items" to repository.listDefinitions(scope).map { definitionJson(it) })
+    fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: OrganizationScope, workflowType: String, version: String): Map<String, Any?>? =
         repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
 
-    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = mapOf(
-        "workflowType" to record.workflowType,
-        "version" to record.version,
-        "definitionHash" to record.definitionHash,
-        "definition" to record.definition,
-        "legacyContracts" to record.toPolicyDefinition().steps.filter { it.contract == null }
-            .associate { it.id to LegacyStepContract.metadata(it) },
-    )
+    private fun visibleDefinitions(records: List<WorkflowDefinitionRecord>, includeDeprecated: Boolean): List<WorkflowDefinitionRecord> =
+        if (includeDeprecated) records else records.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
+
+    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = buildMap {
+        put("workflowType", record.workflowType)
+        put("version", record.version)
+        put("definitionHash", record.definitionHash)
+        put("definition", record.definition)
+        put("legacyContracts", record.toPolicyDefinition().steps.filter { it.contract == null }
+            .associate { it.id to LegacyStepContract.metadata(it) })
+        put("status", record.status)
+        record.deprecatedAt?.let { put("deprecatedAt", it.toString()) }
+    }
 
     // ------------------------------------------------------------------
     // Projections (declarative store + governed instances)
@@ -303,7 +318,7 @@ class WorkflowService(
             ?.associate { it.key.toString() to it.value }
         if (activeController != null) put("controllerExecution", activeController)
         else if (record.controllerExecution != null) put("controllerExecution", record.controllerExecution)
-        put("projection", record.projection)
+        put("projection", record.displayTitle?.let { record.projection + ("title" to it) } ?: record.projection)
     }
 
     private fun publicInstanceSnapshot(record: WorkflowInstanceRecord): Map<String, Any?> = buildMap {
@@ -411,6 +426,13 @@ class WorkflowService(
                 ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND)
             else -> resolveUniqueDefinition(scope, command.workflowType)
         }
+        // An archived definition cannot start a NEW run. An existing run replays its pinned identity untouched.
+        if (existing == null && definitionRecord.status == WorkflowDefinitionStatuses.DEPRECATED) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                "The workflow definition '${definitionRecord.workflowType}@${definitionRecord.version}' is archived and cannot be used for a new run.",
+            )
+        }
         if (selectedHash != null && definitionRecord.definitionHash != selectedHash) {
             throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_MISMATCH, "The selected definition changed. Reload and select it again.")
         }
@@ -418,6 +440,12 @@ class WorkflowService(
                 definitionRecord.definitionHash != existing.instance["definitionHash"])) {
             throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT, "An existing run cannot change its pinned definition.")
         }
+        // Create-run parameters are validated against the PINNED definition (new and replayed runs alike: the pin is
+        // the same, so is the verdict). The normalized values replace the raw ones; `ticket` travels as `command.ticket`.
+        val effectiveCommand = command.launchInputs?.let { raw ->
+            val declared = WorkflowLaunchInputs.declaredInputs(definitionRecord.definition)
+            command.copy(launchInputs = WorkflowLaunchInputs.validate(declared, raw) - WorkflowLaunchInputs.TICKET)
+        } ?: command
         // Resolve the declared execution plugin BEFORE any persistence or external
         // effect: an absent/unknown plugin must refuse the start explicitly.
         val executionPolicy = definitionRecord.executionPolicy ?: executionPolicyOf(definitionRecord.definition)
@@ -431,11 +459,17 @@ class WorkflowService(
         )
         if (existing != null) {
             if (existing.status != "active") throw workflowException(WorkflowErrorCodes.WORKFLOW_REMOVED)
-            val hash = CanonicalHash.workflowStartCommandHash(command, definitionInput)
+            // Historical instances have no explicit-title marker in their stored hash.
+            val replayCommand = if (!existing.instance.containsKey("caseTitleExplicit")) {
+                effectiveCommand.copy(caseTitleExplicit = null)
+            } else {
+                effectiveCommand
+            }
+            val hash = CanonicalHash.workflowStartCommandHash(replayCommand, definitionInput)
             if (existing.creationCommandHash != hash) {
                 throw workflowException(WorkflowErrorCodes.WORKFLOW_IDENTITY_CONFLICT)
             }
-            val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+            val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
             return WorkflowHttpResult(
                 200,
                 mapOf(
@@ -448,7 +482,7 @@ class WorkflowService(
                 ) + publicInstanceSnapshot(existing),
             )
         }
-        val created = createWorkflowInstance(command, definitionInput, controllerExecution)
+        val created = createWorkflowInstance(effectiveCommand, definitionInput, controllerExecution)
         val record = WorkflowInstanceRecord(
             namespaceId = namespaceId,
             workflowId = command.workflowId,
@@ -460,7 +494,7 @@ class WorkflowService(
         )
         repository.insertInstance(scope, record)
         publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, command, repoRoot, controllerExecution.actorId)
+        val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
@@ -529,11 +563,22 @@ class WorkflowService(
         }
     }
 
+    /**
+     * Resolves the only ACTIVE definition of [workflowType]. Archived versions are ignored, so archiving the old
+     * version makes the type resolvable again. When only archived versions remain, the archived error is raised.
+     */
     private fun resolveUniqueDefinition(scope: TenantScope, workflowType: String): WorkflowDefinitionRecord {
         val matches = repository.listDefinitions(scope).filter { it.workflowType == workflowType }
         if (matches.isEmpty()) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND)
-        if (matches.size > 1) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_AMBIGUOUS)
-        return matches.first()
+        val active = matches.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
+        if (active.isEmpty()) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                "Every version of '$workflowType' is archived and cannot be used for a new run.",
+            )
+        }
+        if (active.size > 1) throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_AMBIGUOUS)
+        return active.first()
     }
 
     /**
@@ -843,6 +888,158 @@ class WorkflowService(
                 "questionEventId" to questionEventId,
                 "status" to "accepted",
             ),
+        )
+    }
+
+    /**
+     * Continues an agent paused at its iteration limit by posting a plain message to its AgentOS case.
+     *
+     * The command is authenticated ([actorId]), carries an `Idempotency-Key` and is fenced on [pauseEventId] and on
+     * the attempt [expectedRevision]. It posts **at most one** Continue per pause: a process-local lock per step
+     * serialises concurrent requests whatever their keys, and the durable AgentOS history (a resume of the pause)
+     * catches a retry after a crash or a failed save. AgentOS persists the user message before answering the POST.
+     *
+     * Not `@Transactional`: it calls AgentOS, which must never run inside a Neo4j transaction.
+     *
+     * Answers: 202 `accepted`; 200 for an idempotent replay or for a pause already continued (`already_continued`);
+     * 409 stale / not allowed / revision conflict; 503 when AgentOS cannot be reached (nothing is saved).
+     */
+    fun continueAgent(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        pauseEventId: String,
+        expectedRevision: Int,
+        message: String?,
+        actorId: String,
+        idempotencyKey: String,
+    ): WorkflowHttpResult {
+        val idempotency = idempotencyRepository
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation idempotency store is unavailable.")
+        val mapper = objectMapper
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation serialization is unavailable.")
+        val attempts = durableAgentAttemptService
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        val adapter = agentOsExecutionAdapter
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        if (actorId.isBlank()) {
+            throw workflowException(WorkflowErrorCodes.AGENT_ACTOR_REQUIRED, "An authenticated user is required to continue an agent.")
+        }
+        val normalized = message?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONTINUATION_MESSAGE
+        if (normalized.length > MAX_AGENT_ANSWER_LENGTH) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_AGENT_CONTINUATION,
+                "message must contain at most $MAX_AGENT_ANSWER_LENGTH characters.",
+            )
+        }
+        val scopedKey = "agent-continuation:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "stepId" to stepId,
+                    "pauseEventId" to pauseEventId,
+                    "expectedRevision" to expectedRevision,
+                    "message" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        val lockKey = "continuation|${scope.organizationId}|${scope.workstreamId}|$namespaceId|$workflowId|$stepId"
+        val lock = continuationLocks.computeIfAbsent(lockKey) { ReentrantLock() }
+        lock.lock()
+        try {
+            idempotency.find(scope, scopedKey)?.let { cached ->
+                if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+                val response = mapper.readValue(cached.responsePayload, Map::class.java)
+                    .entries.associate { it.key.toString() to it.value }
+                return WorkflowHttpResult(200, response + ("idempotent" to true))
+            }
+            assertNotSealed(activeInstance(scope, namespaceId, workflowId))
+            val attempt = attempts.findLatestForStep(scope, namespaceId, workflowId, stepId)
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_ATTEMPT_NOT_FOUND,
+                    "No AgentOS attempt belongs to this workflow step.",
+                )
+            if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The AgentOS attempt is not paused.")
+            }
+            if (attempt.revision != expectedRevision) {
+                throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
+            }
+            val events = persistedTurnEventsOf(adapter, TurnToken.unbaselined(attempt.caseId, attempt.attemptId, scope))
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_STALE,
+                    "The agent pause cannot be verified for this attempt.",
+                )
+            val identity = linkedMapOf<String, Any?>(
+                "workflowId" to workflowId,
+                "stepId" to stepId,
+                "attemptId" to attempt.attemptId,
+                "pauseEventId" to pauseEventId,
+            )
+            // A Continue (from any key, from AgentOS, or from a request that crashed after its post) already resumed
+            // this pause: never post a second one.
+            if (VerdictDeriver.resumeOf(events, pauseEventId, VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) != null) {
+                val response = identity + mapOf("status" to ALREADY_CONTINUED, "idempotent" to true)
+                idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+                return WorkflowHttpResult(200, response)
+            }
+            val wait = VerdictDeriver.pendingHumanWait(events)
+            if (wait == null || wait.ref != pauseEventId) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The agent pause is no longer active.")
+            }
+            when (wait.waitKind) {
+                VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> Unit
+                VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "A pending tool confirmation must be reviewed in AgentOS.",
+                )
+                else -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "Answer the agent question instead.",
+                )
+            }
+            refreshResultCapabilityForAgentAnswer(scope, attempt, pauseEventId)
+            try {
+                adapter.postContinuation(attempt.caseId, normalized, actorId)
+            } catch (error: RestClientException) {
+                if (isThreadInterruption(error)) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+                throw continuationUnavailable(error)
+            }
+            val response = identity + mapOf("status" to "accepted", "idempotent" to false)
+            idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+            return WorkflowHttpResult(202, response)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * The events of the attempt's own turn, null when no baseline scopes it. AgentOS being unreachable is a 503
+     * (`AGENT_CONTINUATION_UNAVAILABLE`), never a guess; an interruption keeps propagating.
+     */
+    private fun persistedTurnEventsOf(adapter: AgentOsExecutionAdapter, turn: TurnToken): List<CaseEventView>? =
+        try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            throw continuationUnavailable(error)
+        }
+
+    private fun continuationUnavailable(error: RestClientException): WorkflowException {
+        logger.warn { "AgentOS unavailable for an agent continuation (${error.javaClass.simpleName})" }
+        return workflowException(
+            WorkflowErrorCodes.AGENT_CONTINUATION_UNAVAILABLE,
+            "AgentOS could not be reached; the agent was not continued. Retry later.",
         )
     }
 
@@ -1610,13 +1807,6 @@ class WorkflowService(
         return FailedAttemptSummary(resultId = null, failureCode = code, summary = summary)
     }
 
-    /** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
-    private fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
-        (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-        val relations = instance.instance["relations"] as? Map<*, *>
-        return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
-    }
-
     // ------------------------------------------------------------------
     // Lifecycle
     // ------------------------------------------------------------------
@@ -1657,6 +1847,27 @@ class WorkflowService(
             200,
             mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "state" to "active", "revision" to projection.revision),
         )
+    }
+
+    /**
+     * Renames a run: sets the display title of its projection. Pure display metadata: it never touches the governed
+     * instance (so the sequencer's optimistic locking and the terminal seal are unaffected) and is allowed on a
+     * terminal run. A removed or purged run cannot be renamed.
+     */
+    @Transactional
+    fun renameWorkflow(scope: TenantScope, namespaceId: String, workflowId: String, title: String): WorkflowHttpResult {
+        val normalized = title.trim()
+        if (normalized.isEmpty() || normalized.length > MAX_RUN_TITLE_LENGTH) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "title must contain 1 to $MAX_RUN_TITLE_LENGTH characters.")
+        }
+        val projection = repository.findProjection(scope, namespaceId, workflowId)
+            ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_NOT_FOUND)
+        if (projection.lifecycleState != "active") throw workflowException(WorkflowErrorCodes.INVALID_LIFECYCLE_TRANSITION)
+        if (!repository.setProjectionDisplayTitle(scope, namespaceId, workflowId, normalized)) {
+            throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The projection lifecycle was changed concurrently.")
+        }
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to projection.revision))
+        return WorkflowHttpResult(200, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "title" to normalized))
     }
 
     @Transactional
@@ -1735,9 +1946,24 @@ class WorkflowService(
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
         val realCost = aggregateRealCost(scope, namespaceId, workflowId, actorId)
         val caseIds = resolveWorkflowUsageCaseIds(scope, namespaceId, workflowId)
-        val usage = if (caseIds.isEmpty()) null else runCatching {
-            agentOsProxyClient?.getCumulativeUsage(caseIds, actorId)
-        }.getOrNull()
+        val usage = when {
+            caseIds.isNotEmpty() -> runCatching {
+                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId)
+            }.getOrNull()
+            // A parent-Run fragment without attempts shares its root case with its siblings: unavailable, not zero (D1).
+            repository.findInstance(scope, namespaceId, workflowId)?.let(::isParentRunFragment) == true -> null
+            // No AgentOS case has been spawned yet (waiting or code-only): zero usage is the true value, no AgentOS call.
+            else -> CumulativeUsageDto(
+                cost = 0.0,
+                unknownCostCount = 0L,
+                totalTokens = 0L,
+                inputTokens = 0L,
+                outputTokens = 0L,
+                cacheReadTokens = 0L,
+                cacheWriteTokens = 0L,
+                liveTokens = 0L,
+            )
+        }
         val cumulativeCost = realCost.toJson() + mapOf(
             "cost" to usage?.cost,
             "liveTokens" to usage?.liveTokens,
@@ -1806,14 +2032,20 @@ class WorkflowService(
             ?.forEach { attempt -> attempt.caseId.takeIf { it.isNotBlank() }?.let(attemptCaseIds::add) }
         if (attemptCaseIds.isNotEmpty()) return attemptCaseIds.toList()
         val record = repository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
-        val parentRunFragment = ((record.instance["runId"] as? String) ?: (
-            (record.instance["relations"] as? Map<*, *>)?.get("runId") as? String
-            )).orEmpty().isNotBlank()
-        if (parentRunFragment) return emptyList()
+        if (isParentRunFragment(record)) return emptyList()
         return listOfNotNull(
             ((record.instance["controllerExecution"] as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() },
         )
     }
+
+    /**
+     * Whether the persisted workflow is a fragment of a parent Run (its instance carries a non-blank `runId`,
+     * directly or through its relations). Its controller case is the Run's shared root, so it never owns usage.
+     */
+    private fun isParentRunFragment(record: WorkflowInstanceRecord): Boolean =
+        ((record.instance["runId"] as? String) ?: (
+            (record.instance["relations"] as? Map<*, *>)?.get("runId") as? String
+            )).orEmpty().isNotBlank()
 
     /**
      * Root-case resolution of a workflow (trusted boundary only — persisted
@@ -1925,6 +2157,12 @@ class WorkflowService(
             runCatching { resolveDefinition(scope, current) }.getOrNull()
                 ?.steps?.filter { it.responsibility.kind == ResponsibilityKind.AGENT }?.map { it.id }?.toSet()
         }
+        // Steps whose definition owns the NEEDS_RESEARCH routing (`needsResearch.return`): Factory returns or
+        // escalates them itself, so the human `resume_research` action is never advertised for them.
+        val needsResearchReturnStepIds: Set<String> = governedInstance?.let { current ->
+            runCatching { resolveDefinition(scope, current) }.getOrNull()
+                ?.steps?.filter { it.outcomeTransitions?.needsResearch?.action == "return" }?.map { it.id }?.toSet()
+        }.orEmpty()
         val steps = ((projectionState["projection"] as? Map<*, *>)?.get("steps") as? List<*>)
             .orEmpty()
             .mapNotNull { entry -> (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } }
@@ -1971,16 +2209,26 @@ class WorkflowService(
                 WorkflowStatuses.BLOCKED ->
                     blocker(WorkflowBlockerCodes.STEP_BLOCKED, stepId, "Step '$stepId' is blocked by a dependency.")
 
-                WorkflowStatuses.WAITING_HUMAN -> blocker(
-                    WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
-                    stepId,
-                    "Waiting for a human decision on step '$stepId'.",
-                )
+                WorkflowStatuses.WAITING_HUMAN -> {
+                    val waiting = step["waitingQuestion"] as? Map<*, *>
+                    val kind = waiting?.get("waitKind") as? String
+                    val name = waiting?.get("agentName") as? String ?: "agent"
+                    val message = when (kind) {
+                        VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> {
+                            val count = waiting?.get("maxIterationsReached")?.let { " ($it iterations)" } ?: ""
+                            "Agent '$name' reached its tool-call limit$count on step '$stepId'. Continue execution to let it finish."
+                        }
+                        VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> "Agent '$name' is waiting for confirmation to run tool '${waiting?.get("toolName") ?: "tool"}' on step '$stepId'. Open the AgentOS case to review and confirm or decline."
+                        else -> "Waiting for a human decision on step '$stepId'."
+                    }
+                    blocker(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION, stepId, message, kind)
+                }
 
                 WorkflowStatuses.NEEDS_RESEARCH -> {
                     blocker(WorkflowBlockerCodes.NEEDS_RESEARCH, stepId, "Step '$stepId' needs additional research or repository access.")
                     // A sealed (terminal) run is never reopened: the blocker stays visible, the action does not.
-                    if (!runSealed) {
+                    // A step that declares `needsResearch.return` is routed (or escalated) by Factory itself.
+                    if (!runSealed && stepId !in needsResearchReturnStepIds) {
                         actions.add(
                             AllowedActionDto(
                                 type = WorkflowActionTypes.RESUME_RESEARCH,
@@ -2068,6 +2316,23 @@ class WorkflowService(
                     ),
                 )
             }
+            val waiting = (steps.firstOrNull { it["id"] == attempt.stepId }?.get("waitingQuestion") as? Map<*, *>)
+            val pauseRef = (waiting?.get("questionRef") as? String)?.takeIf { it.isNotBlank() }
+            if (!runSealed && attempt.status == AgentAttemptStatus.WAITING_HUMAN &&
+                waiting?.get("waitKind") == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS && pauseRef != null
+            ) {
+                actions.add(
+                    AllowedActionDto(
+                        type = WorkflowActionTypes.CONTINUE_AGENT,
+                        stepId = attempt.stepId,
+                        attemptId = attempt.attemptId,
+                        caseId = attempt.caseId,
+                        pauseEventId = pauseRef,
+                        expectedRevision = attempt.revision,
+                        label = "Continue agent '${waiting["agentName"] ?: "agent"}'",
+                    ),
+                )
+            }
             when (attempt.status) {
                 AgentAttemptStatus.WAITING_HUMAN -> blocker(
                     WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
@@ -2082,7 +2347,9 @@ class WorkflowService(
                 )
 
                 AgentAttemptStatus.INDETERMINATE -> if (attempt.failureCode == "AGENT_NEEDS_RESEARCH") {
-                    blocker(
+                    // After a `needsResearch.return` replay, the rejected attempt stays the latest one until the
+                    // replayed step is claimed again: it is history, not a blocker.
+                    if (!pinnedToPreviousExecution(attempt)) blocker(
                         WorkflowBlockerCodes.NEEDS_RESEARCH,
                         attempt.stepId,
                         "Execution attempt '${attempt.attemptId}' needs additional research or corrected repository access.",
@@ -2334,13 +2601,29 @@ class WorkflowService(
         /** Interaction type of a DAG-owned human checkpoint (opened by the capability resolver). */
         const val CHECKPOINT_INTERACTION_TYPE = "checkpoint"
         const val MAX_AGENT_ANSWER_LENGTH = 2_000
+        const val DEFAULT_CONTINUATION_MESSAGE = "Continue"
+        const val ALREADY_CONTINUED = "already_continued"
+
+        /**
+         * Process-local locks serialising the continuation of one agent step. Factory runs as a single process, as
+         * the reservation and run locks of the sequencer already assume.
+         */
+        val continuationLocks = ConcurrentHashMap<String, ReentrantLock>()
         const val MAX_RESEARCH_CONTEXT_LENGTH = 4_000
         const val MAX_RETRY_CONTEXT_LENGTH = 4_000
+        const val MAX_RUN_TITLE_LENGTH = 200
         const val AGENTOS_RUNTIME_ID = "agentos-primary"
 
         /** Upper bound of the read-only `limit` filter of [listProjections] (contract §6.1). */
         const val MAX_LIST_LIMIT = 200
     }
+}
+
+/** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
+internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
+    (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+    val relations = instance.instance["relations"] as? Map<*, *>
+    return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
 }
 
 /** Parses a persisted definition into its policy projection. */
@@ -2350,11 +2633,11 @@ fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
     val steps = rawSteps.mapNotNull { entry ->
         val step = (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: return@mapNotNull null
         val responsibility = (step["responsibility"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
-        val kind = ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) ?: return@mapNotNull null
+        if (ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) == null) return@mapNotNull null
         WorkflowStepDefinition(
             id = step["id"] as String,
             name = step["name"] as String,
-            responsibility = WorkflowStepResponsibility(kind, responsibility?.get("name") as? String),
+            responsibility = WorkflowStepResponsibility.fromJson(responsibility)!!,
             dependsOn = (step["dependsOn"] as? List<*>)?.map { it as String } ?: emptyList(),
             contract = WorkflowStepContract.fromJson(step),
             decision = WorkflowDecision.parse(step["decision"]),

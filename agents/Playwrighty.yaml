@@ -3,6 +3,7 @@ description: Playwright test codifier — runs existing e2e tests and writes new
 modelName: BIG
 integrations:
   FILES:
+  FILES_NAMESPACE:
   PLAYWRIGHT:
     # All tools except browser_take_screenshot (does not reach LLM reliably, see issue #554)
     - browser_navigate

@@ -7,15 +7,22 @@ import {
   effect,
   inject,
   input,
+  signal,
 } from '@angular/core'
 import { DatePipe } from '@angular/common'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { MatButtonModule } from '@angular/material/button'
 import { MatExpansionModule } from '@angular/material/expansion'
-import { ActivatedRoute, RouterLink } from '@angular/router'
+import { MatIconModule } from '@angular/material/icon'
+import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { MatDialog } from '@angular/material/dialog'
+import {
+  RelaunchRunDialogComponent,
+  RelaunchRunDialogResult,
+} from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { combineLatest, distinctUntilChanged, map, tap } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
-import { TimelineBlock } from '../../core/models'
+import { FactoryRun, TimelineBlock } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
 import { DurationPipe, TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
 import { MetricChipComponent } from '../../shared/ui/metric-chip.component'
@@ -23,6 +30,7 @@ import { StatusChipComponent } from '../../shared/ui/status-chip.component'
 import {
   ActionBarComponent,
   AgentQuestionAnswerIntent,
+  ContinueAgentIntent,
   CancelIntent,
   ReplyIntent,
   ResearchResumptionIntent,
@@ -40,6 +48,7 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
     RouterLink,
     MatButtonModule,
     MatExpansionModule,
+    MatIconModule,
     StatusChipComponent,
     MetricChipComponent,
     ActionBarComponent,
@@ -60,6 +69,8 @@ export class SessionPageComponent implements OnDestroy {
   readonly runId = input<string>('')
 
   private readonly route = inject(ActivatedRoute)
+  private readonly router = inject(Router)
+  private readonly dialog = inject(MatDialog)
   protected readonly store = inject(FactoryStore)
   private readonly shell = inject(ShellState)
   private readonly destroyRef = inject(DestroyRef)
@@ -68,7 +79,7 @@ export class SessionPageComponent implements OnDestroy {
   protected readonly effectiveRunId = computed(() => this.runId() || this.routeRunId())
   protected readonly session = this.pageState.session
   protected readonly parentRun = this.pageState.parentRun
-  private readonly run = this.pageState.run
+  protected readonly run = this.pageState.run
 
   /**
    * Current selection: carries stepId (stable across SSE refreshes),
@@ -149,6 +160,15 @@ export class SessionPageComponent implements OnDestroy {
    */
   protected readonly selectedEvents = this.pageState.selectedEvents
 
+  /** Inline rename of the run: edit mode, the name being typed and whether a save is awaiting its answer. */
+  protected readonly renaming = signal(false)
+  protected readonly renameDraft = signal('')
+  private readonly renameSubmitted = signal(false)
+  protected readonly renameError = computed(() => {
+    const feedback = this.store.renameFeedback()
+    return feedback && feedback.workflowId === this.effectiveRunId() ? feedback.message : null
+  })
+
   /** The last refused, unreachable or unconfirmed Stop, when it targets the run shown here. */
   protected readonly sessionStopFeedback = computed(() => {
     const feedback = this.store.stopFeedback()
@@ -156,6 +176,13 @@ export class SessionPageComponent implements OnDestroy {
   })
 
   constructor() {
+    effect(() => {
+      // A save closes the edit mode once it is answered successfully; a failure keeps it open with its message.
+      if (this.renameSubmitted() && !this.store.renamingRunId()) {
+        this.renameSubmitted.set(false)
+        if (!this.renameError()) this.renaming.set(false)
+      }
+    })
     effect(() => {
       // Component input binding may supply the id without a paramMap emission.
       const boundRunId = this.runId()
@@ -189,6 +216,38 @@ export class SessionPageComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.pageState.destroy()
+  }
+
+  protected openRelaunch(run: FactoryRun): void {
+    this.dialog
+      .open(RelaunchRunDialogComponent, { width: '560px', data: { workflowId: run.id, namespaceId: run.namespaceId } })
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: RelaunchRunDialogResult | undefined) => {
+        if (result)
+          void this.router.navigate(['/sessions', result.workflowId], {
+            queryParams: { namespaceId: result.namespaceId },
+          })
+      })
+  }
+
+  protected startRename(currentTitle: string): void {
+    this.renameDraft.set(currentTitle)
+    this.renaming.set(true)
+  }
+
+  protected cancelRename(): void {
+    this.renaming.set(false)
+    this.renameSubmitted.set(false)
+  }
+
+  /** Saves the trimmed name through the store; the edit mode closes once it is accepted. */
+  protected saveRename(currentTitle: string): void {
+    const id = this.effectiveRunId()
+    const name = this.renameDraft().trim()
+    if (!id || !name || name === currentTitle.trim() || this.store.renamingRunId()) return
+    this.renameSubmitted.set(true)
+    this.store.renameRun(id, name, this.currentNamespaceId() || undefined)
   }
 
   protected selectRoutingStep(stepId: string): void {
@@ -266,6 +325,12 @@ export class SessionPageComponent implements OnDestroy {
     const id = this.effectiveRunId()
     if (!id) return
     this.store.resumeResearch(id, intent, this.currentNamespaceId())
+  }
+
+  protected onContinueAgent(intent: ContinueAgentIntent): void {
+    const id = this.effectiveRunId()
+    if (!id) return
+    this.store.continueAgent(id, intent, this.currentNamespaceId())
   }
 
   protected onCancelAttempt(intent: CancelIntent): void {

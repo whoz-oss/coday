@@ -1,5 +1,6 @@
 package io.whozoss.agentos.git
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.git.core.GitRefNames
 import io.whozoss.agentos.git.core.GitRemoteUrlValidator
@@ -54,21 +55,16 @@ class GitRepositorySettingsFactory(
             throw BadRequestException("'$mainBranch' is not a valid branch name")
         }
 
-        val serviceAuthSettingIdRaw =
-            parameters.trimmedTextOrNull(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID)
-                ?: throw BadRequestException(
-                    "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID}' is required: Git operations run " +
-                        "under a namespace service account, never under the identity of whoever opened the case",
-                )
+        val serviceAuthSettingName =
+            parameters.trimmedTextOrNull(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME)
+        // The name wins over a legacy id left in the same row: saving by name drops the id.
         val serviceAuthSettingId =
-            try {
-                UUID.fromString(serviceAuthSettingIdRaw)
-            } catch (e: IllegalArgumentException) {
-                throw BadRequestException(
-                    "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID}' must be the UUID of an auth setting, " +
-                        "not its name — a name is resolved through user-level overlays and would let a member " +
-                        "substitute their own credential (${e.message})",
-                )
+            when (serviceAuthSettingName) {
+                null -> legacyServiceAuthSettingId(parameters)
+                else -> {
+                    validateAuthSettingName(serviceAuthSettingName)
+                    null
+                }
             }
 
         val setupCommand = parameters.trimmedTextOrNull(GitRepositoryIntegration.PARAM_SETUP_COMMAND)
@@ -82,12 +78,47 @@ class GitRepositorySettingsFactory(
             repositoryUrl = repositoryUrl,
             mainBranch = mainBranch,
             serviceAuthSettingId = serviceAuthSettingId,
+            serviceAuthSettingName = serviceAuthSettingName,
             autoWorktreeForRootCases = GitRepositoryIntegration.autoWorktree(parameters),
             setupCommand = setupCommand,
         )
     }
 
+    private fun validateAuthSettingName(name: String) {
+        if (name.length > MAX_AUTH_SETTING_NAME_LENGTH) {
+            throw BadRequestException(
+                "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}' exceeds $MAX_AUTH_SETTING_NAME_LENGTH characters",
+            )
+        }
+        if (name.any(Character::isISOControl)) {
+            throw BadRequestException(
+                "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}' must not contain control characters",
+            )
+        }
+    }
+
+    /** The legacy reference: a UUID, required when the association does not name its setting. */
+    private fun legacyServiceAuthSettingId(parameters: JsonNode): UUID {
+        val raw =
+            parameters.trimmedTextOrNull(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID)
+                ?: throw BadRequestException(
+                    "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}' is required: the auth setting " +
+                        "used for the association's Git operations",
+                )
+        return try {
+            UUID.fromString(raw)
+        } catch (e: IllegalArgumentException) {
+            throw BadRequestException(
+                "'${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID}' must be the UUID of an auth setting; " +
+                    "use '${GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_NAME}' to reference one by name (${e.message})",
+            )
+        }
+    }
+
     companion object {
+        /** Longest accepted auth setting name. */
+        const val MAX_AUTH_SETTING_NAME_LENGTH: Int = 255
+
         /** Keeps an accidental paste (or a whole script) out of a configuration field. */
         const val MAX_SETUP_COMMAND_LENGTH: Int = 4_000
     }

@@ -2,7 +2,8 @@
   border-radius: var(--radius-md, 0);
   background: var(--color-bg);
   border: 1px solid var(--color-divider);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .row {
@@ -333,4 +334,15 @@
 .ticks i.err {
   background: var(--color-error);
   opacity: 1;
+}
+
+/* Phones: the chart is time-proportional, it keeps a usable track width and scrolls inside its panel. */
+@media (max-width: 760px) {
+  .row {
+    grid-template-columns: 140px 96px minmax(480px, 1fr);
+    min-width: 716px;
+  }
+  .label-col {
+    padding: 12px;
+  }
 }

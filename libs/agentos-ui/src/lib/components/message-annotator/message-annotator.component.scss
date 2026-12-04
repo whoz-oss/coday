@@ -1,0 +1,66 @@
+// Laid over the messages, in their positioned region: no room taken, every pointer event goes through but the
+// popover's. The popover moves with the passage (it is placed again on scroll), it is not fixed on screen.
+:host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.message-annotator__popover {
+  position: absolute;
+  box-sizing: border-box;
+  max-width: calc(100% - 1rem);
+  pointer-events: auto;
+
+  &--hidden {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  // The comment field gets a subtle shadow of its own, as in the document viewer.
+  agentos-selection-composer {
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.14));
+  }
+}
+
+// Opaque, with the composer tokens, like the popover of the document viewer.
+.message-annotator__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  border-radius: 999px;
+  background: var(--color-bg, #ffffff);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text);
+  font: 500 0.8125rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+
+  .material-icons {
+    font-size: 1.125rem;
+  }
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent, #0071e3);
+    outline-offset: 2px;
+  }
+}
+
+.message-annotator__notice {
+  margin: 0.25rem 0 0;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--color-divider, rgba(0, 0, 0, 0.1));
+  border-radius: var(--radius-md, 12px);
+  background: var(--color-bg, #ffffff);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-text);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}

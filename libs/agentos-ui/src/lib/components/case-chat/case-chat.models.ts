@@ -1,5 +1,6 @@
 import { SafeHtml } from '@angular/platform-browser'
 import {
+  Annotation,
   AnswerEvent,
   EnrichmentPhaseTrace,
   MessageEvent as CaseMessageEvent,
@@ -9,6 +10,8 @@ import {
 import { DelegationPresentation } from '../delegation/models/delegation.models'
 import { TurnMetrics } from './turn-metrics'
 import { MentionedFile } from '../composer-attachments/composer-attachments.utils'
+import { ExchangeFileRef } from '../../services/exchange-state.service'
+import { HandRaiseContext } from '../../services/case-agent-room.models'
 
 export interface ToolCall {
   requestId: string
@@ -20,6 +23,8 @@ export interface ToolCall {
   response?: ToolResponseEvent
   /** Enrichment phase traces from multi-step parameter generation (null when no enrichment). */
   enrichmentPhases?: EnrichmentPhaseTrace[] | null
+  /** Exchange files this call wrote, for the Open actions; computed once per timeline build. */
+  writtenFiles?: ExchangeFileRef[]
 }
 
 /** A technical event, displayed only when the technical logs preference is enabled. */
@@ -46,6 +51,8 @@ export type TimelineItem =
        * in [html] is what comes before them). Only a user message has any.
        */
       files: MentionedFile[]
+      /** The comments on passages of earlier messages that the message carries. Only a user message has any. */
+      annotations: Annotation[]
       isFirstInGroup: boolean
       isLastInGroup: boolean
       /**
@@ -70,3 +77,8 @@ export type TimelineItem =
   | { kind: 'technical'; item: TechnicalItem; eventId: string }
   | { kind: 'question'; event: QuestionEvent; answer?: AnswerEvent }
   | { kind: 'delegation'; delegation: DelegationPresentation }
+  /**
+   * The message that gave an agent the floor after it raised its hand: shown as a compact marker of the room (who gave
+   * the floor, to whom, for what), not as the user bubble the server wrote it as.
+   */
+  | { kind: 'handoff'; eventId: string; event: CaseMessageEvent; handRaise: HandRaiseContext }

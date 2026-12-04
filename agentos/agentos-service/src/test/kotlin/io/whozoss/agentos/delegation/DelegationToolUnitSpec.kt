@@ -69,6 +69,7 @@ class DelegationToolUnitSpec :
             timeoutMs: Long = 2_000,
             loadCaseEvents: suspend (UUID) -> List<io.whozoss.agentos.sdk.caseEvent.CaseEvent> = { events },
             eventLoadTimeoutMs: Long = 2_000,
+            allowedModels: List<String> = emptyList(),
         ) = DelegationTool(
             subCaseManager = launcher.also {
                 // DelegationTool records durable lifecycle observations on the parent case.
@@ -82,6 +83,7 @@ class DelegationToolUnitSpec :
             loadCaseEvents = loadCaseEvents,
             timeoutMs = timeoutMs,
             eventLoadTimeoutMs = eventLoadTimeoutMs,
+            allowedModels = allowedModels,
         )
 
         fun idleRuntime(id: UUID = subCaseId): CaseRuntime {
@@ -89,6 +91,7 @@ class DelegationToolUnitSpec :
             every { runtime.id } returns id
             every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
             every { runtime.activityCount } returns 0L
+            every { runtime.isToolRunning } returns false
             return runtime
         }
 
@@ -124,6 +127,53 @@ class DelegationToolUnitSpec :
             val tool = makeTool(mockk())
             val result = tool.execute(singleDelegation(), toolContext.copy(userId = null))
             result.success shouldBe false
+        }
+
+        "returns failure when a call fans out more delegations than the limit" {
+            val tool = makeTool(mockk())
+            val args =
+                DelegationTool.Args(
+                    delegations = List(DelegationTool.MAX_PARALLEL_DELEGATIONS + 1) { DelegationTool.Delegation("sub-agent", "task $it") },
+                )
+            val result = tool.execute(args, toolContext)
+            result.success shouldBe false
+            result.output shouldContain "limit is ${DelegationTool.MAX_PARALLEL_DELEGATIONS}"
+        }
+
+        // -------------------------------------------------------------------------
+        // Tool description
+        // -------------------------------------------------------------------------
+
+        "lists each allowed agent with its description, sorted by name" {
+            val tool =
+                DelegationTool(
+                    subCaseManager = mockk(),
+                    parentCaseId = parentCaseId,
+                    namespaceId = namespaceId,
+                    allowedAgents = listOf("researcher", "Sub-agent", "mute"),
+                    loadCaseEvents = { emptyList() },
+                    timeoutMs = 1_000,
+                    agentDescriptions = mapOf("researcher" to "Finds files", "Sub-agent" to "  Does things  ", "mute" to " "),
+                )
+            val lines = tool.description.lines()
+            lines.indexOf("- mute") shouldBe lines.indexOf("Available agents:") + 1
+            lines.contains("- researcher: Finds files") shouldBe true
+            lines.contains("- Sub-agent: Does things") shouldBe true
+            (lines.indexOf("- researcher: Finds files") < lines.indexOf("- Sub-agent: Does things")) shouldBe true
+        }
+
+        "teaches how to write a task, when to fan out, when to resume, and to check the result" {
+            val description = makeTool(mockk()).description
+            description shouldContain "must stand alone"
+            description shouldContain "Never hand over the understanding"
+            description shouldContain "faster done yourself"
+            description shouldContain "resume its subCaseId"
+            description shouldContain "check the actual changes"
+        }
+
+        "lists agents by name only when no description is known" {
+            val tool = makeTool(mockk())
+            tool.description shouldContain "- researcher\n- sub-agent"
         }
 
         // -------------------------------------------------------------------------
@@ -353,6 +403,66 @@ class DelegationToolUnitSpec :
         // Resume path
         // -------------------------------------------------------------------------
 
+        "routes an allowed model and preserves the declared spelling" {
+            val launcher = mockk<SubCaseManager>()
+            every { launcher.isCostPaused(any()) } returns false
+            val runtime = idleRuntime()
+            val tool = makeTool(launcher, listOf(agentMessage("done")), allowedModels = listOf("small", "Large", "large", " "))
+            val schema = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
+            schema["properties"]["model"]["enum"].map { it.asText() } shouldBe listOf("small", "Large")
+            tool.description shouldContain "Models you may choose for a new sub-case: small, Large"
+
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } returns runtime
+            val withModel = DelegationTool.Args(
+                delegations = listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small")),
+            )
+            tool.execute(withModel, toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") }
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "Large") } returns runtime
+            tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "large"))), toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "Large") }
+
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) } returns runtime
+            tool.execute(singleDelegation(), toolContext).success shouldBe true
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) }
+        }
+
+        "disables model choice by default and rejects any injected model before launching" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher)
+            val item = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
+            item["properties"].has("model") shouldBe false
+            item["required"].map { it.asText() } shouldBe listOf("agentName", "task")
+            tool.description shouldNotContain "Models you may choose"
+            val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
+            result.success shouldBe false
+            result.output shouldContain "allowlist"
+            verify(exactly = 0) { launcher.startSubCase(any(), any(), any(), any(), any(), any()) }
+        }
+
+        "reports an allowed but unknown model as a start failure" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher, allowedModels = listOf("small"))
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } throws
+                IllegalArgumentException("Unknown AI model: small")
+            val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
+            result.success shouldBe false
+            val item = jacksonObjectMapper().readTree(result.output)[0]
+            item["errorType"].asText() shouldBe "START_FAILED"
+            item["error"].asText() shouldContain "Unknown AI model: small"
+        }
+
+        "refuses the entire batch for an unauthorized model" {
+            val launcher = mockk<SubCaseManager>()
+            val tool = makeTool(launcher, allowedModels = listOf("small", "Large"))
+            val result = tool.execute(DelegationTool.Args(listOf(
+                DelegationTool.Delegation("sub-agent", "first", model = "small"),
+                DelegationTool.Delegation("researcher", "second", model = "opus"),
+            )), toolContext)
+            result.success shouldBe false
+            verify(exactly = 0) { launcher.startSubCase(any(), any(), any(), any(), any(), any()) }
+        }
+
         "routes to resumeSubCase when subCaseId is provided" {
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false
@@ -365,7 +475,7 @@ class DelegationToolUnitSpec :
             val result =
                 tool.execute(
                     DelegationTool.Args(
-                        delegations = listOf(DelegationTool.Delegation("sub-agent", "follow-up", subCaseId)),
+                        delegations = listOf(DelegationTool.Delegation("sub-agent", "follow-up", subCaseId, model = "ignored")),
                     ),
                     toolContext,
                 )
@@ -409,6 +519,7 @@ class DelegationToolUnitSpec :
             every { runtime.id } returns subCaseId
             every { runtime.statusFlow } returns status
             every { runtime.activityCount } returns 7L
+            every { runtime.isToolRunning } returns false
             every { runtime.isRunning() } returns false
             // A Stop ends the sub-case IDLE.
             every { launcher.interruptCase(subCaseId) } answers { status.value = CaseStatus.IDLE }
@@ -426,6 +537,34 @@ class DelegationToolUnitSpec :
             verify(exactly = 1) { launcher.interruptCase(subCaseId) }
         }
 
+        "does not stop a sub-case whose tool call outlasts the budget" {
+            runTest {
+                val launcher = mockk<SubCaseManager>()
+                every { launcher.isCostPaused(any()) } returns false
+                val status = MutableStateFlow(CaseStatus.RUNNING)
+                var toolRunning = true
+                val runtime = mockk<CaseRuntime>()
+                every { runtime.id } returns subCaseId
+                every { runtime.statusFlow } returns status
+                // A build emits nothing while it runs: no activity at all during the tool call.
+                every { runtime.activityCount } returns 0L
+                every { runtime.isToolRunning } answers { toolRunning }
+                every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
+                val tool = makeTool(launcher, loadCaseEvents = { listOf(agentMessage("build done")) }, timeoutMs = 2_000)
+
+                launch {
+                    delay(30_000)
+                    toolRunning = false
+                    status.value = CaseStatus.IDLE
+                }
+                val result = tool.execute(singleDelegation(), toolContext)
+
+                result.success shouldBe true
+                jacksonObjectMapper().readTree(result.output)[0].get("result").asText() shouldBe "build done"
+                verify(exactly = 0) { launcher.interruptCase(any()) }
+            }
+        }
+
         "reports a sub-case that could not be stopped at once, without offering to resume it" {
             runTest {
                 val launcher = mockk<SubCaseManager>()
@@ -434,6 +573,7 @@ class DelegationToolUnitSpec :
                 every { runtime.id } returns subCaseId
                 every { runtime.statusFlow } returns MutableStateFlow(CaseStatus.RUNNING)
                 every { runtime.activityCount } returns 0L
+                every { runtime.isToolRunning } returns false
                 every { launcher.interruptCase(subCaseId) } throws IllegalStateException("runtime gone")
                 every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
                 val tool = makeTool(launcher, timeoutMs = 2_000)
@@ -458,6 +598,7 @@ class DelegationToolUnitSpec :
                 every { runtime.id } returns subCaseId
                 every { runtime.statusFlow } returns status
                 every { runtime.activityCount } returns 0L
+                every { runtime.isToolRunning } returns false
                 every { runtime.isRunning() } answers { running }
                 // The Stop publishes IDLE at once; the runtime releases its turn 300 ms later.
                 every { launcher.interruptCase(subCaseId) } answers {
@@ -491,6 +632,7 @@ class DelegationToolUnitSpec :
                 every { runtime.id } returns subCaseId
                 every { runtime.statusFlow } returns status
                 every { runtime.activityCount } returns 0L
+                every { runtime.isToolRunning } returns false
                 every { runtime.isRunning() } returns false
                 every { launcher.interruptCase(subCaseId) } returns Unit
                 every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
@@ -515,6 +657,7 @@ class DelegationToolUnitSpec :
                 every { runtime.id } returns subCaseId
                 every { runtime.statusFlow } returns status
                 every { runtime.activityCount } answers { activity }
+                every { runtime.isToolRunning } returns false
                 every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
                 val tool = makeTool(launcher, events = listOf(agentMessage("worked long")), timeoutMs = 300)
 
@@ -555,11 +698,13 @@ class DelegationToolUnitSpec :
                 every { id } returns subCaseId
                 every { statusFlow } returns flow1
                 every { activityCount } returns 0L
+                every { isToolRunning } returns false
             }
             val runtime2 = mockk<CaseRuntime> {
                 every { id } returns subCaseId2
                 every { statusFlow } returns flow2
                 every { activityCount } returns 0L
+                every { isToolRunning } returns false
             }
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "task 1", userId) } returns runtime1
@@ -625,6 +770,7 @@ class DelegationToolUnitSpec :
             every { slowRuntime.id } returns subCaseId2
             every { slowRuntime.statusFlow } returns slowStatus
             every { slowRuntime.activityCount } returns 0L
+            every { slowRuntime.isToolRunning } returns false
             every { slowRuntime.isRunning() } returns false
             every { launcher.interruptCase(subCaseId2) } answers { slowStatus.value = CaseStatus.IDLE }
 

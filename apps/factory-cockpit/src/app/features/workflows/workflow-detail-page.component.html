@@ -34,19 +34,21 @@
           <button mat-flat-button class="sf-primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
             Edit workflow
           </button>
-          <button
-            mat-stroked-button
-            class="sf-danger"
-            type="button"
-            (click)="deleteWorkflow()"
-            [disabled]="deleting()"
-            [attr.aria-label]="
-              'Delete workflow ' + (def.title || def.workflowType) + ' ' + def.workflowType + '@' + def.version
-            "
-            data-delete-workflow
-          >
-            <mat-icon>delete_outline</mat-icon>{{ deleting() ? 'Deleting…' : 'Delete workflow' }}
-          </button>
+          @if (!archived()) {
+            <button
+              mat-stroked-button
+              class="sf-danger"
+              type="button"
+              (click)="deleteWorkflow()"
+              [disabled]="deleting()"
+              [attr.aria-label]="
+                'Delete workflow ' + (def.title || def.workflowType) + ' ' + def.workflowType + '@' + def.version
+              "
+              data-delete-workflow
+            >
+              <mat-icon>delete_outline</mat-icon>{{ deleting() ? 'Deleting…' : 'Delete workflow' }}
+            </button>
+          }
         </div>
         @if (deleteError(); as message) {
           <p class="banner banner--warn" role="alert" data-delete-error>{{ message }}</p>
@@ -54,6 +56,13 @@
         <p class="sf-muted">
           Read-only definition. Editing saves a new immutable version; existing runs keep their version and hash.
         </p>
+        @if (archived()) {
+          <p class="sf-muted" data-workflow-archived>
+            <span class="wf-archived-badge">Archived</span>
+            Archived: hidden from the list by default and unavailable for new runs. Existing runs are unchanged. Edit it
+            to save a new version.
+          </p>
+        }
       </div>
     }
     @if (state.editing()) {
@@ -181,7 +190,12 @@
         [attr.aria-label]="state.editing() ? 'Selected step editor' : 'Selected step preview'"
       >
         <h2>{{ step.name }}</h2>
-        <p class="sf-mono">{{ step.id }} · {{ step.responsibility?.kind }} · {{ step.responsibility?.name }}</p>
+        <p class="sf-mono">
+          {{ step.id }} · {{ step.responsibility?.kind }} · {{ step.responsibility?.name }}
+          @if (step.responsibility?.model) {
+            · model: {{ step.responsibility?.model }}
+          }
+        </p>
         <p>Inputs from dependencies: {{ step.dependsOn?.join(', ') || 'None (entry step)' }}</p>
         @if (step.decision; as decision) {
           <p>Decision: {{ decision.mode }} selection.</p>
@@ -194,7 +208,7 @@
         @if (step.join) {
           <p>Join: waits for every selected branch of {{ step.join }} to succeed, plus ordinary dependencies.</p>
         }
-        @if (step.outcomeTransitions?.pass || step.outcomeTransitions?.fail) {
+        @if (step.outcomeTransitions?.pass || step.outcomeTransitions?.fail || step.outcomeTransitions?.needsResearch) {
           <h3>After this step</h3>
           <p>
             PASS: {{ step.outcomeTransitions?.pass?.action ?? 'continue' }}
@@ -209,6 +223,15 @@
             }
             @if (step.outcomeTransitions?.fail?.action === 'return') {
               · {{ step.outcomeTransitions?.fail?.maxCycles ?? 2 }} correction cycles
+            }
+          </p>
+          <p>
+            NEEDS_RESEARCH: {{ step.outcomeTransitions?.needsResearch?.action ?? 'block' }}
+            @if (step.outcomeTransitions?.needsResearch?.target; as target) {
+              → {{ dependencyLabel(target) }}
+            }
+            @if (step.outcomeTransitions?.needsResearch?.action === 'return') {
+              · {{ step.outcomeTransitions?.needsResearch?.maxCycles ?? 2 }} correction cycles
             }
           </p>
         }
@@ -254,6 +277,21 @@
               </label>
               <p class="sf-muted">
                 One agent per block; use separate blocks for multiple agents. Load a namespace above to choose an agent.
+              </p>
+              <label
+                >Model (optional)
+                <input
+                  [ngModel]="step.responsibility?.model ?? ''"
+                  (ngModelChange)="state.setModel($event)"
+                  placeholder="agent default"
+                  maxlength="128"
+                  aria-describedby="model-help"
+                  data-block-model
+                />
+              </label>
+              <p class="sf-muted" id="model-help">
+                Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace,
+                otherwise the step fails when it starts.
               </p>
             } @else if (step.responsibility?.kind === 'human') {
               <label
@@ -455,6 +493,56 @@
                     [ngModel]="step.outcomeTransitions?.fail?.maxCycles ?? 2"
                     (ngModelChange)="state.updateFailBudget($event)"
                     data-outcome-fail-budget
+                  />
+                </label>
+              }
+              <label
+                >On NEEDS_RESEARCH
+                <select
+                  [ngModel]="step.outcomeTransitions?.needsResearch?.action ?? 'block'"
+                  (ngModelChange)="state.updateOutcome('needsResearch', $event)"
+                  data-outcome-needs-research
+                >
+                  <option value="block">Pause for human research resumption</option>
+                  @if (state.canConfigureNeedsResearchReturn(step)) {
+                    <option value="return">Return to upstream step (accepted agent NEEDS_RESEARCH)</option>
+                  } @else if (step.outcomeTransitions?.needsResearch?.action === 'return') {
+                    <option value="return" disabled>Return to upstream step (preserved; unsupported trigger)</option>
+                  }
+                </select>
+              </label>
+              @if (!state.canConfigureNeedsResearchReturn(step)) {
+                <p class="sf-muted">
+                  NEEDS_RESEARCH return is available only on agent steps: only an agent can report it. Without a return,
+                  Factory keeps the proof and waits for a human to resume the research.
+                </p>
+              }
+              @if (
+                step.outcomeTransitions?.needsResearch?.action === 'return' &&
+                state.canConfigureNeedsResearchReturn(step)
+              ) {
+                <label
+                  >Return destination
+                  <select
+                    [ngModel]="step.outcomeTransitions?.needsResearch?.target ?? ''"
+                    (ngModelChange)="state.updateOutcomeTarget('needsResearch', $event)"
+                    data-outcome-needs-research-target
+                  >
+                    <option value="">Choose step</option>
+                    @for (candidate of def.steps; track candidate.id) {
+                      <option [value]="candidate.id">{{ candidate.name }} ({{ candidate.id }})</option>
+                    }
+                  </select>
+                </label>
+                <label
+                  >Correction cycle budget
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    [ngModel]="step.outcomeTransitions?.needsResearch?.maxCycles ?? 2"
+                    (ngModelChange)="state.updateNeedsResearchBudget($event)"
+                    data-outcome-needs-research-budget
                   />
                 </label>
               }
@@ -767,7 +855,7 @@
     }
     <details>
       <summary>Definition JSON (read-only reference)</summary>
-      <pre class="json-block" data-workflow-detail-json><code>{{ formatJson(def) }}</code></pre>
+      <pre class="json-block" data-workflow-detail-json><code>{{ formatJson(authoredDefinition()) }}</code></pre>
     </details>
   }
 </div>

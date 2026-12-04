@@ -237,6 +237,41 @@
         </div>
       }
 
+      @for (action of continueAgentActions(); track action.stepId ?? $index) {
+        <div class="action-card continue-agent">
+          <div class="action-title">
+            <mat-icon aria-hidden="true">play_circle</mat-icon>
+            <span>{{ action.label ?? 'Continue agent' }}</span>
+          </div>
+          <p class="action-prompt sf-muted">{{ continueAgentExplanation(action) }}</p>
+          <div class="action-row">
+            <button
+              mat-flat-button
+              class="sf-primary"
+              [disabled]="isContinuingAgent(action)"
+              (click)="requestContinueAgent(action)"
+            >
+              {{ isContinuingAgent(action) ? 'Continuing…' : 'Continue' }}
+            </button>
+            @if (action.caseId) {
+              <a mat-stroked-button [href]="caseLink(action.caseId)">Open Case</a>
+            }
+          </div>
+          @if (continueAgentFeedback(); as feedback) {
+            @if (feedback.stepId === action.stepId) {
+              <p
+                class="action-feedback"
+                [class.action-feedback--conflict]="feedback.kind !== 'error'"
+                [class.action-feedback--error]="feedback.kind === 'error'"
+                role="alert"
+              >
+                {{ feedback.message }}
+              </p>
+            }
+          }
+        </div>
+      }
+
       @for (action of retryActions(); track action.stepId ?? $index) {
         @if (action.stepId && action.expectedRevision !== undefined) {
           <sf-step-context-form

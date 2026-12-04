@@ -34,7 +34,15 @@ class StandaloneWorkspaceProvisioningService(
 
     val enabled: Boolean get() = properties.enabled
 
-    fun ensureReady(scope: TenantScope, namespaceId: String, workflowId: String, rootCaseId: String, title: String, actorId: String?) {
+    fun ensureReady(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        rootCaseId: String,
+        title: String,
+        actorId: String?,
+        modelName: String? = null,
+    ) {
         if (!properties.enabled) return
         check(!TransactionSynchronizationManager.isActualTransactionActive()) { "Standalone adoption must run outside a caller transaction" }
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Workspace adoption interrupted")
@@ -61,7 +69,7 @@ class StandaloneWorkspaceProvisioningService(
                 }
             }!!
             try {
-                proxy.ensureRunRootCase(rootCaseId, namespaceId, title, actorId)
+                proxy.ensureRunRootCase(rootCaseId, namespaceId, title, actorId, modelName)
                 adoption.awaitReady(scope, reserved, actorId, inspectGit = true, singleProbe = singleProbe)
             } catch (error: Exception) {
                 // HTTP clients may wrap InterruptedException. Never turn shutdown into a retry/failure.

@@ -3,6 +3,7 @@ package io.whozoss.agentos.chat
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeSameInstanceAs
@@ -17,6 +18,7 @@ import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import io.whozoss.agentos.usage.CostRunStopped
 import org.springframework.ai.anthropic.AnthropicChatOptions
+import org.springframework.ai.anthropic.api.AnthropicApi
 import org.springframework.ai.anthropic.api.AnthropicCacheOptions
 import org.springframework.ai.anthropic.api.AnthropicCacheStrategy
 import org.springframework.ai.chat.client.ChatClient
@@ -92,6 +94,122 @@ class UsageTrackingChatModelSpec :
             client.prompt("Hello").call().content() shouldBe "Done"
             accumulator.total.totalTokens shouldBe 15L
             accumulator.total.estimatedCostUsd shouldBe 15.0
+        }
+
+        "the context figures of the accumulator come from the last call and the model's context window" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            val windowed = model.copy(contextWindow = 200_000L)
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, windowed).call(Prompt("Hello"))
+            accumulator.lastContextTokens shouldBe 15L
+            accumulator.lastContextWindow shouldBe 200_000L
+        }
+
+        "a model without context window leaves the accumulator window unknown" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
+            accumulator.lastContextTokens shouldBe 15L
+            accumulator.lastContextWindow shouldBe null
+        }
+
+        "the cost split of a priced call adds up to the estimate" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } returns response()
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
+            // 10 input tokens and 5 output tokens at 1 per token.
+            accumulator.pricedCostSplit() shouldBe CostSplit(10.0, 5.0, 0.0)
+            accumulator.snapshot().knownCost shouldBe 15.0
+        }
+
+        "with a provider-reported cost the split keeps the estimate's proportions and adds up to the provider cost" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                reported.report(30.0)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model, providerCost = reported).call(Prompt("Hello"))
+            accumulator.snapshot().knownCost shouldBe 30.0
+            val split = accumulator.pricedCostSplit()
+            split.input shouldBe (20.0 plusOrMinus 1e-9)
+            split.output shouldBe (10.0 plusOrMinus 1e-9)
+            split.cache shouldBe 0.0
+            split.total shouldBe (30.0 plusOrMinus 1e-9)
+        }
+
+        "cache writes the provider reported outside the standard usage are counted as such, not as input" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                // Requesty's caching_tokens: 6 of the 10 prompt tokens were written to the cache.
+                reported.reportCacheWrites(6)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            val priced =
+                model.copy(pricing = ModelPricing(inputMTokens = 1_000_000.0, outputMTokens = 1_000_000.0, cacheWrite = 2_000_000.0))
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, priced, providerCost = reported).call(Prompt("Hello"))
+
+            accumulator.total.inputTokens shouldBe 4L
+            accumulator.total.cacheWriteTokens shouldBe 6L
+            accumulator.lastContextTokens shouldBe 15L
+            // 4 input at 1, 6 written at 2, 5 output at 1.
+            accumulator.total.estimatedCostUsd shouldBe (21.0 plusOrMinus 1e-9)
+            accumulator.pricedCostSplit() shouldBe CostSplit(4.0, 5.0, 12.0)
+        }
+
+        "reported cache writes are ignored when the standard usage already counts them" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            val accumulator = UsageAccumulator()
+            val anthropic = AnthropicApi.Usage(4, 5, 3, 0)
+            every { raw.call(any<Prompt>()) } answers {
+                reported.reportCacheWrites(6)
+                ChatResponse(
+                    listOf(Generation(AssistantMessage("Done"))),
+                    ChatResponseMetadata.builder().usage(DefaultUsage(7, 5, 12, anthropic)).build(),
+                )
+            }
+            UsageTrackingChatModel(raw, accumulator, AiApiType.Anthropic, model, providerCost = reported).call(Prompt("Hello"))
+
+            accumulator.total.inputTokens shouldBe 4L
+            accumulator.total.cacheWriteTokens shouldBe 3L
+        }
+
+        "a provider-reported cost without pricing is a known cost with no attribution" {
+            val reported = ProviderReportedCost()
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.call(any<Prompt>()) } answers {
+                reported.report(7.0)
+                response()
+            }
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model.copy(pricing = null), providerCost = reported)
+                .call(Prompt("Hello"))
+            accumulator.snapshot().knownCost shouldBe 7.0
+            accumulator.snapshot().unknownCalls shouldBe 0L
+            accumulator.pricedCostSplit() shouldBe CostSplit.ZERO
+        }
+
+        "the cost split of a streamed call is recorded with the last usage" {
+            val raw = mockk<ChatModel>()
+            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.stream(any<Prompt>()) } returns Flux.just(response(), response(withUsage = false))
+            val accumulator = UsageAccumulator()
+            UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))
+            accumulator.pricedCostSplit() shouldBe CostSplit(10.0, 5.0, 0.0)
         }
 
         "tool rounds each account native usage and wait before executing the tool" {

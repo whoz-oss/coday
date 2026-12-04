@@ -101,7 +101,7 @@ cat > "$PKG_BUILD_DIR/welcome.html" << EOF
 <p>This installer will:</p>
 <ul>
 <li>Install Coday Desktop to your Applications folder</li>
-<li>Install required dependencies (Homebrew, Node.js, ripgrep) if not already present</li>
+<li>Install required dependencies (Homebrew, Node.js, pnpm, Java 25, ripgrep, uv, tmux) if not already present</li>
 </ul>
 <p>Click Continue to proceed.</p>
 </body>

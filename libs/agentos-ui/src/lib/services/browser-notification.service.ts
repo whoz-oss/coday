@@ -6,16 +6,21 @@ import { CompanionNotification } from './companion-state.service'
 const STORAGE_KEY = 'agentos.notifications.enabled'
 
 /**
- * Manages OS / browser notifications via the standard Web Notifications API (`window.Notification`).
+ * Browser pop-ups for the in-app notifications, through the standard Web Notifications API (`window.Notification`).
+ *
+ * A pop-up is a presentation surface of the in-app notification, nothing more. The "Alerts on this device" toggle this
+ * service keeps is a device-local mute of pop-ups only: it never affects the inbox, the unread count or the Companion,
+ * and it is not a notification channel (no per-type preference, nothing stored on the server). It is not Web Push
+ * either: a pop-up is shown by an open tab only, and the browser and the OS own its sound (the app plays no beep).
  *
  * Used by `CompanionStateService` when the Companion PiP window is closed (`!companionPip.isOpen()`):
- * - Persists the user's on/off preference in `localStorage`.
+ * - Persists the user's on/off choice in `localStorage` (this device, this browser).
  * - If browser permission is already `'granted'` and the user hasn't explicitly disabled it,
  *   defaults to enabled (`true`).
  * - Clicking a notification navigates to and focuses the tab owning the root case via
  *   `CompanionNavigationService`.
  * - Tracks active `Notification` instances by notification id so they are automatically closed
- *   when the question/confirmation is answered or dismissed in the UI.
+ *   when the notification is resolved or its card dismissed in the UI.
  */
 @Injectable({ providedIn: 'root' })
 export class BrowserNotificationService {
@@ -39,7 +44,7 @@ export class BrowserNotificationService {
    */
   async toggle(): Promise<void> {
     if (!this.isSupported()) {
-      this.snackBar.open('Browser notifications are not supported in this environment.', 'Dismiss', { duration: 4000 })
+      this.snackBar.open('Browser alerts are not supported in this environment.', 'Dismiss', { duration: 4000 })
       return
     }
 
@@ -64,7 +69,7 @@ export class BrowserNotificationService {
       this.enabled.set(false)
       this.writeStorage(false)
       this.snackBar.open(
-        'Browser notifications are blocked. Allow notifications for this site in your browser settings.',
+        'Browser alerts are blocked for this site. Allow notifications in your browser settings. Your notifications stay in the inbox.',
         'Dismiss',
         { duration: 5000 }
       )
@@ -81,13 +86,14 @@ export class BrowserNotificationService {
   notify(rootCaseId: string, namespaceId: string, caseTitle: string, n: CompanionNotification): void {
     if (!this.isSupported() || !this.enabled() || Notification.permission !== 'granted') return
 
-    // Avoid duplicate notifications for the same event id
+    // Avoid duplicate notifications for the same notification id
     if (this.activeNotifications.has(n.id)) return
 
     const body = this.formatBody(n)
     try {
       const notification = new Notification(caseTitle, {
         body,
+        // The id of the in-app notification: copies shown by several tabs of this browser collapse into one.
         tag: n.id,
         requireInteraction: n.blocking,
       })

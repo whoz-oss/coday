@@ -5,6 +5,8 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.ObservationEscalationPolicy
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
+import io.whozoss.factory.adapter.agentos.stepCaseTitle
+import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -18,6 +20,7 @@ import io.whozoss.factory.sdk.spi.NewFinding
 import io.whozoss.factory.sdk.spi.FindingSeverity
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyHandle
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.workflow.service.codeVerificationFacts
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
@@ -73,12 +76,14 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClientException
 
 /**
  * A resolved capability plus the ids of the facts it recorded (if any).
@@ -102,6 +107,10 @@ data class AgentObservationUpdate(
     val text: String? = null,
     val type: String? = null,
     val options: List<String> = emptyList(),
+    val waitKind: String? = null,
+    val agentName: String? = null,
+    val maxIterationsReached: Int? = null,
+    val toolName: String? = null,
 )
 
 /**
@@ -242,7 +251,8 @@ class CapabilityExecutionService(
         val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance))
+            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
     fun resolveAndRecord(
@@ -339,11 +349,32 @@ class CapabilityExecutionService(
      * A waiting step may resume a completed turn, a standard queryUser turn returned to
      * RUNNING, or the fresh pending N+1 registered by a legacy question answer.
      * A pending first attempt or an unanswered WAITING_HUMAN attempt is not resumable.
+     *
+     * A `WAITING_HUMAN` attempt with an accepted result is resumable only when its step is held on an agent
+     * **pause** (iteration limit or tool confirmation): the agent was resumed outside Factory and submitted its
+     * result. A question wait keeps its historical rule.
      */
     fun canResumeWaitingAgentStep(scope: TenantScope, namespaceId: String, workflowId: String, stepId: String): Boolean {
         val attempt = durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, stepId) ?: return false
         return attempt.status.terminal || attempt.status == AgentAttemptStatus.RUNNING ||
+            (attempt.status == AgentAttemptStatus.WAITING_HUMAN && hasAcceptedResultOfPausedStep(scope, namespaceId, workflowId, attempt)) ||
             (attempt.attemptNumber > 1 && attempt.status == AgentAttemptStatus.PENDING)
+    }
+
+    /** True when the step of [attempt] is projected as paused and the attempt already has an accepted result. */
+    private fun hasAcceptedResultOfPausedStep(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        attempt: DurableAgentAttempt,
+    ): Boolean {
+        val waitKind = (
+            workflowRepository.findStepStates(scope, namespaceId, workflowId)
+                .firstOrNull { it.stepId == attempt.stepId }
+                ?.payload?.get("waitingQuestion") as? Map<*, *>
+            )?.get("waitKind") as? String
+        if (waitKind == null || waitKind !in VerdictDeriver.PAUSE_WAIT_KINDS) return false
+        return agentStepResultService?.acceptedResult(scope, namespaceId, workflowId, attempt.stepId, attempt.attemptId) != null
     }
 
     /** Recovery uses the same validators for every workflow, never a raw PASS shortcut. */
@@ -631,21 +662,8 @@ class CapabilityExecutionService(
                 // Resolve the workflow definition to compute transitive ancestors.
                 val projSteps = (workflowInstance?.projection?.get("steps") as? List<*>)
                     ?.filterIsInstance<Map<*, *>>()
-                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps?.mapNotNull { s ->
-                    val id = s["id"] as? String ?: return@mapNotNull null
-                    val deps = (s["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    val respMap = s["responsibility"] as? Map<*, *>
-                    val kindWire = respMap?.get("kind") as? String
-                    val kind = ResponsibilityKind.fromWire(kindWire) ?: ResponsibilityKind.AGENT
-                    val name = s["name"] as? String ?: id
-                    val respName = respMap?.get("name") as? String
-                    id to WorkflowStepDefinition(
-                        id, name, WorkflowStepResponsibility(kind, respName), deps,
-                        WorkflowStepContract.fromJson(s),
-                        WorkflowDecision.parse(s["decision"]),
-                        s["join"] as? String,
-                    )
-                }?.toMap()
+                val definitionSteps: Map<String, WorkflowStepDefinition>? = projSteps
+                    ?.mapNotNull(WorkflowStepDefinition::fromProjection)?.associateBy { it.id }
                 if (definitionSteps == null) return@run null
                 val ancestors = transitiveAncestors(step.dependsOn, definitionSteps)
                 // Search ancestor evidence in reverse-insertion order so the most
@@ -671,6 +689,15 @@ class CapabilityExecutionService(
             .orEmpty()
         if (fragmentInputs.isNotEmpty()) {
             inputs["fragmentInputs"] = fragmentInputs
+        }
+        // Declared launch inputs other than `ticket`, validated at launch. Absent for runs launched without any, so
+        // the brief (and the frozen envelope) of every other run is unchanged.
+        val launchInputs = (workflowInstance?.instance?.get("launchInputs") as? Map<*, *>)
+            ?.entries
+            ?.associate { it.key.toString() to it.value }
+            .orEmpty()
+        if (launchInputs.isNotEmpty()) {
+            inputs["launchInputs"] = launchInputs
         }
 
         val (a11yReviewScope, a11yScopeFailure) = if (step.responsibility.name == A11Y_REVIEWER_AGENT) {
@@ -1462,6 +1489,14 @@ class CapabilityExecutionService(
         }
     }
 
+    /** The wait an AgentOS observation is currently holding the attempt on. */
+    private data class ActiveWait(
+        /** Id of the event that opened the wait (question, pending confirmation or iteration-limit finish). */
+        val ref: String,
+        /** One of the [VerdictDeriver] wait kinds. */
+        val waitKind: String,
+    )
+
     /** The durable attempt ids produced by the claim phase of the bridge. */
     private data class AgentReservation(
         val attemptId: String,
@@ -1847,21 +1882,7 @@ class CapabilityExecutionService(
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
         val rawSteps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?: return emptyList()
-        return rawSteps.mapNotNull { raw ->
-            val id = raw["id"] as? String ?: return@mapNotNull null
-            val deps = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            val respMap = raw["responsibility"] as? Map<*, *>
-            val kind = ResponsibilityKind.fromWire(respMap?.get("kind") as? String) ?: ResponsibilityKind.AGENT
-            val name = raw["name"] as? String ?: id
-            val respName = respMap?.get("name") as? String
-            WorkflowStepDefinition(
-                id, name, WorkflowStepResponsibility(kind, respName), deps,
-                WorkflowStepContract.fromJson(raw),
-                WorkflowDecision.parse(raw["decision"]),
-                raw["join"] as? String,
-                io.whozoss.factory.workflow.domain.OutcomeTransitions.parse(raw["outcomeTransitions"]),
-            )
-        }
+        return rawSteps.mapNotNull(WorkflowStepDefinition::fromProjection)
     }
 
     /**
@@ -2128,21 +2149,17 @@ class CapabilityExecutionService(
             caseId = reservation.caseId,
             namespaceId = namespaceId,
             parentCaseId = reservation.parentCaseId,
-            // The unique entry-agent/root case uses Factory's exact persisted
-            // run title. Every other agent-step case uses its configured agent
-            // name. Missing/blank values let the adapter keep its historical
-            // generated fallback; recovered cases are never updated.
+            // The entry-agent/root case retains its workflow title. Child cases
+            // use the step label and persisted attempt number; recovery never
+            // updates an existing AgentOS case.
             title = if (reservation.parentCaseId == null && step.id == requireSingleEntryAgentStep(
                     scope, namespaceId, workflowId,
                 )?.id
             ) {
-                workflowRepository.findInstance(scope, namespaceId, workflowId)
-                    ?.instance
-                    ?.get("title")
-                    .let { it as? String }
-                    ?.takeIf { it.isNotBlank() }
+                val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)?.instance
+                instance?.let { rootCaseTitle(it) }
             } else {
-                step.responsibility.name?.takeIf { it.isNotBlank() }
+                stepCaseTitle(stepLabel = step.name, attemptNumber = persistedAttempt.attemptNumber)
             },
             attemptId = reservation.attemptId,
             capabilityToken = reservation.capabilityToken,
@@ -2151,6 +2168,7 @@ class CapabilityExecutionService(
             environmentRevision = persistedAttempt.expectedEnvironmentRevision,
             externalUserId = externalUserId,
             scope = scope,
+            modelName = step.responsibility.model,
         )
         // Validate the captured environment and the already-known case identity before any remote
         // create/recover side effect. The post-create validation below remains necessary because an
@@ -2211,47 +2229,72 @@ class CapabilityExecutionService(
             attempts.transition(scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken, AgentAttemptStatus.RUNNING)
         }
         onAgentObservation(AgentObservationUpdate(status = "running"))
-        var waitingQuestion: String? = null
+        val activeWait = AtomicReference<ActiveWait?>(null)
+        val turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope)
+
+        /**
+         * Moves the attempt from `WAITING_HUMAN` back to `RUNNING` once the wait [wait] was resumed by [resumeEvent],
+         * refreshes the result capability for [generation] and projects `running`. A no-op when the attempt is no
+         * longer `WAITING_HUMAN`.
+         */
+        fun resumeFromWait(resumeEvent: CaseEventView, generation: String) {
+            newTransaction {
+                val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+                if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
+                    val running = attempts.transition(
+                        scope, namespaceId, workflowId, step.id, reservation.attemptId,
+                        reservation.ownerToken, AgentAttemptStatus.RUNNING,
+                        lastObservedEventId = resumeEvent.eventId,
+                    )
+                    refreshCapabilityAfterHumanWait(scope, attempts, running, generation)
+                    onAgentObservation(AgentObservationUpdate(status = "running"))
+                }
+            }
+        }
         val observed = try {
             adapter.observeTurnResult(
-                turn = TurnToken.unbaselined(caseId, reservation.attemptId, scope),
+                turn = turn,
                 timeoutMs = agentObservationTimeoutMs ?: agentOsAdapterProperties.observationTimeoutMs,
                 onIntermediateVerdict = { waiting ->
-                if (waitingQuestion != waiting.questionRef) {
-                    waitingQuestion = waiting.questionRef
-                    newTransaction {
-                        attempts.transition(
-                            scope, namespaceId, workflowId, step.id, reservation.attemptId,
-                            reservation.ownerToken, AgentAttemptStatus.WAITING_HUMAN,
+                    if (activeWait.get()?.ref != waiting.questionRef) {
+                        activeWait.set(ActiveWait(waiting.questionRef, waiting.waitKind))
+                        newTransaction {
+                            attempts.transition(
+                                scope, namespaceId, workflowId, step.id, reservation.attemptId,
+                                reservation.ownerToken, AgentAttemptStatus.WAITING_HUMAN,
+                            )
+                        }
+                        onAgentObservation(
+                            AgentObservationUpdate(
+                                status = "waiting_human",
+                                questionRef = waiting.questionRef,
+                                text = waiting.questionText?.take(MAX_QUESTION_TEXT),
+                                type = waiting.evidence["questionType"]?.toString()?.take(MAX_QUESTION_TYPE),
+                                waitKind = waiting.waitKind,
+                                agentName = waiting.evidence["agentName"] as? String,
+                                maxIterationsReached = (waiting.evidence["maxIterationsReached"] as? Number)?.toInt(),
+                                toolName = waiting.evidence["toolName"] as? String,
+                                options = (waiting.evidence["options"] as? List<*>)
+                                    .orEmpty().mapNotNull { it?.toString()?.take(MAX_QUESTION_OPTION) }.take(MAX_QUESTION_OPTIONS),
+                            ),
                         )
                     }
-                    onAgentObservation(
-                        AgentObservationUpdate(
-                            status = "waiting_human",
-                            questionRef = waiting.questionRef,
-                            text = waiting.questionText?.take(MAX_QUESTION_TEXT),
-                            type = waiting.evidence["questionType"]?.toString()?.take(MAX_QUESTION_TYPE),
-                            options = (waiting.evidence["options"] as? List<*>)
-                                .orEmpty().mapNotNull { it?.toString()?.take(MAX_QUESTION_OPTION) }.take(MAX_QUESTION_OPTIONS),
-                        ),
-                    )
-                }
                 },
                 onAnswerObserved = { answer ->
-                    val question = waitingQuestion
-                    if (question != null && answer.answeredQuestionId == question) {
-                        newTransaction {
-                            val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
-                            if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                                val running = attempts.transition(
-                                    scope, namespaceId, workflowId, step.id, reservation.attemptId,
-                                    reservation.ownerToken, AgentAttemptStatus.RUNNING,
-                                    lastObservedEventId = answer.eventId,
-                                )
-                                refreshCapabilityAfterHumanWait(scope, attempts, running, question)
-                                onAgentObservation(AgentObservationUpdate(status = "running"))
-                            }
-                        }
+                    val wait = activeWait.get()
+                    if (wait != null && wait.waitKind == VerdictDeriver.WAIT_KIND_QUESTION &&
+                        answer.answeredQuestionId == wait.ref
+                    ) {
+                        resumeFromWait(answer, VerdictDeriver.pauseGeneration(wait.ref, wait.waitKind, answer))
+                        activeWait.set(null)
+                    }
+                },
+                onPauseResumed = { resumeEvent ->
+                    val wait = activeWait.get()
+                    if (wait != null && wait.waitKind in VerdictDeriver.PAUSE_WAIT_KINDS) {
+                        resumeFromWait(resumeEvent, VerdictDeriver.pauseGeneration(wait.ref, wait.waitKind, resumeEvent))
+                        // Reset so that an AMBIGUOUS confirmation pausing again on the same ref is a new wait.
+                        activeWait.set(null)
                     }
                 },
             )
@@ -2263,21 +2306,23 @@ class CapabilityExecutionService(
                 ))
             }
         }
-        if (waitingQuestion != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman) {
+        val parked = VerdictDeriver.parkedPause(observed.verdict)
+        val pendingWait = activeWait.get()
+        if (pendingWait != null && observed.verdict !is AgentOsExecutionVerdict.WaitingHuman && parked == null) {
             newTransaction {
                 val current = attempts.find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
                 if (current?.status == AgentAttemptStatus.WAITING_HUMAN) {
-                    val persistedAnswer = adapter.persistedEvents(caseId).lastOrNull {
-                        it.type == CaseEventView.ANSWER_EVENT &&
-                            it.answeredQuestionId == waitingQuestion
-                    }
-                    if (persistedAnswer != null) {
+                    val resumeEvent = persistedResumeOf(adapter, turn, caseId, pendingWait)
+                    if (resumeEvent != null) {
                         val running = attempts.transition(
                             scope, namespaceId, workflowId, step.id, reservation.attemptId,
                             reservation.ownerToken, AgentAttemptStatus.RUNNING,
-                            lastObservedEventId = persistedAnswer.eventId,
+                            lastObservedEventId = resumeEvent.eventId,
                         )
-                        refreshCapabilityAfterHumanWait(scope, attempts, running, waitingQuestion)
+                        refreshCapabilityAfterHumanWait(
+                            scope, attempts, running,
+                            VerdictDeriver.pauseGeneration(pendingWait.ref, pendingWait.waitKind, resumeEvent),
+                        )
                         onAgentObservation(AgentObservationUpdate(status = "running"))
                     }
                 }
@@ -2345,12 +2390,45 @@ class CapabilityExecutionService(
             }
             return AgentOsObservationResult(businessVerdict, observed.runtimeProof)
         }
+        parked?.let { return AgentOsObservationResult(it, observed.runtimeProof) }
         // Without an accepted result, an indeterminate observation starts the
         // normal reconnect/kill escalation chain.
         return if (observed.verdict is AgentOsExecutionVerdict.Indeterminate) {
             val escalation = observationEscalation.escalate(adapter, caseId, reservation.attemptId, observed.verdict)
             AgentOsObservationResult(escalation.verdict, escalation.runtimeProof)
         } else observed
+    }
+
+    /**
+     * The persisted event that resumed [wait], read from the durable history after an observation that ended
+     * without a verdict for it, or null when it was not resumed (or cannot be read).
+     *
+     * A question reads the whole case history for its `AnswerEvent`, as it always did. A pause reads only the events
+     * of the current attempt's turn ([AgentOsExecutionAdapter.persistedTurnEvents]): a missing baseline or an
+     * unreachable AgentOS means "not resumed", never a guess. Interruptions propagate.
+     */
+    private fun persistedResumeOf(
+        adapter: AgentOsExecutionAdapter,
+        turn: TurnToken,
+        caseId: String,
+        wait: ActiveWait,
+    ): CaseEventView? {
+        if (wait.waitKind == VerdictDeriver.WAIT_KIND_QUESTION) {
+            return adapter.persistedEvents(caseId).lastOrNull {
+                it.type == CaseEventView.ANSWER_EVENT && it.answeredQuestionId == wait.ref
+            }
+        }
+        val events = try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            logger.warn { "AgentOS history unavailable while checking whether pause '${wait.ref}' was resumed: ${error.javaClass.simpleName}" }
+            null
+        } ?: return null
+        return VerdictDeriver.resumeOf(events, wait.ref, wait.waitKind)
     }
 
     /**
@@ -2698,10 +2776,17 @@ class CapabilityExecutionService(
                         "evidence" to verdict.evidence,
                     ),
                 )
-                durableAgentAttemptService.transition(
-                    scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
-                    AgentAttemptStatus.WAITING_HUMAN,
-                )
+                // A paused observation that timed out is parked by the same observer lease: the attempt may
+                // already be WAITING_HUMAN. The self-transition is skipped, never refused.
+                val alreadyWaiting = durableAgentAttemptService
+                    .find(scope, namespaceId, workflowId, step.id, reservation.attemptId)
+                    ?.status == AgentAttemptStatus.WAITING_HUMAN
+                if (!alreadyWaiting) {
+                    durableAgentAttemptService.transition(
+                        scope, namespaceId, workflowId, step.id, reservation.attemptId, reservation.ownerToken,
+                        AgentAttemptStatus.WAITING_HUMAN,
+                    )
+                }
                 CapabilityExecution(
                     CapabilityOutcome.HumanCheckpointRequired(step.id, step.responsibility.name),
                     attemptId = reservation.attemptId,

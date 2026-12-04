@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agentConfig
 
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.prompt.PromptRepository
 import io.whozoss.agentos.scheduledPrompt.ScheduledPromptRepository
@@ -20,10 +21,16 @@ class AgentConfigServiceImpl(
     private val userService: UserService,
 ) : AgentConfigService {
     override fun create(entity: AgentConfig): AgentConfig {
+        requireValidName(entity.name)
         requireUniqueName(entity.namespaceId, entity.name, excludeId = null)
         return agentConfigRepository.save(entity)}
 
     override fun update(entity: AgentConfig): AgentConfig {
+        // An unchanged name (legacy agents) is not re-validated: it is fixed on the next name edit (WZ-36434).
+        val persistedName = agentConfigRepository.findById(entity.metadata.id)?.name
+        if (persistedName != entity.name) {
+            requireValidName(entity.name)
+        }
         requireUniqueName(entity.namespaceId, entity.name, excludeId = entity.metadata.id)
         return agentConfigRepository.save(entity)}
 
@@ -113,6 +120,15 @@ class AgentConfigServiceImpl(
             logger.info { "[AgentConfigService] Disabled $disabledCount scheduled prompt(s) for disabled agentConfigId=$id" }
         }
         return disabled
+    }
+
+    /**
+     * Throws [BadRequestException] (HTTP 400) if [name] contains a character outside `A-Z a-z 0-9 - _`.
+     */
+    private fun requireValidName(name: String) {
+        if (!AgentConfigNameRule.isValid(name)) {
+            throw BadRequestException(AgentConfigNameRule.MESSAGE)
+        }
     }
 
     /**
