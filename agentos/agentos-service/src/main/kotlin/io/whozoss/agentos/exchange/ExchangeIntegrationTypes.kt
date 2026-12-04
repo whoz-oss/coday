@@ -36,7 +36,7 @@ object ExchangeIntegrationTypes {
      * agent's own per-tool allowlist left it no way to write. The frontend's exchange-mutation
      * matcher mirrors the same literals (see [CASE_CONFIG_NAME]), so keep the three in sync.
      */
-    val MUTATING_TOOLS = setOf("editFiles", "moveFile", "remove")
+    val MUTATING_TOOLS = setOf("editFiles", "moveFile", "remove", "copyFile", "embedImages")
 
     /**
      * Tokens an integration's parameters may carry to name an exchange directory, resolved per run

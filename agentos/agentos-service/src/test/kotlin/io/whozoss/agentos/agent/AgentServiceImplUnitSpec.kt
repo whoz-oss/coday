@@ -44,6 +44,7 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.ExchangeToolGrantService
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
+import io.whozoss.agentos.exchange.ExchangeTransferTool
 import io.whozoss.agentos.exchange.ResolvedExchangeRoot
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -310,6 +311,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         every { exchangeToolGrantService.resolveCaseGrant(any()) } returns null
         every { exchangeToolGrantService.resolveNamespaceGrant(any()) } returns null
         every { exchangeToolGrantService.grantTools(any(), any(), any(), any(), any(), any()) } returns emptyList()
+        every { exchangeToolGrantService.transferDenyPatterns() } returns listOf("*.key")
 
         every { namespaceService.findById(namespaceId) } returns namespace
         every { integrationConfigService.findByParent(any()) } returns emptyList()
@@ -768,6 +770,51 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     any(),
                 )
             }
+        }
+
+        /** Names of the combined tool set that reached the shared de-dup during [block]. */
+        suspend fun combinedToolNames(block: suspend () -> Unit): List<String> {
+            val combined = mutableListOf<List<StandardTool<*>>>()
+            every { toolResolverService.dedupToolsByName(capture(combined)) } answers { firstArg() }
+            block()
+            return combined.last().map { it.name }
+        }
+
+        "both scopes writable: the transfer tool is granted" {
+            val names = combinedToolNames { agentWithBothScopes("transfer-both-agent", namespaceWrite = true) }
+
+            names shouldBe listOf(ExchangeTransferTool.TOOL_NAME)
+        }
+
+        "namespace read-only but case writable: the transfer tool is still granted" {
+            val names = combinedToolNames { agentWithBothScopes("transfer-case-writable-agent", namespaceWrite = false) }
+
+            names shouldBe listOf(ExchangeTransferTool.TOOL_NAME)
+        }
+
+        "both scopes read-only: no transfer tool" {
+            every {
+                exchangeToolGrantService.grantsMutatingTool(ExchangeIntegrationTypes.CASE_CONFIG_NAME, any())
+            } returns false
+
+            val names = combinedToolNames { agentWithBothScopes("transfer-read-only-agent", namespaceWrite = false) }
+
+            names.shouldBeEmpty()
+        }
+
+        "a single scope gets no transfer tool" {
+            every { exchangeToolGrantService.resolveCaseGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeStorageService.caseRoot(namespaceId, caseId, any()) } returns Path.of("/tmp/case-only-transfer")
+            every { agentConfigService.findByName(namespaceId, "transfer-single-agent") } returns
+                agentConfig(name = "transfer-single-agent", modelName = "sonnet")
+                    .copy(integrations = mapOf("CASE_FILE_EXCHANGE" to null))
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
+            every { aiProviderService.getById(aiProviderId) } returns providerConfig()
+            every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+
+            val names = combinedToolNames { agentService.findAgentByName("transfer-single-agent", context) }
+
+            names.shouldBeEmpty()
         }
 
         "no block and no tool sentence when only the case scope is granted" {

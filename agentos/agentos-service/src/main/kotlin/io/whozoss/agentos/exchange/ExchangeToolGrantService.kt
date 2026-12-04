@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.sdk.util.SensitiveFileDetector
 import io.whozoss.agentos.tool.ToolRegistryService
 import io.whozoss.agentos.tool.ToolResolverService
 import mu.KLogging
@@ -79,6 +80,15 @@ class ExchangeToolGrantService(
         ExchangeIntegrationTypes.MUTATING_TOOLS.any { tool ->
             toolResolverService.isToolAllowed("${configName}__$tool", configName, allowedTools)
         }
+
+    /**
+     * The deny patterns the service-side [ExchangeTransferTool] applies to every path segment: the
+     * plugin's built-in sensitive-file list plus the instance's [ExchangeToolsConfigProperties.extraDenyPatterns],
+     * the same list the plugin tools of the scopes are given. The reserved entries are not repeated here:
+     * [ExchangeStorageService] refuses them itself.
+     */
+    fun transferDenyPatterns(): List<String> =
+        SensitiveFileDetector.DEFAULT_SENSITIVE_PATTERNS + properties.extraDenyPatterns
 
     /**
      * Builds the file-plugin tools for one exchange scope rooted at [root], filtered through
