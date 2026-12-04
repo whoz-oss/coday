@@ -1851,7 +1851,12 @@ class WorkflowService(
         }
         val (definition, step, predecessor) = requireRetryableFailedAgentStep(scope, namespaceId, workflowId, stepId, expectedRevision, instance)
         if (predecessor.status != AgentAttemptStatus.FAILED || predecessor.failureCode != VerdictDeriver.CONTEXT_TOO_LARGE) {
-            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a step that failed with CONTEXT_TOO_LARGE can be retried in a new sub-case.")
+            // The request is valid, but the predecessor's state conflicts with sub-case retry.
+            throw WorkflowException(
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                "Only a step that failed with CONTEXT_TOO_LARGE can be retried in a new sub-case.",
+                statusCode = 409,
+            )
         }
         val root = predecessor.rootCaseId?.takeIf { it.isNotBlank() } ?: refuse("NO_ROOT_CASE", predecessor.attemptId)
         predecessor.environmentRef?.let { ref ->

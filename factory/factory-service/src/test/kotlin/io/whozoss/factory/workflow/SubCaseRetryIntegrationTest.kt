@@ -485,6 +485,7 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         val response = post()
         assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
         assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("ACTION_NOT_ALLOWED")
+        verifyNoAgentOsReads()
         assertUntouched(predecessor)
     }
 }
