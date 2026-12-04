@@ -95,7 +95,8 @@ class WorkflowCorrectionDecisionTest {
         key: String = "key",
     ) = service.decideCorrection(scope, namespace, "wf", "i", revision, decision, guidance, "alice", key)
 
-    private fun anyDecide() = router.decide(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+    private fun MockKMatcherScope.anyDecide() =
+        router.decide(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
 
     private fun assertWorkflowError(action: () -> Unit, code: String, status: Int) {
         assertThatThrownBy { action() }.isInstanceOf(WorkflowException::class.java)

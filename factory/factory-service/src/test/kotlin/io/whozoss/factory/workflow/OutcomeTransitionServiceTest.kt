@@ -283,7 +283,7 @@ class OutcomeTransitionServiceTest {
         assertThat(correction["budgetExtensions"]).isEqualTo(1)
         assertThat(correction["regionKey"]).isEqualTo(region)
         assertThat(correction["maxCycles"]).isEqualTo(3)
-        assertThat(correction).containsKey("triggeringResultEvidenceId")
+        assertThat(correction.containsKey("triggeringResultEvidenceId")).isTrue()
         verify(exactly = 1) { interactions.insert(scope, match {
             val actions = it.payload["actions"] as? List<*>
             actions?.mapNotNull { action -> (action as? Map<*, *>)?.get("id") } ==
@@ -654,7 +654,7 @@ class OutcomeTransitionServiceTest {
         verify(exactly = 1) { repository.updateInstance(any(), any(), any(), any(), any()) }
         val projected = (instance.projection["steps"] as List<*>).map { it as Map<*, *> }.associateBy { it["id"] }
         assertThat(projected.getValue("ci")["status"]).isEqualTo("blocked")
-        assertThat(projected.getValue("ci")).doesNotContainKey("poll")
+        assertThat(projected.getValue("ci").containsKey("poll")).isFalse()
         listOf("run" to "running", "human" to "waiting_human", "done" to "completed", "dep" to "blocked", "review" to "failed")
             .forEach { (id, status) -> assertThat(projected.getValue(id)["status"]).describedAs(id).isEqualTo(status) }
         val ledger = (instance.projection["stepExecutions"] as List<*>).map { it as Map<*, *> }.associateBy { it["stepId"] }
@@ -698,7 +698,7 @@ class OutcomeTransitionServiceTest {
         verify(exactly = 0) { evidence.append(any(), any(), any(), match { it.stepId == "ci" }) }
         val projected = (instance.projection["steps"] as List<*>).map { it as Map<*, *> }.associateBy { it["id"] }
         assertThat(projected.getValue("ci")["status"]).isEqualTo("waiting_external")
-        assertThat(projected.getValue("ci")).containsKey("poll")
+        assertThat(projected.getValue("ci").containsKey("poll")).isTrue()
         val ledger = (instance.projection["stepExecutions"] as List<*>).map { it as Map<*, *> }.associateBy { it["stepId"] }
         assertThat(ledger.getValue("ci")["status"]).isEqualTo("waiting_external")
     }
