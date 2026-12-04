@@ -45,6 +45,15 @@
     (toolCallsToggled)="onMenuToggleToolCalls()"
   />
 
+  <!-- ═══ NAMESPACE RAIL (opt-in, desktop only): every namespace at once, a sibling of the sidebar ═══ -->
+  @if (showNamespaceRail()) {
+    <agentos-namespace-rail
+      [namespaces]="namespaces()"
+      [selectedId]="selectedNamespace()?.id ?? null"
+      (namespaceSelected)="onNamespaceSelected($event)"
+    />
+  }
+
   <!-- ═══ DESKTOP SIDEBAR ═══ -->
   <agentos-shell-sidebar
     [sidebarWidth]="sidebarWidth()"
@@ -105,7 +114,13 @@
 
   <!-- Expand button — floats top-left when sidebar is collapsed -->
   @if (!sidebarOpen()) {
-    <button class="case-shell__expand-btn" type="button" title="Open sidebar" (click)="expandSidebar()">
+    <button
+      class="case-shell__expand-btn"
+      [class.case-shell__expand-btn--with-rail]="showNamespaceRail()"
+      type="button"
+      title="Open sidebar"
+      (click)="expandSidebar()"
+    >
       <span class="material-icons">menu</span>
     </button>
   }

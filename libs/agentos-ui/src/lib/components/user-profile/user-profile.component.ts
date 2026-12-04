@@ -109,6 +109,13 @@ export class UserProfileComponent implements OnInit {
     { value: 'newline', label: 'New line' },
   ]
 
+  /** Namespace rail of the desktop sidebar (every namespace at once), reflected in the Sidebar section. */
+  protected readonly namespaceRail = this.preferencesPort.namespaceRail
+  protected readonly namespaceRailOptions: ReadonlyArray<{ value: boolean; label: string }> = [
+    { value: false, label: 'Menu' },
+    { value: true, label: 'All at once' },
+  ]
+
   /** Technical logs visibility in the case chat, reflected in the Case chat section. */
   protected readonly showTechnical = this.preferencesPort.showTechnical
   protected readonly showTechnicalOptions: ReadonlyArray<{ value: boolean; label: string }> = [
@@ -267,6 +274,10 @@ export class UserProfileComponent implements OnInit {
 
   protected setShowTechnical(value: boolean): void {
     this.preferencesPort.setShowTechnical(value)
+  }
+
+  protected setNamespaceRail(value: boolean): void {
+    this.preferencesPort.setNamespaceRail(value)
   }
 
   protected save(): void {

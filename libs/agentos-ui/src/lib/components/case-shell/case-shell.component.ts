@@ -28,10 +28,12 @@ import {
   ThemeMode,
 } from '../../services/theme.service'
 import { UserStateService } from '../../services/user-state.service'
+import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
+import { NamespaceRailComponent } from './namespace-rail/namespace-rail.component'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
 import { ShellTopbarMobileComponent } from './shell-topbar-mobile/shell-topbar-mobile.component'
 import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/shell-case-switcher-mobile.component'
@@ -59,6 +61,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseChatComponent,
     CaseHomeComponent,
     ContinueCaseDialogComponent,
+    NamespaceRailComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -72,6 +75,7 @@ export class CaseShellComponent {
   private readonly route = inject(ActivatedRoute)
   private readonly namespaceController = inject(NamespaceControllerService)
   private readonly themePort = inject(THEME_PORT)
+  private readonly preferences = inject(USER_PREFERENCES_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
   private readonly globalStream = inject(GlobalStreamService)
@@ -146,6 +150,9 @@ export class CaseShellComponent {
 
   /** Whether to show the namespace picker (admin or multiple namespaces) */
   protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 1)
+
+  /** The Slack-like rail of every namespace: the user opted in, and there is a choice to make (same rule as the picker). */
+  protected readonly showNamespaceRail = computed(() => this.preferences.namespaceRail() && this.showNsPicker())
 
   // ---------------------------------------------------------------------------
   // Query param streams

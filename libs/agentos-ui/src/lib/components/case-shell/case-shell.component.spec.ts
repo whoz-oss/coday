@@ -15,6 +15,7 @@ import { CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { UserStateService } from '../../services/user-state.service'
 import { THEME_PORT } from '../../services/theme.service'
+import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 
 /** Stands in for the chat in the rendered tests: it only counts how many instances the shell built and destroyed. */
 @Component({ selector: 'agentos-case-chat', template: '' })
@@ -71,6 +72,8 @@ describe('CaseShellComponent', () => {
       namespacesError?: boolean
       adminCaseListingEffective?: AdminCaseListing
       listMode?: 'mine' | 'all'
+      /** Whether the user opted in to the namespace rail (default: off). */
+      namespaceRail?: boolean
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -147,6 +150,7 @@ describe('CaseShellComponent', () => {
         { provide: NamespaceControllerService, useValue: namespaceControllerMock },
         { provide: GlobalStreamService, useValue: globalStreamMock },
         { provide: THEME_PORT, useValue: themeMock },
+        { provide: USER_PREFERENCES_PORT, useValue: { namespaceRail: signal(access.namespaceRail ?? false) } },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
       ],
     })
@@ -555,6 +559,7 @@ describe('CaseShellComponent', () => {
             provide: THEME_PORT,
             useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
           },
+          { provide: USER_PREFERENCES_PORT, useValue: { namespaceRail: signal(false) } },
         ],
       })
       // Every other child of the shell is out of the picture: only the chat is counted.
@@ -599,6 +604,49 @@ describe('CaseShellComponent', () => {
       expect(StubCaseChatComponent.constructed).toBe(1)
 
       fixture.destroy()
+    })
+  })
+
+  describe('namespace rail', () => {
+    const R = NamespaceListItemRoleEnum
+    const two = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER },
+    ]
+    const one = [{ id: 'ns-a', name: 'Alpha', role: R.MEMBER }]
+
+    it('is hidden by default', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two })
+
+      expect(component['showNamespaceRail']()).toBe(false)
+    })
+
+    it('is shown when the user opted in and has two namespaces', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, namespaceRail: true })
+
+      expect(component['showNamespaceRail']()).toBe(true)
+    })
+
+    it('is hidden when the user opted in but has a single namespace and is not an admin', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: one, namespaceRail: true })
+
+      expect(component['showNamespaceRail']()).toBe(false)
+    })
+
+    it('is shown to a platform admin with a single namespace who opted in', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: one, namespaceRail: true, isAdmin: true })
+
+      expect(component['showNamespaceRail']()).toBe(true)
+    })
+
+    it('switches namespace like the menu does when the rail emits a pick', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, namespaceRail: true })
+      routerMock.navigate.mockClear()
+
+      component['onNamespaceSelected'](two[1] as never)
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-b' } })
+      expect(component['selectedNamespace']()?.id).toBe('ns-b')
     })
   })
 

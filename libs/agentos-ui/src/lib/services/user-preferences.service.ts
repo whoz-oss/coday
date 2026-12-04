@@ -33,11 +33,18 @@ export interface UserPreferencesPort {
    */
   readonly showTechnical: Signal<boolean>
   setShowTechnical(value: boolean): void
+  /**
+   * Whether the desktop shell shows every namespace at once in a rail on the left of the sidebar (Slack-like),
+   * instead of the namespace menu only. Off by default: only an explicit opt-in shows it.
+   */
+  readonly namespaceRail: Signal<boolean>
+  setNamespaceRail(value: boolean): void
 }
 
 const STORAGE_KEY = 'agentos.enter-key-behavior'
 /** Historical key of the technical logs toggle, kept so existing explicit choices survive. */
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
+const NAMESPACE_RAIL_STORAGE_KEY = 'agentos.sidebar.namespaceRail'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
 
 /**
@@ -51,6 +58,9 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
 
   private readonly _showTechnical = signal<boolean>(this.readStoredShowTechnical())
   readonly showTechnical: Signal<boolean> = this._showTechnical.asReadonly()
+
+  private readonly _namespaceRail = signal<boolean>(this.readStoredNamespaceRail())
+  readonly namespaceRail: Signal<boolean> = this._namespaceRail.asReadonly()
 
   readonly composerHint = computed(() =>
     this._enterKeyBehavior() === 'newline'
@@ -76,6 +86,15 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     }
   }
 
+  setNamespaceRail(value: boolean): void {
+    this._namespaceRail.set(value)
+    try {
+      localStorage.setItem(NAMESPACE_RAIL_STORAGE_KEY, String(value))
+    } catch {
+      // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
+    }
+  }
+
   shouldSend(event: KeyboardEvent): boolean {
     // Only a real ENTER press sends (ignore IME composition). In send mode any non-Shift ENTER sends
     // (Shift+ENTER inserts a newline); in newline mode only a Ctrl/Cmd modifier sends.
@@ -92,6 +111,16 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable; fall back to the default (shown).
       return true
+    }
+  }
+
+  /** Absent key = off; only a stored 'true' shows the namespace rail. */
+  private readStoredNamespaceRail(): boolean {
+    try {
+      return localStorage.getItem(NAMESPACE_RAIL_STORAGE_KEY) === 'true'
+    } catch {
+      // localStorage may be unavailable; fall back to the default (off).
+      return false
     }
   }
 
