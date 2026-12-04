@@ -438,6 +438,81 @@ class RunSequencingTest {
     }
 
     @Test
+    fun `agent queryUser questions and pending confirmations surface in casePrompts and can be answered`() {
+        val supervisor = service()
+        supervisor.message("w1", "fix the broken watch", "follow-up")
+        val caseId = agentOs.caseId()
+        val events = agentOs.cases.getValue(caseId).events
+
+        // 1. Agent calls queryUser (QuestionEvent with options).
+        events += CaseEventView(
+            id = "q-1",
+            type = "QuestionEvent",
+            text = "Which workflow type should I switch to?",
+            options = listOf("bug-fix", "accessibility-ticket"),
+            questionType = "SINGLE_CHOICE",
+            timestamp = now.plusSeconds(10).toString(),
+        )
+        events += CaseEventView(id = "idle-1", type = "CaseStatusEvent", status = "IDLE")
+
+        val feedWithQuestion = supervisor.feed("w1")
+        assertEquals(1, feedWithQuestion.casePrompts.size)
+        val prompt = feedWithQuestion.casePrompts.single()
+        assertEquals("QUESTION", prompt.kind)
+        assertEquals("q-1", prompt.eventId)
+        assertEquals(listOf("bug-fix", "accessibility-ticket"), prompt.options)
+        assertFalse(prompt.allowCustomAnswer)
+        assertTrue(feedWithQuestion.messages.any { it.role == "question" && "Which workflow type" in it.content })
+
+        // Answering posts an AnswerEvent referencing q-1 (no @Supervisor digest prefix) and clears the prompt.
+        val answered = supervisor.message("w1", "bug-fix", "follow-up", answerToEventId = "q-1")
+        assertTrue(answered.posted)
+        val afterAnswer = supervisor.feed("w1")
+        assertTrue(afterAnswer.casePrompts.isEmpty())
+        assertTrue(afterAnswer.messages.any { it.role == "user" && it.content == "bug-fix" })
+
+        // 2. Agent requests explicit confirmation (PendingConfirmationEvent + agent message).
+        events += CaseEventView(
+            id = "pc-1",
+            type = "PendingConfirmationEvent",
+            toolRequestId = "tr-9",
+            toolName = "CODAY_DURABLE_STEERING__stop_watch",
+            toolArgs = """{"id":"w1"}""",
+            timestamp = now.plusSeconds(20).toString(),
+        )
+        events += CaseEventView(
+            id = "msg-confirm",
+            type = "MessageEvent",
+            role = "AGENT",
+            text = "Confirm stopping watch Bugs?",
+            timestamp = now.plusSeconds(21).toString(),
+        )
+        events += CaseEventView(id = "idle-2", type = "CaseStatusEvent", status = "IDLE")
+
+        val feedWithConfirmation = supervisor.feed("w1")
+        assertEquals(1, feedWithConfirmation.casePrompts.size)
+        val confirmation = feedWithConfirmation.casePrompts.single()
+        assertEquals("CONFIRMATION", confirmation.kind)
+        assertEquals("pc-1", confirmation.eventId)
+        assertEquals("stop_watch", confirmation.toolName)
+
+        // Replying sends raw confirmation text without the @Supervisor digest wrapper.
+        supervisor.message("w1", "Yes, proceed", "follow-up")
+        assertEquals("Yes, proceed", agentOs.postAttempts.last().second)
+
+        // Once AgentOS emits ConfirmationResolvedEvent, the confirmation card disappears.
+        events += CaseEventView(
+            id = "cr-1",
+            type = "ConfirmationResolvedEvent",
+            pendingEventId = "pc-1",
+            confirmed = true,
+            text = "Stopped.",
+            timestamp = now.plusSeconds(30).toString(),
+        )
+        assertTrue(supervisor.feed("w1").casePrompts.isEmpty())
+    }
+
+    @Test
     fun `without a configured agent a free message is answered honestly, the feed has no case`() {
         val supervisor = service(agent = "")
 

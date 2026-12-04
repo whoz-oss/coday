@@ -59,7 +59,26 @@ data class SupervisorQuestionView(
     val questionId: String,
 )
 
-/** [role]: user, supervisor (answers of the code), agent (answers of the AgentOS case), or tool (a live tool call in the AgentOS case). */
+/** An unanswered `QuestionEvent` (`queryUser`) or `PendingConfirmationEvent` from the supervisor's AgentOS case. */
+data class SupervisorCasePromptView(
+    /** `QUESTION` (AgentOS `QuestionEvent` from `queryUser`) or `CONFIRMATION` (AgentOS `PendingConfirmationEvent`). */
+    val kind: String,
+    /** Event id (`QuestionEvent.id` or `PendingConfirmationEvent.id`). */
+    val eventId: String,
+    /** Question text or confirmation description. */
+    val prompt: String,
+    /** `FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE` (for `QUESTION`); null for `CONFIRMATION`. */
+    val questionType: String? = null,
+    /** Option buttons for `SINGLE_CHOICE` / `OPEN_CHOICE`, or default `["Yes, proceed", "No, cancel"]` for `CONFIRMATION`. */
+    val options: List<String> = emptyList(),
+    /** Whether the user may also type a custom answer (`FREE_TEXT` / `OPEN_CHOICE` / `CONFIRMATION`). */
+    val allowCustomAnswer: Boolean = true,
+    /** For `CONFIRMATION`: the tool name awaiting confirmation and a bounded preview of its arguments. */
+    val toolName: String? = null,
+    val inputPreview: String? = null,
+)
+
+/** [role]: user, supervisor (answers of the code), agent (answers of the AgentOS case), question (agent `queryUser`), answer (user answer), or tool (a live tool call in the AgentOS case). */
 data class SupervisorMessage(
     val id: String,
     val role: String,
@@ -78,6 +97,8 @@ data class SupervisorFeedView(
     val busy: Boolean = false,
     val entries: List<SupervisorEntry>,
     val questions: List<SupervisorQuestionView>,
+    /** Open `queryUser` questions and `PendingConfirmationEvent` validations coming from the supervisor's AgentOS case. */
+    val casePrompts: List<SupervisorCasePromptView> = emptyList(),
     val messages: List<SupervisorMessage>,
 )
 
@@ -127,6 +148,7 @@ class RunSequencingService(
 
     private val lock = Any()
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
+    private val casePromptsByKey = mutableMapOf<String, List<SupervisorCasePromptView>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
     @Volatile
     private var selectedModelOverride: String? = null
@@ -417,21 +439,30 @@ class RunSequencingService(
      * Anything else goes to the supervisor agent's AgentOS case when one is configured (with a bounded digest of the state), else it is answered
      * with what can be said.
      */
-    fun message(watchId: String?, content: String, whenBusy: String?, callerOwner: String? = null): SupervisorMessageResult {
+    fun message(
+        watchId: String?,
+        content: String,
+        whenBusy: String?,
+        callerOwner: String? = null,
+        answerToEventId: String? = null,
+    ): SupervisorMessageResult {
         val text = content.trim()
         require(text.isNotEmpty()) { "The message is empty." }
         val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
         val logKey = watch?.id ?: ALL
-        val command = SequencingCommands.parse(text)
-        if (command != null) {
-            append(logKey, "user", text)
-            val (reply, applied) = try {
-                execute(command, watch) to true
-            } catch (e: IllegalArgumentException) {
-                (e.message ?: "That cannot be done.") to false
+        val explicitAnswerId = answerToEventId?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitAnswerId == null) {
+            val command = SequencingCommands.parse(text)
+            if (command != null) {
+                append(logKey, "user", text)
+                val (reply, applied) = try {
+                    execute(command, watch) to true
+                } catch (e: IllegalArgumentException) {
+                    (e.message ?: "That cannot be done.") to false
+                }
+                append(logKey, "supervisor", reply)
+                return SupervisorMessageResult(reply, applied, posted = false)
             }
-            append(logKey, "supervisor", reply)
-            return SupervisorMessageResult(reply, applied, posted = false)
         }
         val resolved = resolveTarget(watch, callerOwner)
         if (resolved == null) {
@@ -447,10 +478,22 @@ class RunSequencingService(
         return try {
             val caseId = resolved.caseId
             ensureSupervisorHierarchy(resolved)
-            if (whenBusy.equals("interrupt", ignoreCase = true) && busy(caseId, resolved.owner)) {
-                runCatching { cases.kill(caseId, resolved.owner) }
+            val openPrompts = synchronized(lock) { casePromptsByKey[resolved.logKey].orEmpty() }
+            val targetQuestionId = explicitAnswerId
+                ?: openPrompts.lastOrNull { it.kind == "QUESTION" }?.eventId
+            val hasPendingConfirmation = openPrompts.any { it.kind == "CONFIRMATION" }
+            if (targetQuestionId != null) {
+                // Answer an open AgentOS QuestionEvent (`queryUser`): pass answerToEventId and raw text (no @mention / digest prefix).
+                cases.post(caseId, resolved.owner, text, answerToEventId = targetQuestionId)
+            } else if (hasPendingConfirmation) {
+                // Reply to an open AgentOS PendingConfirmationEvent: send raw user confirmation text (no digest wrapper that could confuse ConfirmationManager).
+                cases.post(caseId, resolved.owner, text)
+            } else {
+                if (whenBusy.equals("interrupt", ignoreCase = true) && busy(caseId, resolved.owner)) {
+                    runCatching { cases.kill(caseId, resolved.owner) }
+                }
+                cases.post(caseId, resolved.owner, "@${resolved.agent} ${digest(watch)}\n\nUser: $text")
             }
-            cases.post(caseId, resolved.owner, "@${resolved.agent} ${digest(watch)}\n\nUser: $text")
             // The message lives in the case now: the feed reads it back from there, with the agent's answer.
             SupervisorMessageResult("Sent to ${resolved.agent}.", applied = false, posted = true)
         } catch (e: AgentOsCaseException) {
@@ -656,8 +699,13 @@ class RunSequencingService(
         // Pair ToolRequestEvent with its ToolResponseEvent (by toolRequestId) so we can show live running -> done/failed pills.
         val responsesByReqId = events.filter { it.type == "ToolResponseEvent" && !it.toolRequestId.isNullOrBlank() }
             .associateBy { it.toolRequestId!! }
+        val answeredQuestionIds = events.filter { it.type == "AnswerEvent" && !it.questionId.isNullOrBlank() }
+            .mapTo(mutableSetOf()) { it.questionId!! }
+        val resolvedConfirmationIds = events.filter { it.type == "ConfirmationResolvedEvent" && !it.pendingEventId.isNullOrBlank() }
+            .mapTo(mutableSetOf()) { it.pendingEventId!! }
 
         val fromCase = linkedMapOf<String, SupervisorMessage>()
+        val openPrompts = mutableListOf<SupervisorCasePromptView>()
         events.forEach { event ->
             val id = event.id ?: return@forEach
             val eventAt = event.timestamp?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: clock.instant()
@@ -671,6 +719,40 @@ class RunSequencingService(
                         event.text
                     }
                     fromCase[id] = SupervisorMessage(id, role, content.take(MESSAGE_CHARS), eventAt)
+                }
+                "QuestionEvent" -> {
+                    if (event.text.isBlank()) return@forEach
+                    fromCase[id] = SupervisorMessage(id, "question", event.text.take(MESSAGE_CHARS), eventAt)
+                    if (id !in answeredQuestionIds && event.questionType != "OAUTH_AUTHORIZE") {
+                        val qType = event.questionType ?: if (event.options.isNullOrEmpty()) "FREE_TEXT" else "SINGLE_CHOICE"
+                        openPrompts += SupervisorCasePromptView(
+                            kind = "QUESTION",
+                            eventId = id,
+                            prompt = event.text.take(MESSAGE_CHARS),
+                            questionType = qType,
+                            options = event.options.orEmpty(),
+                            allowCustomAnswer = qType != "SINGLE_CHOICE",
+                        )
+                    }
+                }
+                "AnswerEvent" -> {
+                    if (event.text.isBlank()) return@forEach
+                    fromCase[id] = SupervisorMessage(id, "user", event.text.take(MESSAGE_CHARS), eventAt)
+                }
+                "PendingConfirmationEvent" -> {
+                    if (id !in resolvedConfirmationIds) {
+                        val toolName = (event.toolName ?: "tool").substringAfter("__")
+                        val preview = event.toolArgs?.replace(Regex("\\s+"), " ")?.trim()?.take(240)
+                        openPrompts += SupervisorCasePromptView(
+                            kind = "CONFIRMATION",
+                            eventId = id,
+                            prompt = "Confirm action `$toolName`?",
+                            options = listOf("Yes, proceed", "No, cancel"),
+                            allowCustomAnswer = true,
+                            toolName = toolName,
+                            inputPreview = preview,
+                        )
+                    }
                 }
                 "ToolRequestEvent" -> {
                     val toolName = (event.toolName ?: "tool").substringAfter("__")
@@ -698,10 +780,11 @@ class RunSequencingService(
         val caseMessages = fromCase.values.toList()
         synchronized(lock) {
             caseBusy[target.logKey] = isRunning
+            casePromptsByKey[target.logKey] = openPrompts
             val existing = messageLog[target.logKey].orEmpty()
             // Preserve local-only entries (e.g. direct sequencing commands answered in code, never stored in AgentOS).
             val localOnly = existing.filter { msg ->
-                msg.id !in fromCase && msg.role != "agent" && msg.role != "tool"
+                msg.id !in fromCase && msg.role != "agent" && msg.role != "tool" && msg.role != "question"
             }
             val merged = if (localOnly.isEmpty()) {
                 caseMessages
@@ -743,6 +826,7 @@ class RunSequencingService(
         val key = resolved?.logKey ?: selected?.id ?: ALL
         if (resolved != null) syncCase(resolved)
         val messages = synchronized(lock) { messageLog[key].orEmpty().toList() }
+        val casePrompts = synchronized(lock) { casePromptsByKey[key].orEmpty() }
         val isBusy = synchronized(lock) { caseBusy[key] == true }
         return SupervisorFeedView(
             caseId = resolved?.caseId,
@@ -752,6 +836,7 @@ class RunSequencingService(
             busy = isBusy,
             entries = entries.sortedByDescending { it.at }.take(MAX_ENTRIES),
             questions = questions,
+            casePrompts = casePrompts,
             messages = messages,
         )
     }

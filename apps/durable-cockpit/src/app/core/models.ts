@@ -643,9 +643,21 @@ export interface SupervisorQuestion {
   questionId: string
 }
 
+/** An unanswered `queryUser` question (`QUESTION`) or tool confirmation (`CONFIRMATION`) from the supervisor's AgentOS case. */
+export interface SupervisorCasePrompt {
+  kind: 'QUESTION' | 'CONFIRMATION' | string
+  eventId: string
+  prompt: string
+  questionType?: 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
+  options: string[]
+  allowCustomAnswer: boolean
+  toolName?: string
+  inputPreview?: string
+}
+
 export interface SupervisorMessage {
   id: string
-  role: 'user' | 'supervisor' | 'agent' | 'tool' | string
+  role: 'user' | 'supervisor' | 'agent' | 'question' | 'tool' | string
   content: string
   at: string
   toolCall?: SupervisorToolCall
@@ -659,6 +671,7 @@ export interface SupervisorFeed {
   busy?: boolean
   entries: SupervisorEntry[]
   questions: SupervisorQuestion[]
+  casePrompts?: SupervisorCasePrompt[]
   messages: SupervisorMessage[]
 }
 

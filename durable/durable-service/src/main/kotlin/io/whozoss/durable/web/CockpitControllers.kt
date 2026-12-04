@@ -110,8 +110,13 @@ data class SourceKindView(
 
 data class PullRequestInput(val url: String, val number: Int? = null)
 
-/** [whenBusy]: `follow-up` (default) queues the message behind the agent's current turn, `interrupt` stops that turn first. */
-data class SupervisorMessageInput(val watchId: String? = null, val content: String = "", val whenBusy: String? = null)
+/** [whenBusy]: `follow-up` (default) queues the message behind the agent's current turn, `interrupt` stops that turn first. [answerToEventId]: optional `QuestionEvent.id` being answered. */
+data class SupervisorMessageInput(
+    val watchId: String? = null,
+    val content: String = "",
+    val whenBusy: String? = null,
+    val answerToEventId: String? = null,
+)
 
 data class SupervisorAnswerInput(val choice: String = "")
 
@@ -130,7 +135,7 @@ class SupervisorController(private val supervisor: RunSequencingService) {
 
     @PostMapping("/supervisor/messages")
     fun message(@RequestBody input: SupervisorMessageInput, http: HttpServletRequest): SupervisorMessageResult =
-        supervisor.message(input.watchId, input.content, input.whenBusy, http.callerIdentity())
+        supervisor.message(input.watchId, input.content, input.whenBusy, http.callerIdentity(), input.answerToEventId)
 
     @PostMapping("/supervisor/model")
     fun updateModel(@RequestBody input: SupervisorModelInput, http: HttpServletRequest): Map<String, String> =
