@@ -95,6 +95,7 @@ export class ActionBarComponent {
   readonly stopFeedback = input<StopFeedback | null>(null)
   readonly agentQuestionAnswered = output<AgentQuestionAnswerIntent>()
   readonly retryRequested = output<RetryIntent>()
+  readonly subCaseRetryRequested = output<RetryIntent>()
   readonly researchResumptionRequested = output<ResearchResumptionIntent>()
   readonly continueAgentRequested = output<ContinueAgentIntent>()
   readonly cancelAttempt = output<CancelIntent>()
@@ -113,6 +114,9 @@ export class ActionBarComponent {
     this.allowedActions().filter((action) => action.type === 'continue_agent')
   )
   protected readonly retryActions = computed(() => this.allowedActions().filter((action) => action.type === 'retry'))
+  protected readonly subCaseRetryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry_in_sub_case')
+  )
   protected readonly researchResumptionActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'resume_research')
   )
@@ -180,6 +184,15 @@ export class ActionBarComponent {
   protected requestRetry(action: AllowedAction, additionalContext: string): void {
     if (!action.stepId || action.expectedRevision === undefined || this.retryingStepId()) return
     this.retryRequested.emit({ stepId: action.stepId, expectedRevision: action.expectedRevision, additionalContext })
+  }
+
+  protected requestSubCaseRetry(action: AllowedAction, additionalContext: string): void {
+    if (!action.stepId || action.expectedRevision === undefined || this.retryingStepId()) return
+    this.subCaseRetryRequested.emit({
+      stepId: action.stepId,
+      expectedRevision: action.expectedRevision,
+      additionalContext,
+    })
   }
 
   protected submitResearchResumption(action: AllowedAction, additionalContext: string): void {

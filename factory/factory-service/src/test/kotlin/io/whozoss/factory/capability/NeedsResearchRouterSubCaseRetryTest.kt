@@ -33,11 +33,18 @@ class NeedsResearchRouterSubCaseRetryTest {
     private val step = WorkflowStepDefinition("A", "Implement", WorkflowStepResponsibility(ResponsibilityKind.AGENT, "builder"), emptyList())
 
     @Test
-    fun `entry attempt retries in a fresh child with its own brief capability and trusted evidence`() {
-        val brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'."
+    fun `entry attempt retries in a fresh child with its own brief capability and trusted evidence`() = assertSubCaseRetry(null)
+
+    @Test
+    fun `outcome retry binds the child attempt and trusted evidence to the new execution`() = assertSubCaseRetry("new-execution")
+
+    private fun assertSubCaseRetry(executionId: String?) {
+        val brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'." +
+            if (executionId != null) " Inputs: old-execution" else ""
         val envelope = AttemptContextEnvelope(
             organizationId = "org", workstreamId = "ws", namespaceId = "ns", workflowId = "wf", stepId = "A",
             attemptNumber = 1, agentName = "builder", briefHash = CanonicalJsonHash.sha256(brief),
+            inputs = if (executionId != null) mapOf("stepExecutionId" to "old-execution") else emptyMap(),
         )
         val predecessor = DurableAgentAttempt(
             "att-1", "root", "ns", "wf", "A", 1, "builder", brief = brief, contextEnvelope = envelope.toJson(),
@@ -57,7 +64,7 @@ class NeedsResearchRouterSubCaseRetryTest {
         }
         val engineerText = "€".repeat(4_000)
         val retry = router.retryFailedInSubCase(
-            scope, "ns", "wf", step, predecessor, FailedAttemptSummary("result", "CONTEXT_TOO_LARGE", "Overflow"), engineerText, "alice",
+            scope, "ns", "wf", step, predecessor, FailedAttemptSummary("result", "CONTEXT_TOO_LARGE", "Overflow"), engineerText, "alice", executionId,
         )
         val subCase = NeedsResearchRouter.subCaseId("wf", "A", 2)
         val successor = registered.captured
@@ -76,12 +83,19 @@ class NeedsResearchRouterSubCaseRetryTest {
             "factory:${retry.attemptId}:result", "Previous result: Overflow", "<<<\n$engineerText\n>>>",
         ).doesNotContain("in the same case", "att-1")
         assertThat(AttemptContextEnvelope.fromJson(successor.contextEnvelope!!)).isEqualTo(
-            envelope.copy(attemptNumber = 2, briefHash = CanonicalJsonHash.sha256(successor.brief!!)),
+            envelope.copy(attemptNumber = 2, briefHash = CanonicalJsonHash.sha256(successor.brief!!),
+                inputs = if (executionId != null) mapOf("stepExecutionId" to executionId) else emptyMap()),
         )
         assertThat(marker.captured.kind).isEqualTo("sub-case-retry")
         assertThat(marker.captured.source?.get("kind")).isEqualTo("factory-sub-case-retry")
         assertThat(marker.captured.facts).containsEntry("previousCaseId", "root").containsEntry("newCaseId", subCase)
             .containsEntry("previousAttemptId", "att-1").containsEntry("successorAttemptId", retry.attemptId)
+        if (executionId != null) {
+            assertThat(marker.captured.facts).containsEntry("stepExecutionId", executionId)
+            assertThat(successor.brief).contains("Inputs: $executionId").doesNotContain("old-execution")
+        } else {
+            assertThat(marker.captured.facts).doesNotContainKey("stepExecutionId")
+        }
         val context = successor.resumptionContext!!
         val json = ObjectMapper().readTree(context)
         assertThat(json.path("reason").asText()).isEqualTo("SUB_CASE_RETRY")

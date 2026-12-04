@@ -667,6 +667,37 @@ describe('mappers', () => {
       })
     })
 
+    it.each([false, true])('marks only the case change in the timeline (ledger: %s)', (useLedger) => {
+      const steps = [
+        { id: 'build', name: 'Build', status: 'failed', responsibility: { kind: 'agent', name: 'builder' } },
+      ]
+      const attempts = ['root', 'root', 'child', 'child'].map((caseId, index) => ({
+        attemptId: `a-${index + 1}`,
+        attemptNumber: index + 1,
+        stepId: 'build',
+        agentName: 'builder',
+        status: 'failed',
+        startedAt: isoOffset(index * 30),
+        completedAt: isoOffset(index * 30 + 20),
+        caseId,
+      }))
+      const executions = useLedger
+        ? attempts.map((attempt) => ({
+            executionId: `e-${attempt.attemptNumber}`,
+            executionNumber: attempt.attemptNumber,
+            attemptId: attempt.attemptId,
+            stepId: 'build',
+            status: 'failed' as const,
+          }))
+        : []
+      const blocks = mapProjectionToLanes({ projection: { steps } }, undefined, attempts, executions).flatMap(
+        (lane) => lane.blocks
+      )
+      expect(blocks.filter((block) => block.subCase).map((block) => [block.attemptId, block.caseId])).toEqual([
+        ['a-3', 'child'],
+      ])
+    })
+
     it('uses terminal timestamps in finishedAt, completedAt, endedAt priority order', () => {
       const lanes = mapProjectionToLanes({
         projection: {

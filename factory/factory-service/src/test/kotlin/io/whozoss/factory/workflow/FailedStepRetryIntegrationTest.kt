@@ -333,25 +333,20 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `context overflow retry transfers the retained occupation without an accepted result`() {
+    fun `context overflow is refused in place and only offers the sub-case retry`() {
         val seed = seedFailedRun(failureCode = "CONTEXT_TOO_LARGE")
         val actions = getActions()
         @Suppress("UNCHECKED_CAST")
         val blocker = (actions["blockers"] as List<Map<String, Any?>>).single { it["code"] == "ATTEMPT_FAILED" && it["stepId"] == step }
         assertThat(blocker["details"]).isEqualTo("CONTEXT_TOO_LARGE")
         assertThat(blocker["message"] as String).contains("The AI provider rejected the request: context overflow")
-        val action = retryActions(actions).single()
-        val response = postRetry(action["expectedRevision"] as Int)
-        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
-        val successor = attempts.find(scope, namespace, workflow, step, successorId)!!
-        assertThat(successor.brief).contains("CONTEXT_TOO_LARGE: The AI provider rejected the request: context overflow")
-        val occupation = occupations.find(resource)!!
-        assertThat(occupation.status).isEqualTo(WorktreeExecutionOccupancyStatus.ACTIVE)
-        assertThat(occupation.ownerId).isEqualTo(successorOwner)
-        assertThat(occupation.generation).isEqualTo(2L)
-        assertThat(successor.occupancyResourceIdentity).isEqualTo(resource)
-        assertThat(successor.occupancyOwnerId).isEqualTo(successorOwner)
-        assertThat(successor.occupancyGeneration).isEqualTo(2L)
+        assertThat(retryActions(actions)).isEmpty()
+        assertThat((actions["allowedActions"] as List<*>).filterIsInstance<Map<*, *>>().map { it["type"] })
+            .contains("retry_in_sub_case")
+        val response = postRetry(seed.instanceRevision)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(errorCode(response.body)).isEqualTo("ACTION_NOT_ALLOWED")
+        assertPredecessorStillOwnsTheWorktree()
         assertThat(attempts.find(scope, namespace, workflow, step, predecessorId)).isEqualTo(seed.predecessor)
     }
 

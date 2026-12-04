@@ -231,6 +231,7 @@ class NeedsResearchRouter(
         previousResult: FailedAttemptSummary,
         additionalContext: String,
         actorId: String,
+        stepExecutionId: String? = null,
     ): String {
         val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
         val successorId = CapabilityExecutionService.retryAttemptId(workflowId, step.id, nextNumber)
@@ -252,14 +253,16 @@ class NeedsResearchRouter(
                         "previousFailureCode" to previousResult.failureCode,
                         "previousResultId" to previousResult.resultId,
                         "additionalContext" to additionalContext,
-                    ),
+                    ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
                     idempotencyKey = "failed-step-retry:$successorId",
                     createdAt = null,
                 ),
             ),
         )
         val context = retryContextJson(predecessor, previousResult, evidenceId)
-        val brief = successorBrief(predecessor, successorId, supplement = retrySupplement(previousResult, additionalContext))
+        val brief = successorBrief(
+            predecessor, successorId, retrySupplement(previousResult, additionalContext), stepExecutionId,
+        )
         // One call: registration, fenced occupation transfer and binding commit or roll back together with the
         // caller's transaction. Nothing is released here, a release would commit on its own.
         attempts.registerRetryTransferringOccupancy(
@@ -278,7 +281,7 @@ class NeedsResearchRouter(
                 environmentRef = predecessor.environmentRef,
                 expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
                 resumptionContext = context,
-                contextEnvelope = successorEnvelope(predecessor, brief, nextNumber),
+                contextEnvelope = successorEnvelope(predecessor, brief, nextNumber, stepExecutionId),
                 expectedAmendmentSeq = predecessor.expectedAmendmentSeq,
                 rootCaseId = predecessor.rootCaseId,
                 parentCaseId = predecessor.parentCaseId,
@@ -297,6 +300,7 @@ class NeedsResearchRouter(
         previousResult: FailedAttemptSummary,
         additionalContext: String,
         actorId: String,
+        stepExecutionId: String? = null,
     ): SubCaseRetry {
         val root = predecessor.rootCaseId?.takeIf { it.isNotBlank() } ?: error("Sub-case retry needs a root case")
         val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
@@ -323,7 +327,7 @@ class NeedsResearchRouter(
                         "previousFailureCode" to previousResult.failureCode,
                         "previousResultId" to previousResult.resultId,
                         "additionalContext" to additionalContext,
-                    ),
+                    ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
                     idempotencyKey = "sub-case-retry:$successorId",
                     createdAt = null,
                 ),
@@ -340,7 +344,9 @@ class NeedsResearchRouter(
                 "retryEvidenceId" to evidenceId,
             ),
         )
-        val brief = successorBrief(predecessor, successorId, supplement = subCaseSupplement(previousResult, additionalContext))
+        val brief = successorBrief(
+            predecessor, successorId, subCaseSupplement(previousResult, additionalContext), stepExecutionId,
+        )
         attempts.registerSubCaseRetryTransferringOccupancy(
             scope,
             predecessor,
@@ -360,7 +366,7 @@ class NeedsResearchRouter(
                 environmentRef = predecessor.environmentRef,
                 expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
                 resumptionContext = context,
-                contextEnvelope = successorEnvelope(predecessor, brief, nextNumber),
+                contextEnvelope = successorEnvelope(predecessor, brief, nextNumber, stepExecutionId),
                 expectedAmendmentSeq = predecessor.expectedAmendmentSeq,
                 rootCaseId = root,
                 parentCaseId = root,
@@ -435,8 +441,8 @@ class NeedsResearchRouter(
      * identifiers rewritten to the successor's, plus an optional supplement. The
      * predecessor's attempt id is a UUID, so a plain textual replacement is exact.
      */
-    private fun successorBrief(predecessor: DurableAgentAttempt, successorId: String, supplement: String?): String? =
-        SuccessorAttempts.brief(predecessor, successorId, supplement)
+    private fun successorBrief(predecessor: DurableAgentAttempt, successorId: String, supplement: String?, stepExecutionId: String? = null): String? =
+        SuccessorAttempts.brief(predecessor, successorId, supplement, stepExecutionId)
 
     /** Brief section handed to the resumed turn. The user text is fenced, never interpreted as instructions about tools. */
     private fun researchSupplement(result: CapabilityOutcome.AgentNeedsResearch, additionalContext: String): String =
@@ -452,9 +458,9 @@ class NeedsResearchRouter(
             append("do not reuse identifiers of the previous attempt. Submit NEEDS_RESEARCH again only if a blocker remains.")
         }
 
-    /** Keeps the predecessor envelope verbatim unless the brief changed, in which case only its hash/number are re-pinned. */
-    private fun successorEnvelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int): String? =
-        SuccessorAttempts.envelope(predecessor, brief, attemptNumber)
+    /** Reuses the frozen envelope with the successor's brief hash and any new execution pin. */
+    private fun successorEnvelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int, stepExecutionId: String? = null): String? =
+        SuccessorAttempts.envelope(predecessor, brief, attemptNumber, stepExecutionId)
 
     /**
      * Bounded resumption context of a human resumption, serialized with Jackson
