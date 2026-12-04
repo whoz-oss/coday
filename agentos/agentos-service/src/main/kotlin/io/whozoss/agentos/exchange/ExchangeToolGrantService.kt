@@ -82,6 +82,19 @@ class ExchangeToolGrantService(
         }
 
     /**
+     * Whether [allowedTools] leaves the scope a way to remove a file (`moveFile` or `remove`), asked through
+     * the same matcher as [grantsMutatingTool]. A scope restricted to `[readFile, editFiles]` can be written
+     * into but not emptied, so a cross-scope move must not take its files away.
+     */
+    fun grantsRemovingTool(
+        configName: String,
+        allowedTools: List<String>?,
+    ): Boolean =
+        ExchangeIntegrationTypes.REMOVING_TOOLS.any { tool ->
+            toolResolverService.isToolAllowed("${configName}__$tool", configName, allowedTools)
+        }
+
+    /**
      * The deny patterns the service-side [ExchangeTransferTool] applies to every path segment: the
      * plugin's built-in sensitive-file list plus the instance's [ExchangeToolsConfigProperties.extraDenyPatterns],
      * the same list the plugin tools of the scopes are given. The reserved entries are not repeated here:

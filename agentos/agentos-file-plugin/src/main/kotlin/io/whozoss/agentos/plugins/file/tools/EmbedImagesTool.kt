@@ -37,6 +37,10 @@ class EmbedImagesTool(
         private const val MAX_HTML_BYTES = 20L * 1024 * 1024
         private const val MAX_IMAGE_BYTES = 5L * 1024 * 1024
         private const val MAX_TOTAL_EMBEDDED_BYTES = 20L * 1024 * 1024
+
+        /** A reference is never echoed in full: the report goes back to the model context. */
+        private const val MAX_LABEL_CHARS = 120
+        private const val MAX_REPORT_LINES = 50
         private val HTML_EXTENSIONS = setOf("html", "htm")
         private val SRC_ATTRIBUTE = Regex("""(\ssrc\s*=\s*)(["'])(.*?)\2""", RegexOption.IGNORE_CASE)
         private val URL_SCHEME = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""")
@@ -167,6 +171,10 @@ class EmbedImagesTool(
         val htmlDirectory = root.relativize(htmlFile).parent
         val report = mutableListOf<String>()
         var embeddedCount = 0
+        var skippedCount = 0
+        var alreadyEmbeddedCount = 0
+        var unlistedEmbedded = 0
+        var unlistedSkipped = 0
         var totalBytes = 0L
         val rewritten = StringBuilder(html.length)
         var cursor = 0
@@ -183,12 +191,28 @@ class EmbedImagesTool(
                     is Outcome.Embedded -> {
                         embeddedCount++
                         totalBytes += outcome.size
-                        report += "embedded: $reference (${(outcome.size + 1023) / 1024} KB)"
+                        if (report.size < MAX_REPORT_LINES) {
+                            report += "embedded: ${label(reference)} (${(outcome.size + 1023) / 1024} KB)"
+                        } else {
+                            unlistedEmbedded++
+                        }
                         outcome.dataUri
                     }
 
+                    is Outcome.AlreadyEmbedded -> {
+                        alreadyEmbeddedCount++
+                        null
+                    }
+
                     is Outcome.Skipped -> {
-                        outcome.reason?.let { report += "skipped: $reference ($it)" }
+                        if (outcome.reason != null) {
+                            skippedCount++
+                            if (report.size < MAX_REPORT_LINES) {
+                                report += "skipped: ${label(reference)} (${outcome.reason})"
+                            } else {
+                                unlistedSkipped++
+                            }
+                        }
                         null
                     }
                 }
@@ -196,16 +220,47 @@ class EmbedImagesTool(
         }
         rewritten.append(html, cursor, html.length)
 
+        // Bounded report: at most MAX_REPORT_LINES labelled lines, then counters.
+        val lines = report.toMutableList()
+        val unlisted = unlistedEmbedded + unlistedSkipped
+        if (unlisted > 0) {
+            lines += "... and $unlisted more reference(s) not listed ($unlistedEmbedded embedded, $unlistedSkipped skipped)"
+        }
+        if (alreadyEmbeddedCount > 0) {
+            lines += "already embedded: $alreadyEmbeddedCount data URI(s)"
+        }
+
         if (embeddedCount == 0) {
-            val details = report.ifEmpty { listOf("no src attribute found") }
-            throw EmbedRefusedException(
-                "NOTHING_TO_EMBED",
-                "Nothing to embed, nothing written:\n${details.joinToString("\n")}",
-            )
+            val message =
+                when {
+                    alreadyEmbeddedCount > 0 && skippedCount == 0 ->
+                        "Nothing to embed, nothing written: every image is already embedded ($alreadyEmbeddedCount data URI(s))"
+
+                    lines.isEmpty() -> "Nothing to embed, nothing written:\nno src attribute found"
+
+                    else -> "Nothing to embed, nothing written:\n${lines.joinToString("\n")}"
+                }
+            throw EmbedRefusedException("NOTHING_TO_EMBED", message)
         }
 
         writeAtomically(target, rewritten.toString())
-        return (report + "Wrote ${output ?: path}").joinToString("\n")
+        return (lines + "Wrote ${output ?: path}").joinToString("\n")
+    }
+
+    /**
+     * Short, single-line, bounded form of a `src` value, safe to send back to the model: an existing
+     * `data:` URI only shows its size, any other value is cut to [MAX_LABEL_CHARS] characters.
+     */
+    private fun label(reference: String): String {
+        val trimmed = reference.trim()
+        if (trimmed.startsWith("data:", ignoreCase = true)) {
+            return "data URI (${(trimmed.length + 1023) / 1024} KB)"
+        }
+        val cleaned = trimmed.map { if (it.isISOControl()) ' ' else it }.joinToString("")
+        if (cleaned.length <= MAX_LABEL_CHARS) return cleaned
+        var end = MAX_LABEL_CHARS
+        if (Character.isHighSurrogate(cleaned[end - 1])) end--
+        return cleaned.substring(0, end) + "…"
     }
 
     private fun requireHtml(path: String) {
@@ -219,6 +274,9 @@ class EmbedImagesTool(
             val dataUri: String,
             val size: Long,
         ) : Outcome
+
+        /** A `src` that already holds a `data:` URI: kept as is, only counted. */
+        object AlreadyEmbedded : Outcome
 
         /** [reason] is null for a reference that is not worth reporting (an empty attribute). */
         class Skipped(
@@ -236,6 +294,7 @@ class EmbedImagesTool(
         val candidate = reference.trim().substringBefore('#').substringBefore('?')
         return when {
             reference.isBlank() -> Outcome.Skipped(null)
+            reference.trim().startsWith("data:", ignoreCase = true) -> Outcome.AlreadyEmbedded
             URL_SCHEME.containsMatchIn(reference.trim()) || reference.trim().startsWith("/") ->
                 Outcome.Skipped("not a local file")
             candidate.isEmpty() -> Outcome.Skipped("not a local file")
@@ -270,7 +329,7 @@ class EmbedImagesTool(
                         }
                     }
                 } catch (e: IllegalArgumentException) {
-                    Outcome.Skipped(e.message?.substringBefore(':') ?: "invalid path")
+                    Outcome.Skipped((e.message?.substringBefore(':') ?: "invalid path").take(MAX_LABEL_CHARS))
                 }
         }
     }

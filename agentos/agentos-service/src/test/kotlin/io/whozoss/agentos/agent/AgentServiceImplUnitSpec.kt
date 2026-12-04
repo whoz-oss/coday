@@ -334,6 +334,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
             // A granted scope has a way to write unless a test says otherwise; the one that does is
             // "a scope restricted to read tools is not named as the write target" below.
             every { exchangeToolGrantService.grantsMutatingTool(any(), any()) } returns true
+            // ... and a way to remove a file, which a cross-scope move needs on its source scope.
+            every { exchangeToolGrantService.grantsRemovingTool(any(), any()) } returns true
         }
 
         // -------------------------------------------------------------------------
@@ -790,6 +792,29 @@ class AgentServiceImplUnitSpec : StringSpec() {
             val names = combinedToolNames { agentWithBothScopes("transfer-case-writable-agent", namespaceWrite = false) }
 
             names shouldBe listOf(ExchangeTransferTool.TOOL_NAME)
+        }
+
+        "a transfer move out of a scope whose allowlist cannot remove files is refused" {
+            // [readFile, editFiles] can write into the case scope but not empty it: a move would remove the source.
+            every {
+                exchangeToolGrantService.grantsRemovingTool(ExchangeIntegrationTypes.CASE_CONFIG_NAME, any())
+            } returns false
+            val combined = mutableListOf<List<StandardTool<*>>>()
+            every { toolResolverService.dedupToolsByName(capture(combined)) } answers { firstArg() }
+            agentWithBothScopes("transfer-not-removable-agent", namespaceWrite = true)
+            val transfer = combined.last().single { it.name == ExchangeTransferTool.TOOL_NAME } as ExchangeTransferTool
+            val toolContext = ToolContext(namespaceId, null, null, emptyList())
+
+            val move =
+                transfer.execute(
+                    ExchangeTransferTool.Input("case", "a.png", "namespace", "a.png", "move"),
+                    toolContext,
+                )
+
+            move.success shouldBe false
+            move.errorType shouldBe "SCOPE_READ_ONLY"
+            // Nothing was touched: the refusal comes before any storage call.
+            verify(exactly = 0) { exchangeStorageService.copyFile(any(), any(), any(), any()) }
         }
 
         "both scopes read-only: no transfer tool" {

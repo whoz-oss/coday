@@ -23,9 +23,10 @@ import kotlin.time.Duration.Companion.seconds
  * [io.whozoss.agentos.agent.AgentServiceImpl.grantExchangeTools], and only when both scopes are granted
  * and at least one is writable.
  *
- * The rules are those of the per-scope write tools: the destination scope must be in [writable] (the
- * user may write there and the agent's allowlist left a way to write), and so must the source scope for a
- * move, which removes the source. The paths go through [denyPatterns] segment by segment, then through
+ * The rules are those of the per-scope tools: the destination scope must be in [writable] (the user may
+ * write there and the agent's allowlist left a way to write), and the source scope of a move must be in
+ * [removable] (the user may write there and the allowlist allows `moveFile` or `remove`), because a move
+ * takes the source away. The paths go through [denyPatterns] segment by segment, then through
  * [ExchangeStorageService.copyFile], which is create-only, streamed, and refuses links, traversal and
  * reserved entries.
  *
@@ -38,6 +39,7 @@ class ExchangeTransferTool(
     private val caseRoot: Path,
     private val namespaceRoot: Path,
     private val writable: Set<Scope>,
+    private val removable: Set<Scope>,
     private val exchangeStorageService: ExchangeStorageService,
     private val denyPatterns: List<String>,
 ) : StandardTool<ExchangeTransferTool.Input> {
@@ -220,16 +222,17 @@ class ExchangeTransferTool(
         move: Boolean,
         fromScope: Scope,
     ) {
-        val blocked =
-            when {
-                toScope !in writable -> toScope
-                move && fromScope !in writable -> fromScope
-                else -> null
-            }
-        if (blocked != null) {
+        if (toScope !in writable) {
             throw TransferRefusedException(
                 "SCOPE_READ_ONLY",
-                "The ${blocked.value} files are read-only for you on this run: nothing was changed.",
+                "The ${toScope.value} files are read-only for you on this run: nothing was changed.",
+            )
+        }
+        if (move && fromScope !in removable) {
+            throw TransferRefusedException(
+                "SCOPE_READ_ONLY",
+                "Files cannot be removed from the ${fromScope.value} files on this run: use mode copy. " +
+                    "Nothing was changed.",
             )
         }
     }

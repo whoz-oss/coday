@@ -30,7 +30,10 @@ class ExchangeTransferToolSpec :
             val tool: ExchangeTransferTool,
         )
 
-        fun fixture(writable: Set<ExchangeTransferTool.Scope> = ExchangeTransferTool.Scope.entries.toSet()): Fixture {
+        fun fixture(
+            writable: Set<ExchangeTransferTool.Scope> = ExchangeTransferTool.Scope.entries.toSet(),
+            removable: Set<ExchangeTransferTool.Scope> = writable,
+        ): Fixture {
             val base = Files.createTempDirectory("agentos-transfer-")
             val case = base.resolve("case").createDirectories()
             val namespace = base.resolve("namespace").createDirectories()
@@ -39,6 +42,7 @@ class ExchangeTransferToolSpec :
                     caseRoot = case,
                     namespaceRoot = namespace,
                     writable = writable,
+                    removable = removable,
                     exchangeStorageService = service,
                     denyPatterns = SensitiveFileDetector.DEFAULT_SENSITIVE_PATTERNS,
                 )
@@ -109,6 +113,29 @@ class ExchangeTransferToolSpec :
             result.errorType shouldBe "SCOPE_READ_ONLY"
             f.namespace.resolve("template.md").readText() shouldBe "template"
             f.case.resolve("template.md").exists() shouldBe false
+        }
+
+        "a move out of a writable scope that cannot remove files is refused, a copy into it still works" {
+            val f =
+                fixture(
+                    writable = ExchangeTransferTool.Scope.entries.toSet(),
+                    removable = setOf(ExchangeTransferTool.Scope.NAMESPACE),
+                )
+            f.case.resolve("a.txt").writeText("case file")
+            f.namespace.resolve("b.txt").writeText("namespace file")
+
+            val move = f.tool.execute(input("case", "a.txt", "namespace", "a.txt", "move"), ctx)
+
+            move.success shouldBe false
+            move.errorType shouldBe "SCOPE_READ_ONLY"
+            move.output shouldContain "use mode copy"
+            f.case.resolve("a.txt").readText() shouldBe "case file"
+            f.namespace.resolve("a.txt").exists() shouldBe false
+
+            val copyIn = f.tool.execute(input("namespace", "b.txt", "case", "b.txt", "copy"), ctx)
+
+            copyIn.success shouldBe true
+            f.case.resolve("b.txt").readText() shouldBe "namespace file"
         }
 
         "an existing destination is refused and both files are unchanged" {

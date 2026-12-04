@@ -1112,7 +1112,9 @@ class AgentServiceImpl(
      *
      * A single scope has nothing to transfer to or from, so its tool set stays byte for byte what it was.
      * The writable set comes from [ExchangeScope.access], which already folds the invoking user's right and
-     * the agent's own allowlist, so the tool never writes where the per-scope tools could not.
+     * the agent's own allowlist, so the tool never writes where no per-scope write tool could. The removable
+     * set narrows it to the scopes whose allowlist also allows `moveFile` or `remove`, so a move never takes a
+     * file out of a scope where the agent could not have removed it.
      */
     private fun transferTool(scopes: ResolvedExchangeScopes): ExchangeTransferTool? {
         val case = scopes.case
@@ -1124,6 +1126,13 @@ class AgentServiceImpl(
                     ?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }
                     ?.let { ExchangeTransferTool.Scope.NAMESPACE },
             ).toSet()
+        val removable =
+            listOfNotNull(
+                case?.takeIf { it.canRemove(ExchangeTransferTool.Scope.CASE, writable) }?.let { ExchangeTransferTool.Scope.CASE },
+                namespace
+                    ?.takeIf { it.canRemove(ExchangeTransferTool.Scope.NAMESPACE, writable) }
+                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
+            ).toSet()
         return when {
             case == null || namespace == null || writable.isEmpty() -> null
             else ->
@@ -1131,11 +1140,18 @@ class AgentServiceImpl(
                     caseRoot = case.root,
                     namespaceRoot = namespace.root,
                     writable = writable,
+                    removable = removable,
                     exchangeStorageService = exchangeStorageService,
                     denyPatterns = exchangeToolGrantService.transferDenyPatterns(),
                 )
         }
     }
+
+    /** Whether a move may take a file out of this scope: it is writable and its allowlist allows removing. */
+    private fun ExchangeScope.canRemove(
+        self: ExchangeTransferTool.Scope,
+        writable: Set<ExchangeTransferTool.Scope>,
+    ): Boolean = self in writable && exchangeToolGrantService.grantsRemovingTool(configName, grant.allowedTools)
 
     /**
      * One exchange scope, decided but not yet granted.

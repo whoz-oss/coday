@@ -129,17 +129,91 @@ class EmbedImagesToolSpec : StringSpec() {
             tempDir.resolve("page.html").readText() shouldContain """src="big.png""""
         }
 
-        "a protected image is skipped, not embedded" {
+        "a protected image is skipped and its src left unchanged, the other image is embedded" {
             tempDir.resolve("logo.png").toFile().writeBytes(png)
-            tempDir.resolve("secret.key").writeText("secret")
-            tempDir.resolve("page.html").writeText("""<img src="logo.png"><img src="secret.key">""")
+            tempDir.resolve("id_rsa.png").toFile().writeBytes(png)
+            tempDir.resolve("page.html").writeText("""<img src="logo.png"><img src="id_rsa.png">""")
 
             val result =
-                EmbedImagesTool(tempDir, denyPatterns = listOf("logo.png")).execute(EmbedImagesTool.Input("page.html"), ctx)
+                EmbedImagesTool(tempDir, denyPatterns = listOf("id_rsa*")).execute(EmbedImagesTool.Input("page.html"), ctx)
+
+            result.success shouldBe true
+            result.output shouldContain "embedded: logo.png"
+            result.output shouldContain "skipped: id_rsa.png (Access denied)"
+            val html = tempDir.resolve("page.html").readText()
+            html shouldContain """src="id_rsa.png""""
+            html shouldContain """<img src="data:image/png;base64,"""
+        }
+
+        "an existing large data URI is never echoed back and the report stays small" {
+            tempDir.resolve("logo.png").toFile().writeBytes(png)
+            val largeDataUri = "data:image/png;base64," + "A".repeat(3 * 1024 * 1024)
+            tempDir.resolve("page.html").writeText("""<img src="$largeDataUri"><img src="logo.png">""")
+
+            val result = EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx)
+
+            result.success shouldBe true
+            (result.output.length < 4096) shouldBe true
+            result.output shouldContain "already embedded: 1 data URI(s)"
+            result.output shouldNotContain "base64,"
+            // The existing data URI is kept as it is in the written file.
+            tempDir.resolve("page.html").readText() shouldContain largeDataUri
+        }
+
+        "only a large data URI is a small NOTHING_TO_EMBED error" {
+            val largeDataUri = "data:image/png;base64," + "A".repeat(3 * 1024 * 1024)
+            val original = """<img src="$largeDataUri">"""
+            tempDir.resolve("page.html").writeText(original)
+
+            val result = EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx)
 
             result.success shouldBe false
-            result.output shouldNotContain "data:"
-            tempDir.resolve("page.html").readText() shouldNotContain "data:"
+            result.errorType shouldBe "NOTHING_TO_EMBED"
+            (result.output.length < 4096) shouldBe true
+            result.output shouldNotContain "base64,"
+            result.output shouldContain "already embedded"
+            tempDir.resolve("page.html").readText() shouldBe original
+        }
+
+        "re-running embedImages on its own result is a small NOTHING_TO_EMBED error" {
+            tempDir.resolve("logo.png").toFile().writeBytes(png)
+            tempDir.resolve("page.html").writeText("""<img src="logo.png">""")
+            EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx).success shouldBe true
+
+            val result = EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "NOTHING_TO_EMBED"
+            (result.output.length < 4096) shouldBe true
+            result.output shouldNotContain "base64,"
+            result.output shouldContain "already embedded"
+        }
+
+        "the report lists at most 50 references and counts the others" {
+            val images = (0 until 200).joinToString("") { """<img src="missing-$it.png">""" }
+            tempDir.resolve("page.html").writeText(images)
+
+            val result = EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "NOTHING_TO_EMBED"
+            result.output.lines().count { it.startsWith("skipped:") } shouldBe 50
+            result.output shouldContain "... and 150 more reference(s) not listed (0 embedded, 150 skipped)"
+        }
+
+        "a very long src is shown through a label of at most 120 characters plus an ellipsis" {
+            tempDir.resolve("logo.png").toFile().writeBytes(png)
+            val longSrc = "a".repeat(5000) + ".png"
+            tempDir.resolve("page.html").writeText("""<img src="$longSrc"><img src="logo.png">""")
+
+            val result = EmbedImagesTool(tempDir).execute(EmbedImagesTool.Input("page.html"), ctx)
+
+            result.success shouldBe true
+            val skippedLine = result.output.lines().first { it.startsWith("skipped:") }
+            val label = skippedLine.removePrefix("skipped: ").substringBeforeLast(" (")
+            (label.length <= 121) shouldBe true
+            label shouldContain "…"
+            (result.output.length < 1024) shouldBe true
         }
 
         "a missing html file is an error" {

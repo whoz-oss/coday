@@ -200,8 +200,8 @@ work inside **one** scope; `exchange__transferFile` is the only way to go from o
 | `moveFile` | each granted scope | Moves or renames a file or folder, binary-safe. A refusal (destination exists, source missing, protected path) is an error result | the scope is writable |
 | `copyFile` | each granted scope | Copies one file to a new path of the same scope, **byte for byte** (images, PDFs, any binary). Create-only, no directory copy | the scope is writable |
 | `remove` | each granted scope | Removes a file | the scope is writable |
-| `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output` | the scope is writable |
-| `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and so must the source scope for a move |
+| `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output`. Without `output` the file is rewritten in place and the change cannot be undone: pass `output` to keep the original | the scope is writable |
+| `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and for a move the source scope must also leave a way to remove (`moveFile` or `remove` in the allowlist) |
 
 "Writable" folds the invoking user's right (Case `WRITE`, Namespace `WRITE`) and the agent's own tool
 allowlist, the same rule as the `## File scopes` block. Every refusal is an explicit tool error with an
@@ -219,7 +219,9 @@ To put an image into an HTML report, the agent copies it next to the page (`copy
 is downloaded. The Files preview shows an HTML file in a sandboxed `srcdoc` iframe that cannot load relative
 resources, so the agent then runs `embedImages` on the page: the images become `data:` URIs and the preview
 shows them. Only `src` attributes pointing to image files (png, jpg, gif, webp, svg, bmp, ico, up to 5 MB each
-and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched.
+and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched. The tool's
+report never repeats a `src` in full: an existing `data:` URI is only counted (`already embedded`), any other
+reference is cut to 120 characters, and at most 50 references are listed.
 
 ### Telling the two scopes apart
 
