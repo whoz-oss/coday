@@ -1,17 +1,21 @@
 package io.whozoss.agentos.tool
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
+import io.whozoss.agentos.agent.AgentExecutionContext
+import io.whozoss.agentos.agent.RunIntegrationCustomizer
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
+import io.whozoss.agentos.integrationConfig.UserExternalIdRunIntegration
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -78,11 +82,13 @@ class ToolInvokeServiceSpec :
             name: String,
             integrationType: String,
             nsId: UUID = namespaceId,
+            parameters: JsonNode? = null,
         ) = IntegrationConfig(
             metadata = EntityMetadata(),
             namespaceId = nsId,
             name = name,
             integrationType = integrationType,
+            parameters = parameters,
         )
 
         fun buildResolver(plugins: List<ToolPlugin>): ToolResolverService {
@@ -103,6 +109,7 @@ class ToolInvokeServiceSpec :
             configs: List<IntegrationConfig>,
             plugins: List<ToolPlugin>,
             user: User? = null,
+            customizers: List<RunIntegrationCustomizer> = emptyList(),
         ): ToolInvokeService {
             val integrationConfigService =
                 mockk<IntegrationConfigService> {
@@ -116,7 +123,63 @@ class ToolInvokeServiceSpec :
                 integrationConfigService = integrationConfigService,
                 toolResolverService = buildResolver(plugins),
                 userService = userService,
+                runIntegrationCustomizers = customizers,
             )
+        }
+
+        "customizers filter listings and invocations with the request context" {
+            var captured: AgentExecutionContext? = null
+            val customizer = RunIntegrationCustomizer { configs, context ->
+                captured = context
+                configs.filterNot { it.name == "INT_B" }
+            }
+            val service =
+                buildService(
+                    configs = listOf(integrationConfig("INT_A", "TYPE_A"), integrationConfig("INT_B", "TYPE_B")),
+                    plugins = listOf(makePlugin("TYPE_A", makeTool("INT_A__a")), makePlugin("TYPE_B", makeTool("INT_B__b"))),
+                    customizers = listOf(customizer),
+                )
+
+            service.listTools(namespaceId, userId).map { it.name } shouldBe listOf("INT_A__a")
+            captured?.namespaceId shouldBe namespaceId
+            captured?.userId shouldBe userId
+            captured?.caseId shouldBe null
+            shouldThrow<ResourceNotFoundException> { service.invoke(namespaceId, userId, "INT_B__b", null) }
+        }
+
+        "the user identity customizer supplies the plugin header and drops it without a user" {
+            val user = User(metadata = EntityMetadata(id = userId), externalId = userExternalId)
+            val userService = mockk<UserService> { every { findById(userId) } returns user }
+            var captured: JsonNode? = null
+            val plugin =
+                object : ToolPlugin {
+                    override val integrationType = "HTTP_API"
+                    override val configSchema: JsonNode? = null
+
+                    override fun provideTools(
+                        config: JsonNode?,
+                        configName: String?,
+                        context: ToolContext?,
+                    ): List<StandardTool<*>> {
+                        captured = config
+                        return listOf(makeTool("FACTORY__call"))
+                    }
+                }
+            val params =
+                jacksonObjectMapper().readTree("""{"defaultHeaders":{"X-External-User-Id":"{{USER_EXTERNAL_ID}}"}}""")
+            val service =
+                buildService(
+                    configs = listOf(integrationConfig("FACTORY", "HTTP_API", parameters = params)),
+                    plugins = listOf(plugin),
+                    user = user,
+                    customizers = listOf(UserExternalIdRunIntegration(userService)),
+                )
+
+            service.listTools(namespaceId, userId).map { it.name } shouldBe listOf("FACTORY__call")
+            captured?.get("defaultHeaders")?.get("X-External-User-Id")?.asText() shouldBe userExternalId
+            captured = null
+            service.listTools(namespaceId, null) shouldBe emptyList()
+            captured shouldBe null
         }
 
         // -------------------------------------------------------------------------

@@ -159,12 +159,12 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
             result.single().parameters.text("a") shouldBe "{{1ST}}"
         }
 
-        "reserved keys are ignored: the exchange tokens and the config path keep their own resolution" {
+        "reserved keys are ignored: exchange, config path and user tokens keep their own resolution" {
             val configs =
                 listOf(
                     config(
                         "api",
-                        """{"a": "{{CASE_EXCHANGE}}", "b": "{{NAMESPACE_EXCHANGE}}", "c": "{{NAMESPACE_CONFIG_PATH}}"}""",
+                        """{"a": "{{CASE_EXCHANGE}}", "b": "{{NAMESPACE_EXCHANGE}}", "c": "{{NAMESPACE_CONFIG_PATH}}", "d": "{{USER_EXTERNAL_ID}}"}""",
                     ),
                 )
 
@@ -173,10 +173,12 @@ class EnvironmentTokenRunIntegrationUnitSpec : StringSpec() {
                     "CASE_EXCHANGE" to "/evil",
                     "NAMESPACE_EXCHANGE" to "/evil",
                     "NAMESPACE_CONFIG_PATH" to "/evil",
+                    "USER_EXTERNAL_ID" to "evil@example.com",
                 ).customize(configs, run)
 
             (result === configs) shouldBe true
             result.single().parameters.text("a") shouldBe "{{CASE_EXCHANGE}}"
+            result.single().parameters.text("d") shouldBe "{{USER_EXTERNAL_ID}}"
         }
 
         "an invalid or reserved key does not prevent the valid ones" {

@@ -116,6 +116,29 @@ keeps a `{variable}` without `default` fails naming it (`... server URL keeps an
 '{region}'`), and a server URL the policy refuses fails with the policy reason (with
 `AGENTOS_HTTP_API_DISALLOW_UNSECURE=true`: `... server URL must use the https scheme, got 'http'`).
 
+## Calling a service of the deployment (Factory)
+
+The [environment token](file-exchange.md#environment-tokens) `{{FACTORY_URL}}` and `{{USER_EXTERNAL_ID}}`
+can appear in any parameter, including `baseUrl` and `defaultHeaders`. `UserExternalIdRunIntegration` resolves
+the latter on each run to the externalId of its user:
+
+```yaml
+name: "FACTORY_WORKSTREAM"
+integrationType: "HTTP_API"
+parameters:
+  spec: { url: "{{FACTORY_URL}}/api/factory/openapi/factory-workstream.yaml" }
+  baseUrl: "{{FACTORY_URL}}"
+  defaultHeaders: { "X-External-User-Id": "{{USER_EXTERNAL_ID}}" }
+```
+
+The resolved identity is never stored in the config. If there is no user or no externalId, the integration
+is left out of the run rather than sending a literal identity. The token is reserved and cannot be declared
+as an environment token. The same resolution applies to `GET /api/tools` and `POST /api/tools/invoke` using
+the request's `userId`; without one, the integration is left out.
+
+Factory trusts this header in `auth` mode: only point it at a service meant to trust AgentOS, such as the
+Factory of the same deployment, never a third-party API.
+
 ## Authentication
 
 **Service prerequisite.** On the current service only an OAuth Auth Setting yields a credential: a

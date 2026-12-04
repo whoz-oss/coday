@@ -346,8 +346,8 @@ is what keeps the name as written; without it Spring lower-cases the key and spl
   property or environment variable. Integration parameters are written by namespace admins, and by users
   for some types: `{{ANY_PROPERTY}}` would let them copy `AGENTOS_ENCRYPTION_KEY` or a provider key into a
   URL or a command they control. Declare values, not secrets.
-- Names are `[A-Z][A-Z0-9_]*`. Other names, and the reserved `CASE_EXCHANGE`, `NAMESPACE_EXCHANGE` and
-  `NAMESPACE_CONFIG_PATH`, are ignored with a warning at startup.
+- Names are `[A-Z][A-Z0-9_]*`. Other names, and the reserved `CASE_EXCHANGE`, `NAMESPACE_EXCHANGE`,
+  `NAMESPACE_CONFIG_PATH` and `USER_EXTERNAL_ID`, are ignored with a warning at startup.
 - An undeclared `{{SOMETHING}}` is plain text and left as written.
 - **A declared token with no value removes its integration from the run**, like an unresolvable exchange
   token: the environment variable is not set, and a literal `{{FACTORY_URL}}` would make a plugin call or

@@ -1,5 +1,8 @@
 package io.whozoss.agentos.tool
 
+import io.whozoss.agentos.agent.AgentExecutionContext
+import io.whozoss.agentos.agent.RunIntegrationCustomizer
+import io.whozoss.agentos.agent.customize
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.sdk.tool.StandardTool
@@ -19,7 +22,10 @@ import java.util.UUID
  *
  * Resolution follows the same four-layer precedence as a regular agent run:
  * 1. [IntegrationConfigService.findEffective] merges platform → namespace-shared →
- *    user-global → user×namespace configs for the given `(namespaceId, userId)` pair.
+ *    user-global → user×namespace configs for the given `(namespaceId, userId)` pair, then folds the
+ *    [RunIntegrationCustomizer] chain without a case, as a definition preview does. Factory URL, namespace
+ *    config path, user external ID and namespace exchange tokens resolve when available; integrations with
+ *    unresolvable tokens (such as `{{CASE_EXCHANGE}}`, which needs a case) are left out.
  * 2. [ToolResolverService.resolveToolsForRun] instantiates tools from every matching
  *    integration config, granting all tools (no agent-level filter).
  * 3. For invocation, the first tool whose name equals [invoke]'s `toolName` is selected.
@@ -33,6 +39,7 @@ class ToolInvokeService(
     private val integrationConfigService: IntegrationConfigService,
     private val toolResolverService: ToolResolverService,
     private val userService: UserService,
+    private val runIntegrationCustomizers: List<RunIntegrationCustomizer> = emptyList(),
 ) {
     /**
      * Resolve every tool available for `(namespaceId, userId)`, using the same four-layer
@@ -47,9 +54,9 @@ class ToolInvokeService(
         userId: UUID?,
     ): Collection<StandardTool<*>> {
         val effectiveConfigs =
-            integrationConfigService.findEffective(
-                namespaceId = namespaceId,
-                userId = userId,
+            runIntegrationCustomizers.customize(
+                integrationConfigService.findEffective(namespaceId = namespaceId, userId = userId),
+                AgentExecutionContext(namespaceId = namespaceId, userId = userId),
             )
 
         // Grant all integrations (null value = all tools allowed) so every plugin

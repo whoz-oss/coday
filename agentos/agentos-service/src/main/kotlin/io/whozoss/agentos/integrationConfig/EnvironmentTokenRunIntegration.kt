@@ -52,7 +52,8 @@ import org.springframework.stereotype.Component
  * - a key that spells a token with a meaning of its own, [RESERVED_TOKENS]: the exchange tokens, resolved
  *   per case by [io.whozoss.agentos.exchange.ExchangePathRunIntegration] under permission checks that a
  *   plain value must not be able to shadow, and `{{NAMESPACE_CONFIG_PATH}}`, resolved per run by
- *   [NamespaceConfigPathRunIntegration] from what the namespace's [NamespaceConfigPathResolver] answers.
+ *   [NamespaceConfigPathRunIntegration] from what the namespace's [NamespaceConfigPathResolver] answers,
+ *   and `{{USER_EXTERNAL_ID}}`, resolved per run from the user by [UserExternalIdRunIntegration].
  *
  * A key Spring produced from the environment variable form,
  * `AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_FACTORY_URL`, arrives as `factory.url` (lower case, the
@@ -164,6 +165,7 @@ class EnvironmentTokenRunIntegration(
                 ExchangeIntegrationTypes.CASE_EXCHANGE_TOKEN,
                 ExchangeIntegrationTypes.NAMESPACE_EXCHANGE_TOKEN,
                 NAMESPACE_CONFIG_PATH_TOKEN,
+                UserExternalIdRunIntegration.USER_EXTERNAL_ID_TOKEN,
             )
     }
 }
