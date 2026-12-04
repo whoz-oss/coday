@@ -199,6 +199,7 @@ export type TimelineStepStatus =
 
 export interface TimelineBlock {
   label: string
+  subCase?: boolean
   /** Identifies the real run-creation request independently from workflow steps. */
   kind?: 'launch_request'
   /**
@@ -476,6 +477,7 @@ export interface HumanInteraction {
 export type AllowedActionType =
   | 'reply'
   | 'retry'
+  | 'retry_in_sub_case'
   | 'resume_research'
   | 'cancel_attempt'
   | 'continue_cost'

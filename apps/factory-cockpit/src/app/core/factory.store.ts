@@ -135,6 +135,7 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  private readonly subCaseRetryKeys = new Map<string, { payload: string; key: string }>()
   readonly decidingCorrectionInteractionId = signal<string | null>(null)
   readonly correctionDecisionFeedback = signal<StepFeedback | null>(null)
   private readonly correctionDecisionKeys = new Map<string, { payload: string; key: string }>()
@@ -1234,6 +1235,40 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
+  /** Relaunch an eligible context-overflow step in a new sub-case. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
+    namespaceId?: string
+  ): void {
+    if (this.retryingStepId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const request = { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext }
+    const fingerprint = JSON.stringify(request)
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.subCaseRetryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateSubCaseRetryKey()
+    this.subCaseRetryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
+    this.api.retryFailedStepInSubCase(workflowId, payload.stepId, request, idempotencyKey).subscribe({
+      next: () => {
+        this.retryingStepId.set(null)
+        this.subCaseRetryKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.retryingStepId.set(null)
+        this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'sub-case retry'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
+  }
+
   /**
    * Submit additional operator context for an explicitly authorized
    * `resume_research` action. A stable idempotency key is retained for the same
@@ -1630,6 +1665,12 @@ function generateRetryKey(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
   if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
   return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateSubCaseRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  const suffix = cryptoRef?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `sub-case-retry-${suffix}`
 }
 
 function generateContinueAgentKey(): string {

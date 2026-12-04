@@ -112,7 +112,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "reserved-evidence")
         assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
         val workflowId = data(created.body)["workflowId"] as String
-        for (kind in listOf("branch-preparation", "oracle-result", "human-decision")) {
+        for (kind in listOf("branch-preparation", "oracle-result", "human-decision", "sub-case-retry")) {
             val response = restTemplate.exchange(
                 "/api/factory/workflows/$workflowId/evidence",
                 HttpMethod.POST,

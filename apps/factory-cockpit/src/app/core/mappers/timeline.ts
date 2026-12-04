@@ -176,7 +176,8 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
     if (classifyActorKind(obj) !== 'agent' || !history?.length) return [step]
 
     const ordered = [...history].sort(compareAttempts)
-    return ordered.map((attempt) => {
+    return ordered.map((attempt, index) => {
+      const previousCaseId = ordered[index - 1]?.caseId
       const terminal = TERMINAL_ATTEMPT_STATUSES.has(attempt.status.toLowerCase())
       return {
         ...obj,
@@ -190,6 +191,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
         attemptId: attempt.attemptId,
         attemptNumber: attempt.attemptNumber,
         caseId: attempt.caseId || undefined,
+        subCase: Boolean(attempt.caseId && previousCaseId && attempt.caseId !== previousCaseId),
         failureCode: attempt.failureCode || undefined,
         responsibility: {
           ...(asObject(obj['responsibility']) ?? {}),
@@ -213,7 +215,8 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
   for (const [stepId, history] of byStep.entries()) {
     if (knownStepIds.has(stepId) || !history.length) continue
     const ordered = [...history].sort(compareAttempts)
-    for (const attempt of ordered) {
+    for (const [index, attempt] of ordered.entries()) {
+      const previousCaseId = ordered[index - 1]?.caseId
       const terminal = TERMINAL_ATTEMPT_STATUSES.has(attempt.status.toLowerCase())
       const baseLabel = attempt.agentName || stepId
       syntheticSteps.push({
@@ -224,6 +227,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
         attemptId: attempt.attemptId,
         attemptNumber: attempt.attemptNumber,
         caseId: attempt.caseId || undefined,
+        subCase: Boolean(attempt.caseId && previousCaseId && attempt.caseId !== previousCaseId),
         failureCode: attempt.failureCode || undefined,
         responsibility: {
           kind: 'agent',
@@ -240,12 +244,15 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
     }
   }
 
+  const previousExecutionCases = new Map<string, string>()
   const executionSteps = executions.map((execution) => {
     const declared = steps.find((step) => getString(asObject(step), 'id') === execution.stepId)
     const base = asObject(declared) ?? {}
     const attempt = execution.attemptId
       ? attempts.find((candidate) => candidate.attemptId === execution.attemptId)
       : undefined
+    const previousCaseId = previousExecutionCases.get(execution.stepId)
+    if (attempt?.caseId) previousExecutionCases.set(execution.stepId, attempt.caseId)
     return {
       ...base,
       id: `${execution.stepId}:execution:${execution.executionId}`,
@@ -256,6 +263,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
       attemptNumber: attempt?.attemptNumber,
       agentName: attempt?.agentName,
       caseId: attempt?.caseId,
+      subCase: Boolean(attempt?.caseId && previousCaseId && attempt.caseId !== previousCaseId),
       failureCode: attempt?.failureCode,
       startedAt: execution.startedAt ?? attempt?.startedAt ?? attempt?.activeSince ?? attempt?.createdAt,
       completedAt: execution.completedAt ?? attempt?.completedAt,
@@ -539,6 +547,7 @@ export function mapProjectionToLanes(
     if (blockAttemptNumber !== undefined) block.attemptNumber = blockAttemptNumber
     const blockCaseId = getString(entry.obj, 'caseId')
     if (blockCaseId) block.caseId = blockCaseId
+    if (entry.obj['subCase'] === true) block.subCase = true
     const blockFailureCode = getString(entry.obj, 'failureCode')
     if (blockFailureCode) block.failureCode = blockFailureCode
     const executionId = getString(entry.obj, 'executionId')

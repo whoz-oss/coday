@@ -332,6 +332,13 @@ export interface FailedStepRetryResponse {
   idempotent: boolean
   submissionId: string
   queued: boolean
+  executionId?: string
+}
+
+export interface SubCaseRetryResponse extends FailedStepRetryResponse {
+  caseId: string
+  previousCaseId: string
+  rootCaseId: string
 }
 
 /** @deprecated Compatibility request for callers still using the old start route. */
@@ -691,6 +698,23 @@ export class FactoryApiService {
     const namespaceId = requireNamespaceId(payload.namespaceId)
     return this.post<FailedStepRetryResponse>(
       `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/failed-step-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /** Reruns a context-overflow failure in a fresh sub-case of the same root. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    stepId: string,
+    payload: FailedStepRetryRequest,
+    idempotencyKey: string
+  ): Observable<SubCaseRetryResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<SubCaseRetryResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/sub-case-retries`,
       { ...payload, namespaceId },
       namespaceId,
       undefined,

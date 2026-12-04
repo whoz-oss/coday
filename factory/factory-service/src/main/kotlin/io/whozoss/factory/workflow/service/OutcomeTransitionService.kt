@@ -919,15 +919,10 @@ class OutcomeTransitionService(
         (projection["steps"] as? List<*>).orEmpty().map { stringKeyed(it as Map<*, *>) }
 
     private fun history(instance: WorkflowInstanceRecord): List<Map<String, Any?>> =
-        (instance.projection["stepExecutions"] as? List<*>).orEmpty().map { raw ->
-            (raw as Map<*, *>).entries.associate { it.key.toString() to it.value }
-        }
+        OutcomeExecutionLedger.history(instance.projection)
 
-    private fun execution(workflow: String, step: String, number: Int, cycle: Int, trigger: String?) = buildMap<String, Any?> {
-        put("executionId", id("execution:$workflow:$step:$number")); put("stepId", step)
-        put("executionNumber", number); put("cycleNumber", cycle); put("status", WorkflowStatuses.PENDING)
-        trigger?.let { put("triggeringExecutionId", it) }
-    }
+    private fun execution(workflow: String, step: String, number: Int, cycle: Int, trigger: String?) =
+        OutcomeExecutionLedger.entry(workflow, step, number, cycle, trigger)
 
     /**
      * Publishes [projection] on the instance with a CAS on the revision of [instance], the very record the caller
@@ -952,5 +947,5 @@ class OutcomeTransitionService(
         }
     }
 
-    private fun id(value: String) = UUID.nameUUIDFromBytes(value.toByteArray(Charsets.UTF_8)).toString()
+    private fun id(value: String) = OutcomeExecutionLedger.id(value)
 }

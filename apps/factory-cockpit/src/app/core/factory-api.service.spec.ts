@@ -568,6 +568,21 @@ describe('FactoryApiService', () => {
       http.expectNone(() => true)
     })
 
+    it('posts sub-case retry with the namespace and caller idempotency key', () => {
+      const payload = { namespaceId: 'ns-1', expectedRevision: 8 }
+      service.retryFailedStepInSubCase('wf/1', 'build/step', payload, 'sub-case-retry-key').subscribe((result) => {
+        expect(result.caseId).toBe('child-case')
+        expect(result.executionId).toBe('execution-2')
+      })
+      const request = http.expectOne((r) => r.url.endsWith('/wf%2F1/steps/build%2Fstep/sub-case-retries'))
+      expect(request.request.method).toBe('POST')
+      expect(request.request.body).toEqual(payload)
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.headers.get('Idempotency-Key')).toBe('sub-case-retry-key')
+      request.flush({ data: { caseId: 'child-case', executionId: 'execution-2' } })
+    })
+
     it('cancelAttempt posts to /attempts/:id/cancel and encodes ids', () => {
       service.cancelAttempt('wf/1', 'a/2', { expectedRevision: 4, reason: 'operator' }, 'ns-1').subscribe()
 

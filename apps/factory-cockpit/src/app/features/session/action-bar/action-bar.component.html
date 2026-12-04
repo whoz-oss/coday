@@ -350,6 +350,29 @@
         }
       }
 
+      @for (action of subCaseRetryActions(); track action.stepId ?? $index) {
+        @if (action.stepId && action.expectedRevision !== undefined) {
+          <sf-step-context-form
+            cardClass="sub-case-retry"
+            icon="call_split"
+            [stepId]="action.stepId"
+            [title]="action.label ?? 'Relaunch in new sub-case'"
+            help="The context of the previous attempt was too large. Starts a new attempt of this step in a new sub-case of the root case, with the same worktree and branch. The previous conversation is not carried over."
+            fieldLabel="Additional information (optional)"
+            submitLabel="Relaunch in new sub-case"
+            busyLabel="Relaunching…"
+            [inFlightStepId]="retryingStepId()"
+            [feedback]="retryFeedback()"
+            (contextSubmitted)="requestSubCaseRetry(action, $event)"
+          />
+          @if (action.caseId) {
+            <div class="action-row">
+              <a mat-stroked-button [href]="caseLink(action.caseId)">Open Case</a>
+            </div>
+          }
+        }
+      }
+
       @for (action of researchResumptionActions(); track action.stepId ?? $index) {
         @if (action.stepId && action.expectedRevision !== undefined) {
           <sf-step-context-form

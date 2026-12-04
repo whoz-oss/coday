@@ -1978,6 +1978,49 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([])
   })
 
+  it('replays a sub-case retry after a network failure and refreshes after success', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment()
+    const intent = { stepId: 'build', expectedRevision: 7, additionalContext: '  Use staging  ' }
+    const path = '/wf-1/steps/build/sub-case-retries'
+    store.retryFailedStepInSubCase('wf-1', intent)
+    const first = http.expectOne((r) => r.url.endsWith(path))
+    const key = first.request.headers.get('Idempotency-Key')
+    expect(key).toMatch(/^sub-case-retry-/)
+    expect(first.request.body).toEqual({ namespaceId: 'ns-1', expectedRevision: 7, additionalContext: 'Use staging' })
+    expect(store.retryingStepId()).toBe('build')
+    store.retryFailedStep('wf-1', intent)
+    http.expectNone((r) => r.url.endsWith('/failed-step-retries'))
+    first.error(new ProgressEvent('error'))
+
+    store.retryFailedStepInSubCase('wf-1', intent)
+    const replay = http.expectOne((r) => r.url.endsWith(path))
+    expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+    replay.flush({ data: { caseId: 'child-case' } })
+    expect(store.retryingStepId()).toBeNull()
+    flushRunEnrichment('wf-1', false)
+    flushInitialWorkflows([])
+  })
+
+  it('shows the reason when sub-case retry is refused and refreshes allowed actions', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment()
+    store.retryFailedStepInSubCase('wf-1', { stepId: 'build', expectedRevision: 7 })
+    http
+      .expectOne((r) => r.url.endsWith('/wf-1/steps/build/sub-case-retries'))
+      .flush(
+        { error: { code: 'SUB_CASE_RECOVERY_REFUSED', message: 'Refused', details: { reason: 'ROOT_NOT_IDLE' } } },
+        { status: 409, statusText: 'Conflict' }
+      )
+    expect(store.retryFeedback()).toEqual({
+      stepId: 'build',
+      kind: 'conflict',
+      message: 'Sub-case recovery refused (ROOT_NOT_IDLE). Manual intervention is required.',
+    })
+    flushRunEnrichment('wf-1', false)
+    flushInitialWorkflows([])
+  })
+
   it('retryFailedStep never calls the legacy /retries route', () => {
     flushInitialWorkflows([snapshot])
     flushEnrichment()

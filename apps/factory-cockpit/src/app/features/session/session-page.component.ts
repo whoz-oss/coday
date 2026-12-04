@@ -327,6 +327,12 @@ export class SessionPageComponent implements OnDestroy {
     if (id) this.store.decideCorrection(id, intent, this.currentNamespaceId())
   }
 
+  protected onSubCaseRetry(intent: RetryIntent): void {
+    const id = this.effectiveRunId()
+    if (!id) return
+    this.store.retryFailedStepInSubCase(id, intent, this.currentNamespaceId())
+  }
+
   protected onResearchResumption(intent: ResearchResumptionIntent): void {
     const id = this.effectiveRunId()
     if (!id) return

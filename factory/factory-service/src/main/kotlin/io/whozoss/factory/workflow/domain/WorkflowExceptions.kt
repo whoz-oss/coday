@@ -79,6 +79,9 @@ object WorkflowErrorCodes {
     const val INVALID_INTERACTION = "INVALID_INTERACTION"
     const val INVALID_REPLY = "INVALID_REPLY"
     const val INVALID_RETRY_REQUEST = "INVALID_RETRY_REQUEST"
+
+    /** 409: recovery is left to a human. `details.reason` says why; nothing was written. */
+    const val SUB_CASE_RECOVERY_REFUSED = "SUB_CASE_RECOVERY_REFUSED"
     const val ACTION_NOT_ALLOWED = "ACTION_NOT_ALLOWED"
 
     /** 409 — another step of the correction scope is still active, so the region cannot be replayed. */
