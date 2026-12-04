@@ -77,6 +77,20 @@ interface UserNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     ): List<UserNode>
 
     /**
+     * Non-removed users whose email equals [email], case-insensitively; at most 2, enough to tell a unique match from
+     * an ambiguous one. [email] must already be trimmed, lower-cased and non-blank.
+     */
+    @Query(
+        $$"""
+            MATCH (u:User)
+            WHERE (u.removed IS NULL OR u.removed = false)
+              AND toLower(coalesce(u.email, '')) = $email
+            RETURN u LIMIT 2
+            """,
+    )
+    fun findActiveByEmailIgnoreCase(email: String): List<UserNode>
+
+    /**
      * Count all non-removed users.
      * Used to determine if this is the first user in the system.
      */

@@ -45,6 +45,12 @@ interface UserService : EntityService<User, String> {
     ): List<User>
 
     /**
+     * Non-removed users whose email equals [email], ignoring case and whitespace; at most 2, enough to tell a unique
+     * match from an ambiguous one. Never creates a user. Reserved to the chat bridge: exposed by no controller.
+     */
+    fun findActiveByEmail(email: String): List<User>
+
+    /**
      * Resolve the user matching [externalId], auto-creating one on first access.
      *
      * @param externalId The IdP identifier (e.g. email from Cloudflare JWT, OS username).
