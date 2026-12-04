@@ -5435,11 +5435,16 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(ref.instance['canEditMessage'](agent('a1'))).toBe(false)
       })
 
-      it('hides it while the case runs', () => {
+      it('offers edit and reload while the case runs', () => {
         const ref = makeChat()
         ref.instance['isRunning'].set(true)
 
-        expect(ref.instance['canEditMessage'](user('u1'))).toBe(false)
+        expect(ref.instance['canEditMessage'](user('u1'))).toBe(true)
+        ref.instance['startMessageEdit'](user('u1'))
+        expect(ref.instance['isEditingMessage'](user('u1'))).toBe(true)
+        ref.instance['cancelMessageEdit']()
+        expect(http.post).not.toHaveBeenCalled()
+        expect(ref.instance['isRunning']()).toBe(true)
       })
 
       it('hides it on a case that has ended', () => {
@@ -5478,7 +5483,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       it('does not open the editor on a message that cannot be edited', () => {
         const ref = makeChat()
-        ref.instance['isRunning'].set(true)
+        ref.instance['_sseStatus'].set('KILLED')
 
         ref.instance['startMessageEdit'](user('u1'))
 
@@ -5557,13 +5562,17 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(ref.instance['pendingRerun']()).toBeNull()
       })
 
-      it('sends nothing while the case runs', async () => {
+      it('posts the edit and clears the old stream while the case runs', async () => {
         const ref = makeChat()
         ref.instance['isRunning'].set(true)
+        ref.instance['streamingText'].set('partial reply')
 
         await ref.instance['rerunMessage'](user('u2'), 'edited')
 
-        expect(http.post).not.toHaveBeenCalled()
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'edited', rerunOf: 'u2' })
+        expect(ref.instance['pendingRerun']()).toEqual({ targetId: 'u2', text: 'edited' })
+        expect(ref.instance['streamingText']()).toBe('')
+        expect(ref.instance['isRunning']()).toBe(true)
       })
 
       it('closes the editor and locks the case at once', () => {
@@ -5831,14 +5840,14 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: attachedLine, rerunOf: 'u2' })
       })
 
-      it('posts nothing while the case runs', async () => {
+      it('posts a reload while the case runs', async () => {
         const ref = makeChat()
         ref.instance['isRunning'].set(true)
 
         await ref.instance['reloadMessage'](user('u2', 'second question'))
 
-        expect(http.post).not.toHaveBeenCalled()
-        expect(ref.instance['pendingRerun']()).toBeNull()
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'second question', rerunOf: 'u2' })
+        expect(ref.instance['pendingRerun']()).not.toBeNull()
       })
 
       it('posts nothing on a message of someone else', async () => {
@@ -5935,7 +5944,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           expect(ref.instance['pendingRerun']()).toBeNull()
           expect(shown(ref)).toEqual(before)
           expect(ref.instance['isRunning']()).toBe(false)
-          expect(ref.instance['rerunErrorOf'](user('u1'))).toContain('run is in progress')
+          expect(ref.instance['rerunErrorOf'](user('u1'))).toContain('no longer part of the conversation')
           expect(ref.instance['rerunErrorOf'](user('u2'))).toBeNull()
           // And the reload is offered again.
           expect(ref.instance['canEditMessage'](user('u1'))).toBe(true)
@@ -5978,6 +5987,65 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
 
     describe('while the re-run is pending', () => {
+      it.each(['idle then warning', 'warning then idle', 'KILLED', 'ERROR', 'replayed warning', 'abandoned selection'])(
+        'handles %s from the case stream',
+        async (scenario) => {
+          const original = globalThis.EventSource
+          const source = Object.assign(new EventTarget(), { close: jest.fn() })
+          globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
+          const ref = makeChat()
+          const frame = (type: string, id: string, extra: object = {}) =>
+            source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ ...toolRequest(id), type, ...extra }) }))
+          const warn = () => frame('WarnEvent', 'warn', { message: 'The case was stopped.' })
+          const status = (value: string) => frame('CaseStatusEvent', value, { status: value })
+          try {
+            ref.instance['connectSse']()
+            status('RUNNING')
+            if (scenario === 'replayed warning') warn()
+            await ref.instance['rerunMessage'](user('u1'), 'edited')
+            if (scenario === 'replayed warning') {
+              warn()
+              expect(ref.instance['pendingRerun']()).not.toBeNull()
+              return
+            }
+            if (scenario === 'abandoned selection') {
+              status('IDLE')
+              const rerun = user('u3', 'edited', 'u1')
+              source.dispatchEvent(new MessageEvent('MessageEvent', { data: JSON.stringify(rerun) }))
+              frame('AgentSelectedEvent', 'selected', { agentName: 'agent' })
+              frame('AgentFinishedEvent', 'finished', { agentName: 'agent' })
+              warn()
+              expect(ref.instance['pendingRerun']()).toBeNull()
+              expect(ref.instance['isRunning']()).toBe(false)
+              return
+            }
+            if (scenario === 'idle then warning') {
+              status('IDLE')
+              expect(ref.instance['isRunning']()).toBe(true)
+              warn()
+            } else if (scenario === 'warning then idle') {
+              warn()
+              expect(ref.instance['pendingRerun']()).toBeNull()
+              expect(ref.instance['isRunning']()).toBe(true)
+              status('IDLE')
+            } else {
+              status(scenario)
+            }
+            expect(ref.instance['pendingRerun']()).toBeNull()
+            expect(ref.instance['isRunning']()).toBe(false)
+            expect(shown(ref)[0]).toEqual(['u1', 'first question'])
+            if (scenario.endsWith('warning') || scenario === 'warning then idle') {
+              ref.instance['inputValue'].set('next turn')
+              expect(ref.instance['canSend']).toBe(true)
+              expect(ref.instance['timeline']().some((item) => item.kind === 'notice')).toBe(true)
+            }
+          } finally {
+            ref.destroy()
+            globalThis.EventSource = original
+          }
+        }
+      )
+
       it('keeps the bubble, with the new text, and hides what followed it, without touching the log', () => {
         const ref = makeChat()
         http.post.mockReturnValueOnce(new Subject())
@@ -6040,6 +6108,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           void ref.instance['rerunMessage'](user('u2'), 'second question, edited')
           expect(ref.instance['pendingRerun']()).not.toBeNull()
 
+          const frame = (type: string, extra: object = {}) =>
+            source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ ...toolRequest(type), type, ...extra }) }))
+          frame('TextChunkEvent', { chunk: 'stopped turn' })
+          frame('AgentFinishedEvent')
+          frame('CaseStatusEvent', { status: 'IDLE' })
+          expect(ref.instance['streamingText']()).toBe('')
+          expect(ref.instance['isRunning']()).toBe(true)
+          expect(ref.instance['pendingRerun']()).not.toBeNull()
+
           // What the server records: the new message, which re-runs u2.
           const rerun = user('u3', 'second question, edited', 'u2')
           source.dispatchEvent(new MessageEvent('MessageEvent', { data: JSON.stringify(rerun) }))
@@ -6053,7 +6130,17 @@ describe('CaseChatComponent — submit with attachments', () => {
           const pending = ref.instance['timeline']().filter((item) => item.kind === 'message' && item.pending)
           expect(pending).toHaveLength(0)
           // The log only grew.
-          expect(ref.instance['events']().map((event) => event.id)).toEqual(['u1', 't1', 'a1', 'u2', 'a2', 'u3'])
+          expect(ref.instance['events']().map((event) => event.id)).toEqual([
+            'u1',
+            't1',
+            'a1',
+            'u2',
+            'a2',
+            'TextChunkEvent',
+            'AgentFinishedEvent',
+            'CaseStatusEvent',
+            'u3',
+          ])
         } finally {
           ref.destroy()
           globalThis.EventSource = original
@@ -6101,7 +6188,7 @@ describe('CaseChatComponent — submit with attachments', () => {
 
         expect(ref.instance['pendingRerun']()).toBeNull()
         expect(shown(ref)).toEqual(before)
-        expect(ref.instance['rerunErrorOf'](user('u1'))).toContain('run is in progress')
+        expect(ref.instance['rerunErrorOf'](user('u1'))).toContain('no longer part of the conversation')
         expect(ref.instance['rerunErrorOf'](user('u2'))).toBeNull()
       })
 

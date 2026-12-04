@@ -29,6 +29,7 @@ internal class GatedRunLauncher(
     private val runtimeOf: (UUID) -> CaseRuntime?,
     private val statusOf: (UUID) -> CaseStatus?,
     private val storeEvent: (CaseEvent) -> CaseEvent,
+    private val onTurnEnded: (CaseRuntime) -> Unit = {},
 ) {
     /** Launches admitted and not finished yet. */
     private val executionJobs = ConcurrentHashMap<UUID, Job>()
@@ -217,6 +218,7 @@ internal class GatedRunLauncher(
             job.invokeOnCompletion {
                 executionJobs.remove(runtime.id, job)
                 if (owner != null) explicitOwners.remove(runtime.id, owner)
+                scope.launch { onTurnEnded(runtime) }
             }
             job.start()
         }

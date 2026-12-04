@@ -7,17 +7,12 @@ import { MessageEditorComponent } from './message-editor.component'
 describe('MessageEditorComponent', () => {
   let appRef: ApplicationRef
 
-  function makeComponent(
-    text = 'Original text',
-    busy = false,
-    files: MentionedFile[] = []
-  ): ComponentRef<MessageEditorComponent> {
+  function makeComponent(text = 'Original text', files: MentionedFile[] = []): ComponentRef<MessageEditorComponent> {
     const ref = createComponent(MessageEditorComponent, { environmentInjector: TestBed.inject(EnvironmentInjector) })
     // In the document, so that the focus can be read back.
     document.body.appendChild(ref.location.nativeElement)
     appRef.attachView(ref.hostView)
     ref.setInput('text', text)
-    ref.setInput('busy', busy)
     ref.setInput('files', files)
     appRef.tick()
     return ref
@@ -128,18 +123,6 @@ describe('MessageEditorComponent', () => {
     expect(sent).toEqual([])
   })
 
-  it('cannot send while the case runs, but the text can still be edited', () => {
-    const ref = makeComponent('Original text', true)
-    const sent: string[] = []
-    ref.instance.rerun.subscribe((text) => sent.push(text))
-
-    expect(rerunButton(ref).disabled).toBe(true)
-    press(ref, { key: 'Enter', ctrlKey: true })
-
-    expect(sent).toEqual([])
-    expect(field(ref).disabled).toBe(false)
-  })
-
   it('Cancel closes the editor without sending anything', () => {
     const ref = makeComponent('Original text')
     const sent: string[] = []
@@ -201,14 +184,14 @@ describe('MessageEditorComponent', () => {
     const chips = (ref: ComponentRef<MessageEditorComponent>) => host(ref).querySelectorAll('agentos-file-chip')
 
     it('starts from the text alone: the lines of the files are not in the textarea', () => {
-      const ref = makeComponent('Original text', false, files)
+      const ref = makeComponent('Original text', files)
 
       expect(field(ref).value).toBe('Original text')
       expect(field(ref).value).not.toContain('Files')
     })
 
     it('shows the files under the textarea, as chips that cannot be removed', () => {
-      const ref = makeComponent('Original text', false, files)
+      const ref = makeComponent('Original text', files)
 
       expect(chips(ref)).toHaveLength(2)
       expect(chips(ref)[0]!.textContent).toContain('pasted.png')
@@ -231,7 +214,7 @@ describe('MessageEditorComponent', () => {
     })
 
     it('says Rerun while the text is the original one, files or not, and Save & Rerun once it has changed', () => {
-      const ref = makeComponent('Original text', false, files)
+      const ref = makeComponent('Original text', files)
       expect(rerunButton(ref).textContent?.trim()).toBe('Rerun')
 
       type(ref, 'Another text')
@@ -242,7 +225,7 @@ describe('MessageEditorComponent', () => {
     })
 
     it('sends the text alone: the lines of the files are put back by the host', () => {
-      const ref = makeComponent('Original text', false, files)
+      const ref = makeComponent('Original text', files)
       const sent: string[] = []
       ref.instance.rerun.subscribe((text) => sent.push(text))
       type(ref, '  Another text ')
@@ -253,7 +236,7 @@ describe('MessageEditorComponent', () => {
     })
 
     it('can run again with no text at all: the files are the message', () => {
-      const ref = makeComponent('', false, files)
+      const ref = makeComponent('', files)
       const sent: string[] = []
       ref.instance.rerun.subscribe((text) => sent.push(text))
 
@@ -265,11 +248,6 @@ describe('MessageEditorComponent', () => {
       expect(sent).toEqual(['', ''])
     })
 
-    it('still cannot send while the case runs', () => {
-      const ref = makeComponent('', true, files)
-
-      expect(rerunButton(ref).disabled).toBe(true)
-    })
   })
 
   it('shows the comments of the message read-only, and runs a message of comments only again with no text', () => {

@@ -110,7 +110,7 @@ export function rerunErrorMessage(status: number | undefined): string {
     case 403:
       return 'Only the author of a message can re-run it.'
     case 409:
-      return 'A run is in progress, or this message is no longer part of the conversation. Try again once the case is idle.'
+      return 'This message is no longer part of the conversation.'
     default:
       return 'The message could not be sent. Try again.'
   }

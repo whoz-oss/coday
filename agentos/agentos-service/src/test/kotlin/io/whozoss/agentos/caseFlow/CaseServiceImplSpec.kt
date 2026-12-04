@@ -682,6 +682,51 @@ class CaseServiceImplSpec :
                 if (open) LaunchDecision.Admit else LaunchDecision.Wait("workspace not ready")
         }
 
+        listOf("running", "held", "stop held", "stop replay held", "stop replay admitted").forEach { scenario ->
+            "editing a $scenario gated turn" {
+                runTest {
+                    val startsRunning = scenario == "running" || scenario == "stop replay held"
+                    val gate = TestLaunchGate().apply { open = startsRunning }
+                    val f = RerunFixture(StandardTestDispatcher(testScheduler), launchGate = gate)
+                    try {
+                        if (startsRunning) f.hold()
+                        f.sendWithoutWaiting("one")
+                        testScheduler.runCurrent()
+                        val original = f.userMessages().single()
+                        if (scenario == "stop replay admitted") gate.open = true
+                        f.edit(original.id, "edited")
+                        if (scenario == "stop replay held") gate.open = false
+                        f.release()
+                        if (scenario == "stop replay admitted") {
+                            // The original was held. Its restart was admitted but has not been dispatched.
+                            f.service.trackedExecutionCount shouldBe 1
+                            f.service.interruptCase(f.caseId)
+                        }
+                        testScheduler.runCurrent()
+                        if (scenario == "stop held" || scenario == "stop replay held") f.service.interruptCase(f.caseId)
+                        gate.open = true
+                        f.service.resumeIfPending(f.caseId)
+                        testScheduler.runCurrent()
+
+                        val stopped = scenario.startsWith("stop")
+                        f.eventsSeenByRuns.size shouldBe (if (startsRunning) 1 else 0) + (if (stopped) 0 else 1)
+                        if (!stopped) f.eventsSeenByRuns.last().filterIsInstance<MessageEvent>().single().content shouldBe
+                            listOf(MessageContent.Text("edited"))
+                        f.stopWarnings().size shouldBe if (stopped) 1 else 0
+                        f.service.getById(f.caseId).status shouldBe CaseStatus.IDLE
+                        if (stopped) {
+                            val log = f.events.findByParent(f.caseId)
+                            val rerun = log.indexOfFirst { it is MessageEvent && it.rerunOf == original.id }
+                            (rerun >= 0) shouldBe true
+                            log.drop(rerun + 1).filterIsInstance<AgentFinishedEvent>().size shouldBe 1
+                        }
+                    } finally {
+                        f.service.shutdown()
+                    }
+                }
+            }
+        }
+
         fun gitGate(
             repository: CaseRepository,
             bindings: InMemoryCaseResourceBindingService,
