@@ -67,6 +67,7 @@ class OutcomeTransitionCiTest {
         every { repository.updateInstance(scope, "ns", "wf", any(), any()) } answers { instance = arg(4); true }
         every { repository.publishProjection(any(), any(), any()) } answers { ProjectionPublishResult.Changed(arg(1)) }
         every { evidence.append(any(), any(), any(), any()) } answers { EvidenceAppendResult.Created(arg(3)) }
+        every { repository.replaceStepStateIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any()) } returns true
     }
 
     @Test
@@ -134,5 +135,117 @@ class OutcomeTransitionCiTest {
         )
         org.assertj.core.api.Assertions.assertThatThrownBy { service.advance(scope, "ns", "wf", steps, "/repo", null) }
             .hasMessageContaining("CORRECTION_SCOPE_ACTIVE")
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Recheck CI decision (WZ-36558)
+    // ------------------------------------------------------------------------------------------------
+
+    private val region = CanonicalHash.sha256Hex(listOf("ci", "design").sorted().joinToString("\n"))
+
+    /** CI exhausted: two cycles consumed, the correction waits for a human. */
+    private fun seedExhaustedCi(): HumanInteractionRecord {
+        fixture(ciEvidence())
+        val correction = mapOf(
+            "status" to "waiting_human", "cycleId" to "cycle", "cycleNumber" to 2, "maxCycles" to 2, "baseMaxCycles" to 2,
+            "triggeringStepId" to "ci", "returnTargetStepId" to "design", "resultId" to "ci:ev-ci",
+            "triggeringResultEvidenceId" to "ev-ci", "triggeringCompletedAt" to "2026-01-01T00:00:00Z",
+        )
+        instance = instance.copy(
+            projection = instance.projection + mapOf(
+                "correctionCounts" to mapOf(region to 2),
+                "correction" to correction,
+                "correctionContext" to mapOf("instruction" to "Fix it"),
+                "steps" to listOf(
+                    mapOf("id" to "design", "status" to "completed"),
+                    mapOf("id" to "ci", "status" to "failed", "poll" to mapOf("executionId" to "exec-ci"), "startedAt" to "x"),
+                ),
+            ),
+        )
+        every { interactions.update(any(), any(), any(), any(), any(), any()) } returns true
+        return HumanInteractionRecord(
+            "i", "ns", "wf", "ci", "correction_exhausted", "waiting", 1,
+            mapOf("executionId" to "exec-ci", "correction" to mapOf("cycleId" to "cycle")),
+        )
+    }
+
+    private fun recheck(interaction: HumanInteractionRecord) = service.decide(
+        scope, "ns", "wf", steps, interaction, instance.revision,
+        OutcomeTransitionService.CorrectionDecision.RECHECK_CI, "", "alice", "/repo", null,
+    )
+
+    @Test
+    fun `recheck CI allocates one new CI execution only, restarts its polling window and consumes no cycle`() {
+        val interaction = seedExhaustedCi()
+        val outcome = recheck(interaction)
+
+        val history = (instance.projection["stepExecutions"] as List<*>).map { it as Map<*, *> }
+        assertThat(history).hasSize(3)
+        // design is untouched: still its single completed execution.
+        assertThat(history.filter { it["stepId"] == "design" }).hasSize(1)
+        assertThat(history.single { it["stepId"] == "design" }["status"]).isEqualTo("completed")
+        val ciHistory = history.filter { it["stepId"] == "ci" }
+        assertThat(ciHistory).hasSize(2)
+        assertThat(ciHistory.first()["status"]).isEqualTo("failed")
+        assertThat(ciHistory.last()["status"]).isEqualTo("pending")
+        assertThat(ciHistory.last()["triggeringExecutionId"]).isEqualTo("exec-ci")
+
+        // The CI step state is READY with the new execution and WITHOUT any poll.
+        verify(exactly = 1) {
+            repository.upsertStepState(scope, match {
+                it.stepId == "ci" && it.status == "ready" && it.payload.keys == setOf("execution") &&
+                    (it.payload["execution"] as Map<*, *>)["executionId"] == ciHistory.last()["executionId"]
+            })
+        }
+        verify(exactly = 0) { repository.upsertStepState(scope, match { it.stepId == "design" }) }
+        verify(exactly = 0) { repository.replaceStepStateIfUnchanged(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        // Counters are untouched, only ciRechecks moves, and the run is ready again.
+        assertThat((instance.projection["correctionCounts"] as Map<*, *>)[region]).isEqualTo(2)
+        assertThat(instance.projection).doesNotContainKey("correctionBudgetExtensions")
+        val correction = instance.projection["correction"] as Map<*, *>
+        assertThat(correction["status"]).isEqualTo("active")
+        assertThat(correction["ciRechecks"]).isEqualTo(1)
+        assertThat(correction["maxCycles"]).isEqualTo(2)
+        assertThat(instance.projection["status"]).isEqualTo("ready")
+        val projectedCi = (instance.projection["steps"] as List<*>).map { it as Map<*, *> }.single { it["id"] == "ci" }
+        assertThat(projectedCi["status"]).isEqualTo("ready")
+        assertThat(projectedCi).doesNotContainKeys("poll", "startedAt")
+        assertThat(projectedCi["executionId"]).isEqualTo(ciHistory.last()["executionId"])
+
+        assertThat(outcome.submission).isNotNull()
+        verify(exactly = 1) { submissions.submit(scope, "ns", "wf", "/repo", "correction-recheck-ci:i", null) }
+        verify(exactly = 1) { evidence.append(scope, "ns", "wf", match { it.kind == "correction-ci-recheck" }) }
+    }
+
+    @Test
+    fun `a new red CI verdict of the rechecked execution exhausts the budget again`() {
+        val interaction = seedExhaustedCi()
+        recheck(interaction)
+        val newCi = (instance.projection["stepExecutions"] as List<*>).map { it as Map<*, *> }.last { it["stepId"] == "ci" }
+        val newExecutionId = newCi["executionId"] as String
+        val failedAgain = newCi + mapOf("status" to "failed")
+        every { repository.findStepStates(scope, "ns", "wf") } returns listOf(
+            WorkflowStepStateRecord("ns", "wf", "design", 1, "completed", mapOf("execution" to execution("design", "exec-design", "completed"))),
+            WorkflowStepStateRecord("ns", "wf", "ci", 3, "failed", mapOf("execution" to failedAgain)),
+        )
+        val redAgain = ciEvidence(executionId = newExecutionId).copy(evidenceId = "ev-ci-2")
+        every { evidence.list(any(), any(), any(), any()) } returns listOf(redAgain)
+        every { evidence.list(any(), any(), any()) } returns listOf(redAgain)
+        clearMocks(submissions, interactions, answers = false, recordedCalls = true)
+
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
+
+        val correction = instance.projection["correction"] as Map<*, *>
+        assertThat(correction["status"]).isEqualTo("waiting_human")
+        assertThat(correction["resultId"]).isEqualTo("ci:ev-ci-2")
+        assertThat(instance.projection["status"]).isEqualTo("waiting_human")
+        verify(exactly = 1) {
+            interactions.insert(scope, match {
+                it.interactionType == "correction_exhausted" &&
+                    (it.payload["actions"] as? List<*>)?.any { action -> (action as? Map<*, *>)?.get("id") == "recheck_ci" } == true
+            })
+        }
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 }

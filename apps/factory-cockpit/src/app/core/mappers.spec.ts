@@ -2493,6 +2493,12 @@ describe('mappers', () => {
 
       expect(session.executionState).toBe('waiting_human')
       expect(session.status).toBe('running')
+      const summary = mapSessionDetailToRunSummary({ workflowId: 'wz-36374' }, session)
+      expect(summary.correctionExhausted).toEqual({
+        cycleNumber: 2,
+        maxCycles: 2,
+        triggeringStepId: 'code-review',
+      })
     })
 
     it('still ends as failed when the backend publishes a terminal failed status (technical failure)', () => {

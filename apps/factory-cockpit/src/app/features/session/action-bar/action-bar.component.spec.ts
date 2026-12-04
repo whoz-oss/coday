@@ -60,31 +60,112 @@ describe('ActionBarComponent', () => {
 
   describe('correction decision', () => {
     const actions: AllowedAction[] = [
-      { type: 'continue_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Continue (+1 cycle)' },
+      {
+        type: 'continue_correction',
+        interactionId: 'i',
+        stepId: 'review',
+        expectedRevision: 7,
+        label: 'Continue (+1 cycle)',
+      },
       { type: 'stop_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Stop run' },
     ]
+
+    function typeGuidance(host: HTMLElement, value: string): void {
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      textarea.value = value
+      textarea.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+
     it('renders only authorized buttons and sends guidance only on continue', () => {
       const emitted: unknown[] = []
       fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
       const host = render(actions)
-      const textarea = host.querySelector('textarea') as HTMLTextAreaElement
-      textarea.value = '  focus on X  '
-      textarea.dispatchEvent(new Event('input'))
-      fixture.detectChanges()
+      typeGuidance(host, '  focus on X  ')
       const choices = host.querySelectorAll<HTMLButtonElement>('.correction-decision button')
       expect(choices).toHaveLength(2)
       choices[0]!.click()
       choices[1]!.click()
       expect(emitted).toEqual([
-        { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'continue_correction', guidance: 'focus on X' },
+        {
+          interactionId: 'i',
+          stepId: 'review',
+          expectedRevision: 7,
+          decision: 'continue_correction',
+          guidance: 'focus on X',
+        },
         { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'stop_correction' },
       ])
     })
+
+    it('reads the guidance through the typed handler and shows its character counter', () => {
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('0 / 4000 characters')
+      typeGuidance(host, 'abcde')
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('5 / 4000 characters')
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      expect(textarea.maxLength).toBe(4000)
+      expect(host.querySelector('.correction-decision .context-label')?.textContent).toContain(
+        'Guidance for the next cycle'
+      )
+    })
+
+    it('shows the decision feedback of the triggering step only', () => {
+      fixture.componentRef.setInput('correctionDecisionFeedback', {
+        stepId: 'review',
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision [role="alert"]')?.textContent).toContain(
+        'Guidance must not exceed 4000 characters.'
+      )
+      fixture.componentRef.setInput('correctionDecisionFeedback', { stepId: 'other', kind: 'error', message: 'nope' })
+      fixture.detectChanges()
+      expect(host.querySelector('.correction-decision [role="alert"]')).toBeNull()
+    })
+
+    it('renders Continue, Recheck CI and Stop run in order and emits recheck_ci without guidance', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const withRecheck: AllowedAction[] = [
+        ...actions,
+        { type: 'recheck_ci', interactionId: 'i', stepId: 'ci', expectedRevision: 7, label: 'Recheck CI' },
+      ]
+      const host = render(withRecheck)
+      typeGuidance(host, 'ignored on recheck')
+      const choices = Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button'))
+      expect(choices.map((button) => button.textContent?.trim())).toEqual([
+        'Continue (+1 cycle)',
+        'Recheck CI',
+        'Stop run',
+      ])
+      expect(choices[1]?.classList.contains('sf-secondary')).toBe(true)
+      choices[1]!.click()
+      expect(emitted).toEqual([{ interactionId: 'i', stepId: 'ci', expectedRevision: 7, decision: 'recheck_ci' }])
+    })
+
     it('never creates a card from a blocker alone and disables actions while in flight', () => {
-      expect(render([], [{ code: 'WAITING_HUMAN_INTERACTION', stepId: 'review', label: 'Budget exhausted', details: 'CORRECTION_EXHAUSTED' }]).querySelector('.correction-decision')).toBeNull()
+      expect(
+        render(
+          [],
+          [
+            {
+              code: 'WAITING_HUMAN_INTERACTION',
+              stepId: 'review',
+              label: 'Budget exhausted',
+              details: 'CORRECTION_EXHAUSTED',
+            },
+          ]
+        ).querySelector('.correction-decision')
+      ).toBeNull()
       fixture.componentRef.setInput('decidingCorrectionInteractionId', 'i')
       const host = render(actions)
-      expect(Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button')).every((button) => button.disabled)).toBe(true)
+      expect(
+        Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button')).every(
+          (button) => button.disabled
+        )
+      ).toBe(true)
     })
   })
 

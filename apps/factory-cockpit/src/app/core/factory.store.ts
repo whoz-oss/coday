@@ -1120,24 +1120,65 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
-  decideCorrection(workflowId: string, intent: { interactionId: string; stepId: string; expectedRevision: number;
-    decision: CorrectionDecision; guidance?: string }, namespaceId?: string): void {
+  /**
+   * Decide an exhausted correction budget (continue, stop or recheck CI), for an explicitly authorized action. The
+   * guidance is optional, sent only with Continue and bounded to 4000 characters. A stable idempotency key is kept
+   * for the same decision payload so a transport-ambiguous resend replays the original command.
+   */
+  decideCorrection(
+    workflowId: string,
+    intent: {
+      interactionId: string
+      stepId: string
+      expectedRevision: number
+      decision: CorrectionDecision
+      guidance?: string
+    },
+    namespaceId?: string
+  ): void {
     if (this.decidingCorrectionInteractionId()) return
     const ns = namespaceId?.trim() || this.namespaceFor(workflowId)
+    if (!ns) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      return
+    }
     const guidance = (intent.guidance ?? '').trim()
-    if (!ns || guidance.length > 4000) return
-    const body = { namespaceId: ns, interactionId: intent.interactionId, expectedRevision: intent.expectedRevision,
-      decision: intent.decision, ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}) }
+    if (guidance.length > 4000) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      return
+    }
+
+    const body = {
+      namespaceId: ns,
+      interactionId: intent.interactionId,
+      expectedRevision: intent.expectedRevision,
+      decision: intent.decision,
+      ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}),
+    }
     const fingerprint = JSON.stringify(body)
     const target = `${workflowId}:${intent.interactionId}`
     const previous = this.correctionDecisionKeys.get(target)
-    const key = previous?.payload === fingerprint ? previous.key : generateRetryKey()
-    this.correctionDecisionKeys.set(target, { payload: fingerprint, key })
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.correctionDecisionKeys.set(target, { payload: fingerprint, key: idempotencyKey })
     this.decidingCorrectionInteractionId.set(intent.interactionId)
     this.correctionDecisionFeedback.set(null)
-    this.api.decideCorrection(workflowId, body, key).subscribe({
-      next: () => { this.decidingCorrectionInteractionId.set(null); this.correctionDecisionKeys.delete(target); this.refreshAfterAction(workflowId) },
-      error: (error: FactoryApiError) => { this.decidingCorrectionInteractionId.set(null);
+
+    this.api.decideCorrection(workflowId, body, idempotencyKey).subscribe({
+      next: () => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.decidingCorrectionInteractionId.set(null)
         this.correctionDecisionFeedback.set(stepCommandFeedback(intent.stepId, error, 'decision'))
         if (error.status === 409) this.refreshAfterAction(workflowId)
       },

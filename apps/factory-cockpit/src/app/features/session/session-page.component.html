@@ -238,7 +238,9 @@
     @if (s.routingSteps; as routingSteps) {
       <section class="sf-panel flow-panel" aria-label="Conditional routing state">
         <h2>Routes and convergence</h2>
-        <p class="sf-muted">Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.</p>
+        <p class="sf-muted">
+          Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.
+        </p>
         <sf-workflow-definition-diagram
           [steps]="routingSteps"
           [selectedId]="selectedStepId()"
@@ -252,7 +254,14 @@
       <section class="sf-panel flow-panel" aria-label="Correction cycle">
         <h2>Correction cycle {{ correction.cycleNumber }} of {{ correction.maxCycles }}</h2>
         <p>
-          {{ correction.status === 'waiting_human' ? 'budget exhausted · decision required' : correction.status === 'stopped' ? 'stopped by a human' : correction.status }} · FAIL/NEEDS_RESEARCH from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
+          {{
+            correction.status === 'waiting_human'
+              ? 'budget exhausted · decision required'
+              : correction.status === 'stopped'
+                ? 'stopped by a human'
+                : correction.status
+          }}
+          · FAIL/NEEDS_RESEARCH from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
           <b class="sf-mono">{{ correction.returnTargetStepId }}</b
           >.
         </p>

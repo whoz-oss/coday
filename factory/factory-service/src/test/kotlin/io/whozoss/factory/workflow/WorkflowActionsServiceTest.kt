@@ -15,6 +15,7 @@ import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowBlockerCodes
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
@@ -665,5 +666,114 @@ class WorkflowActionsServiceTest {
             .isInstanceOf(FactoryException::class.java)
             .extracting { (it as FactoryException).errorCode }
             .isEqualTo("NO_RUN_CASE")
+    }
+
+    // ------------------------------------------------------------------
+    // WZ-36558: exhausted correction budget actions & blocker
+    // ------------------------------------------------------------------
+
+    private val correctionDefinition = WorkflowDefinitionRecord(
+        workflowType = "wf",
+        version = "1.0.0",
+        definitionHash = "hash",
+        definition = mapOf(
+            "steps" to listOf(
+                mapOf("id" to "design", "name" to "Design", "responsibility" to mapOf("kind" to "agent", "name" to "Architect")),
+                mapOf("id" to "review", "name" to "Review", "dependsOn" to listOf("design"), "responsibility" to mapOf("kind" to "agent", "name" to "Reviewer")),
+                mapOf("id" to "ci", "name" to "CI", "dependsOn" to listOf("design"), "responsibility" to mapOf("kind" to "code", "name" to "github-pr-checks")),
+            ),
+        ),
+    )
+
+    private fun stubExhausted(
+        triggeringStepId: String = "review",
+        runStatus: String = "waiting_human",
+        correctionStatus: String = "waiting_human",
+        interactionCycleId: String = "cycle-1",
+    ) {
+        val correction = mapOf(
+            "cycleId" to "cycle-1",
+            "status" to correctionStatus,
+            "cycleNumber" to 2,
+            "maxCycles" to 2,
+            "triggeringStepId" to triggeringStepId,
+            "returnTargetStepId" to "design",
+        )
+        val instance = WorkflowInstanceRecord(
+            namespaceId = namespace,
+            workflowId = workflowId,
+            revision = 9,
+            status = "active",
+            creationCommandHash = null,
+            instance = mapOf(
+                "workflowType" to "wf",
+                "definitionVersion" to "1.0.0",
+                "definitionHash" to "hash",
+                "status" to runStatus,
+            ),
+            projection = mapOf(
+                "schemaVersion" to "2",
+                "status" to runStatus,
+                "steps" to emptyList<Any>(),
+                "stepExecutions" to listOf(mapOf("executionId" to "exec-1", "stepId" to triggeringStepId)),
+                "correction" to correction,
+            ),
+        )
+        stubBaseline(
+            revision = 4,
+            interactions = listOf(
+                HumanInteractionRecord(
+                    "int-exhausted",
+                    namespace,
+                    workflowId,
+                    triggeringStepId,
+                    "correction_exhausted",
+                    "waiting",
+                    1,
+                    mapOf("correction" to mapOf("cycleId" to interactionCycleId), "executionId" to "exec-1"),
+                ),
+            ),
+            instance = instance,
+        )
+        every { repository.findDefinition(scope, "wf", "1.0.0") } returns correctionDefinition
+    }
+
+    @Test
+    fun `an exhausted correction advertises continue and stop fenced on the instance revision and adds recheck_ci only for github-pr-checks`() {
+        stubExhausted(triggeringStepId = "review")
+        val agentResult = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+        assertThat(agentResult.allowedActions.map { it.type })
+            .containsExactly(WorkflowActionTypes.CONTINUE_CORRECTION, WorkflowActionTypes.STOP_CORRECTION)
+        assertThat(agentResult.allowedActions).allSatisfy {
+            assertThat(it.expectedRevision).isEqualTo(9)
+            assertThat(it.interactionId).isEqualTo("int-exhausted")
+            assertThat(it.stepId).isEqualTo("review")
+        }
+        val agentBlocker = agentResult.blockers.single { it.code == WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION }
+        assertThat(agentBlocker.details).isEqualTo("CORRECTION_EXHAUSTED")
+        assertThat(agentBlocker.message).contains("2/2 cycles", "'review'", "returns to 'design'").doesNotContain("re-check CI")
+
+        stubExhausted(triggeringStepId = "ci")
+        val ciResult = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+        assertThat(ciResult.allowedActions.map { it.type }).containsExactly(
+            WorkflowActionTypes.CONTINUE_CORRECTION,
+            WorkflowActionTypes.STOP_CORRECTION,
+            WorkflowActionTypes.RECHECK_CI,
+        )
+        assertThat(ciResult.blockers.single { it.details == "CORRECTION_EXHAUSTED" }.message).contains("re-check CI")
+    }
+
+    @Test
+    fun `correction actions are withheld without canReply on a sealed run or on a mismatched cycleId while the blocker remains`() {
+        stubExhausted(triggeringStepId = "ci")
+        val noReply = service.workflowActions(scope, namespace, workflowId, canReply = false, actorId = reader)
+        assertThat(noReply.allowedActions).isEmpty()
+        assertThat(noReply.blockers.map { it.details }).contains("CORRECTION_EXHAUSTED")
+
+        stubExhausted(triggeringStepId = "ci", runStatus = "failed")
+        assertThat(service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader).allowedActions).isEmpty()
+
+        stubExhausted(triggeringStepId = "ci", interactionCycleId = "stale-cycle")
+        assertThat(service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader).allowedActions).isEmpty()
     }
 }

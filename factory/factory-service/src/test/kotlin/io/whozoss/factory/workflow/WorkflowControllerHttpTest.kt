@@ -1529,4 +1529,106 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val error = response.body?.get("error") as? Map<*, *>
         assertThat(error?.get("code")).isEqualTo("ATTEMPT_NOT_FOUND")
     }
+
+    @Test
+    fun `correction-decisions route validates request shape and records an idempotent stop decision`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "corr-http-run")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val workflowId = data(created.body)["workflowId"] as String
+
+        val current = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        val correction = mapOf(
+            "cycleId" to "cycle-http",
+            "status" to "waiting_human",
+            "cycleNumber" to 2,
+            "maxCycles" to 2,
+            "triggeringStepId" to "gate",
+            "returnTargetStepId" to "gate",
+            "resultId" to "res-1",
+        )
+        val execution = mapOf("executionId" to "exec-gate-1", "stepId" to "gate", "executionNumber" to 1, "cycleNumber" to 0, "status" to "failed")
+        val seeded = current.copy(
+            revision = current.revision + 1,
+            instance = current.instance + ("status" to "waiting_human"),
+            projection = current.projection + mapOf(
+                "status" to "waiting_human",
+                "stepExecutions" to listOf(execution),
+                "correction" to correction,
+            ),
+        )
+        assertThat(workflowRepository.updateInstance(scope, namespace, workflowId, current.revision, seeded)).isTrue()
+        workflowRepository.upsertStepState(
+            scope,
+            io.whozoss.factory.workflow.domain.WorkflowStepStateRecord(
+                namespace, workflowId, "gate", 1, "failed", mapOf("execution" to execution),
+            ),
+        )
+        val interaction = io.whozoss.factory.workflow.domain.HumanInteractionRecord(
+            interactionId = "int-corr-http",
+            namespaceId = namespace,
+            workflowId = workflowId,
+            stepId = "gate",
+            interactionType = "correction_exhausted",
+            status = "waiting",
+            revision = 1,
+            payload = mapOf("executionId" to "exec-gate-1", "correction" to mapOf("cycleId" to "cycle-http")),
+        )
+        service.listInteractions(scope, namespace, workflowId, openOnly = true)
+        val interactionRepo = org.springframework.test.util.ReflectionTestUtils.getField(service, "interactionRepository")
+            as io.whozoss.factory.workflow.persistence.HumanInteractionRepository
+        interactionRepo.insert(scope, interaction)
+
+        val url = "/api/factory/workflows/$workflowId/correction-decisions"
+        val validBody = mapOf(
+            "namespaceId" to namespace,
+            "interactionId" to "int-corr-http",
+            "expectedRevision" to seeded.revision,
+            "decision" to "stop_correction",
+        )
+
+        // Missing Idempotency-Key -> 400 INVALID_REQUEST
+        val missingKey = restTemplate.exchange(url, HttpMethod.POST, HttpEntity(validBody, headers()), jsonType())
+        assertError(missingKey, HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
+
+        // Unknown field -> 400 INVALID_REQUEST
+        val unknownField = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody + ("unknown" to true), headers().apply { set("Idempotency-Key", "corr-k1") }),
+            jsonType(),
+        )
+        assertError(unknownField, HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
+
+        // Unknown interaction -> 404 INTERACTION_NOT_FOUND
+        val unknownInteraction = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody + ("interactionId" to "missing-int"), headers().apply { set("Idempotency-Key", "corr-k2") }),
+            jsonType(),
+        )
+        assertError(unknownInteraction, HttpStatus.NOT_FOUND, "INTERACTION_NOT_FOUND")
+
+        // Valid Stop decision -> 200 idempotent=false, then replay -> 200 idempotent=true
+        val first = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody, headers().apply { set("Idempotency-Key", "corr-stop-key") }),
+            jsonType(),
+        )
+        assertThat(first.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(first.body)).containsEntry("decision", "stop_correction")
+            .containsEntry("status", "failed")
+            .containsEntry("idempotent", false)
+
+        val replay = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody, headers().apply { set("Idempotency-Key", "corr-stop-key") }),
+            jsonType(),
+        )
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true)
+    }
 }

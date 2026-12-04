@@ -1,7 +1,14 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, CorrectionDecision, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionDecision,
+  GetActionsResponse,
+  ParentRunDetail,
+  WorkflowBlocker,
+} from './models'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -633,10 +640,19 @@ export class FactoryApiService {
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
   }
 
-  decideCorrection(workflowId: string, payload: CorrectionDecisionRequest, idempotencyKey: string): Observable<CorrectionDecisionResponse> {
+  decideCorrection(
+    workflowId: string,
+    payload: CorrectionDecisionRequest,
+    idempotencyKey: string
+  ): Observable<CorrectionDecisionResponse> {
     const namespaceId = requireNamespaceId(payload.namespaceId)
-    return this.post<CorrectionDecisionResponse>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
-      { ...payload, namespaceId }, namespaceId, undefined, idempotencyKey)
+    return this.post<CorrectionDecisionResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
   }
 
   /**

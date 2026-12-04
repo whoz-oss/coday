@@ -236,20 +236,32 @@ interface SpringDataNeo4jWorkflowStepStateRepository : Neo4jRepository<WorkflowS
         @Param("limit") limit: Int,
     ): List<WorkflowStepStateNode>
 
-    /** Locks before testing the revision so a concurrent claim cannot be overwritten. */
+    /**
+     * Locks the node BEFORE testing the revision and the status, so a concurrent claim cannot be overwritten: the
+     * predicate is evaluated under the write lock, on the latest committed value. The revision is incremented in the
+     * database. `casLockedAt` is a technical property that nothing reads.
+     */
     @Query(
         """
         MATCH (s:WorkflowStepState {id: ${'$'}id})
         SET s.casLockedAt = ${'$'}updatedAt
         WITH s
-        WHERE s.revision = ${'$'}expectedRevision AND s.status IN ${'$'}fromStatuses
-        SET s.status = 'blocked', s.payload = ${'$'}payload, s.revision = s.revision + 1, s.updatedAt = ${'$'}updatedAt
+        WHERE s.revision = ${'$'}expectedRevision AND s.status IN ${'$'}expectedStatuses
+        SET s.status = ${'$'}status,
+            s.payload = ${'$'}payload,
+            s.revision = s.revision + 1,
+            s.updatedAt = ${'$'}updatedAt
         RETURN count(s) AS updated
         """,
     )
-    fun blockIfUnchanged(@Param("id") id: String, @Param("expectedRevision") expectedRevision: Int,
-        @Param("fromStatuses") fromStatuses: List<String>, @Param("payload") payload: String,
-        @Param("updatedAt") updatedAt: Instant): Long
+    fun replaceIfUnchanged(
+        @Param("id") id: String,
+        @Param("expectedRevision") expectedRevision: Int,
+        @Param("expectedStatuses") expectedStatuses: List<String>,
+        @Param("status") status: String,
+        @Param("payload") payload: String,
+        @Param("updatedAt") updatedAt: Instant,
+    ): Long
 
     /** Compare-and-swaps a step status at [expectedRevision], incrementing it. */
     @Query(

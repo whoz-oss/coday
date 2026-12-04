@@ -1708,9 +1708,17 @@ describe('FactoryStore', () => {
   })
 
   describe('correction decision', () => {
-    const intent = { interactionId: 'i', stepId: 'build', expectedRevision: 7, decision: 'continue_correction' as const, guidance: ' focus ' }
+    const intent = {
+      interactionId: 'i',
+      stepId: 'build',
+      expectedRevision: 7,
+      decision: 'continue_correction' as const,
+      guidance: ' focus ',
+    }
+
     it('guards concurrent requests and reuses the key after transport failure', () => {
-      flushInitialWorkflows([snapshot]); flushEnrichment()
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
       store.decideCorrection('wf-1', intent)
       store.decideCorrection('wf-1', intent)
       const requests = http.match((r) => r.url.endsWith('/wf-1/correction-decisions'))
@@ -1722,16 +1730,64 @@ describe('FactoryStore', () => {
       const replay = http.expectOne((r) => r.url.endsWith('/wf-1/correction-decisions'))
       expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
       replay.flush({ data: {} })
-      flushRunEnrichment('wf-1', false); flushInitialWorkflows([])
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
     })
-    it('rejects oversized guidance and refreshes on conflict', () => {
-      flushInitialWorkflows([snapshot]); flushEnrichment()
+
+    it('refuses oversized guidance locally and tells the operator', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
       store.decideCorrection('wf-1', { ...intent, guidance: 'x'.repeat(4001) })
       http.expectNone((r) => r.url.endsWith('/correction-decisions'))
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      expect(store.correctionDecisionFeedback()).toEqual({
+        stepId: 'build',
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+    })
+
+    it('tells the operator when the run namespace is unknown instead of failing silently', () => {
+      store.decideCorrection('unknown-run', intent)
+      http.expectNone((r) => r.url.endsWith('/correction-decisions'))
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      expect(store.correctionDecisionFeedback()).toEqual({
+        stepId: 'build',
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      http.match((r) => r.url === '/api/agentos/api/namespaces')
+    })
+
+    it('sends the guidance only with continue_correction', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.decideCorrection('wf-1', { ...intent, decision: 'stop_correction' })
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(request.request.body).toEqual({
+        namespaceId: 'ns-1',
+        interactionId: 'i',
+        expectedRevision: 7,
+        decision: 'stop_correction',
+      })
+      request.flush({ data: {} })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('clears a previous feedback, then shows the conflict and refreshes on a 409', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.correctionDecisionFeedback.set({ stepId: 'build', kind: 'error', message: 'old' })
       store.decideCorrection('wf-1', intent)
-      http.expectOne((r) => r.url.endsWith('/correction-decisions')).flush({ error: { code: 'REVISION_CONFLICT' } }, { status: 409, statusText: 'Conflict' })
+      expect(store.correctionDecisionFeedback()).toBeNull()
+      http
+        .expectOne((r) => r.url.endsWith('/correction-decisions'))
+        .flush({ error: { code: 'REVISION_CONFLICT' } }, { status: 409, statusText: 'Conflict' })
       expect(store.correctionDecisionFeedback()?.kind).toBe('conflict')
-      flushRunEnrichment('wf-1', false); flushInitialWorkflows([])
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
     })
   })
 
