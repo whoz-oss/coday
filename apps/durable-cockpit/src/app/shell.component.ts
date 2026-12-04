@@ -155,6 +155,12 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
     .layout .page {
       min-width: 0;
     }
+    .layout dc-supervisor-drawer {
+      min-width: 0;
+      position: sticky;
+      top: 61px;
+      height: calc(100vh - 61px);
+    }
     .agent-toggle {
       position: relative;
     }
@@ -176,6 +182,10 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
     @media (max-width: 960px) {
       .layout.with-drawer {
         display: block;
+      }
+      .layout dc-supervisor-drawer {
+        position: static;
+        height: auto;
       }
     }
     @media (max-width: 760px) {

@@ -12,8 +12,11 @@ import {
 import { DatePipe, NgTemplateOutlet } from '@angular/common'
 import {
   DEFAULT_DRAWER_WIDTH,
+  DEFAULT_PROMPT_HEIGHT,
   MAX_DRAWER_WIDTH,
+  MAX_PROMPT_HEIGHT,
   MIN_DRAWER_WIDTH,
+  MIN_PROMPT_HEIGHT,
   SupervisorDrawerService,
 } from './supervisor-drawer.service'
 import { NarrativeBlock, NarrativeRun, formatDuration, formatTokens, narrativeBlocks, toolCallIcon } from './narrative'
@@ -125,33 +128,7 @@ import { DiffRow, diffLines } from './field-diff'
             }
             @if (e.narrative) {
               <div class="narrative">
-                @for (b of blocks(e); track $index) {
-                  @if (b.kind === 'list') {
-                    <ul>
-                      @for (item of listItems(b); track $index) {
-                        <li>
-                          @for (r of item; track $index) {
-                            @if (r.bold) {
-                              <b>{{ r.text }}</b>
-                            } @else {
-                              {{ r.text }}
-                            }
-                          }
-                        </li>
-                      }
-                    </ul>
-                  } @else {
-                    <p>
-                      @for (r of paragraphRuns(b); track $index) {
-                        @if (r.bold) {
-                          <b>{{ r.text }}</b>
-                        } @else {
-                          {{ r.text }}
-                        }
-                      }
-                    </p>
-                  }
-                }
+                <ng-container *ngTemplateOutlet="markdownBlocks; context: { $implicit: blocks(e) }" />
               </div>
             }
           </section>
@@ -179,7 +156,13 @@ import { DiffRow, diffLines } from './field-diff'
                           ? 'Agent'
                           : 'Supervisor'
                   }}</span>
-                  <span class="msg-text">{{ item.message.content }}</span>
+                  @if (item.message.role === 'user') {
+                    <span class="msg-text">{{ item.message.content }}</span>
+                  } @else {
+                    <div class="msg-md">
+                      <ng-container *ngTemplateOutlet="markdownBlocks; context: { $implicit: textBlocks(item.message.content) }" />
+                    </div>
+                  }
                 </div>
               }
             }
@@ -409,6 +392,67 @@ import { DiffRow, diffLines } from './field-diff'
         }
       </div>
 
+      <ng-template #markdownBlocks let-items>
+        @for (b of items; track $index) {
+          @if (b.kind === 'list') {
+            <ul>
+              @for (item of listItems(b); track $index) {
+                <li>
+                  <ng-container *ngTemplateOutlet="inlineRuns; context: { $implicit: item }" />
+                </li>
+              }
+            </ul>
+          } @else if (b.kind === 'table') {
+            <div class="md-table-wrap">
+              <table class="md-table">
+                <thead>
+                  <tr>
+                    @for (h of tableHeaders(b); track $index) {
+                      <th>
+                        <ng-container *ngTemplateOutlet="inlineRuns; context: { $implicit: h }" />
+                      </th>
+                    }
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of tableRows(b); track $index) {
+                    <tr>
+                      @for (cell of row; track $index) {
+                        <td>
+                          <ng-container *ngTemplateOutlet="inlineRuns; context: { $implicit: cell }" />
+                        </td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else if (b.kind === 'code') {
+            <pre class="md-code"><code>{{ codeText(b) }}</code></pre>
+          } @else if (b.kind === 'heading') {
+            <p class="md-heading">
+              <ng-container *ngTemplateOutlet="inlineRuns; context: { $implicit: headingRuns(b) }" />
+            </p>
+          } @else {
+            <p>
+              <ng-container *ngTemplateOutlet="inlineRuns; context: { $implicit: paragraphRuns(b) }" />
+            </p>
+          }
+        }
+      </ng-template>
+
+      <ng-template #inlineRuns let-runs>
+        @for (r of runs; track $index) {
+          @if (r.code) {
+            <code>{{ r.text }}</code>
+          } @else if (r.bold) {
+            <b>{{ r.text }}</b>
+          } @else {
+            {{ r.text }}
+          }
+        }
+      </ng-template>
+
       <ng-template #toolGroupCard let-groupId="groupId" let-calls="calls">
         @let summary = toolGroupSummary(calls);
         <div class="tool-group" [class]="'tool-group ' + summary.status">
@@ -465,9 +509,25 @@ import { DiffRow, diffLines } from './field-diff'
       </ng-template>
 
       <footer class="prompt">
+        <div
+          class="prompt-resize-handle"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize message input height"
+          tabindex="0"
+          [attr.aria-valuemin]="minPromptHeight"
+          [attr.aria-valuemax]="maxPromptHeight"
+          [attr.aria-valuenow]="drawer.promptHeight()"
+          title="Drag to resize input height (double-click to reset)"
+          (pointerdown)="startPromptResize($event)"
+          (dblclick)="resetPromptHeight()"
+          (keydown.arrowUp)="nudgePromptHeight(24, $event)"
+          (keydown.arrowDown)="nudgePromptHeight(-24, $event)"
+        ></div>
         <textarea
-          class="input"
+          class="input prompt-input"
           rows="3"
+          [style.height.px]="drawer.promptHeight()"
           aria-label="Message to the supervisor agent"
           placeholder="Ask about the runs, or tell the agent how to sequence..."
           [value]="draft()"
@@ -501,7 +561,12 @@ import { DiffRow, diffLines } from './field-diff'
               }
             </select>
           </label>
-          <button class="btn btn-primary btn-sm" (click)="send()" [disabled]="!draft().trim() || drawer.sending()">
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            (click)="send()"
+            [disabled]="!draft().trim() || drawer.sending()"
+          >
             {{ drawer.sending() ? 'Sending…' : 'Send' }}
           </button>
         </div>
@@ -511,13 +576,15 @@ import { DiffRow, diffLines } from './field-diff'
   styles: `
     :host {
       display: block;
+      height: 100%;
+      min-width: 0;
     }
     .drawer {
-      position: sticky;
-      top: 61px;
+      position: relative;
       display: flex;
       flex-direction: column;
-      height: calc(100vh - 61px);
+      height: 100%;
+      min-height: 0;
       border-left: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
       background: var(--color-bg, #f2f2f3);
     }
@@ -554,6 +621,7 @@ import { DiffRow, diffLines } from './field-diff'
     }
     .feed {
       flex: 1;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -922,11 +990,56 @@ import { DiffRow, diffLines } from './field-diff'
       color: var(--color-text-secondary, #5c5c5f);
     }
     .narrative p,
-    .narrative ul {
+    .narrative ul,
+    .msg-md p,
+    .msg-md ul {
       margin: 4px 0;
     }
-    .narrative ul {
+    .narrative ul,
+    .msg-md ul {
       padding-left: 18px;
+    }
+    .msg-md {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+    }
+    .md-heading {
+      font-weight: 700;
+      margin-top: 8px;
+    }
+    .md-code {
+      margin: 4px 0;
+      padding: 8px 10px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      border-radius: var(--radius-sm, 0);
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.05));
+      font-size: 11.5px;
+      overflow-x: auto;
+    }
+    .md-table-wrap {
+      overflow-x: auto;
+      margin: 4px 0;
+    }
+    .md-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .md-table th,
+    .md-table td {
+      padding: 4px 8px;
+      border: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      text-align: left;
+      vertical-align: top;
+    }
+    .md-table th {
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.06));
+      font-family: var(--font-heading, ui-monospace, monospace);
+      font-size: 11px;
+      font-weight: 600;
     }
     .chat {
       display: grid;
@@ -937,34 +1050,72 @@ import { DiffRow, diffLines } from './field-diff'
     .msg {
       display: grid;
       gap: 2px;
+      min-width: 0;
       overflow-wrap: anywhere;
+    }
+    .msg.user .msg-text {
       white-space: pre-wrap;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm, 0);
+      background: var(--color-accent-100, #eef6ff);
     }
     .msg-role {
       font-size: 11px;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }
-    .msg.user .msg-text {
-      padding: 6px 10px;
-      background: var(--color-accent-100, #eef6ff);
-    }
     .empty-feed {
       margin: 0;
     }
     .prompt {
+      position: relative;
+      flex: none;
       display: grid;
       gap: 8px;
       padding: 12px 14px;
       border-top: 1px solid var(--color-divider, rgba(29, 31, 32, 0.16));
+      background: var(--color-bg, #f2f2f3);
     }
-    .prompt textarea {
+    .prompt-resize-handle {
+      position: absolute;
+      top: -4px;
+      right: 0;
+      left: 0;
+      z-index: 5;
+      height: 8px;
+      cursor: row-resize;
+      touch-action: none;
+      transition: background 120ms ease;
+    }
+    .prompt-resize-handle::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      width: 36px;
+      height: 2px;
+      transform: translateX(-50%);
+      border-radius: 2px;
+      background: var(--color-divider, rgba(29, 31, 32, 0.25));
+    }
+    .prompt-resize-handle:hover,
+    .prompt-resize-handle:focus-visible,
+    .drawer.resizing .prompt-resize-handle {
+      background: color-mix(in srgb, var(--color-accent, #5980a6) 35%, transparent);
+      outline: none;
+    }
+    .prompt-input {
       width: 100%;
+      min-height: 56px;
+      max-height: 50vh;
+      overflow-y: auto;
+      resize: vertical;
     }
     .prompt-foot {
       display: flex;
       align-items: center;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 8px 10px;
     }
     .prompt-foot select {
       width: auto;
@@ -992,6 +1143,8 @@ export class SupervisorDrawerComponent implements OnDestroy {
   protected readonly resizing = signal(false)
   protected readonly minWidth = MIN_DRAWER_WIDTH
   protected readonly maxWidth = MAX_DRAWER_WIDTH
+  protected readonly minPromptHeight = MIN_PROMPT_HEIGHT
+  protected readonly maxPromptHeight = MAX_PROMPT_HEIGHT
 
   /** Ids of the tool groups the user expanded (collapsed by default). */
   protected readonly expandedToolGroups = signal<Set<string>>(new Set())
@@ -1083,12 +1236,32 @@ export class SupervisorDrawerComponent implements OnDestroy {
     return narrativeBlocks(entry.narrative)
   }
 
+  protected textBlocks(content: string): NarrativeBlock[] {
+    return narrativeBlocks(content)
+  }
+
   protected listItems(block: NarrativeBlock): NarrativeRun[][] {
     return block.kind === 'list' ? block.items : []
   }
 
   protected paragraphRuns(block: NarrativeBlock): NarrativeRun[] {
     return block.kind === 'paragraph' ? block.runs : []
+  }
+
+  protected headingRuns(block: NarrativeBlock): NarrativeRun[] {
+    return block.kind === 'heading' ? block.runs : []
+  }
+
+  protected tableHeaders(block: NarrativeBlock): NarrativeRun[][] {
+    return block.kind === 'table' ? block.headers : []
+  }
+
+  protected tableRows(block: NarrativeBlock): NarrativeRun[][][] {
+    return block.kind === 'table' ? block.rows : []
+  }
+
+  protected codeText(block: NarrativeBlock): string {
+    return block.kind === 'code' ? block.code : ''
   }
 
   protected promptDraft(eventId: string): string {
@@ -1281,6 +1454,41 @@ export class SupervisorDrawerComponent implements OnDestroy {
   protected nudgeWidth(delta: number, event: Event): void {
     event.preventDefault()
     this.drawer.setWidth(this.drawer.width() + delta)
+  }
+
+  protected startPromptResize(event: PointerEvent): void {
+    if (event.button !== 0) return
+    event.preventDefault()
+    this.stopResize()
+    this.resizing.set(true)
+
+    const startY = event.clientY
+    const startHeight = this.drawer.promptHeight()
+    const onMove = (e: PointerEvent): void => {
+      this.drawer.setPromptHeight(startHeight + (startY - e.clientY))
+    }
+    const onUp = (): void => {
+      this.stopResize()
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    this.cleanupResize = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      this.resizing.set(false)
+    }
+  }
+
+  protected resetPromptHeight(): void {
+    this.drawer.setPromptHeight(DEFAULT_PROMPT_HEIGHT)
+  }
+
+  protected nudgePromptHeight(delta: number, event: Event): void {
+    event.preventDefault()
+    this.drawer.setPromptHeight(this.drawer.promptHeight() + delta)
   }
 
   ngOnDestroy(): void {
