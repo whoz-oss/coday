@@ -75,9 +75,9 @@ class UserExternalIdRunIntegrationUnitSpec : StringSpec() {
             val plain = config("plain", null)
             val configs =
                 listOf(
-                    config("a", """{"id":"{{USER_EXTERNAL_ID}}"}""),
+                    config("a", """{"id":"{{USER_EXTERNAL_ID}}"}"""),
                     plain,
-                    config("b", """{"id":"{{USER_EXTERNAL_ID}}"}""),
+                    config("b", """{"id":"{{USER_EXTERNAL_ID}}"}"""),
                 )
 
             val result = customizer.customize(configs, run)
@@ -89,7 +89,7 @@ class UserExternalIdRunIntegrationUnitSpec : StringSpec() {
 
         "a preview folds user and deployment tokens and keeps the externalId as written" {
             every { userService.findById(userId) } returns User(externalId = " alice@example.com ")
-            val configs = listOf(config("factory", """{"url":"{{FACTORY_URL}}", "id":"{{USER_EXTERNAL_ID}}"}""))
+            val configs = listOf(config("factory", """{"url":"{{FACTORY_URL}}", "id":"{{USER_EXTERNAL_ID}}"}"""))
             val chain =
                 listOf(
                     customizer,
@@ -104,14 +104,14 @@ class UserExternalIdRunIntegrationUnitSpec : StringSpec() {
         }
 
         "no user drops only carriers without a lookup" {
-            val configs = listOf(config("a", null), config("b", """{"id":"{{USER_EXTERNAL_ID}}"}""), config("c", null))
+            val configs = listOf(config("a", null), config("b", """{"id":"{{USER_EXTERNAL_ID}}"}"""), config("c", null))
 
             customizer.customize(configs, AgentExecutionContext(namespaceId = namespaceId)).map { it.name } shouldBe listOf("a", "c")
             verify(exactly = 0) { userService.findById(any()) }
         }
 
         "unknown, blank and failing users drop only carriers on runs and previews" {
-            val configs = listOf(config("a", null), config("b", """{"id":"{{USER_EXTERNAL_ID}}"}""), config("c", null))
+            val configs = listOf(config("a", null), config("b", """{"id":"{{USER_EXTERNAL_ID}}"}"""), config("c", null))
             every { userService.findById(userId) } returns null
             customizer.customize(configs, run).map { it.name } shouldBe listOf("a", "c")
             every { userService.findById(userId) } returns User(externalId = "  ")
