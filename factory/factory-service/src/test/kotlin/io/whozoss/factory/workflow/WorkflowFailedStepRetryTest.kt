@@ -18,8 +18,10 @@ import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.capability.FailedAttemptSummary
 import io.whozoss.factory.capability.NeedsResearchRouter
+import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowBlockerCodes
@@ -68,6 +70,7 @@ class WorkflowFailedStepRetryTest {
     private val results = mockk<AgentStepResultService>()
     private val submissions = mockk<SessionRunSubmissionService>()
     private val router = mockk<NeedsResearchRouter>()
+    private val occupancyService = mockk<WorktreeExecutionOccupancyService>()
     private val idempotency = InMemoryIdempotency()
 
     private val service = WorkflowService(
@@ -82,6 +85,7 @@ class WorkflowFailedStepRetryTest {
         needsResearchRouter = router,
         idempotencyRepository = idempotency,
         objectMapper = mapper,
+        worktreeExecutionOccupancyService = occupancyService,
     )
 
     private class InMemoryIdempotency : IdempotencyRepository {
@@ -447,6 +451,180 @@ class WorkflowFailedStepRetryTest {
         assertThat(updatedInstance).isEmpty()
         assertThat(upserts).isEmpty()
         verify(exactly = 0) { evidenceRepository.append(scope, namespace, workflowId, any()) }
+    }
+
+    @Test
+    fun `code retry refuses prepare-work-branch stale revision sealed runs and outcome ledger mismatches without writing`() {
+        val codeStatuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)
+        val firstCodeExec = OutcomeExecutionLedger.entry(workflowId, "C", 1, 1, null) + ("status" to "failed")
+        val firstCodeExecId = firstCodeExec["executionId"] as String
+
+        fun assertNothingWritten() {
+            assertThat(routerCalls).isZero()
+            assertThat(updatedInstance).isEmpty()
+            assertThat(upserts).isEmpty()
+            assertThat(published).isEmpty()
+            assertThat(idempotency.store).isEmpty()
+            verify(exactly = 0) { evidenceRepository.append(scope, namespace, workflowId, any()) }
+            verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
+        }
+
+        // 1. Sealed runs (completed and cancelled) and exhausted correction budget
+        for (sealed in listOf(WorkflowStatuses.COMPLETED, WorkflowStatuses.CANCELLED)) {
+            stubHappyPath(instance(runStatus = sealed, statuses = codeStatuses))
+            assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-sealed-$sealed") })
+                .isEqualTo(WorkflowErrorCodes.WORKFLOW_SEALED)
+        }
+        val exhaustedOutcome = instance(
+            runStatus = WorkflowStatuses.FAILED,
+            statuses = codeStatuses,
+            extraProjection = mapOf("stepExecutions" to listOf(firstCodeExec), "correction" to mapOf("status" to "waiting_human")),
+        )
+        stubHappyPath(exhaustedOutcome)
+        assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-exhausted") })
+            .isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+
+        // 2. Stale expectedRevision
+        stubHappyPath(instance(statuses = codeStatuses))
+        assertThat(errorCodeOf { retry(stepId = "C", revision = 6, context = null, key = "k-rev") })
+            .isEqualTo(WorkflowErrorCodes.REVISION_CONFLICT)
+
+        // 3. prepare-work-branch
+        stubHappyPath(instance(statuses = codeStatuses))
+        every { repository.findDefinition(scope, "wf-type", "1") } returns definition.copy(
+            definition = mapOf(
+                "steps" to listOf(
+                    step("A"), step("B", "A"),
+                    mapOf(
+                        "id" to "C", "name" to "Step C",
+                        "responsibility" to mapOf("kind" to "code", "name" to PREPARE_WORK_BRANCH),
+                        "dependsOn" to listOf("B"),
+                    ),
+                ),
+            ),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns listOf(codeFailure("BRANCH_PREP_FAILED"))
+        assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-branch") })
+            .isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+
+        // 4. Stale outcome ledger vs durable state
+        val outcomeInstance = instance(
+            statuses = codeStatuses,
+            extraProjection = mapOf("stepExecutions" to listOf(firstCodeExec, firstCodeExec + ("executionId" to "exec-2"))),
+        )
+        stubHappyPath(outcomeInstance)
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            state("C", WorkflowStatuses.FAILED).copy(payload = mapOf("execution" to firstCodeExec)),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns
+            listOf(codeFailure("POLL_TIMEOUT_EXCEEDED", executionId = firstCodeExecId))
+        assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-stale-ledger") })
+            .isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+
+        // 5. Failure from another execution
+        val currentOutcomeInstance = instance(
+            statuses = codeStatuses,
+            extraProjection = mapOf("stepExecutions" to listOf(firstCodeExec)),
+        )
+        stubHappyPath(currentOutcomeInstance)
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            state("C", WorkflowStatuses.FAILED).copy(payload = mapOf("execution" to firstCodeExec)),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns
+            listOf(codeFailure("POLL_TIMEOUT_EXCEEDED", executionId = "older-execution"))
+        assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-other-exec") })
+            .isEqualTo(WorkflowErrorCodes.INTERACTION_STALE)
+
+        assertNothingWritten()
+    }
+
+    @Test
+    fun `code retry refuses CI_CHECKS_FAILED under fail return without writing and allows it under fail block`() {
+        val codeStatuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)
+        val firstCodeExec = OutcomeExecutionLedger.entry(workflowId, "C", 1, 1, null) + ("status" to "failed")
+        val firstCodeExecId = firstCodeExec["executionId"] as String
+        fun codeDefinitionWith(action: String) = definition.copy(
+            definition = mapOf(
+                "steps" to listOf(
+                    step("A"), step("B", "A"),
+                    step("C", "B", kind = "code") + (
+                        "outcomeTransitions" to mapOf(
+                            "fail" to if (action == "return") mapOf("action" to action, "target" to "A") else mapOf("action" to action),
+                        )
+                        ),
+                ),
+            ),
+        )
+        val current = instance(statuses = codeStatuses, extraProjection = mapOf("stepExecutions" to listOf(firstCodeExec)))
+        stubHappyPath(current)
+        every { repository.findDefinition(scope, "wf-type", "1") } returns codeDefinitionWith("return")
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            state("C", WorkflowStatuses.FAILED).copy(payload = mapOf("execution" to firstCodeExec)),
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns
+            listOf(codeFailure("CI_CHECKS_FAILED", executionId = firstCodeExecId))
+
+        assertThat(errorCodeOf { retry(stepId = "C", context = null, key = "k-ci-return") })
+            .isEqualTo(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        assertThat(updatedInstance).isEmpty()
+        assertThat(upserts).isEmpty()
+        assertThat(idempotency.store).isEmpty()
+        verify(exactly = 0) { evidenceRepository.append(scope, namespace, workflowId, any()) }
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
+
+        val audit = slot<WorkflowEvidenceItem>()
+        every { repository.findDefinition(scope, "wf-type", "1") } returns codeDefinitionWith("block")
+        every { evidenceRepository.append(scope, namespace, workflowId, capture(audit)) } answers {
+            EvidenceAppendResult.Created(audit.captured)
+        }
+        every { submissions.submit(scope, namespace, workflowId, "/repo", any(), null) } returns
+            SessionRunSubmissionService.SubmissionResult("code-sub", queued = true, idempotent = false, status = "pending")
+
+        val allowed = retry(stepId = "C", context = null, key = "k-ci-block")
+        assertThat(allowed.status).isEqualTo(201)
+        assertThat(audit.captured.facts["previousFailureCode"]).isEqualTo("CI_CHECKS_FAILED")
+    }
+
+    @Test
+    fun `code retry ignores worktree-occupancy items with a forged source or a non-code owner kind`() {
+        stubHappyPath(instance(statuses = defaultStatuses + ("C" to WorkflowStatuses.FAILED)))
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(state("C", WorkflowStatuses.FAILED))
+        val forgedSource = WorkflowEvidenceItem(
+            "occ-forged", namespace, workflowId, "C", CapabilityExecutionService.WORKTREE_OCCUPANCY_EVIDENCE_KIND, "acquired",
+            mapOf("kind" to "factory-control-plane"),
+            mapOf("ownerKind" to "code", "ownerId" to "code:123", "resourceIdentity" to "res-1", "generation" to 1L),
+            null, null,
+        )
+        val nonCodeOwnerKind = WorkflowEvidenceItem(
+            "occ-agent-kind", namespace, workflowId, "C", CapabilityExecutionService.WORKTREE_OCCUPANCY_EVIDENCE_KIND, "acquired",
+            mapOf("kind" to "factory-code-occupancy"),
+            mapOf("ownerKind" to "agent", "ownerId" to "code:123", "resourceIdentity" to "res-1", "generation" to 1L),
+            null, null,
+        )
+        val nonCodeOwnerPrefix = WorkflowEvidenceItem(
+            "occ-agent-prefix", namespace, workflowId, "C", CapabilityExecutionService.WORKTREE_OCCUPANCY_EVIDENCE_KIND, "acquired",
+            mapOf("kind" to "factory-code-occupancy"),
+            mapOf("ownerKind" to "code", "ownerId" to "agent:123", "resourceIdentity" to "res-1", "generation" to 1L),
+            null, null,
+        )
+        every { evidenceRepository.list(scope, namespace, workflowId, "C") } returns listOf(
+            codeFailure("POLL_TIMEOUT_EXCEEDED"),
+            forgedSource,
+            nonCodeOwnerKind,
+            nonCodeOwnerPrefix,
+        )
+        val audit = slot<WorkflowEvidenceItem>()
+        every { evidenceRepository.append(scope, namespace, workflowId, capture(audit)) } answers {
+            EvidenceAppendResult.Created(audit.captured)
+        }
+        every { submissions.submit(scope, namespace, workflowId, "/repo", any(), null) } returns
+            SessionRunSubmissionService.SubmissionResult("code-sub", queued = true, idempotent = false, status = "pending")
+
+        val result = retry(stepId = "C", context = null, key = "k-untrusted-occ")
+
+        assertThat(result.status).isEqualTo(201)
+        assertThat(audit.captured.facts).doesNotContainKey("occupancyReconciliation")
+        verify(exactly = 0) { occupancyService.releaseCodeOwnerInCurrentTransaction(any(), any(), any(), any()) }
     }
 
     private val firstExecution = OutcomeExecutionLedger.entry(workflowId, "A", 1, 1, null) + ("status" to "failed")

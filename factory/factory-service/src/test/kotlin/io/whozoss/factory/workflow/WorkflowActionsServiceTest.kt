@@ -7,6 +7,7 @@ import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
+import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
 import io.whozoss.factory.error.FactoryException
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
@@ -301,6 +302,102 @@ class WorkflowActionsServiceTest {
         val exhausted = managed.copy(instance = managed.instance + ("status" to "waiting_human"),
             projection = managed.projection + ("correction" to mapOf("status" to "waiting_human")))
         assertThat(read(exhausted).allowedActions).isEmpty()
+    }
+
+    @Test
+    fun `code step retry action is offered for eligible failures and withheld for ineligible or untrusted states`() {
+        val ciStep = mapOf(
+            "id" to "ci",
+            "name" to "CI",
+            "status" to "failed",
+            "responsibility" to mapOf("kind" to "code", "name" to "github-pr-checks"),
+        )
+        val baseInstance = WorkflowInstanceRecord(
+            namespaceId = namespace,
+            workflowId = workflowId,
+            revision = 9,
+            status = "active",
+            creationCommandHash = null,
+            instance = mapOf(
+                "status" to "failed",
+                "workflowType" to "wf-type",
+                "definitionVersion" to "1",
+                "definitionHash" to "hash",
+                "steps" to listOf(mapOf("id" to "ci", "status" to "failed")),
+            ),
+            projection = mapOf("steps" to listOf(ciStep)),
+        )
+        fun definitionFor(stepMap: Map<String, Any?> = ciStep) =
+            WorkflowDefinitionRecord("wf-type", "1", "hash", mapOf("steps" to listOf(stepMap)))
+        fun failureEvidence(
+            code: String,
+            sourceKind: String = "factory-session-sequencer",
+            message: String? = "Timed out waiting for checks",
+        ) = WorkflowEvidenceItem(
+            "ev-ci", namespace, workflowId, "ci", "session-step", "failed",
+            mapOf("kind" to sourceKind),
+            buildMap {
+                put("code", code)
+                if (message != null) put("message", message)
+            },
+            null, null,
+        )
+        fun evaluate(
+            current: WorkflowInstanceRecord = baseInstance,
+            def: WorkflowDefinitionRecord = definitionFor(),
+            evidence: List<WorkflowEvidenceItem> = listOf(failureEvidence("POLL_TIMEOUT_EXCEEDED")),
+            states: List<WorkflowStepStateRecord> = listOf(WorkflowStepStateRecord(namespace, workflowId, "ci", 1, "failed", emptyMap())),
+        ) = run {
+            stubBaseline(steps = listOf(ciStep), instance = current)
+            every { repository.findDefinition(scope, "wf-type", "1") } returns def
+            every { repository.findStepStates(scope, namespace, workflowId) } returns states
+            every { evidenceRepository.list(scope, namespace, workflowId) } returns evidence
+            service.workflowActions(scope, namespace, workflowId, true, reader)
+        }
+
+        // Eligible code failure: offers retry with stepKind = code and instance revision, and blocker details = failure code
+        val eligible = evaluate()
+        val retry = eligible.allowedActions.single { it.type == WorkflowActionTypes.RETRY }
+        assertThat(retry.stepId).isEqualTo("ci")
+        assertThat(retry.stepKind).isEqualTo("code")
+        assertThat(retry.expectedRevision).isEqualTo(9)
+        val blocker = eligible.blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED && it.stepId == "ci" }
+        assertThat(blocker.details).isEqualTo("POLL_TIMEOUT_EXCEEDED")
+        assertThat(blocker.message).contains("POLL_TIMEOUT_EXCEEDED", "Timed out waiting for checks")
+
+        // Withheld for a running run
+        assertThat(evaluate(current = baseInstance.copy(instance = baseInstance.instance + ("status" to "running"))).allowedActions).isEmpty()
+
+        // Withheld for a parent Run fragment
+        assertThat(evaluate(current = baseInstance.copy(instance = baseInstance.instance + ("runId" to "run-1"))).allowedActions).isEmpty()
+
+        // Withheld for prepare-work-branch
+        val branchStep = ciStep + ("responsibility" to mapOf("kind" to "code", "name" to PREPARE_WORK_BRANCH))
+        assertThat(evaluate(def = definitionFor(branchStep)).allowedActions).isEmpty()
+
+        // Withheld for red CI under fail.return, but allowed under fail.block
+        val returnStep = ciStep + ("outcomeTransitions" to mapOf("fail" to mapOf("action" to "return", "target" to "ci")))
+        assertThat(evaluate(def = definitionFor(returnStep), evidence = listOf(failureEvidence("CI_CHECKS_FAILED"))).allowedActions).isEmpty()
+        val blockStep = ciStep + ("outcomeTransitions" to mapOf("fail" to mapOf("action" to "block")))
+        assertThat(evaluate(def = definitionFor(blockStep), evidence = listOf(failureEvidence("CI_CHECKS_FAILED"))).allowedActions)
+            .extracting("stepKind").containsExactly("code")
+
+        // Withheld for exhausted correction budget
+        val exhausted = baseInstance.copy(projection = baseInstance.projection + ("correction" to mapOf("status" to "waiting_human")))
+        assertThat(evaluate(current = exhausted).allowedActions).isEmpty()
+
+        // Withheld for an oracle-gated failure, and its blocker keeps the generic text without details
+        for (oracleCode in listOf("VERIFICATION_PASSED", "CI_CHECKS_PASSED")) {
+            val oracleGated = evaluate(evidence = listOf(failureEvidence(oracleCode, message = "Oracle failed afterwards")))
+            assertThat(oracleGated.allowedActions).isEmpty()
+            val genericBlocker = oracleGated.blockers.single { it.code == WorkflowBlockerCodes.ATTEMPT_FAILED && it.stepId == "ci" }
+            assertThat(genericBlocker.message).isEqualTo("Step 'ci' failed.")
+            assertThat(genericBlocker.details).isNull()
+        }
+
+        // Withheld when the failed session-step was posted through the public evidence route (untrusted source)
+        val publicEvidence = evaluate(evidence = listOf(failureEvidence("POLL_TIMEOUT_EXCEEDED", sourceKind = "factory-control-plane")))
+        assertThat(publicEvidence.allowedActions).isEmpty()
     }
 
     @Test
