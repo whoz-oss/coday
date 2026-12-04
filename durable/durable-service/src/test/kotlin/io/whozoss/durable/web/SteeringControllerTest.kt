@@ -53,12 +53,19 @@ class SteeringControllerTest {
             post("$base/watches/propose").contentType(MediaType.APPLICATION_JSON).content(proposal),
             post("$base/watches").contentType(MediaType.APPLICATION_JSON).content(proposal),
             post("$base/watches/w1/start"),
+            post("$base/watches/w1/stop"),
             post("$base/watches/w1/sweeps"),
             post("$base/watches/w1/rules").contentType(MediaType.APPLICATION_JSON).content("{}"),
+            post("$base/watches/w1/workflow").contentType(MediaType.APPLICATION_JSON).content("""{"workflowType":"bug-fix"}"""),
             get("$base/watches"),
             get("$base/watches/w1"),
             get("$base/watches/w1/items"),
             get("$base/items/i1"),
+            post("$base/items/i1/attach-run").contentType(MediaType.APPLICATION_JSON).content("""{"workflowId":"wf-1"}"""),
+            post("$base/items/i1/resolve").contentType(MediaType.APPLICATION_JSON).content("{}"),
+            post("$base/items/i1/reopen"),
+            post("$base/cases").contentType(MediaType.APPLICATION_JSON).content("""{"namespaceId":"$NS","agentName":"Archay","prompt":"hi"}"""),
+            get("$base/cases/c1?namespaceId=$NS"),
         ).forEach { request ->
             assertEquals(401, mvc.perform(request).andReturn().response.status, request.toString())
             assertEquals(401, mvc.perform(request.header("Authorization", "Bearer stranger")).andReturn().response.status)
@@ -151,17 +158,22 @@ class SteeringControllerTest {
     }
 
     @Test
-    fun `a stopped watch is not resumed by the agent, 409`() {
+    fun `stop and start pause and resume a watch through the steering API`() {
         create()
         val id = f.watches.items.keys.single()
-        mvc.perform(post("$base/watches/$id/start").header("Authorization", "Bearer alice-secret"))
-        f.watchService.stop(id)
+        val auth = "Bearer alice-secret"
+        assertEquals(200, mvc.perform(post("$base/watches/$id/start").header("Authorization", auth)).andReturn().response.status)
+        assertEquals(io.whozoss.durable.domain.WatchStatus.ACTIVE, f.watches.findById(id)!!.status)
 
-        assertEquals(409, mvc.perform(post("$base/watches/$id/start").header("Authorization", "Bearer alice-secret")).andReturn().response.status)
+        assertEquals(200, mvc.perform(post("$base/watches/$id/stop").header("Authorization", auth)).andReturn().response.status)
+        assertEquals(io.whozoss.durable.domain.WatchStatus.PAUSED, f.watches.findById(id)!!.status)
+
+        assertEquals(200, mvc.perform(post("$base/watches/$id/start").header("Authorization", auth)).andReturn().response.status)
+        assertEquals(io.whozoss.durable.domain.WatchStatus.ACTIVE, f.watches.findById(id)!!.status)
     }
 
     @Test
-    fun `no stop, delete, cancel, resume or general update is reachable`() {
+    fun `no delete, cancel or general update is reachable`() {
         create()
         val id = f.watches.items.keys.single()
         val auth = "Bearer alice-secret"
@@ -169,14 +181,12 @@ class SteeringControllerTest {
             delete("$base/watches/$id"),
             put("$base/watches/$id").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"x\"}"),
             patch("$base/watches/$id").contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PAUSED\"}"),
-            post("$base/watches/$id/stop"),
             post("$base/watches/$id/pause"),
             post("$base/watches/$id/resume"),
             post("$base/watches/$id/cancel"),
             post("$base/watches/$id/delete"),
             post("$base/watches/$id/refresh-sources"),
             post("$base/items/x/mute"),
-            post("$base/items/x/resolve"),
             delete("$base/items/x"),
         )
         attempts.forEach { request ->

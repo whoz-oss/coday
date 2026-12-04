@@ -17,26 +17,33 @@
 # (no authSettingName; only answered by a coday-durable started with DURABLE_LOCAL_STEERING=true).
 name: "CODAY_DURABLE_STEERING"
 integrationType: "HTTP_API"
-description: "coday-durable steering: inspect_source, propose_watch, create_watch, start_watch, update_watch_rules, sweep_watch, list_watches, get_watch, list_items, get_item. No stop / delete / cancel."
+description: "coday-durable steering: watches (inspect, propose, create, start, stop, rules, workflow, sweep, list, get), items (list, get, sequence, attach_run, reset_item_workflow, resolve, reopen), and cross-namespace case dispatch (dispatch_case, get_dispatched_case). No delete."
 authSettingName: "CODAY_DURABLE_STEERING_TOKEN"
 parameters:
   spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
   baseUrl: "http://localhost:8142"
-  # create_watch / start_watch / update_watch_rules / sweep_watch are writes: they ask for confirmation only in the ADVANCED agent,
-  # so bind this integration to an advanced general agent.
+  # create_watch / start_watch / stop_watch / update_watch_rules / update_watch_workflow / sweep_watch / dispatch_case are writes:
+  # they ask for confirmation only in the ADVANCED agent, so bind this integration to an advanced general agent.
   allowMutations: true
   includeOperations:
     - "inspect_source"
     - "propose_watch"
     - "create_watch"
     - "start_watch"
+    - "stop_watch"
     - "update_watch_rules"
+    - "update_watch_workflow"
     - "sweep_watch"
     - "list_watches"
     - "get_watch"
     - "list_items"
     - "get_item"
     - "sequence_item"
+    - "attach_run"
     - "reset_item_workflow"
+    - "resolve_item"
+    - "reopen_item"
+    - "dispatch_case"
+    - "get_dispatched_case"
   timeoutSeconds: 60
   responseFormat: "yaml"

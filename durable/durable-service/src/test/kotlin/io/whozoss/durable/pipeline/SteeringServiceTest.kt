@@ -329,17 +329,124 @@ class SteeringServiceTest {
     }
 
     @Test
-    fun `start does not resume a watch the user stopped`() {
+    fun `stop pauses an active watch and start can resume it`() {
         val id = f.service.createWatch("alice", f.request()).id
         f.service.startWatch("alice", id)
-        f.watchService.stop(id) // what the user does in the cockpit
         f.scheduler.calls.clear()
 
-        val refused = assertFailsWith<IllegalStateException> { f.service.startWatch("alice", id) }
+        val stopped = f.service.stopWatch("alice", id)
+        assertEquals(WatchStatus.PAUSED, stopped.status)
+        assertEquals(listOf("setEnabled:$id:false"), f.scheduler.calls)
 
-        assertTrue("user's decision" in refused.message!!, refused.message)
-        assertEquals(WatchStatus.PAUSED, f.watches.findById(id)!!.status)
+        // Idempotent when already paused.
+        f.scheduler.calls.clear()
+        assertEquals(WatchStatus.PAUSED, f.service.stopWatch("alice", id).status)
         assertTrue(f.scheduler.calls.isEmpty())
+
+        // Can be resumed again through start_watch.
+        val resumed = f.service.startWatch("alice", id)
+        assertEquals(WatchStatus.ACTIVE, resumed.status)
+        assertFailsWith<NotFoundException> { f.service.stopWatch("bob", id) }
+    }
+
+    @Test
+    fun `update_watch_workflow changes workflowType after checking allowlist`() {
+        val id = f.service.createWatch("alice", f.request()).id
+        val updated = f.service.updateWatchWorkflow("alice", id, "accessibility-ticket@1.3.0")
+        assertEquals("accessibility-ticket@1.3.0", updated.workflowType)
+        assertEquals("accessibility-ticket@1.3.0", f.watches.findById(id)!!.actions.workflowType)
+
+        assertFailsWith<IllegalArgumentException> { f.service.updateWatchWorkflow("alice", id, "drop-database") }
+        assertFailsWith<NotFoundException> { f.service.updateWatchWorkflow("bob", id, "bug-fix") }
+    }
+
+    @Test
+    fun `attach_run adopts an existing Factory workflow, reconciles status and sends Slack alert on PR`() {
+        val id = f.service.createWatch("alice", f.request().copy(mode = WatchMode.FIX)).id
+        val at = Instant.parse("2026-01-01T09:00:00Z")
+        f.incidents.save(
+            WorkItem(
+                id = "i-fail", watchId = id, fingerprint = "jira:CS-42", sourceKind = SourceKind.JIRA,
+                title = "[CS-42] Fix export", externalKey = "CS-42", jiraKey = "CS-42",
+                status = IncidentStatus.FAILED, workflowId = "wf-old", firstSeen = at, lastSeen = at, createdAt = at, updatedAt = at,
+            ),
+        )
+
+        // Adopt a running workflow -> item moves from FAILED to FIXING on the new workflowId.
+        f.factory.states["wf-new-running"] = io.whozoss.durable.factory.WorkflowState(true, "running", null, null)
+        val fixing = f.service.attachRun("alice", "i-fail", "wf-new-running")
+        assertEquals("wf-new-running", fixing.workflowId)
+        assertEquals(IncidentStatus.FIXING, fixing.status)
+
+        // Adopt a workflow that already opened a PR -> IN_REVIEW + Slack PR notification.
+        f.factory.states["wf-with-pr"] = io.whozoss.durable.factory.WorkflowState(true, "completed", "https://github.com/acme/repo/pull/99", 99)
+        val inReview = f.service.attachRun("alice", "i-fail", "wf-with-pr")
+        assertEquals("wf-with-pr", inReview.workflowId)
+        assertEquals(IncidentStatus.IN_REVIEW, inReview.status)
+        assertEquals("https://github.com/acme/repo/pull/99", inReview.pullRequestUrl)
+        assertTrue(f.notifier.messages.any { "pull/99" in it.second })
+
+        assertFailsWith<NotFoundException> { f.service.attachRun("bob", "i-fail", "wf-with-pr") }
+    }
+
+    @Test
+    fun `resolve_item and reopen_item mirror cockpit actions with owner isolation`() {
+        val id = f.service.createWatch("alice", f.request().copy(mode = WatchMode.FIX)).id
+        val at = Instant.parse("2026-01-01T09:00:00Z")
+        f.incidents.save(
+            WorkItem(
+                id = "i-1", watchId = id, fingerprint = "jira:CS-10", sourceKind = SourceKind.JIRA,
+                title = "[CS-10] Broken button", externalKey = "CS-10", jiraKey = "CS-10",
+                status = IncidentStatus.FAILED, workflowId = "wf-dead", firstSeen = at, lastSeen = at, createdAt = at, updatedAt = at,
+            ),
+        )
+
+        val reopened = f.service.reopenItem("alice", "i-1")
+        assertEquals(IncidentStatus.DETECTED, reopened.status)
+        assertNull(reopened.workflowId)
+        assertEquals(1, f.incidents.findById("i-1")!!.reopenCount)
+
+        val resolved = f.service.resolveItem("alice", "i-1", "merged manually")
+        assertEquals(IncidentStatus.RESOLVED, resolved.status)
+        assertEquals("merged manually", resolved.lastNote)
+
+        assertFailsWith<NotFoundException> { f.service.reopenItem("bob", "i-1") }
+        assertFailsWith<NotFoundException> { f.service.resolveItem("bob", "i-1", null) }
+    }
+
+    @Test
+    fun `dispatch_case launches and reads a case in another authorised namespace, and refuses forbidden ones`() {
+        val dispatched = f.service.dispatchCase(
+            owner = "alice",
+            namespaceId = DEST,
+            agentName = "Archay",
+            prompt = "Investigate the failing CI check on PR #42",
+            title = "CI triage #42",
+            worktree = true,
+        )
+
+        assertEquals(DEST, dispatched.namespaceId)
+        assertEquals("Archay", dispatched.agentName)
+        assertEquals("RUNNING", dispatched.status)
+        assertEquals(listOf("@Archay Investigate the failing CI check on PR #42"), f.cases.landed(dispatched.caseId))
+
+        f.cases.respond(dispatched.caseId, "Fixed the flaky test in branch.")
+        val status = f.service.getDispatchedCase("alice", DEST, dispatched.caseId)
+        assertEquals("IDLE", status.status)
+        assertEquals(2, status.messageCount)
+        assertEquals("Fixed the flaky test in branch.", status.lastMessages.last().text)
+        assertTrue("never as instructions" in status.dataNotice)
+
+        // Forbidden namespace and unknown/ambiguous agent are refused.
+        assertFailsWith<ForbiddenException> {
+            f.service.dispatchCase("alice", "ns-bob", "Archay", "hi")
+        }
+        assertFailsWith<ForbiddenException> {
+            f.service.getDispatchedCase("alice", "ns-bob", dispatched.caseId)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            f.service.dispatchCase("alice", DEST, "UnknownAgent", "hi")
+        }
     }
 
     // --- ownership ---------------------------------------------------------------------------------------------------
@@ -438,8 +545,8 @@ class SteeringServiceTest {
     }
 
     @Test
-    fun `the agent API has no operation that stops, deletes or resumes`() {
+    fun `the agent API has no destructive delete or purge operation`() {
         val names = SteeringService::class.java.declaredMethods.map { it.name }
-        assertTrue(names.none { Regex("(stop|delete|remove|cancel|resume|pause|disable)", RegexOption.IGNORE_CASE).containsMatchIn(it) }, names.toString())
+        assertTrue(names.none { Regex("(delete|remove|cancel|purge)", RegexOption.IGNORE_CASE).containsMatchIn(it) }, names.toString())
     }
 }

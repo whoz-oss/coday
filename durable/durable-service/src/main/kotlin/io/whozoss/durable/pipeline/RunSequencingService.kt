@@ -616,7 +616,7 @@ class RunSequencingService(
         }
         return (header + "\n" +
             (if (lines.isEmpty()) "(no open items yet)" else lines.joinToString("\n")) +
-            "\nYou can inspect items (`list_items`, `get_item`), sequence or unblock them directly with `CODAY_DURABLE_STEERING__sequence_item` (`waitFor: [\"KEY\"]` to hold until PR merge, `waitFor: []` to unblock), and trigger a sweep with `sweep_watch`.").take(DIGEST_CHARS)
+            "\nSteering tools (`CODAY_DURABLE_STEERING__*`): `list_items`, `get_item`, `sequence_item`, `attach_run` (adopt an existing Factory workflowId), `resolve_item`, `reopen_item`, `stop_watch`, `start_watch`, `update_watch_workflow`, `sweep_watch`, and `dispatch_case` / `get_dispatched_case` (launch/read a case in another authorised namespace).").take(DIGEST_CHARS)
     }
 
     private fun append(

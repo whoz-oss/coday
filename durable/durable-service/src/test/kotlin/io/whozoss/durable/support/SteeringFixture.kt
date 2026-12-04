@@ -90,6 +90,7 @@ class SteeringFixture(
     val notifier = RecordingNotifier()
     val factory = FakeFactory()
     val tickets = FakeTickets()
+    val cases = FakeAgentOsCases()
 
     /** The real sweep engine on the same stores, for sweep_watch: its Slack, Factory and Jira writes are recording fakes. */
     val sweepService = SweepService(
@@ -98,12 +99,14 @@ class SteeringFixture(
         notifier, factory, tickets, jacksonObjectMapper().registerModule(JavaTimeModule()), clock, properties,
     )
     val service = SteeringService(
-        watchService, access, incidents, sweeps, judge, properties, sweepService = sweepService,
+        watchService, access, incidents, sweeps, judge, properties,
+        sweepService = sweepService, factory = factory, cases = cases,
     )
 
     /** The same service, resolving namespace names against [namespaces]. */
     fun serviceWithDirectory(namespaces: List<AgentOsNamespaceOption>) = SteeringService(
-        watchService, access, incidents, sweeps, judge, properties, sweepService = sweepService, directory = FakeDirectory(namespaces),
+        watchService, access, incidents, sweeps, judge, properties,
+        sweepService = sweepService, directory = FakeDirectory(namespaces), factory = factory, cases = cases,
     )
 
     /** Everything a proposal needs for an ALERT watch of Jira tickets. */

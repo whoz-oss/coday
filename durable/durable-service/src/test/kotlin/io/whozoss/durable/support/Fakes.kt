@@ -126,6 +126,8 @@ class RecordingNotifier : Notifier {
 
 class FakeFactory : FactoryWorkflows {
     val states = mutableMapOf<String, WorkflowState>()
+    /** Optional matches returned by [findLatestForTicket], keyed by ticket key. */
+    val latestByTicket = mutableMapOf<String, io.whozoss.durable.factory.FactoryWorkflowMatch>()
     /** (workflowType, ticket, idempotencyKey) of every start. */
     val starts = mutableListOf<Triple<String, String, String>>()
     var startError: String? = null
@@ -143,6 +145,13 @@ class FakeFactory : FactoryWorkflows {
         getNamespaces += namespaceId
         return states[workflowId] ?: WorkflowState(true, "running", null, null)
     }
+
+    override fun findLatestForTicket(
+        preferredNamespaceId: String,
+        ticket: String,
+        currentWorkflowId: String?,
+        owner: String?,
+    ): io.whozoss.durable.factory.FactoryWorkflowMatch? = latestByTicket[ticket]
 
     override fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart {
         startError?.let { return WorkflowStart(null, it) }

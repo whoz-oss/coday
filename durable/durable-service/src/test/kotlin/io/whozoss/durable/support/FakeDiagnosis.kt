@@ -67,7 +67,14 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
     private fun event(type: String, role: String? = null, status: String? = null, text: String = "", questionId: String? = null, agent: String? = null) =
         CaseEventView("e${++counter}", type, role, status, text, questionId, agent)
 
-    override fun open(namespaceId: String, owner: String?, caseId: String, title: String, parentCaseId: String?) {
+    override fun open(
+        namespaceId: String,
+        owner: String?,
+        caseId: String,
+        title: String,
+        parentCaseId: String?,
+        worktree: Boolean?,
+    ) {
         openCalls += caseId
         if (openFailures > 0) {
             openFailures--
