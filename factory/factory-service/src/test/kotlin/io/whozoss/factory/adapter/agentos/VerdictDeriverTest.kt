@@ -44,6 +44,47 @@ class VerdictDeriverTest {
         raw = mapOf("id" to id, "type" to "AnswerEvent", "questionId" to questionId),
     )
 
+    private fun errorEvent(id: String, code: String?, status: Int?, message: String = "provider refused") =
+        CaseEventView(id, "ErrorEvent", "case-1", null, mapOf("errorCode" to code, "httpStatus" to status, "message" to message))
+
+    @Test
+    fun `provider errors in the current turn fail with bounded evidence`() {
+        val running = status("e1", "RUNNING")
+        val idle = status("e2", "IDLE")
+        val error = errorEvent("err", "CONTEXT_TOO_LARGE", 400)
+        val finished = CaseEventView("f1", "AgentFinishedEvent", "case-1", null, emptyMap())
+        val events = listOf(running, error, finished, idle)
+        val verdict = VerdictDeriver.derive(events, context) as AgentOsExecutionVerdict.Failed
+        assertThat(verdict.code).isEqualTo("CONTEXT_TOO_LARGE")
+        assertThat(verdict.message).isEqualTo("provider refused")
+        assertThat(verdict.evidence).containsEntry("providerErrorCode", "CONTEXT_TOO_LARGE")
+            .containsEntry("httpStatus", 400).containsEntry("errorEventId", "err").containsEntry("caseStatus", "IDLE")
+        val proof = VerdictDeriver.deriveWithProof(events, context, "attempt", HighWaterMark(null, null))
+        assertThat(proof.verdict).isEqualTo(verdict)
+        assertThat(proof.runtimeProof?.eventId).isEqualTo("e2")
+        listOf("PROVIDER_CLIENT_ERROR" to 401, "PROVIDER_SERVER_ERROR" to 503).forEach { (code, status) ->
+            val other = VerdictDeriver.derive(listOf(running, errorEvent("err", code, status), idle), context) as AgentOsExecutionVerdict.Failed
+            assertThat(other.code).isEqualTo("AGENT_PROVIDER_ERROR")
+            assertThat(other.message).isEqualTo("provider refused")
+        }
+        val long = VerdictDeriver.derive(listOf(running, errorEvent("err", "PROVIDER_CLIENT_ERROR", 400, "x".repeat(2000)), idle), context) as AgentOsExecutionVerdict.Failed
+        assertThat(long.message).isEqualTo("x".repeat(500) + "…")
+    }
+
+    @Test
+    fun `legacy and earlier errors do not fail a later turn and terminal statuses retain precedence`() {
+        val running = status("e1", "RUNNING")
+        val idle = status("e2", "IDLE")
+        assertNoStructuredResult(VerdictDeriver.derive(listOf(running, errorEvent("err", null, 400), idle), context))
+        assertNoStructuredResult(VerdictDeriver.derive(listOf(running, errorEvent("err", "UNKNOWN", 400), idle), context))
+        val old = listOf(running, errorEvent("err", "CONTEXT_TOO_LARGE", 400), idle, userMessage("u1"), status("e3", "RUNNING"), agentMessage("m1", "done"), status("e4", "IDLE"))
+        assertNoStructuredResult(VerdictDeriver.derive(old, context))
+        val failure = errorEvent("err", "CONTEXT_TOO_LARGE", 400)
+        assertThat((VerdictDeriver.derive(listOf(running, failure, status("e2", "KILLED")), context) as AgentOsExecutionVerdict.Failed).code).isEqualTo("AGENT_CASE_KILLED")
+        assertThat(VerdictDeriver.derive(listOf(running, failure, status("e2", "KILLED")), context.copy(interruptRequested = true))).isInstanceOf(AgentOsExecutionVerdict.Interrupted::class.java)
+        assertThat((VerdictDeriver.derive(listOf(running, failure, status("e2", "ERROR")), context) as AgentOsExecutionVerdict.Failed).code).isEqualTo("AGENT_CASE_ERROR")
+    }
+
     @Test
     fun `iteration limit and confirmation derive human waits`() {
         val limit = CaseEventView("limit", "AgentFinishedEvent", "case-1", null,

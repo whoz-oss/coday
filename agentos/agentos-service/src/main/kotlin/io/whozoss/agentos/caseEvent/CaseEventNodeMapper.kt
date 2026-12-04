@@ -146,6 +146,8 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.errorCode,
+                    node.httpStatus,
                 )
             }
 
@@ -448,6 +450,8 @@ class CaseEventNodeMapper(
             caseId = UUID.fromString(n.caseId),
             timestamp = n.timestamp,
             message = n.message,
+            errorCode = n.errorCode,
+            httpStatus = n.httpStatus,
         )
 
     private fun toDomain(n: AgentSelectedEventNode) =
@@ -695,6 +699,8 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            errorCode = e.errorCode,
+            httpStatus = e.httpStatus,
         )
 
     private fun fromDomain(e: AgentSelectedEvent) =

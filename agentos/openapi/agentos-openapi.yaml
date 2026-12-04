@@ -6507,6 +6507,11 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          errorCode:
+            type: string
+          httpStatus:
+            type: integer
+            format: int32
           message:
             type: string
       required:

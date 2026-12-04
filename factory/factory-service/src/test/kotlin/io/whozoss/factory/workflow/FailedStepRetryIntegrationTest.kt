@@ -19,6 +19,7 @@ import io.whozoss.factory.workflow.domain.CanonicalHash
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowException
+import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
@@ -133,7 +134,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
      * A governed run with ONE agent step `A` that failed, its failed attempt #1 (frozen context, case family and,
      * optionally, the physical-worktree occupation it kept because no result was accepted) and the step state.
      */
-    private fun seedFailedRun(runStatus: String = WorkflowStatuses.FAILED, withOccupancy: Boolean = true): Seed {
+    private fun seedFailedRun(runStatus: String = WorkflowStatuses.FAILED, withOccupancy: Boolean = true, failureCode: String = "FACTORY_STEP_RESULT_FAILED"): Seed {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
             "workflowType" to "wf-retry",
@@ -178,10 +179,10 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
                 mapOf("startedAt" to "2026-01-01T00:00:00Z", "completedAt" to "2026-01-01T00:01:00Z"),
             ),
         )
-        return Seed(instance.revision, seedFailedPredecessor(withOccupancy))
+        return Seed(instance.revision, seedFailedPredecessor(withOccupancy, failureCode))
     }
 
-    private fun seedFailedPredecessor(withOccupancy: Boolean): DurableAgentAttempt {
+    private fun seedFailedPredecessor(withOccupancy: Boolean, failureCode: String): DurableAgentAttempt {
         val brief = "Use Factory attemptId '$predecessorId' and Idempotency-Key 'factory:$predecessorId:result'."
         var attempt = attempts.register(
             scope,
@@ -206,9 +207,19 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
                 scope, attempt, handle.resourceIdentity, handle.ownerKind!!, handle.ownerId!!, handle.generation,
             )
         }
+        val evidenceId = if (failureCode == "CONTEXT_TOO_LARGE") {
+            val id = "provider-failure-evidence"
+            evidenceRepository.append(scope, namespace, workflow, WorkflowEvidenceItem(
+                evidenceId = id, namespaceId = namespace, workflowId = workflow, stepId = step,
+                kind = "agent-result", outcome = "fail", source = mapOf("kind" to "agentos-adapter", "attemptId" to predecessorId),
+                facts = mapOf("code" to failureCode, "message" to "The AI provider rejected the request: context overflow", "attemptId" to predecessorId),
+                idempotencyKey = null, createdAt = null,
+            ))
+            id
+        } else null
         return attempts.finalize(
             scope, namespace, workflow, step, predecessorId, "lease-owner", AgentAttemptStatus.FAILED,
-            failureCode = "FACTORY_STEP_RESULT_FAILED",
+            failureCode = failureCode, resultEvidenceId = evidenceId,
         )
     }
 
@@ -319,6 +330,29 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.attemptId })
             .containsExactlyInAnyOrder(predecessorId, successorId)
         assertThat(occupations.find(resource)!!.generation).isEqualTo(2L)
+    }
+
+    @Test
+    fun `context overflow retry transfers the retained occupation without an accepted result`() {
+        val seed = seedFailedRun(failureCode = "CONTEXT_TOO_LARGE")
+        val actions = getActions()
+        @Suppress("UNCHECKED_CAST")
+        val blocker = (actions["blockers"] as List<Map<String, Any?>>).single { it["code"] == "ATTEMPT_FAILED" && it["stepId"] == step }
+        assertThat(blocker["details"]).isEqualTo("CONTEXT_TOO_LARGE")
+        assertThat(blocker["message"] as String).contains("The AI provider rejected the request: context overflow")
+        val action = retryActions(actions).single()
+        val response = postRetry(action["expectedRevision"] as Int)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val successor = attempts.find(scope, namespace, workflow, step, successorId)!!
+        assertThat(successor.brief).contains("CONTEXT_TOO_LARGE: The AI provider rejected the request: context overflow")
+        val occupation = occupations.find(resource)!!
+        assertThat(occupation.status).isEqualTo(WorktreeExecutionOccupancyStatus.ACTIVE)
+        assertThat(occupation.ownerId).isEqualTo(successorOwner)
+        assertThat(occupation.generation).isEqualTo(2L)
+        assertThat(successor.occupancyResourceIdentity).isEqualTo(resource)
+        assertThat(successor.occupancyOwnerId).isEqualTo(successorOwner)
+        assertThat(successor.occupancyGeneration).isEqualTo(2L)
+        assertThat(attempts.find(scope, namespace, workflow, step, predecessorId)).isEqualTo(seed.predecessor)
     }
 
     private fun assertNewRunRefused() {
