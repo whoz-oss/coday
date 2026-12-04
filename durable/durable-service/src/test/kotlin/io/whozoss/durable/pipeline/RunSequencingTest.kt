@@ -513,6 +513,75 @@ class RunSequencingTest {
     }
 
     @Test
+    fun `agent config-change proposal surfaces as CONFIG_CHANGE card and applies or rejects via AgentOS`() {
+        val supervisor = service()
+        supervisor.message("w1", "update the skill", "follow-up")
+        val caseId = agentOs.caseId()
+        val events = agentOs.cases.getValue(caseId).events
+        val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+
+        agentOs.configChangeViews["q-cfg-1"] = mapper.readTree(
+            """
+            {
+              "questionId": "q-cfg-1",
+              "caseId": "$caseId",
+              "agentName": "Supervisor",
+              "summary": "Update skill ticket-delivery-unblock",
+              "planHash": "hash-abc",
+              "state": "OPEN",
+              "canApply": true,
+              "canReject": true,
+              "operations": [
+                {
+                  "ref": "op1",
+                  "order": 1,
+                  "action": "UPDATE",
+                  "kind": "SKILL",
+                  "name": "ticket-delivery-unblock",
+                  "affects": "NAMESPACE",
+                  "status": "PENDING",
+                  "changes": [{"path": "/description", "before": "old", "after": "new", "remove": false}],
+                  "secretInputs": []
+                }
+              ],
+              "warnings": []
+            }
+            """.trimIndent(),
+        )
+        events += CaseEventView(
+            id = "tr-cfg-1",
+            type = "ToolResponseEvent",
+            toolRequestId = "req-cfg-1",
+            toolName = "AGENTOS_CONFIG__propose",
+            toolSuccess = true,
+            configChangeQuestionId = "q-cfg-1",
+            timestamp = now.plusSeconds(10).toString(),
+        )
+        events += CaseEventView(
+            id = "q-cfg-1",
+            type = "QuestionEvent",
+            text = "Update skill ticket-delivery-unblock. Review the plan in the AgentOS card, then apply or reject it.",
+            timestamp = now.plusSeconds(11).toString(),
+        )
+        events += CaseEventView(id = "idle-cfg", type = "CaseStatusEvent", status = "IDLE")
+
+        val feed = supervisor.feed("w1")
+        assertEquals(1, feed.casePrompts.size)
+        val card = feed.casePrompts.single()
+        assertEquals("CONFIG_CHANGE", card.kind)
+        assertEquals("q-cfg-1", card.eventId)
+        assertFalse(card.allowCustomAnswer)
+        assertEquals("hash-abc", card.configChange?.path("planHash")?.asText())
+        // Config-change questions are rendered by the rich card, not duplicated as a plain "question" text message.
+        assertTrue(feed.messages.none { it.id == "q-cfg-1" })
+
+        val report = supervisor.applyConfigChange("w1", "q-cfg-1", "hash-abc")
+        assertEquals("APPLIED", report.path("decision").asText())
+        assertEquals(listOf(Triple("q-cfg-1", "hash-abc", emptyMap())), agentOs.configChangeApplies)
+        assertTrue(supervisor.feed("w1").casePrompts.isEmpty())
+    }
+
+    @Test
     fun `without a configured agent a free message is answered honestly, the feed has no case`() {
         val supervisor = service(agent = "")
 
@@ -548,5 +617,99 @@ class RunSequencingTest {
         assertContains(narrative, "A-1 (Factory running)")
         assertContains(narrative, "B-2: waits for A-1 to merge")
         assertContains(narrative, "ActionPlanner.kt")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Supervisor wakeup on sweep + multi-ready batch hold
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `holdMultiReadyForSupervisor holds 2+ ready items arriving together until the supervisor orders them`() {
+        val guardedWatch = watch.copy(
+            actions = watch.actions.copy(
+                supervisorWakeup = io.whozoss.durable.domain.SupervisorWakeup.ON_ACTIVITY,
+                holdMultiReadyForSupervisor = true,
+            ),
+        )
+        watches.save(guardedWatch)
+        val a = item("A-1", description = "Add billing endpoint", impact = 0.8)
+        val b = item("B-2", description = "Add invoice export", impact = 0.5)
+        val supervisor = service()
+
+        // 2 ready items arrive together: neither starts immediately, both await supervisor ordering.
+        val all = supervisor.supervise(guardedWatch, listOf(a, b))
+        assertTrue(starts(plan(all)).isEmpty(), "no Factory run should start before the supervisor orders them")
+        assertTrue(stateOf("A-1")!!.awaitingSupervisorOrder)
+        assertTrue(stateOf("B-2")!!.awaitingSupervisorOrder)
+
+        // Supervisor sequences B-2 behind A-1 and releases A-1 (`waitFor = []`).
+        supervisor.sequence("id-B-2", listOf("A-1"), "B-2 depends on A-1")
+        supervisor.sequence("id-A-1", emptyList(), "A-1 goes first")
+
+        assertFalse(stateOf("A-1")!!.awaitingSupervisorOrder)
+        assertFalse(stateOf("B-2")!!.awaitingSupervisorOrder)
+        assertEquals(listOf("id-A-1"), starts(plan(incidents.findByWatch("w1"))))
+    }
+
+    @Test
+    fun `holdMultiReadyForSupervisor does not hold a single ready item arriving alone`() {
+        val guardedWatch = watch.copy(
+            actions = watch.actions.copy(holdMultiReadyForSupervisor = true),
+        )
+        watches.save(guardedWatch)
+        val alone = item("A-1", description = "Single ready ticket", impact = 0.8)
+
+        val all = service().supervise(guardedWatch, listOf(alone))
+        assertEquals(listOf("id-A-1"), starts(plan(all)))
+        assertNull(stateOf("A-1"))
+    }
+
+    @Test
+    fun `onSweepCompleted wakes supervisor according to policy and guards against loops, running cases, and open questions`() {
+        val sweep = io.whozoss.durable.domain.Sweep(
+            id = "sw-1", watchId = "w1", slot = "20260101T1000",
+            trigger = io.whozoss.durable.domain.SweepTrigger.AGENT,
+            status = io.whozoss.durable.domain.SweepStatus.COMPLETED,
+            summary = "2 events, 0 action(s)", createdAt = now, updatedAt = now, endedAt = now.plusSeconds(2),
+        )
+        val supervisor = service()
+
+        // ON_FAILURE (default): never wakes on sweep completion.
+        val activeItem = item("A-1", IncidentStatus.FIXING, workflowId = "wf-1")
+        assertFalse(supervisor.onSweepCompleted(watch, sweep, listOf(activeItem)))
+        assertTrue(agentOs.postAttempts.isEmpty())
+
+        // ON_ACTIVITY: skips when quiet, wakes when there is an active item.
+        val onActivity = watch.copy(actions = watch.actions.copy(supervisorWakeup = io.whozoss.durable.domain.SupervisorWakeup.ON_ACTIVITY))
+        assertFalse(supervisor.onSweepCompleted(onActivity, sweep, emptyList()))
+        assertTrue(agentOs.postAttempts.isEmpty())
+
+        // MANUAL trigger never wakes (anti-loop when Supervisor calls sweep_watch).
+        assertFalse(supervisor.onSweepCompleted(onActivity, sweep.copy(trigger = io.whozoss.durable.domain.SweepTrigger.MANUAL), listOf(activeItem)))
+        assertTrue(agentOs.postAttempts.isEmpty())
+
+        // Scheduled sweep with active item wakes Supervisor once (idempotent on same sweepId).
+        assertTrue(supervisor.onSweepCompleted(onActivity, sweep, listOf(activeItem)))
+        assertEquals(1, agentOs.postAttempts.size)
+        assertContains(agentOs.postAttempts.single().second, "[durable-sweep:sw-1]")
+        assertFalse(supervisor.onSweepCompleted(onActivity, sweep, listOf(activeItem)))
+        assertEquals(1, agentOs.postAttempts.size)
+
+        // While the case is RUNNING, a new sweep is skipped.
+        assertFalse(supervisor.onSweepCompleted(onActivity, sweep.copy(id = "sw-2"), listOf(activeItem)))
+        assertEquals(1, agentOs.postAttempts.size)
+
+        // When the case has an unanswered QuestionEvent, a new sweep is also skipped.
+        val caseId = agentOs.caseId()
+        agentOs.ask(caseId, "Confirm plan?")
+        assertFalse(supervisor.onSweepCompleted(onActivity, sweep.copy(id = "sw-3"), listOf(activeItem)))
+        assertEquals(1, agentOs.postAttempts.size)
+
+        // EVERY_SWEEP wakes even when quiet, once the case is idle with no open prompt.
+        agentOs.cases.getValue(caseId).events.clear()
+        agentOs.cases.getValue(caseId).events += CaseEventView(id = "idle-0", type = "CaseStatusEvent", status = "IDLE")
+        val everySweep = watch.copy(actions = watch.actions.copy(supervisorWakeup = io.whozoss.durable.domain.SupervisorWakeup.EVERY_SWEEP))
+        assertTrue(supervisor.onSweepCompleted(everySweep, sweep.copy(id = "sw-4"), emptyList()))
+        assertEquals(2, agentOs.postAttempts.size)
     }
 }

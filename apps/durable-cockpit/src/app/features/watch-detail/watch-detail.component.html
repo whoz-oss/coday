@@ -656,6 +656,21 @@
                 {{ s.watch.actions.maxWorkflowsPerDay }}/day
               </dd>
             }
+            @if (s.watch.actions.mode === 'FIX') {
+              <dt>Supervisor</dt>
+              <dd>
+                {{
+                  s.watch.actions.supervisorWakeup === 'EVERY_SWEEP'
+                    ? 'Every sweep'
+                    : s.watch.actions.supervisorWakeup === 'ON_ACTIVITY'
+                      ? 'On activity'
+                      : 'On failure only'
+                }}
+                @if (s.watch.actions.holdMultiReadyForSupervisor) {
+                  · holds multi-Ready batch for ordering
+                }
+              </dd>
+            }
             @if (s.watch.actions.factoryNamespaceId && !isFactory()) {
               <dt>Factory namespace</dt>
               <dd>{{ s.watch.actions.factoryNamespaceId }}</dd>

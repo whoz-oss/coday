@@ -79,6 +79,11 @@ data class RunSequencingState(
     val decidedAt: String? = null,
     val caseId: String? = null,
     val manual: Boolean = false,
+    /**
+     * True when several ready items arrived together in a single sweep and this item is held until the Supervisor
+     * orders or releases it via `sequence_item` (or the user answers/unblocks it).
+     */
+    val awaitingSupervisorOrder: Boolean = false,
 ) {
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))

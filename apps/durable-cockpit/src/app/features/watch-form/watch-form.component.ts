@@ -38,6 +38,7 @@ import {
   ReadinessRules,
   SourceKind,
   SourceKindInfo,
+  SupervisorWakeup,
   Watch,
   WatchInput,
   WatchMode,
@@ -642,6 +643,22 @@ const AGENTS_DEBOUNCE_MS = 300
               Max workflows per day
               <input class="input" type="number" min="0" formControlName="maxWorkflowsPerDay" />
             </label>
+            <label class="field">
+              Supervisor wakeup
+              <select class="input" formControlName="supervisorWakeup">
+                <option value="ON_ACTIVITY">On activity (recommended)</option>
+                <option value="EVERY_SWEEP">Every scheduled sweep</option>
+                <option value="ON_FAILURE">On workflow failure only</option>
+              </select>
+              <small>When the Supervisor agent automatically reviews the watch after a scheduled sweep.</small>
+            </label>
+            <label class="field check-field">
+              <span class="row">
+                <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
+                Hold multiple Ready tickets for Supervisor ordering
+              </span>
+              <small>When 2+ Ready tickets arrive together, hold them until the Supervisor sequences them before any run starts.</small>
+            </label>
           }
           @if (!isRuns() && !isFactory()) {
             <label class="field">
@@ -848,6 +865,8 @@ export class WatchFormComponent implements OnInit {
     maxWorkflowsPerSweep: [2],
     maxWorkflowsPerDay: [5],
     stormThreshold: [10],
+    supervisorWakeup: ['ON_ACTIVITY' as SupervisorWakeup],
+    holdMultiReadyForSupervisor: [true],
     onStart: [''],
     onPullRequest: [''],
     // Jira: JEV readiness analysis, and whether the tickets already in the source at the first sweep are left alone.
@@ -1340,6 +1359,8 @@ export class WatchFormComponent implements OnInit {
       maxWorkflowsPerSweep: watch.actions.maxWorkflowsPerSweep,
       maxWorkflowsPerDay: watch.actions.maxWorkflowsPerDay,
       stormThreshold: watch.actions.stormThreshold,
+      supervisorWakeup: watch.actions.supervisorWakeup ?? 'ON_FAILURE',
+      holdMultiReadyForSupervisor: watch.actions.holdMultiReadyForSupervisor ?? false,
       onStart: watch.actions.ticketTransitions?.onStart ?? '',
       onPullRequest: watch.actions.ticketTransitions?.onPullRequest ?? '',
       readinessEnabled: watch.rules.readiness?.enabled ?? true,
@@ -1433,6 +1454,8 @@ export class WatchFormComponent implements OnInit {
         maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
         maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
         stormThreshold: Number(v.stormThreshold),
+        supervisorWakeup: v.mode === 'FIX' && !alertOnly ? v.supervisorWakeup : undefined,
+        holdMultiReadyForSupervisor: v.mode === 'FIX' && !alertOnly ? Boolean(v.holdMultiReadyForSupervisor) : false,
         ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
         failureAnalysis: factory ? this.failureAnalysisInput(v) : undefined,
       },

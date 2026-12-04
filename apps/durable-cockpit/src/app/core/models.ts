@@ -155,6 +155,8 @@ export interface FailureDiagnosis {
  */
 export type FactoryScope = 'NAMESPACE' | 'WORKSTREAM' | 'ALL'
 
+export type SupervisorWakeup = 'ON_FAILURE' | 'ON_ACTIVITY' | 'EVERY_SWEEP'
+
 export interface WatchActions {
   mode: WatchMode
   jiraProjectKey?: string
@@ -175,6 +177,10 @@ export interface WatchActions {
   factoryScope?: FactoryScope
   /** Factory executions, scope WORKSTREAM only: the optional monitoring filter (a workstream id, name or namespace id). Not the namespace that hosts the watch. */
   factoryWorkstream?: string
+  /** When the Supervisor agent wakes up automatically on scheduled sweeps (default ON_FAILURE for existing watches). */
+  supervisorWakeup?: SupervisorWakeup
+  /** Mode FIX: when true and 2+ unsequenced Ready items arrive together in one sweep, hold them until the Supervisor orders them. */
+  holdMultiReadyForSupervisor?: boolean
 }
 
 export interface Watch {
@@ -643,9 +649,57 @@ export interface SupervisorQuestion {
   questionId: string
 }
 
-/** An unanswered `queryUser` question (`QUESTION`) or tool confirmation (`CONFIRMATION`) from the supervisor's AgentOS case. */
+/** Mirrors AgentOS `ConfigFieldChangeDto`, `ConfigOperationViewDto` and `ConfigChangeViewDto`. */
+export interface ConfigFieldChange {
+  path: string
+  before?: unknown
+  after?: unknown
+  remove?: boolean
+}
+
+export interface ConfigSecretInput {
+  key: string
+  label: string
+}
+
+export interface ConfigOperationView {
+  ref: string
+  order: number
+  action: string
+  kind: string
+  name: string
+  affects?: string
+  namespaceName?: string | null
+  status: string
+  copyFrom?: string | null
+  deployTo?: string | null
+  value?: Record<string, unknown> | null
+  changes?: ConfigFieldChange[]
+  secretInputs?: ConfigSecretInput[]
+}
+
+export interface ConfigChangeView {
+  questionId: string
+  caseId: string
+  agentName: string
+  summary: string
+  planHash: string
+  state: 'OPEN' | 'IN_PROGRESS' | 'ANSWERED' | 'EXPIRED' | 'SUPERSEDED' | string
+  canApply: boolean
+  canReject?: boolean
+  operations: ConfigOperationView[]
+  warnings?: string[]
+}
+
+export interface ConfigChangeReport {
+  decision: 'APPLIED' | 'PARTIAL' | 'FAILED' | 'REJECTED' | string
+  results?: { ref: string; status: string; message?: string | null }[]
+  answerPosted?: boolean
+}
+
+/** An unanswered `queryUser` question (`QUESTION`), AgentOS configuration plan (`CONFIG_CHANGE`), or tool confirmation (`CONFIRMATION`). */
 export interface SupervisorCasePrompt {
-  kind: 'QUESTION' | 'CONFIRMATION' | string
+  kind: 'QUESTION' | 'CONFIG_CHANGE' | 'CONFIRMATION' | string
   eventId: string
   prompt: string
   questionType?: 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
@@ -653,6 +707,7 @@ export interface SupervisorCasePrompt {
   allowCustomAnswer: boolean
   toolName?: string
   inputPreview?: string
+  configChange?: ConfigChangeView | null
 }
 
 export interface SupervisorMessage {

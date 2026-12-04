@@ -220,6 +220,14 @@ data class FailureAnalysis(
  * - [ALL]: every Factory workstream the watch OWNER may read. Which ones is decided by the server, namespace by namespace, at every sweep
  *   (`FactoryScopes`): the configured Factory credential only lists them, it never authorizes anybody.
  */
+/**
+ * When the Supervisor agent is automatically woken up on scheduled sweeps (`SweepTrigger.AGENT`).
+ * - [ON_FAILURE]: only when a Factory workflow fails (legacy default for existing watches).
+ * - [ON_ACTIVITY]: after every scheduled sweep that has active/open work items or changes to review (0 LLM calls when quiet).
+ * - [EVERY_SWEEP]: after every scheduled sweep, even when nothing changed.
+ */
+enum class SupervisorWakeup { ON_FAILURE, ON_ACTIVITY, EVERY_SWEEP }
+
 enum class FactoryScope { NAMESPACE, WORKSTREAM, ALL }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -250,7 +258,21 @@ data class WatchActions(
     val factoryScope: FactoryScope? = null,
     /** Factory executions, scope [FactoryScope.WORKSTREAM] only: the workstream (id, name or namespace id as Factory lists it). */
     val factoryWorkstream: String? = null,
+    /**
+     * When the Supervisor agent wakes up automatically on scheduled sweeps. Null on watches stored before this field
+     * existed reads [SupervisorWakeup.ON_FAILURE] (see [effectiveSupervisorWakeup]).
+     */
+    val supervisorWakeup: SupervisorWakeup? = null,
+    /**
+     * Mode FIX: when true and 2 or more unsequenced Ready items would start in the same sweep, hold them in a
+     * supervisor batch-ordering hold instead of launching immediately, and let the Supervisor agent order/release them.
+     */
+    val holdMultiReadyForSupervisor: Boolean = false,
 )
+
+/** Effective supervisor wakeup policy (null = legacy [SupervisorWakeup.ON_FAILURE]). */
+val WatchActions.effectiveSupervisorWakeup: SupervisorWakeup
+    get() = supervisorWakeup ?: SupervisorWakeup.ON_FAILURE
 
 /** The scope a watch reads: what it stored, or, for a watch stored before the scope existed, its single namespace. */
 val WatchActions.effectiveFactoryScope: FactoryScope

@@ -132,6 +132,9 @@ object RunSequencing {
         val state = RunSequencingState.of(item.attributes) ?: return Gate(false)
         val key = keyOf(item)
         state.question?.takeIf { it.open }?.let { return Gate(true, "waiting for user answer on ${it.id}") }
+        if (state.awaitingSupervisorOrder) {
+            return Gate(true, "sequenced: $key awaiting supervisor ordering (multiple ready items arrived together)")
+        }
         val blockers = blockersOf(state, all, item)
         val failed = blockers.filter { it.status == IncidentStatus.FAILED }
         val active = blockers.filter { it.status in ACTIVE }

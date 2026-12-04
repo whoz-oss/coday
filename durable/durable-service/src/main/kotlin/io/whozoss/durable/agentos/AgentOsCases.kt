@@ -34,6 +34,8 @@ data class CaseEventView(
     /** `ConfirmationResolvedEvent`: id of the `PendingConfirmationEvent` it closes, and whether it was confirmed. */
     val pendingEventId: String? = null,
     val confirmed: Boolean? = null,
+    /** `ToolResponseEvent`: `structuredOutput.questionId` when `structuredOutput.schema == "agentos.config-change/1"`. */
+    val configChangeQuestionId: String? = null,
 )
 
 /**
@@ -88,8 +90,26 @@ interface AgentOsCases {
     /** Stops the case (best effort: the caller never depends on it succeeding). */
     fun kill(caseId: String, owner: String?)
 
+    /** `GET /api/cases/{caseId}/config-changes/{questionId}`: reads a frozen AgentOS config-change plan as [owner]. */
+    fun viewConfigChange(caseId: String, questionId: String, owner: String?): JsonNode? = null
+
+    /** `POST /api/cases/{caseId}/config-changes/{questionId}/apply`: applies the frozen plan as [owner] and answers the agent. */
+    fun applyConfigChange(
+        caseId: String,
+        questionId: String,
+        owner: String?,
+        expectedPlanHash: String,
+        secrets: Map<String, String> = emptyMap(),
+    ): JsonNode = throw AgentOsCaseException("Config-change apply is not supported by this AgentOsCases implementation")
+
+    /** `POST /api/cases/{caseId}/config-changes/{questionId}/reject`: rejects the frozen plan as [owner] and answers the agent. */
+    fun rejectConfigChange(caseId: String, questionId: String, owner: String?, comment: String? = null) {
+        throw AgentOsCaseException("Config-change reject is not supported by this AgentOsCases implementation")
+    }
+
     companion object {
         const val MAX_EVENTS = 2000
+        const val CONFIG_CHANGE_SCHEMA = "agentos.config-change/1"
 
         /**
          * The rule [agentAvailable] applies to the names AgentOS lists: [name] is one of them (case-insensitive) and no OTHER name starts with it.
@@ -223,6 +243,53 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
         }
     }
 
+    override fun viewConfigChange(caseId: String, questionId: String, owner: String?): JsonNode? = try {
+        rest.get().uri("/api/cases/{caseId}/config-changes/{questionId}", caseId, questionId)
+            .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+            .retrieve().body(JsonNode::class.java)
+    } catch (e: RestClientResponseException) {
+        throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on view config-change $questionId: ${e.responseBodyAsString.take(200)}", e)
+    } catch (e: Exception) {
+        throw AgentOsCaseException("AgentOS unreachable on view config-change $questionId: ${e.message}", e)
+    }
+
+    override fun applyConfigChange(
+        caseId: String,
+        questionId: String,
+        owner: String?,
+        expectedPlanHash: String,
+        secrets: Map<String, String>,
+    ): JsonNode = try {
+        val body = mapOf("expectedPlanHash" to expectedPlanHash, "secrets" to secrets)
+        rest.post().uri("/api/cases/{caseId}/config-changes/{questionId}/apply", caseId, questionId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+            .body(body)
+            .retrieve().body(JsonNode::class.java)
+            ?: throw AgentOsCaseException("AgentOS returned no report for config-change $questionId")
+    } catch (e: AgentOsCaseException) {
+        throw e
+    } catch (e: RestClientResponseException) {
+        throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on apply config-change $questionId: ${e.responseBodyAsString.take(300)}", e)
+    } catch (e: Exception) {
+        throw AgentOsCaseException("AgentOS unreachable on apply config-change $questionId: ${e.message}", e)
+    }
+
+    override fun rejectConfigChange(caseId: String, questionId: String, owner: String?, comment: String?) {
+        try {
+            val body = comment?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("comment" to it) } ?: emptyMap<String, Any>()
+            rest.post().uri("/api/cases/{caseId}/config-changes/{questionId}/reject", caseId, questionId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .apply { if (!owner.isNullOrBlank()) header(props.userHeader, owner) }
+                .body(body)
+                .retrieve().toBodilessEntity()
+        } catch (e: RestClientResponseException) {
+            throw AgentOsCaseException("AgentOS ${e.statusCode.value()} on reject config-change $questionId: ${e.responseBodyAsString.take(300)}", e)
+        } catch (e: Exception) {
+            throw AgentOsCaseException("AgentOS unreachable on reject config-change $questionId: ${e.message}", e)
+        }
+    }
+
     private fun viewOf(n: JsonNode): CaseEventView {
         val rawType = n.path("type").asText("")
         val normalizedType = when (rawType.lowercase()) {
@@ -247,6 +314,15 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
             .ifEmpty { n.path("answer").asText("") }
             .ifEmpty { n.path("resultText").asText("") }
             .ifEmpty { n.path("message").asText("") }
+        val structured = n.path("structuredOutput")
+        val configChangeQuestionId = if (
+            structured.isObject &&
+            structured.path("schema").asText("") == AgentOsCases.CONFIG_CHANGE_SCHEMA
+        ) {
+            structured.path("questionId").textValue()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         return CaseEventView(
             id = n.path("id").textValue(),
             type = normalizedType,
@@ -254,17 +330,18 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
             status = n.path("status").textValue()?.uppercase(),
             text = text,
             questionId = n.path("questionId").textValue(),
-            options = options,
-            questionType = n.path("questionType").textValue()?.uppercase(),
             agentName = n.path("agentName").textValue(),
             toolRequestId = n.path("toolRequestId").textValue(),
             toolName = n.path("toolName").textValue(),
             toolArgs = n.path("args").textValue() ?: n.path("inputJson").textValue(),
             toolSuccess = if (n.has("success")) n.path("success").asBoolean(true) else null,
             durationMs = if (n.has("durationMs") && !n.path("durationMs").isNull) n.path("durationMs").asLong() else null,
+            timestamp = n.path("timestamp").textValue(),
+            options = options,
+            questionType = n.path("questionType").textValue()?.uppercase(),
             pendingEventId = n.path("pendingEventId").textValue(),
             confirmed = if (n.has("confirmed")) n.path("confirmed").asBoolean() else null,
-            timestamp = n.path("timestamp").textValue(),
+            configChangeQuestionId = configChangeQuestionId,
         )
     }
 

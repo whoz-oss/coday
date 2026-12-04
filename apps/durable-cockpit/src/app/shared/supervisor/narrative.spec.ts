@@ -28,6 +28,22 @@ describe('narrativeBlocks', () => {
     expect(narrativeBlocks(undefined)).toEqual([])
     expect(narrativeBlocks('  \n ')).toEqual([])
   })
+
+  it('renders inline code, markdown tables, headings and fenced code blocks without interpreting HTML', () => {
+    const blocks = narrativeBlocks(
+      '### Etat du watch\n| Ticket | Statut |\n|---|---|\n| WZ-1 | `FIXING` |\n\n```bash\necho hi\n```'
+    )
+
+    expect(blocks.map((b) => b.kind)).toEqual(['heading', 'table', 'code'])
+    const table = blocks[1]
+    expect(table?.kind === 'table' && table.headers.map((h) => h.map((r) => r.text).join(''))).toEqual([
+      'Ticket',
+      'Statut',
+    ])
+    expect(table?.kind === 'table' && table.rows[0]?.[1]).toEqual([{ text: 'FIXING', bold: false, code: true }])
+    const code = blocks[2]
+    expect(code?.kind === 'code' && code.code).toBe('echo hi')
+  })
 })
 
 describe('tool call pills', () => {

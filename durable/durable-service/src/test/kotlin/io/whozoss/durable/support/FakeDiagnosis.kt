@@ -1,5 +1,7 @@
 package io.whozoss.durable.support
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.durable.agentos.AgentOsCaseException
 import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.agentos.CaseEventView
@@ -57,6 +59,10 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
     val availabilityChecks = mutableListOf<String>()
     val postAttempts = mutableListOf<Pair<String, String>>()
     val kills = mutableListOf<String>()
+    val configChangeViews = mutableMapOf<String, JsonNode>()
+    val configChangeApplies = mutableListOf<Triple<String, String, Map<String, String>>>()
+    val configChangeRejects = mutableListOf<Pair<String, String?>>()
+    private val mapper = jacksonObjectMapper()
     private var counter = 0
 
     /** The messages that were really stored in a case. */
@@ -155,6 +161,42 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
     override fun kill(caseId: String, owner: String?) {
         kills += caseId
         cases[caseId]?.killed = true
+    }
+
+    override fun viewConfigChange(caseId: String, questionId: String, owner: String?): JsonNode? =
+        configChangeViews[questionId]
+
+    override fun applyConfigChange(
+        caseId: String,
+        questionId: String,
+        owner: String?,
+        expectedPlanHash: String,
+        secrets: Map<String, String>,
+    ): JsonNode {
+        configChangeApplies += Triple(questionId, expectedPlanHash, secrets)
+        cases[caseId]?.events?.add(
+            CaseEventView(
+                id = "e${++counter}",
+                type = "AnswerEvent",
+                role = "USER",
+                text = "[AGENTOS_CONFIG change $questionId APPLIED]",
+                questionId = questionId,
+            ),
+        )
+        return mapper.readTree("""{"decision":"APPLIED","results":[],"answerPosted":true}""")
+    }
+
+    override fun rejectConfigChange(caseId: String, questionId: String, owner: String?, comment: String?) {
+        configChangeRejects += questionId to comment
+        cases[caseId]?.events?.add(
+            CaseEventView(
+                id = "e${++counter}",
+                type = "AnswerEvent",
+                role = "USER",
+                text = "[AGENTOS_CONFIG change $questionId REJECTED]",
+                questionId = questionId,
+            ),
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package io.whozoss.durable.web
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.DurableSettingsService
@@ -122,6 +123,17 @@ data class SupervisorAnswerInput(val choice: String = "")
 
 data class SupervisorModelInput(val watchId: String? = null, val modelName: String = "")
 
+data class SupervisorConfigChangeApplyInput(
+    val watchId: String? = null,
+    val expectedPlanHash: String = "",
+    val secrets: Map<String, String> = emptyMap(),
+)
+
+data class SupervisorConfigChangeRejectInput(
+    val watchId: String? = null,
+    val comment: String? = null,
+)
+
 /** [waitFor]: ids, Jira keys or `#42` of the items that must merge first; empty releases the item. */
 data class SequenceInput(val waitFor: List<String> = emptyList(), val reason: String? = null)
 
@@ -144,6 +156,23 @@ class SupervisorController(private val supervisor: RunSequencingService) {
     @PostMapping("/supervisor/questions/{incidentId}/answer")
     fun answer(@PathVariable incidentId: String, @RequestBody input: SupervisorAnswerInput): SequencingAck =
         supervisor.answer(incidentId, input.choice)
+
+    @PostMapping("/supervisor/config-changes/{questionId}/apply")
+    fun applyConfigChange(
+        @PathVariable questionId: String,
+        @RequestBody input: SupervisorConfigChangeApplyInput,
+        http: HttpServletRequest,
+    ): JsonNode = supervisor.applyConfigChange(input.watchId, questionId, input.expectedPlanHash, input.secrets, http.callerIdentity())
+
+    @PostMapping("/supervisor/config-changes/{questionId}/reject")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun rejectConfigChange(
+        @PathVariable questionId: String,
+        @RequestBody(required = false) input: SupervisorConfigChangeRejectInput?,
+        http: HttpServletRequest,
+    ) {
+        supervisor.rejectConfigChange(input?.watchId, questionId, input?.comment, http.callerIdentity())
+    }
 
     @PostMapping("/incidents/{incidentId}/sequence")
     fun sequence(@PathVariable incidentId: String, @RequestBody input: SequenceInput): SequencingAck =

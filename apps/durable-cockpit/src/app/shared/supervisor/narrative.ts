@@ -1,37 +1,123 @@
-/** One block of a narrative: a paragraph, or a list. Each line is a list of text runs, `bold` for what was written between `**`. */
+/** One inline span of a formatted narrative/chat line: plain text, `**bold**`, or `` `code` ``. */
 export interface NarrativeRun {
   text: string
   bold: boolean
+  code?: boolean
 }
 
-export type NarrativeBlock = { kind: 'paragraph'; runs: NarrativeRun[] } | { kind: 'list'; items: NarrativeRun[][] }
+export type NarrativeBlock =
+  | { kind: 'paragraph'; runs: NarrativeRun[] }
+  | { kind: 'heading'; level: number; runs: NarrativeRun[] }
+  | { kind: 'list'; items: NarrativeRun[][] }
+  | { kind: 'table'; headers: NarrativeRun[][]; rows: NarrativeRun[][][] }
+  | { kind: 'code'; code: string }
 
-function runsOf(line: string): NarrativeRun[] {
-  return line
+function parseBold(segment: string): NarrativeRun[] {
+  return segment
     .split('**')
     .map((text, index) => ({ text, bold: index % 2 === 1 }))
     .filter((run) => run.text.length > 0)
 }
 
+function runsOf(line: string): NarrativeRun[] {
+  const runs: NarrativeRun[] = []
+  const parts = line.split('`')
+  parts.forEach((part, index) => {
+    if (!part) return
+    if (index % 2 === 1) {
+      runs.push({ text: part, bold: false, code: true })
+    } else {
+      runs.push(...parseBold(part))
+    }
+  })
+  return runs
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim()
+  return trimmed.includes('|') && /^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)
+}
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim())
+}
+
 /**
- * The little markdown the supervisor narrative uses: paragraphs, `- ` bullet lists and `**bold**`. Nothing else is interpreted (no HTML, no links),
- * so the text of a ticket that ends up in a narrative can never inject markup.
+ * Safe markdown parser for supervisor narratives and chat replies: paragraphs, headings (`#`), `- ` / `* ` / `1. `
+ * lists, GFM tables, fenced code blocks, `**bold**`, and `` `inline code` ``. No raw HTML or links are interpreted,
+ * so untrusted text copied from tickets or logs can never inject markup.
  */
 export function narrativeBlocks(markdown: string | undefined): NarrativeBlock[] {
   const blocks: NarrativeBlock[] = []
-  for (const raw of (markdown ?? '').split('\n')) {
+  const lines = (markdown ?? '').split('\n')
+  let i = 0
+
+  while (i < lines.length) {
+    const raw = lines[i] ?? ''
     const line = raw.trimEnd()
-    if (!line.trim()) continue
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(line)
-    const last = blocks[blocks.length - 1]
+    const trimmed = line.trim()
+
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) {
+        codeLines.push(lines[i] ?? '')
+        i++
+      }
+      if (i < lines.length) i++ // consume closing fence
+      blocks.push({ kind: 'code', code: codeLines.join('\n') })
+      continue
+    }
+
+    // GFM table (header line + separator line)
+    if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? '')) {
+      const headers = splitTableRow(trimmed).map(runsOf)
+      const rows: NarrativeRun[][][] = []
+      i += 2
+      while (i < lines.length) {
+        const next = (lines[i] ?? '').trim()
+        if (!next || !next.includes('|')) break
+        rows.push(splitTableRow(next).map(runsOf))
+        i++
+      }
+      blocks.push({ kind: 'table', headers, rows })
+      continue
+    }
+
+    // Heading
+    const heading = /^(#{1,4})\s+(.*)$/.exec(trimmed)
+    if (heading) {
+      blocks.push({ kind: 'heading', level: heading[1]?.length ?? 3, runs: runsOf(heading[2] ?? '') })
+      i++
+      continue
+    }
+
+    // Bullet or numbered list item
+    const bullet = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(line)
     if (bullet) {
       const item = runsOf(bullet[1] ?? '')
+      const last = blocks[blocks.length - 1]
       if (last?.kind === 'list') last.items.push(item)
       else blocks.push({ kind: 'list', items: [item] })
-    } else {
-      blocks.push({ kind: 'paragraph', runs: runsOf(line.trim()) })
+      i++
+      continue
     }
+
+    blocks.push({ kind: 'paragraph', runs: runsOf(trimmed) })
+    i++
   }
+
   return blocks
 }
 

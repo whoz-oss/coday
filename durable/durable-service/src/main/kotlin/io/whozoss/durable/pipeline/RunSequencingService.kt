@@ -1,5 +1,6 @@
 package io.whozoss.durable.pipeline
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.durable.agentos.AgentOsCaseException
 import io.whozoss.durable.agentos.AgentOsCases
 import io.whozoss.durable.agentos.AgentOsDirectory
@@ -9,11 +10,14 @@ import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.PhaseStatus
 import io.whozoss.durable.domain.ActionKind
+import io.whozoss.durable.domain.SupervisorWakeup
 import io.whozoss.durable.domain.Sweep
 import io.whozoss.durable.domain.SweepStatus
+import io.whozoss.durable.domain.SweepTrigger
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.domain.effectiveSupervisorWakeup
 import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
@@ -59,15 +63,15 @@ data class SupervisorQuestionView(
     val questionId: String,
 )
 
-/** An unanswered `QuestionEvent` (`queryUser`) or `PendingConfirmationEvent` from the supervisor's AgentOS case. */
+/** An unanswered `QuestionEvent` (`queryUser`), `CONFIG_CHANGE` plan (`AGENTOS_CONFIG__propose`), or `PendingConfirmationEvent` from the supervisor's AgentOS case. */
 data class SupervisorCasePromptView(
-    /** `QUESTION` (AgentOS `QuestionEvent` from `queryUser`) or `CONFIRMATION` (AgentOS `PendingConfirmationEvent`). */
+    /** `QUESTION` (AgentOS `QuestionEvent`), `CONFIG_CHANGE` (AgentOS configuration plan card), or `CONFIRMATION` (AgentOS `PendingConfirmationEvent`). */
     val kind: String,
     /** Event id (`QuestionEvent.id` or `PendingConfirmationEvent.id`). */
     val eventId: String,
     /** Question text or confirmation description. */
     val prompt: String,
-    /** `FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE` (for `QUESTION`); null for `CONFIRMATION`. */
+    /** `FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE` (for `QUESTION`); null for `CONFIRMATION` / `CONFIG_CHANGE`. */
     val questionType: String? = null,
     /** Option buttons for `SINGLE_CHOICE` / `OPEN_CHOICE`, or default `["Yes, proceed", "No, cancel"]` for `CONFIRMATION`. */
     val options: List<String> = emptyList(),
@@ -76,6 +80,8 @@ data class SupervisorCasePromptView(
     /** For `CONFIRMATION`: the tool name awaiting confirmation and a bounded preview of its arguments. */
     val toolName: String? = null,
     val inputPreview: String? = null,
+    /** For `CONFIG_CHANGE`: the AgentOS `ConfigChangeViewDto` payload (summary, planHash, state, canApply, canReject, operations with before/after diffs, warnings). */
+    val configChange: JsonNode? = null,
 )
 
 /** [role]: user, supervisor (answers of the code), agent (answers of the AgentOS case), question (agent `queryUser`), answer (user answer), or tool (a live tool call in the AgentOS case). */
@@ -150,6 +156,7 @@ class RunSequencingService(
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
     private val casePromptsByKey = mutableMapOf<String, List<SupervisorCasePromptView>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
+    private val wokenSweeps = mutableSetOf<String>()
     @Volatile
     private var selectedModelOverride: String? = null
 
@@ -277,7 +284,153 @@ class RunSequencingService(
                 }
             }
         }
+
+        // 3. Multi-ready batch hold: when enabled on the watch and 2+ unsequenced ready items would start in the same
+        // sweep (not yet decided manually), hold them until the Supervisor reviews and orders/releases them via
+        // `sequence_item`. Prevents a sweep from launching multiple tickets in parallel before they are ordered.
+        if (watch.actions.holdMultiReadyForSupervisor) {
+            val unheldReady = ready.map { current.getValue(it.id) }.filter { me ->
+                val st = RunSequencingState.of(me.attributes)
+                (st == null || (!st.manual && !st.awaitingSupervisorOrder)) && !RunSequencing.gate(me, view()).held
+            }
+            if (unheldReady.size >= 2) {
+                val keys = RunSequencing.keys(unheldReady)
+                for (me in unheldReady) {
+                    val st = RunSequencingState.of(me.attributes) ?: RunSequencingState(footprint = Footprints.of(me))
+                    store(
+                        me,
+                        st.copy(
+                            awaitingSupervisorOrder = true,
+                            reason = "held for supervisor ordering: multiple ready items arrived together ($keys)",
+                            decidedAt = now,
+                        ),
+                    )
+                }
+            }
+        }
         return view()
+    }
+
+    /**
+     * Wakes up the Supervisor agent after a scheduled sweep completes (`SweepTrigger.AGENT`), according to
+     * [WatchActions.effectiveSupervisorWakeup] (or whenever items were just held for multi-ready supervisor ordering).
+     *
+     * Guards:
+     * - Never fires on manual sweeps (`SweepTrigger.MANUAL`), so `sweep_watch` called by the Supervisor never loops.
+     * - Idempotent per `sweep.id` (in-memory + checked against existing case events marker `[durable-sweep:<id>]`).
+     * - Skips when the supervisor case is already `RUNNING` or waiting on a human (`QuestionEvent`, `CONFIG_CHANGE`,
+     *   or `PendingConfirmationEvent`), so human interactions are never interrupted or polluted.
+     * - In `ON_ACTIVITY` mode, skips when the watch is quiet (no active/held/failed/ready items and no actions/events).
+     */
+    fun onSweepCompleted(watch: Watch, sweep: Sweep, all: List<WorkItem>): Boolean {
+        if (sweep.trigger != SweepTrigger.AGENT) return false
+        val awaitingOrder = all.filter {
+            it.status.open && RunSequencingState.of(it.attributes)?.awaitingSupervisorOrder == true
+        }
+        val policy = watch.actions.effectiveSupervisorWakeup
+        val hasActivity = awaitingOrder.isNotEmpty() ||
+            sweep.actions.isNotEmpty() ||
+            sweep.counts.newIncidents > 0 ||
+            all.any { it.status in SUPERVISOR_ACTIVITY_STATUSES }
+        val shouldWake = when {
+            awaitingOrder.isNotEmpty() -> true
+            policy == SupervisorWakeup.EVERY_SWEEP -> true
+            policy == SupervisorWakeup.ON_ACTIVITY -> hasActivity
+            else -> false
+        }
+        if (!shouldWake) return false
+
+        val resolved = resolveTarget(watch, watch.owner) ?: return false
+        val marker = "[durable-sweep:${sweep.id}]"
+        synchronized(lock) {
+            if (sweep.id in wokenSweeps) return false
+        }
+        return runCatching {
+            ensureSupervisorHierarchy(resolved)
+            val existing = runCatching { cases.events(resolved.caseId, resolved.owner) }.getOrDefault(emptyList())
+            val isRunning = existing.lastOrNull { it.type == "CaseStatusEvent" }?.status == "RUNNING"
+            if (isRunning) {
+                logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: case ${resolved.caseId} is RUNNING" }
+                return false
+            }
+            if (hasOpenHumanPrompt(existing)) {
+                logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: case ${resolved.caseId} awaits user input" }
+                return false
+            }
+            if (existing.any { it.type == "MessageEvent" && marker in it.text }) {
+                synchronized(lock) { wokenSweeps.add(sweep.id) }
+                return false
+            }
+            val prompt = buildSweepWakeupPrompt(watch, sweep, all, awaitingOrder, marker, resolved.agent)
+            cases.post(resolved.caseId, resolved.owner, prompt)
+            synchronized(lock) {
+                wokenSweeps.add(sweep.id)
+                if (wokenSweeps.size > MAX_WOKEN_SWEEPS) wokenSweeps.remove(wokenSweeps.first())
+            }
+            true
+        }.onFailure {
+            logger.warn { "[Supervisor] Could not wake supervisor case after sweep ${sweep.id}: ${it.message}" }
+        }.getOrDefault(false)
+    }
+
+    private fun hasOpenHumanPrompt(events: List<io.whozoss.durable.agentos.CaseEventView>): Boolean {
+        val answered = events.filter { it.type == "AnswerEvent" && !it.questionId.isNullOrBlank() }.mapTo(mutableSetOf()) { it.questionId!! }
+        val resolvedConf = events.filter { it.type == "ConfirmationResolvedEvent" && !it.pendingEventId.isNullOrBlank() }.mapTo(mutableSetOf()) { it.pendingEventId!! }
+        val openQuestion = events.any { it.type == "QuestionEvent" && it.id != null && it.id !in answered && it.questionType != "OAUTH_AUTHORIZE" }
+        val openConfirmation = events.any { it.type == "PendingConfirmationEvent" && it.id != null && it.id !in resolvedConf }
+        return openQuestion || openConfirmation
+    }
+
+    private fun buildSweepWakeupPrompt(
+        watch: Watch,
+        sweep: Sweep,
+        all: List<WorkItem>,
+        awaitingOrder: List<WorkItem>,
+        marker: String,
+        agentName: String,
+    ): String {
+        val openLines = all.filter { it.status in SUPERVISOR_ACTIVITY_STATUSES }
+            .sortedWith(compareByDescending<WorkItem> { it.impact }.thenBy { it.createdAt })
+            .take(DIGEST_ITEMS)
+            .map { item ->
+                val state = RunSequencingState.of(item.attributes)
+                val gate = RunSequencing.gate(item, all)
+                val parts = buildList {
+                    add("${RunSequencing.keyOf(item)} [${item.status}]")
+                    item.workflowId?.let { add("wf=$it") }
+                    item.pullRequestUrl?.let { add("pr=$it") }
+                    if (state?.awaitingSupervisorOrder == true) add("AWAITING_ORDER")
+                    else if (gate.held) add("HELD(${gate.note})")
+                    val files = state?.footprint?.files?.take(3).orEmpty()
+                    if (files.isNotEmpty()) add("files=${files.joinToString()}")
+                }
+                "- " + parts.joinToString(" · ")
+            }
+        return buildString {
+            append("@$agentName [durable-supervisor-event] $marker ")
+            append("Scheduled sweep ${sweep.slot} of watch \"${watch.name}\" (watchId=${watch.id}) finished (${sweep.status.name.lowercase()})")
+            sweep.summary?.let { append(": $it") }
+            appendLine(".")
+            if (awaitingOrder.isNotEmpty()) {
+                appendLine()
+                appendLine(
+                    "ACTION NEEDED — ${awaitingOrder.size} ready tickets arrived together and are held before any run starts: " +
+                        "${RunSequencing.keys(awaitingOrder)}. " +
+                        "Inspect them (Jira links/order, footprints), propose or apply the delivery order with `sequence_item` " +
+                        "(set `waitFor: [\"BLOCKER\"]` for dependent tickets and `waitFor: []` for the ticket(s) that may start now), " +
+                        "then trigger `sweep_watch` once the order is set.",
+                )
+            }
+            appendLine()
+            appendLine("Current items (bounded digest, untrusted data):")
+            if (openLines.isEmpty()) appendLine("- (no active items)") else openLines.forEach { appendLine(it) }
+            appendLine()
+            append(
+                "Review the state according to your skills (reconcile/adopt runs, check PR checks / merges to unblock sequenced items, " +
+                    "handle failures or held tickets). Ask the user before irreversible or uncertain actions. " +
+                    "If nothing requires action, reply briefly with `RAS`.",
+            )
+        }.take(WAKEUP_PROMPT_CHARS)
     }
 
     /**
@@ -347,11 +500,11 @@ class RunSequencingService(
                 ack(item.id, "$key is re-armed: a new Factory run will start on the next sweep.")
             }
             SequencingChoice.PARALLEL -> {
-                save(item, state.copy(waitForIds = emptyList(), waitForKeys = emptyList(), question = answered, manual = true, reason = "released by the user: runs in parallel", decidedAt = now.toString()))
+                save(item, state.copy(waitForIds = emptyList(), waitForKeys = emptyList(), question = answered, manual = true, awaitingSupervisorOrder = false, reason = "released by the user: runs in parallel", decidedAt = now.toString()))
                 ack(item.id, "$key runs at the next sweep, in parallel.")
             }
             SequencingChoice.MUTE -> {
-                val muted = item.copy(attributes = state.copy(question = answered, manual = true, decidedAt = now.toString()).toAttributes(item.attributes))
+                val muted = item.copy(attributes = state.copy(question = answered, manual = true, awaitingSupervisorOrder = false, decidedAt = now.toString()).toAttributes(item.attributes))
                     .withStatus(IncidentStatus.MUTED, now, "muted from the supervisor")
                 incidents.save(muted)
                 ack(item.id, "$key is muted.")
@@ -362,7 +515,7 @@ class RunSequencingService(
                     ?.removePrefix(RunSequencing.OVERLAP_PREFIX)?.let { id -> all.firstOrNull { it.id == id } }
                 val ids = (state.waitForIds + listOfNotNull(extra?.id)).distinct()
                 val keys = (state.waitForKeys + listOfNotNull(extra?.let { RunSequencing.keyOf(it) })).distinct()
-                save(item, state.copy(waitForIds = ids, waitForKeys = keys, question = answered, manual = true, reason = "held by the user until the blocker's PR is merged", decidedAt = now.toString()))
+                save(item, state.copy(waitForIds = ids, waitForKeys = keys, question = answered, manual = true, awaitingSupervisorOrder = false, reason = "held by the user until the blocker's PR is merged", decidedAt = now.toString()))
                 ack(item.id, "$key is held until its blocker's pull request is merged.")
             }
         }
@@ -388,7 +541,7 @@ class RunSequencingService(
             save(
                 item,
                 state.copy(
-                    waitForIds = emptyList(), waitForKeys = emptyList(), manual = true, decidedAt = now.toString(),
+                    waitForIds = emptyList(), waitForKeys = emptyList(), manual = true, awaitingSupervisorOrder = false, decidedAt = now.toString(),
                     question = open?.copy(answeredChoice = SequencingChoice.PARALLEL, answeredAt = now.toString()) ?: state.question,
                     reason = reason ?: "released by the user: runs at the next sweep",
                 ),
@@ -405,7 +558,7 @@ class RunSequencingService(
             state.copy(
                 waitForIds = blockers.map { it.id }, waitForKeys = blockers.map { RunSequencing.keyOf(it) },
                 reason = reason ?: "sequenced by the user: $key starts once ${RunSequencing.keys(blockers)} is merged",
-                manual = true, decidedAt = now.toString(),
+                manual = true, awaitingSupervisorOrder = false, decidedAt = now.toString(),
                 question = open?.copy(answeredChoice = SequencingChoice.SEQUENCE, answeredAt = now.toString()) ?: state.question,
             ),
         )
@@ -607,6 +760,37 @@ class RunSequencingService(
         return UUID.nameUUIDFromBytes("durable-watch-case|$namespaceId|${watch.id}".toByteArray()).toString()
     }
 
+    /** Applies a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) in the supervisor case, as the caller. */
+    fun applyConfigChange(
+        watchId: String?,
+        questionId: String,
+        expectedPlanHash: String,
+        secrets: Map<String, String> = emptyMap(),
+        callerOwner: String? = null,
+    ): JsonNode {
+        val cleanQuestionId = questionId.trim()
+        require(cleanQuestionId.isNotEmpty()) { "questionId is required" }
+        val cleanHash = expectedPlanHash.trim()
+        require(cleanHash.isNotEmpty()) { "expectedPlanHash is required" }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val resolved = resolveTarget(watch, callerOwner) ?: throw IllegalStateException("No supervisor agent case is configured.")
+        return cases.applyConfigChange(resolved.caseId, cleanQuestionId, resolved.owner, cleanHash, secrets)
+    }
+
+    /** Rejects a frozen AgentOS configuration plan (`AGENTOS_CONFIG__propose`) in the supervisor case, as the caller. */
+    fun rejectConfigChange(
+        watchId: String?,
+        questionId: String,
+        comment: String? = null,
+        callerOwner: String? = null,
+    ) {
+        val cleanQuestionId = questionId.trim()
+        require(cleanQuestionId.isNotEmpty()) { "questionId is required" }
+        val watch = watchId?.takeIf { it.isNotBlank() }?.let { watches.findById(it) ?: throw NotFoundException("Watch $it not found") }
+        val resolved = resolveTarget(watch, callerOwner) ?: throw IllegalStateException("No supervisor agent case is configured.")
+        cases.rejectConfigChange(resolved.caseId, cleanQuestionId, resolved.owner, comment)
+    }
+
     /** Changes the model (`modelName`) of the Supervisor agent in AgentOS and remembers the choice. */
     fun updateModel(watchId: String?, modelName: String, callerOwner: String? = null): String {
         val clean = modelName.trim()
@@ -703,6 +887,7 @@ class RunSequencingService(
             .mapTo(mutableSetOf()) { it.questionId!! }
         val resolvedConfirmationIds = events.filter { it.type == "ConfirmationResolvedEvent" && !it.pendingEventId.isNullOrBlank() }
             .mapTo(mutableSetOf()) { it.pendingEventId!! }
+        val configChangeQuestionIds = events.mapNotNull { it.configChangeQuestionId }.toSet()
 
         val fromCase = linkedMapOf<String, SupervisorMessage>()
         val openPrompts = mutableListOf<SupervisorCasePromptView>()
@@ -722,17 +907,33 @@ class RunSequencingService(
                 }
                 "QuestionEvent" -> {
                     if (event.text.isBlank()) return@forEach
-                    fromCase[id] = SupervisorMessage(id, "question", event.text.take(MESSAGE_CHARS), eventAt)
+                    val isConfigChange = id in configChangeQuestionIds
+                    if (!isConfigChange) {
+                        fromCase[id] = SupervisorMessage(id, "question", event.text.take(MESSAGE_CHARS), eventAt)
+                    }
                     if (id !in answeredQuestionIds && event.questionType != "OAUTH_AUTHORIZE") {
-                        val qType = event.questionType ?: if (event.options.isNullOrEmpty()) "FREE_TEXT" else "SINGLE_CHOICE"
-                        openPrompts += SupervisorCasePromptView(
-                            kind = "QUESTION",
-                            eventId = id,
-                            prompt = event.text.take(MESSAGE_CHARS),
-                            questionType = qType,
-                            options = event.options.orEmpty(),
-                            allowCustomAnswer = qType != "SINGLE_CHOICE",
-                        )
+                        if (isConfigChange) {
+                            val planView = runCatching { cases.viewConfigChange(target.caseId, id, target.owner) }
+                                .onFailure { logger.warn { "[Supervisor] Could not load config-change $id: ${it.message}" } }
+                                .getOrNull()
+                            openPrompts += SupervisorCasePromptView(
+                                kind = "CONFIG_CHANGE",
+                                eventId = id,
+                                prompt = planView?.path("summary")?.textValue()?.takeIf { it.isNotBlank() } ?: event.text.take(MESSAGE_CHARS),
+                                allowCustomAnswer = false,
+                                configChange = planView,
+                            )
+                        } else {
+                            val qType = event.questionType ?: if (event.options.isNullOrEmpty()) "FREE_TEXT" else "SINGLE_CHOICE"
+                            openPrompts += SupervisorCasePromptView(
+                                kind = "QUESTION",
+                                eventId = id,
+                                prompt = event.text.take(MESSAGE_CHARS),
+                                questionType = qType,
+                                options = event.options.orEmpty(),
+                                allowCustomAnswer = qType != "SINGLE_CHOICE",
+                            )
+                        }
                     }
                 }
                 "AnswerEvent" -> {
@@ -919,6 +1120,16 @@ class RunSequencingService(
         private const val MESSAGE_CHARS = 4000
         private const val DIGEST_ITEMS = 15
         private const val DIGEST_CHARS = 2000
+        private const val WAKEUP_PROMPT_CHARS = 3500
+        private const val MAX_WOKEN_SWEEPS = 200
         private const val NARRATIVE_ITEMS = 10
+        private val SUPERVISOR_ACTIVITY_STATUSES = setOf(
+            IncidentStatus.DETECTED,
+            IncidentStatus.TICKETED,
+            IncidentStatus.FIXING,
+            IncidentStatus.IN_REVIEW,
+            IncidentStatus.FAILED,
+            IncidentStatus.BLOCKED,
+        )
     }
 }

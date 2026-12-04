@@ -4,14 +4,24 @@ import { SupervisorFeed } from '../../core/models'
 
 const REFRESH_MS = 15_000
 const WIDTH_STORAGE_KEY = 'durable.supervisorDrawer.width'
+const PROMPT_HEIGHT_STORAGE_KEY = 'durable.supervisorDrawer.promptHeight'
 export const DEFAULT_DRAWER_WIDTH = 420
 export const MIN_DRAWER_WIDTH = 300
 export const MAX_DRAWER_WIDTH = 900
+export const DEFAULT_PROMPT_HEIGHT = 84
+export const MIN_PROMPT_HEIGHT = 56
+export const MAX_PROMPT_HEIGHT = 360
 
 function clampWidth(width: number): number {
   const maxViewport =
     typeof window !== 'undefined' ? Math.max(MIN_DRAWER_WIDTH, Math.floor(window.innerWidth * 0.75)) : MAX_DRAWER_WIDTH
   return Math.min(Math.min(MAX_DRAWER_WIDTH, maxViewport), Math.max(MIN_DRAWER_WIDTH, Math.round(width)))
+}
+
+function clampPromptHeight(height: number): number {
+  const maxViewport =
+    typeof window !== 'undefined' ? Math.max(MIN_PROMPT_HEIGHT, Math.floor(window.innerHeight * 0.5)) : MAX_PROMPT_HEIGHT
+  return Math.min(Math.min(MAX_PROMPT_HEIGHT, maxViewport), Math.max(MIN_PROMPT_HEIGHT, Math.round(height)))
 }
 
 function loadInitialWidth(): number {
@@ -20,6 +30,15 @@ function loadInitialWidth(): number {
     return Number.isFinite(raw) && raw >= MIN_DRAWER_WIDTH ? clampWidth(raw) : DEFAULT_DRAWER_WIDTH
   } catch {
     return DEFAULT_DRAWER_WIDTH
+  }
+}
+
+function loadInitialPromptHeight(): number {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? Number(localStorage.getItem(PROMPT_HEIGHT_STORAGE_KEY)) : NaN
+    return Number.isFinite(raw) && raw >= MIN_PROMPT_HEIGHT ? clampPromptHeight(raw) : DEFAULT_PROMPT_HEIGHT
+  } catch {
+    return DEFAULT_PROMPT_HEIGHT
   }
 }
 
@@ -35,12 +54,15 @@ export class SupervisorDrawerService {
   readonly open = signal(false)
   /** Width of the right-hand drawer in pixels, resizable by dragging its left border and persisted in localStorage. */
   readonly width = signal<number>(loadInitialWidth())
+  /** Height of the prompt textarea in pixels, resizable by dragging its top splitter and persisted in localStorage. */
+  readonly promptHeight = signal<number>(loadInitialPromptHeight())
   /** The watch whose page is shown (the drawer then follows its supervisor case); null = every watch in mode Fix. */
   readonly watchId = signal<string | null>(null)
   readonly feed = signal<SupervisorFeed | null>(null)
   readonly error = signal<string | null>(null)
   readonly sending = signal(false)
   readonly answering = signal<string | null>(null)
+  readonly configChangeBusy = signal<string | null>(null)
 
   readonly questions = computed(() => this.feed()?.questions ?? [])
   readonly casePrompts = computed(() => this.feed()?.casePrompts ?? [])
@@ -81,6 +103,16 @@ export class SupervisorDrawerService {
     }
   }
 
+  setPromptHeight(px: number): void {
+    const next = clampPromptHeight(px)
+    this.promptHeight.set(next)
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(PROMPT_HEIGHT_STORAGE_KEY, String(next))
+    } catch {
+      // Ignore storage quota or privacy errors
+    }
+  }
+
   followWatch(id: string | null): void {
     if (this.watchId() === id) return
     this.watchId.set(id)
@@ -116,6 +148,49 @@ export class SupervisorDrawerService {
       error: (e) => {
         this.answering.set(null)
         this.error.set(errorMessage(e))
+      },
+    })
+  }
+
+  applyConfigChange(
+    questionId: string,
+    expectedPlanHash: string,
+    secrets: Record<string, string>,
+    done: () => void
+  ): void {
+    if (this.configChangeBusy()) return
+    this.configChangeBusy.set(questionId)
+    this.api.applySupervisorConfigChange(questionId, expectedPlanHash, secrets, this.watchId() ?? undefined).subscribe({
+      next: () => {
+        this.configChangeBusy.set(null)
+        this.error.set(null)
+        done()
+        this.refresh()
+        this.startFastPoll()
+      },
+      error: (e) => {
+        this.configChangeBusy.set(null)
+        this.error.set(errorMessage(e))
+        this.refresh()
+      },
+    })
+  }
+
+  rejectConfigChange(questionId: string, comment: string | undefined, done: () => void): void {
+    if (this.configChangeBusy()) return
+    this.configChangeBusy.set(questionId)
+    this.api.rejectSupervisorConfigChange(questionId, comment, this.watchId() ?? undefined).subscribe({
+      next: () => {
+        this.configChangeBusy.set(null)
+        this.error.set(null)
+        done()
+        this.refresh()
+        this.startFastPoll()
+      },
+      error: (e) => {
+        this.configChangeBusy.set(null)
+        this.error.set(errorMessage(e))
+        this.refresh()
       },
     })
   }
