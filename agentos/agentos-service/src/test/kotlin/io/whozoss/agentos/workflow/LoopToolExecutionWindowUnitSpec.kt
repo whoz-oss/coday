@@ -31,6 +31,8 @@ import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LoopToolExecutionWindowUnitSpec : StringSpec({
+    val leaseMs = LoopToolExecutionProperties().leaseMs
+
     "claims only within the scheduler window and lets claimed tools finish after it closes" {
         runTest {
             val scheduler = SchedulerProperties(
@@ -50,7 +52,7 @@ class LoopToolExecutionWindowUnitSpec : StringSpec({
             val agentId = UUID.randomUUID()
             val claim = ClaimedLoopToolRequest(request, UUID.randomUUID(), agentId, "loop", "lease", false)
             val requests = mockk<LoopToolRequestRepository>()
-            every { requests.claimBatch(60, 1) } returnsMany listOf(listOf(claim), emptyList())
+            every { requests.claimBatch(leaseMs, 1) } returnsMany listOf(listOf(claim), emptyList())
             every { requests.begin(claim) } returns true
             val result = ToolExecutionResult.success("done")
             every { requests.complete(claim, result, any()) } returns null
@@ -72,11 +74,11 @@ class LoopToolExecutionWindowUnitSpec : StringSpec({
             }
             val agents = mockk<AgentService> { coEvery { findAgentByName("loop", any(), any()) } returns agent }
             val executor = LoopToolExecutor(
-                requests = requests,
-                cases = cases,
-                caseEvents = events,
-                agents = agents,
-                subCases = mockk(),
+                loopToolRequestRepository = requests,
+                caseRepository = cases,
+                caseEventService = events,
+                agentService = agents,
+                subCaseManager = mockk(),
                 properties = LoopToolExecutionProperties(workerCount = 1),
                 executionWindowService = ExecutionWindowService(scheduler, clock),
                 schedulerProperties = scheduler,

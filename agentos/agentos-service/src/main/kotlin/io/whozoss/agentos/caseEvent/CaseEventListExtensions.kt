@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseEvent
 
 import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import java.util.UUID
@@ -31,6 +32,13 @@ internal fun MutableList<CaseEvent>.insertChronologically(event: CaseEvent) {
     // insertionPoint = -raw - 1  →  first index where timestamp is strictly greater.
     add(-raw - 1, event)
 }
+
+/**
+ * Whether this event starts an agent turn: the selection of the agent that will run it, or the user message that
+ * triggers it. The last such event identifies the current turn, and it stays the same when the turn is rehydrated.
+ */
+internal fun CaseEvent.startsAgentTurn(): Boolean =
+    this is AgentSelectedEvent || (this is MessageEvent && this.actor.role == ActorRole.USER)
 
 /**
  * Extracts the UUID of the last user who sent a [MessageEvent] in this event list.

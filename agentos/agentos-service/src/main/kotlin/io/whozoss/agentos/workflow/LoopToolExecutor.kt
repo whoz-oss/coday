@@ -13,6 +13,7 @@ import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
 import io.whozoss.agentos.scheduledPrompt.exponentialBackoffMs
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.util.coRunCatching
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -35,17 +36,16 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
+import kotlin.time.measureTimedValue
 
 @Component
 @ConditionalOnProperty(prefix = "agentos.loop.tools", name = ["worker-enabled"], matchIfMissing = true)
 class LoopToolExecutor(
-    private val requests: LoopToolRequestRepository,
-    private val cases: CaseRepository,
-    private val caseEvents: CaseEventService,
-    private val agents: AgentService,
-    private val subCases: SubCaseManager,
+    private val loopToolRequestRepository: LoopToolRequestRepository,
+    private val caseRepository: CaseRepository,
+    private val caseEventService: CaseEventService,
+    private val agentService: AgentService,
+    private val subCaseManager: SubCaseManager,
     private val properties: LoopToolExecutionProperties,
     private val executionWindowService: ExecutionWindowService,
     private val schedulerProperties: SchedulerProperties,
@@ -91,8 +91,8 @@ class LoopToolExecutor(
                     if (!executionWindowService.isWithinExecutionWindow()) {
                         pauseMs = schedulerProperties.pausedPollDelayMs
                     } else {
-                        while (reserved < properties.batchSize && slots.tryAcquire()) reserved++
-                        val batch = requests.claimBatch(properties.leaseSeconds, reserved)
+                        reserved += reserveMoreSlots(slots, alreadyReserved = reserved)
+                        val batch = loopToolRequestRepository.claimBatch(properties.leaseMs, reserved)
                         for (claim in batch) {
                             work.send(claim)
                             submitted++
@@ -115,22 +115,31 @@ class LoopToolExecutor(
         }
     }
 
-    private suspend fun process(claim: ClaimedLoopToolRequest): Unit = supervisorScope {
-        if (claim.executionStarted) {
-            requests.complete(claim, LoopToolRequestRepository.uncertainResult())
-            return@supervisorScope
-        }
+    /** Takes the free slots that complete a batch, without waiting. Returns how many were taken. */
+    private fun reserveMoreSlots(slots: Semaphore, alreadyReserved: Int): Int {
+        var taken = 0
+        while (alreadyReserved + taken < properties.batchSize && slots.tryAcquire()) taken++
+        return taken
+    }
 
+    private suspend fun process(claim: ClaimedLoopToolRequest) {
+        if (claim.executionStarted) {
+            loopToolRequestRepository.complete(claim, LoopToolRequestRepository.uncertainResult())
+            return
+        }
+        executeWithinLease(claim)
+    }
+
+    /** Runs the claimed tool while renewing its lease, and persists the result, or the timeout, before returning. */
+    private suspend fun executeWithinLease(claim: ClaimedLoopToolRequest): Unit = supervisorScope {
         // Resolve the live tool as the original user. Never serialize tool instances or credentials.
-        val startedAt = TimeSource.Monotonic.markNow()
-        val timeoutSeconds = properties.executionTimeoutSeconds
-        val execution = async { invoke(claim) }
-        val leaseRenewalMs = properties.leaseSeconds * 1000 / 3
+        val execution = async { resolveAndExecute(claim) }
+        val leaseRenewalMs = properties.leaseMs / LEASE_RENEWALS_PER_LEASE
         val heartbeat = launch {
             while (execution.isActive) {
                 delay(leaseRenewalMs)
                 try {
-                    if (!execution.isActive || !requests.renew(claim, properties.leaseSeconds)) break
+                    if (!execution.isActive || !loopToolRequestRepository.renew(claim, properties.leaseMs)) break
                 } catch (e: Exception) {
                     logger.warn(e) { "Could not renew loop tool request ${claim.event.id}" }
                     break
@@ -138,29 +147,38 @@ class LoopToolExecutor(
             }
             execution.cancel()
         }
-        val result = try {
-            // Bound the wait even if a plugin does not immediately respond to cancellation.
-            withTimeoutOrNull(timeoutSeconds.seconds) { execution.await() }
-        } finally {
-            heartbeat.cancel()
-        }
-        val durationMs = startedAt.elapsedNow().inWholeMilliseconds
+        val (result, elapsed) =
+            measureTimedValue {
+                try {
+                    // Bound the wait even if a plugin does not immediately respond to cancellation.
+                    withTimeoutOrNull(properties.executionTimeoutMs) { execution.await() }
+                } finally {
+                    heartbeat.cancel()
+                }
+            }
         if (result == null) {
             execution.cancel()
             // The result is durable now; the worker still owns its slot until invocation actually returns.
-            requests.markTimedOut(claim, timeoutSeconds, durationMs)
+            loopToolRequestRepository.markTimedOut(claim, properties.executionTimeoutMs, elapsed.inWholeMilliseconds)
         } else {
-            requests.complete(claim, result, durationMs)
+            loopToolRequestRepository.complete(claim, result, elapsed.inWholeMilliseconds)
         }
     }
 
-    private suspend fun invoke(claim: ClaimedLoopToolRequest): ToolExecutionResult {
-        val request = claim.event
-        val case = cases.findById(request.caseId)
-        if (case?.status != CaseStatus.RUNNING || case.namespaceId != request.namespaceId) {
-            return ToolExecutionResult.error("The case is no longer running.")
+    private suspend fun resolveAndExecute(claim: ClaimedLoopToolRequest): ToolExecutionResult =
+        try {
+            executeResolvedTool(claim)
+        } catch (refusal: ToolCallRefused) {
+            refusal.result
         }
-        val events = caseEvents.findByParent(request.caseId)
+
+    /** Throws [ToolCallRefused] whenever the call cannot run: the caller then reports its result as is. */
+    private suspend fun executeResolvedTool(claim: ClaimedLoopToolRequest): ToolExecutionResult {
+        val request = claim.event
+        val case = caseRepository.findById(request.caseId)
+            ?.takeIf { it.status == CaseStatus.RUNNING && it.namespaceId == request.namespaceId }
+            ?: toolError("The case is no longer running.")
+        val events = caseEventService.findByParent(request.caseId)
         val context = AgentExecutionContext(
             namespaceId = request.namespaceId,
             caseId = request.caseId,
@@ -169,22 +187,18 @@ class LoopToolExecutor(
             caseEventsProvider = { events },
             deferredToolExecution = true,
         )
-        val agent = try {
-            agents.findAgentByName(claim.agentName, context, subCases)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(e) { "Could not resolve loop agent ${claim.agentId} for tool request ${request.id}" }
-            return ToolExecutionResult.error("The loop agent could not be resolved for the triggering user.")
-        }
+        val agent = coRunCatching { agentService.findAgentByName(claim.agentName, context, subCaseManager) }
+            .getOrElse { e ->
+                logger.warn(e) { "Could not resolve loop agent ${claim.agentId} for tool request ${request.id}" }
+                toolError("The loop agent could not be resolved for the triggering user.")
+            }
         val tool = (agent as? AgentLoop)?.takeIf { it.id == claim.agentId }?.findTool(request.toolName)
-            ?: return ToolExecutionResult.error("Tool '${request.toolName}' is no longer available to the loop agent.")
-        val externalId = agent.triggerUserExternalId
-            ?: return ToolExecutionResult.error("The triggering user is no longer available.")
+            ?: toolError("Tool '${request.toolName}' is no longer available to the loop agent.")
+        val externalId = agent.triggerUserExternalId ?: toolError("The triggering user is no longer available.")
         val toolContext = context.toToolContext(externalId, agent.name)
             .copy(toolRequestId = request.toolRequestId)
         currentCoroutineContext().ensureActive()
-        if (!requests.begin(claim)) return ToolExecutionResult.error("The tool call is no longer active.")
+        toolErrorIf(!loopToolRequestRepository.begin(claim)) { "The tool call is no longer active." }
         currentCoroutineContext().ensureActive()
         return try {
             tool.executeWithJson(request.args, toolContext)
@@ -197,5 +211,18 @@ class LoopToolExecutor(
         }
     }
 
-    companion object : KLogging()
+    /** Stops [executeResolvedTool] with an error result, like a failed `require` stops its caller. */
+    private class ToolCallRefused(val result: ToolExecutionResult) : RuntimeException(null, null, false, false)
+
+    private fun toolError(message: String): Nothing = throw ToolCallRefused(ToolExecutionResult.error(message))
+
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun toolErrorIf(condition: Boolean, message: () -> String) {
+        if (condition) toolError(message())
+    }
+
+    companion object : KLogging() {
+        /** The lease is renewed this many times per lease duration, so one failed renewal does not lose the claim. */
+        private const val LEASE_RENEWALS_PER_LEASE = 3
+    }
 }

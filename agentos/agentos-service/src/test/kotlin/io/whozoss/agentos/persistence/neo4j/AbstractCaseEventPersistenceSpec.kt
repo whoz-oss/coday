@@ -23,6 +23,7 @@ import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventRepository
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.whozoss.agentos.caseEvent.LoopToolErrorCode
 import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
@@ -217,29 +218,31 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             val reEnqueued = loopRequests.enqueue(listOf(request.copy(args = "updated")), userId, agentId, "loop")
             reEnqueued.single().args shouldBe "{}"
             val first = coroutineScope {
-                List(2) { async(Dispatchers.IO) { loopRequests.claimBatch(60, 5) } }.awaitAll().flatten().single()
+                List(2) { async(Dispatchers.IO) { loopRequests.claimBatch(LEASE_MS, 5) } }
+                    .awaitAll().flatten().single()
             }
             first.event.id shouldBe request.id
             first.userId shouldBe userId
             first.agentId shouldBe agentId
             expireLease()
 
-            val recovered = loopRequests.claimBatch(60, 5).single()
+            val recovered = loopRequests.claimBatch(LEASE_MS, 5).single()
             recovered.executionStarted shouldBe false
             loopRequests.begin(first) shouldBe false
             loopRequests.begin(recovered) shouldBe true
             expireLease()
 
-            val started = loopRequests.claimBatch(60, 5).single()
+            val started = loopRequests.claimBatch(LEASE_MS, 5).single()
             started.executionStarted shouldBe true
             loopRequests.begin(started) shouldBe false
             loopRequests.complete(recovered, ToolExecutionResult.success("stale")) shouldBe null
             val response = loopRequests.complete(started, LoopToolRequestRepository.uncertainResult())
             loopRequests.responses(listOf(request)).single().also {
                 it.id shouldBe response?.id
-                it.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe "OUTCOME_UNKNOWN"
+                it.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe
+                    LoopToolErrorCode.OUTCOME_UNKNOWN.name
             }
-            loopRequests.claimBatch(60, 5).shouldBeEmpty()
+            loopRequests.claimBatch(LEASE_MS, 5).shouldBeEmpty()
         }
 
         "rewriting or soft-deleting a queued request through the event repository does not touch its execution" {
@@ -249,16 +252,16 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 namespaceId = ns.id, caseId = case.id, toolRequestId = "queued", toolName = "tool", args = "{}",
             )
             loopRequests.enqueue(listOf(request), UUID.randomUUID(), UUID.randomUUID(), "loop").single().id shouldBe request.id
-            val claim = loopRequests.claimBatch(60, 5).single()
+            val claim = loopRequests.claimBatch(LEASE_MS, 5).single()
 
             // The SDN save path rebuilds the node from the domain event: it must leave the lease alone.
             repo.save(request)
-            loopRequests.renew(claim, 60) shouldBe true
+            loopRequests.renew(claim, LEASE_MS) shouldBe true
             loopRequests.begin(claim) shouldBe true
 
             // A soft delete of the event fences the execution: no renewal, and no re-claim after expiry.
             repo.delete(request.id).shouldBeTrue()
-            loopRequests.renew(claim, 60) shouldBe false
+            loopRequests.renew(claim, LEASE_MS) shouldBe false
             driver.session().use { session ->
                 session.run(
                     $$"""
@@ -268,7 +271,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                     mapOf("id" to request.id.toString()),
                 ).consume()
             }
-            loopRequests.claimBatch(60, 5).shouldBeEmpty()
+            loopRequests.claimBatch(LEASE_MS, 5).shouldBeEmpty()
         }
 
         "cancelling a loop batch writes terminal responses and prevents calls from starting" {
@@ -280,16 +283,17 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 )
             }
             loopRequests.enqueue(requests, UUID.randomUUID(), UUID.randomUUID(), "loop")
-            val claims = loopRequests.claimBatch(60, 5)
+            val claims = loopRequests.claimBatch(LEASE_MS, 5)
             claims shouldHaveSize 2
             loopRequests.begin(claims.first()) shouldBe true
 
             val responses = loopRequests.cancel(requests).associateBy { it.toolRequestId }
             val startedResponse = responses.getValue(claims.first().event.toolRequestId)
-            startedResponse.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe "OUTCOME_UNKNOWN"
+            startedResponse.toolMetadata[LoopToolRequestRepository.ERROR_TYPE_KEY] shouldBe
+                LoopToolErrorCode.OUTCOME_UNKNOWN.name
             responses.getValue(claims.last().event.toolRequestId).success shouldBe false
             loopRequests.begin(claims.last()) shouldBe false
-            loopRequests.renew(claims.first(), 60) shouldBe false
+            loopRequests.renew(claims.first(), LEASE_MS) shouldBe false
             loopRequests.cancel(requests).shouldBeEmpty()
             loopRequests.responses(requests).map { it.id }.toSet() shouldBe responses.values.map { it.id }.toSet()
         }
@@ -332,9 +336,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             }
             val properties = LoopToolExecutionProperties(workerCount = 1, emptyPollDelayMs = 20, resultPollDelayMs = 20)
             val workers = List(2) {
-                LoopToolExecutor(
-                    loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
-                )
+                newExecutor(agents, properties)
             }
             try {
                 workers.forEach(LoopToolExecutor::start)
@@ -405,9 +407,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             val properties = timeoutProperties()
             val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
             val queue = LoopToolQueue(loopRequests, properties)
-            val worker = LoopToolExecutor(
-                loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
-            )
+            val worker = newExecutor(agents, properties)
             try {
                 worker.start()
                 withTimeout(8_000) {
@@ -416,8 +416,8 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                     val nextResult = queue.execute(listOf(next), context) { true }
 
                     firstResult.await().getValue(blocked.toolRequestId).also {
-                        it.errorType shouldBe "OUTCOME_UNKNOWN"
-                        it.output shouldContain "timed out after 2 seconds"
+                        it.errorType shouldBe LoopToolErrorCode.OUTCOME_UNKNOWN.name
+                        it.output shouldContain "timed out after 2000 ms"
                     }
                     nextResult.getValue(next.toolRequestId).success shouldBe true
                 }
@@ -426,7 +426,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 verify(exactly = 1) { cases.create(match { it.title == "next" }) }
                 verify(exactly = 0) { cases.create(match { it.title == "blocked" }) }
                 loopRequests.responses(listOf(blocked, next)) shouldHaveSize 2
-                loopRequests.claimBatch(60, 5).shouldBeEmpty()
+                loopRequests.claimBatch(LEASE_MS, 5).shouldBeEmpty()
             } finally {
                 worker.stop()
                 unblock.countDown()
@@ -454,9 +454,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             )
             val properties = timeoutProperties()
             val context = LoopRunContext(ns.id, case.id, "loop", user, listOf(tool), agentId, UUID.randomUUID()) {}
-            val worker = LoopToolExecutor(
-                loopRequests, caseRepo, caseEvents, agents, mockk(), properties, executionWindow, schedulerProperties,
-            )
+            val worker = newExecutor(agents, properties)
             try {
                 worker.start()
                 val queue = LoopToolQueue(loopRequests, properties)
@@ -465,8 +463,8 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                     resolutionStarted.await()
                     queued.await()
                 }
-                result.getValue(request.toolRequestId).errorType shouldBe "TIMEOUT"
-                loopRequests.claimBatch(60, 5).shouldBeEmpty()
+                result.getValue(request.toolRequestId).errorType shouldBe LoopToolErrorCode.TIMEOUT.name
+                loopRequests.claimBatch(LEASE_MS, 5).shouldBeEmpty()
             } finally {
                 worker.stop()
                 releaseResolution.countDown()
@@ -561,15 +559,33 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
         }
     }
 
+    private fun newExecutor(
+        agentService: AgentService,
+        properties: LoopToolExecutionProperties,
+    ) = LoopToolExecutor(
+        loopToolRequestRepository = loopRequests,
+        caseRepository = caseRepo,
+        caseEventService = caseEvents,
+        agentService = agentService,
+        subCaseManager = mockk(),
+        properties = properties,
+        executionWindowService = executionWindow,
+        schedulerProperties = schedulerProperties,
+    )
+
     private fun timeoutProperties(): LoopToolExecutionProperties {
         val source = MapConfigurationPropertySource(
             mapOf(
                 "agentos.loop.tools.worker-count" to "1",
                 "agentos.loop.tools.empty-poll-delay-ms" to "20",
                 "agentos.loop.tools.result-poll-delay-ms" to "20",
-                "agentos.loop.tools.execution-timeout-seconds" to "2",
+                "agentos.loop.tools.execution-timeout-ms" to "2000",
             ),
         )
         return Binder(source).bind("agentos.loop.tools", Bindable.of(LoopToolExecutionProperties::class.java)).get()
+    }
+
+    private companion object {
+        const val LEASE_MS = 60_000L
     }
 }

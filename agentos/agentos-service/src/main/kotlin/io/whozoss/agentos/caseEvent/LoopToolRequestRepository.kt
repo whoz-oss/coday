@@ -36,11 +36,13 @@ data class ClaimedLoopToolRequest(
  * Terminal executions (DONE, FAILED, CANCELLED) are kept as an audit trail; dropping `availableAt` takes them out of
  * the claim scan index. Requests without an execution node (historical ones, tools executed inline by SIMPLE and
  * ADVANCED agents) are never claimed.
+ *
+ * Durations are in milliseconds.
  */
 @Repository
 class LoopToolRequestRepository(
     private val neo4j: Neo4jClient,
-    private val events: CaseEventRepository,
+    private val caseEventRepository: CaseEventRepository,
 ) {
     fun enqueue(
         requests: List<ToolRequestEvent>,
@@ -58,7 +60,7 @@ class LoopToolRequestRepository(
             ON CREATE SET r += row, r.caseId = c.id, r.namespaceId = c.namespaceId
             MERGE (r)-[:BELONGS_TO]->(c)
             MERGE (x:LoopToolExecution {requestId: row.id})
-            ON CREATE SET x.status = 'PENDING', x.availableAt = datetime.realtime(),
+            ON CREATE SET x.status = $pending, x.availableAt = datetime.realtime(),
                 x.userId = $userId, x.agentId = $agentId, x.agentName = $agentName
             MERGE (x)-[:EXECUTES]->(r)
             RETURN r.id AS id
@@ -78,32 +80,39 @@ class LoopToolRequestRepository(
                         "modified" to request.metadata.modified.atOffset(ZoneOffset.UTC),
                     )
                 },
+                "pending" to LoopToolExecutionStatus.PENDING.name,
                 "userId" to userId.toString(),
                 "agentId" to agentId.toString(),
                 "agentName" to agentName,
             ),
         ).ids().let { ids ->
-            if (ids.isEmpty()) emptyList() else events.findByIds(ids).filterIsInstance<ToolRequestEvent>()
+            if (ids.isEmpty()) emptyList() else caseEventRepository.findByIds(ids).filterIsInstance<ToolRequestEvent>()
         }
 
-    fun claimBatch(leaseSeconds: Long, limit: Int): List<ClaimedLoopToolRequest> =
+    fun claimBatch(leaseMs: Long, limit: Int): List<ClaimedLoopToolRequest> =
         neo4j.query(
             $$"""
             WITH datetime.realtime() AS now
             MATCH (x:LoopToolExecution)-[:EXECUTES]->(r:ToolRequestEvent)
-            WHERE x.status IN ['PENDING', 'RUNNING'] AND x.availableAt <= now
+            WHERE x.status IN $claimable AND x.availableAt <= now
               AND NOT coalesce(r.removed, false)
             WITH x, r ORDER BY x.availableAt, x.requestId LIMIT $limit
             WITH x, r ORDER BY x.requestId
             $$LOCK_EXECUTION
-            WHERE x.status IN ['PENDING', 'RUNNING'] AND x.availableAt <= datetime.realtime()
+            WHERE x.status IN $claimable AND x.availableAt <= datetime.realtime()
               AND NOT coalesce(r.removed, false)
-            SET x.status = 'RUNNING', x.leaseToken = randomUUID(),
-                x.availableAt = datetime.realtime() + duration({seconds: $leaseSeconds})
+            SET x.status = $running, x.leaseToken = randomUUID(),
+                x.availableAt = datetime.realtime() + duration({milliseconds: $leaseMs})
             RETURN x, r
             """,
-        ).bindAll(mapOf("limit" to limit, "leaseSeconds" to leaseSeconds))
-            .fetchAs(ClaimedLoopToolRequest::class.java)
+        ).bindAll(
+            mapOf(
+                "limit" to limit,
+                "leaseMs" to leaseMs,
+                "claimable" to CLAIMABLE,
+                "running" to LoopToolExecutionStatus.RUNNING.name,
+            ),
+        ).fetchAs(ClaimedLoopToolRequest::class.java)
             .mappedBy { _, record ->
                 val r = record["r"]
                 val x = record["x"]
@@ -130,11 +139,11 @@ class LoopToolRequestRepository(
     fun begin(claim: ClaimedLoopToolRequest): Boolean =
         changeLease(claim, "SET x.started = true", onlyBeforeStart = true)
 
-    fun renew(claim: ClaimedLoopToolRequest, leaseSeconds: Long): Boolean =
+    fun renew(claim: ClaimedLoopToolRequest, leaseMs: Long): Boolean =
         changeLease(
             claim,
-            $$"SET x.availableAt = datetime.realtime() + duration({seconds: $leaseSeconds})",
-            mapOf("leaseSeconds" to leaseSeconds),
+            $$"SET x.availableAt = datetime.realtime() + duration({milliseconds: $leaseMs})",
+            mapOf("leaseMs" to leaseMs),
         )
 
     private fun changeLease(
@@ -161,23 +170,26 @@ class LoopToolRequestRepository(
         claim: ClaimedLoopToolRequest,
         result: ToolExecutionResult,
         durationMs: Long? = null,
-    ): ToolResponseEvent? = finish(claim, if (result.success) "DONE" else "FAILED", durationMs) { result }
+    ): ToolResponseEvent? {
+        val status = if (result.success) LoopToolExecutionStatus.DONE else LoopToolExecutionStatus.FAILED
+        return finish(claim, status, durationMs) { result }
+    }
 
     /** Use the persisted start marker to distinguish a missed deadline from an unknown tool outcome. */
     @Transactional
-    fun markTimedOut(claim: ClaimedLoopToolRequest, timeoutSeconds: Long, durationMs: Long): ToolResponseEvent? =
-        finish(claim, "FAILED", durationMs) { started ->
-            val message = "Tool call timed out after $timeoutSeconds seconds."
+    fun markTimedOut(claim: ClaimedLoopToolRequest, timeoutMs: Long, durationMs: Long): ToolResponseEvent? =
+        finish(claim, LoopToolExecutionStatus.FAILED, durationMs) { started ->
+            val message = "Tool call timed out after $timeoutMs ms."
             if (started) {
-                ToolExecutionResult.error("$message Its outcome is unknown.", OUTCOME_UNKNOWN)
+                ToolExecutionResult.error("$message Its outcome is unknown.", LoopToolErrorCode.OUTCOME_UNKNOWN.name)
             } else {
-                ToolExecutionResult.error("$message The tool was not invoked.", "TIMEOUT")
+                ToolExecutionResult.error("$message The tool was not invoked.", LoopToolErrorCode.TIMEOUT.name)
             }
         }
 
     private fun finish(
         claim: ClaimedLoopToolRequest,
-        status: String,
+        status: LoopToolExecutionStatus,
         durationMs: Long?,
         result: (started: Boolean) -> ToolExecutionResult,
     ): ToolResponseEvent? {
@@ -190,7 +202,7 @@ class LoopToolRequestRepository(
             REMOVE x.leaseToken, x.availableAt
             RETURN coalesce(x.started, false) AS started
             """,
-        ).bindAll(leaseParameters(claim) + ("status" to status))
+        ).bindAll(leaseParameters(claim) + ("status" to status.name))
             .fetch().one().map { it.getValue("started") as Boolean }.orElse(null)
         return started?.let { saveResponse(claim.event, result(it), durationMs) }
     }
@@ -203,15 +215,20 @@ class LoopToolRequestRepository(
             WITH id ORDER BY id
             MATCH (x:LoopToolExecution {requestId: id})-[:EXECUTES]->(r:ToolRequestEvent)
             $$LOCK_EXECUTION
-            WHERE x.status IN ['PENDING', 'RUNNING'] AND NOT coalesce(r.removed, false)
-            SET x.status = 'CANCELLED'
+            WHERE x.status IN $claimable AND NOT coalesce(r.removed, false)
+            SET x.status = $cancelled
             REMOVE x.leaseToken, x.availableAt
             RETURN r.id AS id, coalesce(x.started, false) AS started
             """,
-        ).bind(requests.map { it.id.toString() }).to("ids")
-            .fetch().all().associate { row ->
-                UUID.fromString(row.getValue("id") as String) to (row.getValue("started") as Boolean)
-            }
+        ).bindAll(
+            mapOf(
+                "ids" to requests.map { it.id.toString() },
+                "claimable" to CLAIMABLE,
+                "cancelled" to LoopToolExecutionStatus.CANCELLED.name,
+            ),
+        ).fetch().all().associate { row ->
+            UUID.fromString(row.getValue("id") as String) to (row.getValue("started") as Boolean)
+        }
         return requests.mapNotNull { request ->
             cancelled[request.id]?.let { started ->
                 saveResponse(
@@ -219,7 +236,10 @@ class LoopToolRequestRepository(
                     if (started) {
                         uncertainResult()
                     } else {
-                        ToolExecutionResult.error("Tool call cancelled before execution.", CANCELLED)
+                        ToolExecutionResult.error(
+                            "Tool call cancelled before execution.",
+                            LoopToolErrorCode.CANCELLED.name,
+                        )
                     },
                 )
             }
@@ -230,7 +250,7 @@ class LoopToolRequestRepository(
         if (requests.isEmpty()) {
             emptyList()
         } else {
-            events.findByIds(requests.map { responseId(it.id) }).filterIsInstance<ToolResponseEvent>()
+            caseEventRepository.findByIds(requests.map { responseId(it.id) }).filterIsInstance<ToolResponseEvent>()
         }
 
     private fun saveResponse(
@@ -238,7 +258,7 @@ class LoopToolRequestRepository(
         result: ToolExecutionResult,
         durationMs: Long? = null,
     ): ToolResponseEvent =
-        events.save(
+        caseEventRepository.save(
             ToolResponseEvent(
                 metadata = EntityMetadata(id = responseId(request.id)),
                 namespaceId = request.namespaceId,
@@ -255,7 +275,11 @@ class LoopToolRequestRepository(
         ) as ToolResponseEvent
 
     private fun leaseParameters(claim: ClaimedLoopToolRequest): Map<String, String> =
-        mapOf("id" to claim.event.id.toString(), "token" to claim.leaseToken)
+        mapOf(
+            "id" to claim.event.id.toString(),
+            "token" to claim.leaseToken,
+            "running" to LoopToolExecutionStatus.RUNNING.name,
+        )
 
     private fun Neo4jClient.RunnableSpec.ids(): Set<UUID> =
         fetchAs(String::class.java).mappedBy { _, record -> record["id"].asString() }.all()
@@ -265,20 +289,22 @@ class LoopToolRequestRepository(
         // Neo4j must acquire the write lock before rechecking any status or lease predicate.
         private const val LOCK_EXECUTION = "SET x.lock = true REMOVE x.lock WITH x, r"
         private const val OWNS_LEASE = $$"""
-            x.status = 'RUNNING' AND x.leaseToken = $token
+            x.status = $running AND x.leaseToken = $token
             AND x.availableAt > datetime.realtime() AND NOT coalesce(r.removed, false)
         """
 
+        /** Statuses a worker can still claim or cancel: not yet terminal. */
+        private val CLAIMABLE = listOf(LoopToolExecutionStatus.PENDING.name, LoopToolExecutionStatus.RUNNING.name)
+
         private fun responseId(requestId: UUID): UUID = UUID.nameUUIDFromBytes("$requestId:response".toByteArray())
 
-        const val OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
-        const val CANCELLED = "CANCELLED"
+        /** Key of the `toolMetadata` of a response under which the queue keeps the `errorType` of its result. */
         const val ERROR_TYPE_KEY = "agentos.loop.errorType"
 
         fun uncertainResult(): ToolExecutionResult =
             ToolExecutionResult.error(
                 "Tool execution was interrupted after it started; its outcome is unknown.",
-                OUTCOME_UNKNOWN,
+                LoopToolErrorCode.OUTCOME_UNKNOWN.name,
             )
     }
 }

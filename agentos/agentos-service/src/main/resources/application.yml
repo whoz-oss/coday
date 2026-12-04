@@ -337,9 +337,9 @@ agentos:
       batch-size: ${AGENTOS_LOOP_TOOLS_BATCH_SIZE:5}
       empty-poll-delay-ms: ${AGENTOS_LOOP_TOOLS_EMPTY_POLL_DELAY_MS:500}
       result-poll-delay-ms: ${AGENTOS_LOOP_TOOLS_RESULT_POLL_DELAY_MS:500}
-      lease-seconds: ${AGENTOS_LOOP_TOOLS_LEASE_SECONDS:60}
+      lease-ms: ${AGENTOS_LOOP_TOOLS_LEASE_MS:60000}
       # Maximum time to resolve and invoke a claimed tool, independent of lease renewal.
-      execution-timeout-seconds: ${AGENTOS_LOOP_TOOLS_EXECUTION_TIMEOUT_SECONDS:120}
+      execution-timeout-ms: ${AGENTOS_LOOP_TOOLS_EXECUTION_TIMEOUT_MS:120000}
   prompt:
     batch-translation:
       # Maximum number of prompts translated concurrently in a single batch-translate request.

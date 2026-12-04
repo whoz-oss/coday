@@ -1,7 +1,7 @@
 package io.whozoss.agentos.workflow
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import io.whozoss.agentos.caseEvent.LoopToolRequestRepository
+import io.whozoss.agentos.caseEvent.LoopToolErrorCode
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
@@ -105,20 +105,26 @@ class LoopWorkflowRunnerService(
         val calls = buildList {
             for ((index, item) in items.withIndex()) {
                 if (!shouldContinue()) break
-                val input = actInput(item, payload.act)
+                val input = buildActInput(item = item, act = payload.act)
                 if (input == null) {
                     unknownUser++
                 } else {
-                    val args = objectMapper.writeValueAsString(input)
-                    add(item to request(context, "act:$index", starterTool.name, args))
+                    val request =
+                        buildRequest(
+                            context = context,
+                            step = "act:$index",
+                            toolName = starterTool.name,
+                            args = objectMapper.writeValueAsString(input),
+                        )
+                    add(item to request)
                 }
             }
         }
         val results = toolQueue.execute(calls.map { it.second }, context, shouldContinue)
         val outcomes = calls.mapNotNull { (item, request) ->
             results[request.toolRequestId]
-                ?.takeUnless { it.errorType == LoopToolRequestRepository.CANCELLED }
-                ?.let { startOutcome(it, item, context) }
+                ?.takeUnless { it.errorType == LoopToolErrorCode.CANCELLED.name }
+                ?.let { startOutcome(result = it, item = item, context = context) }
         }
 
         val startedCaseIds = outcomes.filterIsInstance<ItemOutcome.Started>().map { it.caseId }
@@ -171,7 +177,13 @@ class LoopWorkflowRunnerService(
                         "Search tool '$toolName' is ambiguous: ${matches.map { it.name }}. Use its prefixed name."
                     },
                 )
-        val call = request(context, "search", searchTool.name, objectMapper.writeValueAsString(payload.search.params))
+        val call =
+            buildRequest(
+                context = context,
+                step = "search",
+                toolName = searchTool.name,
+                args = objectMapper.writeValueAsString(payload.search.params),
+            )
         val result =
             try {
                 toolQueue.execute(listOf(call), context, shouldContinue)[call.toolRequestId]
@@ -200,7 +212,7 @@ class LoopWorkflowRunnerService(
         }
     }
 
-    private fun request(
+    private fun buildRequest(
         context: LoopRunContext,
         step: String,
         toolName: String,
@@ -217,7 +229,7 @@ class LoopWorkflowRunnerService(
         )
     }
 
-    private fun actInput(
+    private fun buildActInput(
         item: SearchResultItem,
         act: AgentLoopAct,
     ): FreeCaseStarterForUserTool.Input? {
@@ -258,35 +270,48 @@ class LoopWorkflowRunnerService(
         result: ToolExecutionResult,
         item: SearchResultItem,
         context: LoopRunContext,
-    ): ItemOutcome {
-        if (!result.success) {
-            if (result.errorType == LoopToolRequestRepository.OUTCOME_UNKNOWN) {
-                return ItemOutcome.UnknownExecutionOutcome
+    ): ItemOutcome =
+        when {
+            !result.success -> failedStartOutcome(result, item)
+
+            else -> {
+                val caseId = startedCaseId(result)
+                if (caseId == null) {
+                    logger.error {
+                        "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' reported success " +
+                            "without a case id for entity '${item.entityId}': ${result.output}"
+                    }
+                    ItemOutcome.Failed
+                } else {
+                    logger.info {
+                        "[LoopWorkflowRunner] Started case $caseId for entity '${item.entityId}' " +
+                            "(agent=${result.metadata["agentName"]}, loopCase=${context.caseId})"
+                    }
+                    ItemOutcome.Started(caseId)
+                }
             }
-            if (result.errorType == CaseStarterRefusal.AGENT_NOT_AVAILABLE.name) {
+        }
+
+    private fun failedStartOutcome(
+        result: ToolExecutionResult,
+        item: SearchResultItem,
+    ): ItemOutcome =
+        when (result.errorType) {
+            LoopToolErrorCode.OUTCOME_UNKNOWN.name -> ItemOutcome.UnknownExecutionOutcome
+
+            CaseStarterRefusal.AGENT_NOT_AVAILABLE.name -> {
                 logger.warn { "[LoopWorkflowRunner] Agent not available for entity '${item.entityId}': ${result.output}" }
-                return ItemOutcome.NoAgentAccess
+                ItemOutcome.NoAgentAccess
             }
-            logger.error {
-                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused entity '${item.entityId}' " +
-                    "(${result.errorType}): ${result.output}"
+
+            else -> {
+                logger.error {
+                    "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused " +
+                        "entity '${item.entityId}' (${result.errorType}): ${result.output}"
+                }
+                ItemOutcome.Failed
             }
-            return ItemOutcome.Failed
         }
-        val caseId = startedCaseId(result)
-        if (caseId == null) {
-            logger.error {
-                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' reported success without a case id " +
-                    "for entity '${item.entityId}': ${result.output}"
-            }
-            return ItemOutcome.Failed
-        }
-        logger.info {
-            "[LoopWorkflowRunner] Started case $caseId for entity '${item.entityId}' " +
-                "(agent=${result.metadata["agentName"]}, loopCase=${context.caseId})"
-        }
-        return ItemOutcome.Started(caseId)
-    }
 
     /** The new case id, from the structured output of the tool ([CaseStarterOutput]); null if unreadable. */
     private fun startedCaseId(result: ToolExecutionResult): UUID? =

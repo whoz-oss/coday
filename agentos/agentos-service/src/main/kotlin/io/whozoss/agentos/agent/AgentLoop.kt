@@ -2,13 +2,13 @@ package io.whozoss.agentos.agent
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.agentos.caseEvent.startsAgentTurn
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
-import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -130,10 +130,8 @@ class AgentLoop(
                                 triggerUser = triggerUser,
                                 tools = resolvedTools,
                                 agentId = id,
-                                // On rehydration the same selection generates the same request IDs.
-                                runId = events.lastOrNull {
-                                    it is AgentSelectedEvent || (it is MessageEvent && it.actor.role == ActorRole.USER)
-                                }?.id ?: events.last().id,
+                                // On rehydration the same turn start generates the same request IDs.
+                                runId = (events.lastOrNull { it.startsAgentTurn() } ?: events.last()).id,
                                 publishEvent = publishSavedEvent,
                             ),
                         shouldContinue = shouldContinue,
