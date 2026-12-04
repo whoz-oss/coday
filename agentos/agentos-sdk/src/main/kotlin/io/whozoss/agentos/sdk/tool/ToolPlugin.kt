@@ -133,4 +133,20 @@ interface ToolPlugin : ExtensionPoint {
         configName: String?,
         context: ToolContext?,
     ): String? = null
+
+    /**
+     * The services this plugin can call and the OAuth scopes each one needs at minimum: what its code requires,
+     * declared where that code lives. Keys are the service names a server connection policy lists under
+     * `service-scopes` (for example `GMAIL_DRAFTS`), values the exact scopes.
+     *
+     * This is a declaration, never a grant. The server connection policy stays the only authority on which scopes
+     * exist on a platform: at startup the service compares the two and fails on a policy that names a service no
+     * plugin of its integration types knows, or that does not allow a scope the plugin needs, and warns about a
+     * service the policy does not offer or a scope wider than required. A plugin release can therefore never widen
+     * what a platform allows; it can only make a mismatch visible.
+     *
+     * The default is empty: the plugin declares nothing and no comparison is made, which keeps existing plugin
+     * JARs binary compatible.
+     */
+    fun requiredServiceScopes(): Map<String, Set<String>> = emptyMap()
 }

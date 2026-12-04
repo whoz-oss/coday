@@ -426,7 +426,9 @@ export class CaseMembersComponent {
 
   private describeAgentError(err: HttpErrorResponse): string {
     if (err.status === 400) {
-      return err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      return (
+        err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      )
     }
     if (err.status === 403) {
       return 'Only a case admin can invite agents into this case.'

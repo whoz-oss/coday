@@ -230,9 +230,9 @@ describe('CaseMembersComponent', () => {
       const { fixture, closed } = renderWithCloseSpy()
       const remove = (name: string) =>
         (
-          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member')).find((row) =>
-            row.textContent?.includes(name)
-          )!.querySelector('.case-members__member-remove') as HTMLButtonElement
+          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+            .find((row) => row.textContent?.includes(name))!
+            .querySelector('.case-members__member-remove') as HTMLButtonElement
         ).click()
 
       remove('QA-Architect')
