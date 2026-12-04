@@ -43,15 +43,18 @@ import io.whozoss.agentos.usage.UsageRecordServiceImpl
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -408,6 +411,7 @@ class CaseServiceRerunSpec :
                     val f = RerunFixture(StandardTestDispatcher(testScheduler), events = events)
                     try {
                         val child = f.service.startSubCase(f.caseId, f.namespaceId, f.agentName, "task", f.userId)
+                        f.keepAlive(child.id)
                         testScheduler.runCurrent()
                         val original = f.userMessages(child.id).single()
                         f.service.resumeSubCase(child.id, f.caseId, f.agentName, "queued", f.userId, listOf(f.agentName))
@@ -451,7 +455,7 @@ class CaseServiceRerunSpec :
                         f.service.getById(child.id).status shouldBe CaseStatus.IDLE
                     } finally {
                         release.countDown()
-                        f.service.shutdown()
+                        f.close()
                     }
                 }
             }
@@ -581,6 +585,7 @@ class CaseServiceRerunSpec :
                 }
                 val f = RerunFixture(StandardTestDispatcher(testScheduler), repository = repository)
                 try {
+                    f.keepAlive(f.caseId)
                     f.hold()
                     f.sendWithoutWaiting("one")
                     testScheduler.runCurrent()
@@ -604,7 +609,7 @@ class CaseServiceRerunSpec :
                     f.service.getById(f.caseId).status shouldBe CaseStatus.IDLE
                 } finally {
                     release.countDown()
-                    f.service.shutdown()
+                    f.close()
                 }
             }
         }
@@ -628,6 +633,7 @@ class CaseServiceRerunSpec :
                     }
                     val f = RerunFixture(StandardTestDispatcher(testScheduler), repository = repository)
                     try {
+                        f.keepAlive(f.caseId)
                         f.hold()
                         f.sendWithoutWaiting("one")
                         testScheduler.runCurrent()
@@ -656,12 +662,17 @@ class CaseServiceRerunSpec :
                         f.release()
                         testScheduler.runCurrent()
                         f.eventsSeenByRuns.last().texts() shouldBe listOf(if (stop) "one" else "B")
-                        f.userMessages().filter { it.rerunOf != null }.texts() shouldBe if (stop) emptyList() else listOf("B")
+                        if (!stop) f.userMessages().filter { it.rerunOf != null }.texts() shouldBe listOf("B")
+                        f.eventsSeenByRuns.size shouldBe if (stop) 1 else 2
                         f.stopWarnings().size shouldBe if (stop) 1 else 0
                         f.service.getById(f.caseId).status shouldBe CaseStatus.IDLE
+                        if (stop) {
+                            f.rehydrateAndRun(f.caseId)
+                            f.eventsSeenByRuns.size shouldBe 1
+                        }
                     } finally {
                         release.countDown()
-                        f.service.shutdown()
+                        f.close()
                     }
                 }
             }
@@ -851,7 +862,7 @@ internal class RerunFixture(
                     every { getById(userId) } returns user
                 },
             namespaceService = namespaces,
-            caseConfig = CaseConfigProperties(idleEvictionGraceMs = Long.MAX_VALUE / 2),
+            caseConfig = CaseConfigProperties(),
             permissionService = mockk(relaxed = true),
             promptService = mockk(relaxed = true),
             caseNamingService = mockk(relaxed = true),
@@ -867,6 +878,17 @@ internal class RerunFixture(
     val service = newService(roomObserverService, launchGate)
     private val case = service.create(Case(namespaceId = namespaceId))
     val caseId: UUID = case.id
+    private val subscriberScope = CoroutineScope(Dispatchers.Unconfined)
+
+    fun keepAlive(id: UUID = caseId) {
+        val runtime = service.getCaseRuntime(id)
+        subscriberScope.launch { runtime.events.collect {} }
+    }
+
+    fun close() {
+        subscriberScope.cancel()
+        service.shutdown()
+    }
 
     fun userMessages(id: UUID = caseId): List<MessageEvent> =
         events.findByParent(id).filterIsInstance<MessageEvent>().filter { it.actor.role == ActorRole.USER }
