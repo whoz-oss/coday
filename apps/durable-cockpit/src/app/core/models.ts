@@ -155,6 +155,8 @@ export interface FailureDiagnosis {
  */
 export type FactoryScope = 'NAMESPACE' | 'WORKSTREAM' | 'ALL'
 
+export type SupervisorWakeup = 'ON_FAILURE' | 'ON_ACTIVITY' | 'EVERY_SWEEP'
+
 export interface WatchActions {
   mode: WatchMode
   jiraProjectKey?: string
@@ -175,6 +177,10 @@ export interface WatchActions {
   factoryScope?: FactoryScope
   /** Factory executions, scope WORKSTREAM only: the optional monitoring filter (a workstream id, name or namespace id). Not the namespace that hosts the watch. */
   factoryWorkstream?: string
+  /** When the Supervisor agent wakes up automatically on scheduled sweeps (default ON_FAILURE for existing watches). */
+  supervisorWakeup?: SupervisorWakeup
+  /** Mode FIX: when true and 2+ unsequenced Ready items arrive together in one sweep, hold them until the Supervisor orders them. */
+  holdMultiReadyForSupervisor?: boolean
 }
 
 export interface Watch {

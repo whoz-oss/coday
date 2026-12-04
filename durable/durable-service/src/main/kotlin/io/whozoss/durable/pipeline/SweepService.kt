@@ -878,6 +878,10 @@ class SweepService(
                 watch.owner,
             )
         }
+        sequencing?.let { sup ->
+            runCatching { sup.onSweepCompleted(watch, done, incidents.findByWatch(watch.id)) }
+                .onFailure { logger.warn { "[Sweep] supervisor wakeup skipped for ${done.id}: ${it.message}" } }
+        }
         return done
     }
 
