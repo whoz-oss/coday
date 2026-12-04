@@ -19,9 +19,6 @@ data class CaseEventView(
     val status: String? = null,
     val text: String = "",
     val questionId: String? = null,
-    /** `QuestionEvent`: options offered to the user (`SINGLE_CHOICE` / `OPEN_CHOICE`) and the question type (`FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE`, `OAUTH_AUTHORIZE`). */
-    val options: List<String>? = null,
-    val questionType: String? = null,
     /** `AgentSelectedEvent`: the agent AgentOS selected for the turn (what really answers, whatever `@name` was written). */
     val agentName: String? = null,
     /** `ToolRequestEvent` / `ToolResponseEvent` / `PendingConfirmationEvent`: tool identifier, name, args, success and duration. */
@@ -30,10 +27,13 @@ data class CaseEventView(
     val toolArgs: String? = null,
     val toolSuccess: Boolean? = null,
     val durationMs: Long? = null,
+    val timestamp: String? = null,
+    /** `QuestionEvent`: options offered to the user (`SINGLE_CHOICE` / `OPEN_CHOICE`) and the question type (`FREE_TEXT`, `SINGLE_CHOICE`, `OPEN_CHOICE`, `OAUTH_AUTHORIZE`). */
+    val options: List<String>? = null,
+    val questionType: String? = null,
     /** `ConfirmationResolvedEvent`: id of the `PendingConfirmationEvent` it closes, and whether it was confirmed. */
     val pendingEventId: String? = null,
     val confirmed: Boolean? = null,
-    val timestamp: String? = null,
 )
 
 /**
