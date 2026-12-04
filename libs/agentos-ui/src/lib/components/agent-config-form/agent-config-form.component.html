@@ -206,7 +206,8 @@
       <ds-fieldset legend="Skills">
         <p class="ds-hint">
           Instruction bundles this agent can read on demand. Selecting at least one grants it the
-          <code>readSkill</code> and <code>readSkillResource</code> tools; selecting none grants neither.
+          <code>readSkill</code> and <code>readSkillResource</code> tools; selecting none grants neither. A skill adds
+          no integration or tool: give this agent, above, the integrations its skills rely on.
           @if (isPlatformMode) {
             A platform config can only list platform skills here: namespace skills are resolved per namespace when the
             agent runs.
