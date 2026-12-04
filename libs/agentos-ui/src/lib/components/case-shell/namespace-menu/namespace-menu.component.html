@@ -12,7 +12,7 @@
 </div>
 
 @for (ns of entries(); track ns.id; let i = $index) {
-  @if (i === 1 && model().personal) {
+  @if (i === 1 && model().favorite) {
     <div class="namespace-menu__separator" role="separator"></div>
   }
   <div class="namespace-menu__row">
@@ -40,9 +40,9 @@
       class="namespace-menu__star"
       type="button"
       [class.namespace-menu__star--on]="ns.favorite"
-      [attr.aria-pressed]="ns.favorite"
-      [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-      [title]="ns.favorite ? 'Remove from favorites' : 'Add to favorites'"
+      [attr.aria-pressed]="ns.favorite === true"
+      [attr.aria-label]="starLabel"
+      [title]="starLabel"
       (click)="onStarClick($event, ns)"
     >
       <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>

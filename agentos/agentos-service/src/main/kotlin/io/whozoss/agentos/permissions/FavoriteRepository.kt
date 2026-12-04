@@ -14,21 +14,8 @@ package io.whozoss.agentos.permissions
  */
 interface FavoriteRepository {
     /**
-     * Sets or clears the `favorite` property on the `[:WATCHES]` edge
-     * between the user and the entity.
-     *
-     * The operation is guarded by a prior `[:ADMIN|MEMBER]` MATCH for cases: the edge is only
-     * written when the user already holds a direct permission relation on the entity,
-     * preventing orphaned state edges. Namespaces have no such guard: they only require the user
-     * and the active namespace nodes to exist (authorization is the caller's job, a super-admin
-     * reads every namespace without a direct edge).
-     *
-     * @return for a case, true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
-     *   (the favorite flag was set or cleared as requested); false if they have no direct
-     *   permission edge (the call was a no-op regardless of [favorite]). For a namespace, true if
-     *   the user and the active namespace exist; false otherwise (no-op).
-     *   Note: for `favorite=false`, returns true even when `favorite` was already false —
-     *   the guard only checks for the permission edge (or the nodes), not the prior state of the flag.
+     * Sets or clears the `favorite` property on a case's `[:WATCHES]` edge. Returns true if the user holds
+     * a direct permission relation, even when the flag was already set to [favorite]; false otherwise.
      */
     fun setFavorite(
         userId: String,
@@ -36,6 +23,14 @@ interface FavoriteRepository {
         entityId: String,
         favorite: Boolean,
     ): Boolean
+
+    /** Atomically replaces the user's favorite of this type, serialized per user. Namespace only;
+     * returns false for unsupported types or a missing/inactive user or entity.
+     */
+    fun replaceFavorite(userId: String, entityType: EntityType, entityId: String): Boolean
+
+    /** Like [replaceFavorite], returning false without changing favorites if the current ids differ from [expectedIds]. */
+    fun replaceFavoriteIfUnchanged(userId: String, entityType: EntityType, entityId: String, expectedIds: Set<String>): Boolean
 
     /**
      * Returns the caller's direct permission relation and favorite flag for every entity

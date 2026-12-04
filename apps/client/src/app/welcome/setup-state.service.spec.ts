@@ -32,6 +32,7 @@ describe('SetupStateService', () => {
   let api: { getStatus: jest.Mock; saveIdentity: jest.Mock; apply: jest.Mock; browse: jest.Mock; mkdir: jest.Mock }
   let getMeUser: jest.Mock
   let updateUser: jest.Mock
+  let listAllNamespace: jest.Mock
   let listByExternalIdsNamespace: jest.Mock
   let listAiProvider: jest.Mock
   let createAiProvider: jest.Mock
@@ -48,6 +49,7 @@ describe('SetupStateService', () => {
     }
     getMeUser = jest.fn().mockReturnValue(of({ externalId: 'me@acme.com', isAdmin: true }))
     updateUser = jest.fn().mockReturnValue(of({}))
+    listAllNamespace = jest.fn().mockReturnValue(of([]))
     listByExternalIdsNamespace = jest.fn().mockReturnValue(of([{ id: 'ns-personal', externalId: 'user:me@acme.com' }]))
     listAiProvider = jest.fn().mockReturnValue(of([]))
     createAiProvider = jest.fn().mockReturnValue(of({}))
@@ -56,7 +58,7 @@ describe('SetupStateService', () => {
       providers: [
         { provide: SetupApiService, useValue: api },
         { provide: UserControllerService, useValue: { getMeUser, updateUser } },
-        { provide: NamespaceControllerService, useValue: { listByExternalIdsNamespace } },
+        { provide: NamespaceControllerService, useValue: { listAllNamespace, listByExternalIdsNamespace } },
         { provide: AiProviderControllerService, useValue: { listAiProvider, createAiProvider, updateAiProvider } },
       ],
     })
@@ -379,7 +381,17 @@ describe('SetupStateService', () => {
       expect(state.loadingReady()).toBe(true)
     })
 
-    it('always hands over to the personal namespace: the one the apply made, else the one AgentOS knows', async () => {
+    it('hands over to the favorite even when the apply namespace is known', async () => {
+      api.getStatus.mockReturnValue(of(done({}, { namespaceId: 'ns-1' })))
+      listAllNamespace.mockReturnValue(of([{ id: 'ns-1', favorite: false }, { id: 'ns-shared', favorite: true }]))
+      await state.init()
+
+      expect(await state.loadingTarget()).toEqual({ path: '/home', queryParams: { ns: 'ns-shared' } })
+      expect(listByExternalIdsNamespace).not.toHaveBeenCalled()
+    })
+
+    it.each(['no favorite', 'list failure'])('hands over to the personal namespace when there is %s', async (reason) => {
+      if (reason === 'list failure') listAllNamespace.mockReturnValue(throwError(() => new Error('offline')))
       api.getStatus.mockReturnValue(of(done({}, { namespaceId: 'ns-1' })))
       await state.init()
       expect(await state.loadingTarget()).toEqual({ path: '/home', queryParams: { ns: 'ns-1' } })

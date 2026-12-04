@@ -13,21 +13,18 @@ package io.whozoss.agentos.permissions
 interface FavoriteService {
 
     /**
-     * Sets or clears the favorite flag for the entity on behalf of the user.
-     *
-     * Requires the user to hold a direct `[:ADMIN]` or `[:MEMBER]` relation on the
-     * entity for a case — favoriting is not allowed via transitive (namespace-level) access only.
-     * A namespace only needs to exist: its caller is authorized by `@PreAuthorize` (READ), which also
-     * covers a super-admin who holds no direct edge.
-     *
-     * @return for a case, true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
-     *   (the favorite flag was set or cleared as requested); false if they have no direct
-     *   permission edge (no-op). For a namespace, true if the user and the active namespace exist,
-     *   false otherwise (no-op). Callers may reject the request on false.
-     *   Note: for `favorite=false`, returns true even when the entity was not previously
-     *   favorited — the guard only checks for the permission edge (or the nodes).
+     * Sets or clears a case favorite. Returns true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge,
+     * even if the flag already had the requested value; false otherwise. Transitive access is insufficient.
      */
     fun setFavorite(userId: String, entityType: EntityType, entityId: String, favorite: Boolean): Boolean
+
+    /** Atomically makes the active entity the user's sole favorite of its type. Serialized per user.
+     * Supported only for namespaces; returns false for unsupported types or a missing/inactive user or entity.
+     */
+    fun replaceFavorite(userId: String, entityType: EntityType, entityId: String): Boolean
+
+    /** Like [replaceFavorite], but only when the current favorite ids equal [expectedIds]. */
+    fun replaceFavoriteIfUnchanged(userId: String, entityType: EntityType, entityId: String, expectedIds: Set<String>): Boolean
 
     /**
      * Returns the caller's direct permission relation and favorite flag for every entity

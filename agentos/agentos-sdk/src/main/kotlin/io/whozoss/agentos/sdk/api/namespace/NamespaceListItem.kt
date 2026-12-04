@@ -18,7 +18,7 @@ import java.util.UUID
  * [adminCaseListingEffective] is the resolved value of the namespace setting
  * [NamespaceDto.adminCaseListing] (override, else platform default), so a client does not need to know the default.
  *
- * [favorite] and [personal] are caller-relative: whether the caller starred the namespace, and whether it is the
+ * [favorite] and [personal] are caller-relative: whether this is the caller's default namespace, and whether it is the
  * caller's own personal namespace (`externalId == "user:<caller externalId>"`).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)

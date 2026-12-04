@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -93,6 +94,8 @@ class NamespaceControllerSpec : StringSpec({
         clearAllMocks()
         every { namespaceService.resolveAdminCaseListing(any<Namespace>()) } returns AdminCaseListing.OWN
         every { favoriteService.listFavoriteIds(any(), any()) } returns emptySet()
+        every { favoriteService.replaceFavorite(any(), any(), any()) } returns true
+        every { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) } returns true
     }
 
     // -------------------------------------------------------------------------
@@ -211,6 +214,8 @@ class NamespaceControllerSpec : StringSpec({
         every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns emptyList()
 
         controller.listAll() shouldBe emptyList()
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
     }
 
     "listAll assigns role=ADMIN for namespaces in the WRITE set, role=MEMBER otherwise" {
@@ -243,6 +248,8 @@ class NamespaceControllerSpec : StringSpec({
         every { favoriteService.listFavoriteIds(superAdminId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
 
         controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
     }
 
     "listAll flags as favorite only the namespaces the caller starred, for a regular user" {
@@ -255,6 +262,8 @@ class NamespaceControllerSpec : StringSpec({
         every { favoriteService.listFavoriteIds(regularUserId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
 
         controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
     }
 
     "listAll flags as personal only the caller's own personal namespace, not another user's seen by a super-admin" {
@@ -279,48 +288,108 @@ class NamespaceControllerSpec : StringSpec({
         controller.listAll().associate { it.id to it.personal } shouldBe mapOf(mine.id to true, shared.id to false)
     }
 
-    "listAll defaults favorite and personal to false when nothing is starred and there is no personal namespace" {
-        val plain = ns(name = "plain")
+    "listAll chooses the first name case-insensitively without changing response order" {
+        val z = ns(name = "Zebra")
+        val a = ns(name = "alpha")
         every { userService.getCurrentUser() } returns superAdmin
-        every { namespaceService.findAll() } returns listOf(plain)
+        every { namespaceService.findAll() } returns listOf(z, a)
 
-        val item = controller.listAll().single()
+        val items = controller.listAll()
+        items.map { it.id } shouldBe listOf(z.id, a.id)
+        items.filter { it.favorite }.single().id shouldBe a.id
+        items.any { it.personal } shouldBe false
+        verify(exactly = 1) {
+            favoriteService.replaceFavoriteIfUnchanged(superAdminId.toString(), EntityType.NAMESPACE, a.id.toString(), emptySet())
+        }
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+    }
 
-        item.favorite shouldBe false
-        item.personal shouldBe false
+    "listAll repairs missing and inaccessible favorites to the personal namespace" {
+        val personal = ns(name = "z-personal", externalId = "user:${regularUser.externalId}")
+        val shared = ns(name = "a-shared")
+        val ids = listOf(shared.id, personal.id)
+        val stale = setOf(UUID.randomUUID().toString())
+        val userId = regularUserId.toString()
+        every { userService.getCurrentUser() } returns regularUser
+        every { namespaceService.findIdsVisibleTo(userId, Action.READ) } returns ids
+        every { namespaceService.findIdsVisibleTo(userId, Action.WRITE) } returns emptyList()
+        every { namespaceService.findByIds(ids) } returns listOf(shared, personal)
+        every { favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) } returnsMany listOf(emptySet(), stale)
+
+        repeat(2) { controller.listAll().filter { it.favorite }.single().id shouldBe personal.id }
+        listOf(emptySet(), stale).forEach { expected ->
+            verify(exactly = 1) {
+                favoriteService.replaceFavoriteIfUnchanged(userId, EntityType.NAMESPACE, personal.id.toString(), expected)
+            }
+        }
+    }
+
+    "listAll retains the first of several stored favorites, not a namespace that was never starred" {
+        val a = ns(name = "a")
+        val b = ns(name = "b")
+        val c = ns(name = "c")
+        val userId = superAdminId.toString()
+        val stored = setOf(c.id.toString(), b.id.toString())
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(c, b, a)
+        every { favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) } returns stored
+
+        controller.listAll().filter { it.favorite }.single().id shouldBe b.id
+        verify(exactly = 1) {
+            favoriteService.replaceFavoriteIfUnchanged(userId, EntityType.NAMESPACE, b.id.toString(), stored)
+        }
+    }
+
+    "listAll re-reads and uses a concurrent choice when the repair loses" {
+        val a = ns(name = "a")
+        val b = ns(name = "b")
+        val userId = superAdminId.toString()
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(a, b)
+        every { favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) } returnsMany listOf(emptySet(), setOf(b.id.toString()))
+        every { favoriteService.replaceFavoriteIfUnchanged(userId, EntityType.NAMESPACE, a.id.toString(), emptySet()) } returns false
+
+        controller.listAll().filter { it.favorite }.single().id shouldBe b.id
+        verify(exactly = 2) { favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) }
+        verify(exactly = 1) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+    }
+
+    "listAll still returns a favorite when persisting the repair fails" {
+        val a = ns()
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.findAll() } returns listOf(a)
+        every { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) } throws IllegalStateException("offline")
+
+        controller.listAll().single().favorite shouldBe true
     }
 
     // -------------------------------------------------------------------------
     // starNamespace / unstarNamespace
     // -------------------------------------------------------------------------
 
-    "starNamespace stars the namespace for the caller" {
+    "starNamespace replaces the caller's favorite" {
         val id = UUID.randomUUID()
         every { userService.getCurrentUser() } returns regularUser
-        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns true
 
         controller.starNamespace(id)
 
-        verify(exactly = 1) { favoriteService.setFavorite(regularUserId.toString(), EntityType.NAMESPACE, id.toString(), true) }
+        verify(exactly = 1) { favoriteService.replaceFavorite(regularUserId.toString(), EntityType.NAMESPACE, id.toString()) }
     }
 
-    "unstarNamespace unstars the namespace for the caller" {
-        val id = UUID.randomUUID()
-        every { userService.getCurrentUser() } returns regularUser
-        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns true
-
-        controller.unstarNamespace(id)
-
-        verify(exactly = 1) { favoriteService.setFavorite(regularUserId.toString(), EntityType.NAMESPACE, id.toString(), false) }
+    "unstarNamespace refuses to clear the favorite without writing anything" {
+        shouldThrow<ConflictException> { controller.unstarNamespace(UUID.randomUUID()) }
+        verify(exactly = 0) { favoriteService.setFavorite(any(), any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavorite(any(), any(), any()) }
+        verify(exactly = 0) { favoriteService.replaceFavoriteIfUnchanged(any(), any(), any(), any()) }
     }
 
-    "starNamespace and unstarNamespace answer 404 when the favorite store finds no such namespace" {
+    "starNamespace answers 404 when the favorite store finds no such namespace" {
         val id = UUID.randomUUID()
         every { userService.getCurrentUser() } returns regularUser
-        every { favoriteService.setFavorite(any(), any(), any(), any()) } returns false
+        every { favoriteService.replaceFavorite(any(), any(), any()) } returns false
 
         shouldThrow<ResourceNotFoundException> { controller.starNamespace(id) }
-        shouldThrow<ResourceNotFoundException> { controller.unstarNamespace(id) }
     }
 
     // -------------------------------------------------------------------------

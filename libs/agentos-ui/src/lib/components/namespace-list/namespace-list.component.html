@@ -57,10 +57,10 @@
                   @if (deletion.confirmingId() !== ns.id) {
                     <button
                       type="button"
-                      [attr.aria-pressed]="ns.favorite"
-                      [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-                      [title]="ns.favorite ? 'Remove from the namespace selector' : 'Add to the namespace selector'"
-                      (click)="toggleStar(ns)"
+                      [attr.aria-pressed]="ns.favorite === true"
+                      [attr.aria-label]="starLabel"
+                      [title]="starLabel"
+                      (click)="setFavorite(ns)"
                     >
                       <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>
                     </button>

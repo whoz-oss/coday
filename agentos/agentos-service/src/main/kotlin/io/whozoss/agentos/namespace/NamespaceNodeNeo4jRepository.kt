@@ -80,45 +80,59 @@ interface NamespaceNodeNeo4jRepository : Neo4jRepository<NamespaceNode, String> 
     //
     // Unlike cases there is no `[:ADMIN|MEMBER]` guard: the right to star a namespace is the right to
     // READ it, checked by `@PreAuthorize` on the endpoint (a super-admin reads every namespace without
-    // any direct edge). Absence of the edge means "not starred", so no migration is needed.
+    // any direct edge). Reset by the resetNamespaceFavorites migration, resolved by NamespaceController.listAll.
     // -------------------------------------------------------------------------
 
     /**
-     * Sets `favorite = true` on the `(u)-[:WATCHES]->(n)` edge, creating it if needed.
+     * Makes the target the user's only favorite namespace. Incrementing `namespaceFavoriteVersion` takes the
+     * user write lock before reading any WATCHES edges; the counter is internal lock bookkeeping.
      * Returns the number of namespaces matched (0 = unknown or removed user/namespace, nothing written).
      */
     @Query(
         $$"""
         MATCH (u:User {id: $userId}), (n:Namespace {id: $namespaceId})
-        WHERE n.removed IS NULL OR n.removed = false
+        WHERE (u.removed IS NULL OR u.removed = false) AND (n.removed IS NULL OR n.removed = false)
+        SET u.namespaceFavoriteVersion = coalesce(u.namespaceFavoriteVersion, 0) + 1
+        WITH u, n
+        OPTIONAL MATCH (u)-[old:WATCHES]->(other:Namespace)
+        WHERE old.favorite = true AND other.id <> $namespaceId
+        FOREACH (rel IN CASE WHEN old IS NOT NULL THEN [old] ELSE [] END | SET rel.favorite = false)
+        WITH DISTINCT u, n
         MERGE (u)-[s:WATCHES]->(n)
         SET s.favorite = true
         RETURN count(n)
         """,
     )
-    fun mergeFavorite(
+    fun replaceFavorite(
         @Param("userId") userId: String,
         @Param("namespaceId") namespaceId: String,
     ): Long
 
     /**
-     * Sets `favorite = false` on the `(u)-[:WATCHES]->(n)` edge when it exists (the edge is kept).
-     * Returns the number of namespaces matched (0 = unknown or removed user/namespace).
+     * Replaces the favorite only when the active favorite ids still equal [expectedIds], compared under the same
+     * user lock as [replaceFavorite]. Returns 0 when the state changed or the user or target is inactive or missing.
+     * A mismatch increments only the lock counter, without changing any WATCHES edges.
      */
     @Query(
         $$"""
         MATCH (u:User {id: $userId}), (n:Namespace {id: $namespaceId})
-        WHERE n.removed IS NULL OR n.removed = false
-        OPTIONAL MATCH (u)-[s:WATCHES]->(n)
-        FOREACH (rel IN CASE WHEN s IS NOT NULL THEN [s] ELSE [] END |
-            SET rel.favorite = false
-        )
+        WHERE (u.removed IS NULL OR u.removed = false) AND (n.removed IS NULL OR n.removed = false)
+        SET u.namespaceFavoriteVersion = coalesce(u.namespaceFavoriteVersion, 0) + 1
+        WITH u, n, [(u)-[w:WATCHES]->(o:Namespace) WHERE w.favorite = true AND (o.removed IS NULL OR o.removed = false) | o.id] AS current
+        WHERE size(current) = size($expectedIds) AND all(id IN current WHERE id IN $expectedIds)
+        OPTIONAL MATCH (u)-[old:WATCHES]->(other:Namespace)
+        WHERE old.favorite = true AND other.id <> $namespaceId
+        FOREACH (rel IN CASE WHEN old IS NOT NULL THEN [old] ELSE [] END | SET rel.favorite = false)
+        WITH DISTINCT u, n
+        MERGE (u)-[s:WATCHES]->(n)
+        SET s.favorite = true
         RETURN count(n)
         """,
     )
-    fun clearFavorite(
+    fun replaceFavoriteIfUnchanged(
         @Param("userId") userId: String,
         @Param("namespaceId") namespaceId: String,
+        @Param("expectedIds") expectedIds: List<String>,
     ): Long
 
     /** Ids of the active namespaces the user starred. */

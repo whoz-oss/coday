@@ -596,12 +596,15 @@ export class SetupStateService {
   }
 
   /**
-   * Where the loading page hands over: always the personal namespace of the user. The id is known to a server that ran
-   * the apply since it started; otherwise it is looked up in AgentOS (personal namespaces are keyed `user:<externalId>`).
-   * Only when that fails does the app pick the user's first namespace by itself.
+   * Hand over to the server-resolved favorite. If unavailable, use the apply namespace or look up the user's personal
+   * namespace. If neither is known, let the case shell select its default.
    */
   async loadingTarget(): Promise<LandingTarget> {
-    const ns = this.namespaceId() ?? (await this.personalNamespaceId())
+    const namespaces = await firstValueFrom(this.namespaces.listAllNamespace().pipe(catchError(() => of([]))))
+    const ns =
+      namespaces.find((namespace) => namespace.favorite === true)?.id ??
+      this.namespaceId() ??
+      (await this.personalNamespaceId())
     return { path: '/home', queryParams: ns ? { ns } : {} }
   }
 

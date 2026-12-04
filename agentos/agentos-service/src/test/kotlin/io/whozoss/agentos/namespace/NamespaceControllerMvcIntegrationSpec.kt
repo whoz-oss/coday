@@ -246,6 +246,11 @@ class NamespaceControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         // DELETE /api/namespaces/{id} — super-admin only + cascade
         // -------------------------------------------------------------------------
 
+        "DELETE /api/namespaces/{id}/star returns 409 for an authorized caller" {
+            val created = namespaceService.create(Namespace(metadata = EntityMetadata(), name = "keep-favorite"))
+            mockMvc.perform(delete("/api/namespaces/${created.id}/star")).andExpect(status().isConflict)
+        }
+
         "DELETE /api/namespaces/{id} returns 204 for super-admin" {
             val created = namespaceService.create(
                 Namespace(

@@ -10,6 +10,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseNodeNeo4jRepository
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
@@ -26,6 +27,10 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
 
 /**
  * Persistence contract for per-user case state (favorite flag + read timestamp),
@@ -72,6 +77,9 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
     @Autowired
     lateinit var driver: Driver
 
+    @Autowired
+    lateinit var namespaceNodeRepository: NamespaceNodeNeo4jRepository
+
     private fun createUser(externalId: String = "test@example.com"): User =
         userRepository.save(
             User(
@@ -105,6 +113,21 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
     /** Case ids the user has favorited, resolved via the [FavoriteService.listDirectRelations] API. */
     private fun favoriteIds(userId: String): Set<String> =
         favoriteService.listDirectRelations(userId, EntityType.CASE).filterValues { it.favorite }.keys
+
+    private fun expectNoNamespaceFavoriteWrites(userId: String) {
+        driver.session().use { session ->
+            val record = session.run(
+                $$"""
+                MATCH (u:User {id: $userId})
+                OPTIONAL MATCH (u)-[w:WATCHES]->(:Namespace)
+                RETURN u.namespaceFavoriteVersion AS version, count(w) AS edges
+                """.trimIndent(),
+                mapOf("userId" to userId),
+            ).single()
+            record["version"].isNull shouldBe true
+            record["edges"].asLong() shouldBe 0L
+        }
+    }
 
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
@@ -355,28 +378,22 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
         // Namespace favorites — same [:WATCHES] edge, no direct permission edge required
         // -------------------------------------------------------------------------
 
-        "a namespace can be starred without any permission edge (super-admin path) and unstarred again" {
-            val user = createUser()
-            val namespace = createNamespace()
-            val userId = user.id.toString()
-            val namespaceId = namespace.id.toString()
-
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
-            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldContain namespaceId
-
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, false) shouldBe true
-            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldNotContain namespaceId
+        "replaceFavorite replaces the previous namespace without any permission edge" {
+            val userId = createUser().id.toString()
+            val a = createNamespace("a").id.toString()
+            val b = createNamespace("b").id.toString()
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, a) shouldBe true
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, b) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(b)
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, b, false) shouldBe false
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(b)
         }
 
-        "starring a namespace twice, or unstarring one never starred, succeeds (idempotent)" {
-            val user = createUser()
-            val namespace = createNamespace()
-            val userId = user.id.toString()
-            val namespaceId = namespace.id.toString()
+        "replacing a namespace favorite with the same one is idempotent" {
+            val userId = createUser().id.toString()
+            val namespaceId = createNamespace().id.toString()
 
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, false) shouldBe true
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespaceId, true) shouldBe true
+            repeat(2) { favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, namespaceId) shouldBe true }
 
             favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespaceId)
         }
@@ -386,7 +403,7 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             val userB = createUser("b@example.com")
             val namespaceId = createNamespace().id.toString()
 
-            favoriteService.setFavorite(userA.id.toString(), EntityType.NAMESPACE, namespaceId, true)
+            favoriteService.replaceFavorite(userA.id.toString(), EntityType.NAMESPACE, namespaceId) shouldBe true
 
             favoriteService.listFavoriteIds(userA.id.toString(), EntityType.NAMESPACE) shouldContain namespaceId
             favoriteService.listFavoriteIds(userB.id.toString(), EntityType.NAMESPACE) shouldNotContain namespaceId
@@ -398,19 +415,86 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             val gone = createNamespace("gone")
             val goneId = gone.id.toString()
 
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, goneId, true) shouldBe true
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, goneId) shouldBe true
             namespaceRepository.delete(gone.id) shouldBe true
 
             favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldNotContain goneId
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, goneId, true) shouldBe false
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, goneId) shouldBe false
+            val active = createNamespace("active").id.toString()
+            favoriteService.replaceFavoriteIfUnchanged(userId, EntityType.NAMESPACE, active, emptySet()) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(active)
         }
 
-        "setFavorite on a namespace or a user that does not exist returns false" {
+        "both writes leave no edges or lock counter when the user was soft-deleted" {
             val user = createUser()
-            val namespace = createNamespace()
+            val target = createNamespace().id.toString()
+            userRepository.delete(user.id) shouldBe true
+            namespaceNodeRepository.replaceFavorite(user.id.toString(), target) shouldBe 0L
+            namespaceNodeRepository.replaceFavoriteIfUnchanged(user.id.toString(), target, emptyList()) shouldBe 0L
+            expectNoNamespaceFavoriteWrites(user.id.toString())
+        }
 
-            favoriteService.setFavorite(user.id.toString(), EntityType.NAMESPACE, UUID.randomUUID().toString(), true) shouldBe false
-            favoriteService.setFavorite(UUID.randomUUID().toString(), EntityType.NAMESPACE, namespace.id.toString(), true) shouldBe false
+        "both writes leave no edges or lock counter for unknown or removed targets" {
+            val user = createUser().id.toString()
+            val namespace = createNamespace()
+            favoriteService.replaceFavorite(UUID.randomUUID().toString(), EntityType.NAMESPACE, namespace.id.toString()) shouldBe false
+            namespaceRepository.delete(namespace.id) shouldBe true
+            listOf(namespace.id, UUID.randomUUID()).forEach { id ->
+                namespaceNodeRepository.replaceFavorite(user, id.toString()) shouldBe 0L
+                namespaceNodeRepository.replaceFavoriteIfUnchanged(user, id.toString(), emptyList()) shouldBe 0L
+                expectNoNamespaceFavoriteWrites(user)
+            }
+        }
+
+        "compare-and-set replaces only when the expected ids match" {
+            val user = createUser().id.toString()
+            val a = createNamespace("a").id.toString()
+            val b = createNamespace("b").id.toString()
+            val c = createNamespace("c").id.toString()
+            favoriteService.replaceFavoriteIfUnchanged(user, EntityType.NAMESPACE, a, emptySet()) shouldBe true
+            favoriteService.listFavoriteIds(user, EntityType.NAMESPACE) shouldBe setOf(a)
+            favoriteService.replaceFavoriteIfUnchanged(user, EntityType.NAMESPACE, b, setOf(a)) shouldBe true
+            favoriteService.replaceFavoriteIfUnchanged(user, EntityType.NAMESPACE, c, emptySet()) shouldBe false
+            favoriteService.listFavoriteIds(user, EntityType.NAMESPACE) shouldBe setOf(b)
+        }
+
+        "concurrent replacements leave one favorite and explicit choice wins a race with repair" {
+            val a = createNamespace("a").id.toString()
+            val b = createNamespace("b").id.toString()
+            val pool = Executors.newFixedThreadPool(2)
+            fun race(first: () -> Boolean, second: () -> Boolean): Pair<Boolean, Boolean> {
+                val ready = CountDownLatch(2)
+                val start = CountDownLatch(1)
+                val futures = listOf(first, second).map { write ->
+                    pool.submit(Callable {
+                        ready.countDown()
+                        check(start.await(10, SECONDS))
+                        write()
+                    })
+                }
+                check(ready.await(10, SECONDS))
+                start.countDown()
+                return futures[0].get(10, SECONDS) to futures[1].get(10, SECONDS)
+            }
+            try {
+                repeat(50) { round ->
+                    val user = createUser("race-$round@example.com").id.toString()
+                    race(
+                        { favoriteService.replaceFavorite(user, EntityType.NAMESPACE, a) },
+                        { favoriteService.replaceFavorite(user, EntityType.NAMESPACE, b) },
+                    ) shouldBe (true to true)
+                    favoriteService.listFavoriteIds(user, EntityType.NAMESPACE).size shouldBe 1
+                }
+                val user = createUser("repair@example.com").id.toString()
+                val (explicit, _) = race(
+                    { favoriteService.replaceFavorite(user, EntityType.NAMESPACE, b) },
+                    { favoriteService.replaceFavoriteIfUnchanged(user, EntityType.NAMESPACE, a, emptySet()) },
+                )
+                explicit shouldBe true
+                favoriteService.listFavoriteIds(user, EntityType.NAMESPACE) shouldBe setOf(b)
+            } finally {
+                pool.shutdownNow()
+            }
         }
 
         "case favorites are unaffected by namespace favorites" {
@@ -420,8 +504,9 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             val userId = user.id.toString()
             permissionNodeRepository.createAdminPermission(userId = userId, entityId = case.id.toString(), entityLabel = "Case")
 
-            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespace.id.toString(), true)
-            favoriteService.setFavorite(userId, EntityType.CASE, case.id.toString(), true)
+            favoriteService.setFavorite(userId, EntityType.CASE, case.id.toString(), true) shouldBe true
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, createNamespace("previous").id.toString()) shouldBe true
+            favoriteService.replaceFavorite(userId, EntityType.NAMESPACE, namespace.id.toString()) shouldBe true
 
             favoriteService.listFavoriteIds(userId, EntityType.CASE) shouldBe setOf(case.id.toString())
             favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespace.id.toString())
