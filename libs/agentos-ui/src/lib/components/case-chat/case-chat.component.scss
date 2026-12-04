@@ -1590,6 +1590,16 @@
       text-decoration: underline;
     }
 
+    // A link to a file of the case or namespace exchange: it opens the Files panel instead of navigating.
+    .agentos-exchange-link {
+      cursor: pointer;
+
+      &:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+    }
+
     h1,
     h2,
     h3,

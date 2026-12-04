@@ -45,6 +45,7 @@ import {
   CaseUpdatedEvent,
   Configuration,
   ErrorEvent,
+  ExchangeFileEntryScopeEnum,
   IntentionGeneratedEvent,
   MemberItem,
   MessageEvent as CaseMessageEvent,
@@ -79,7 +80,7 @@ import { gravatarUrl } from '../../services/gravatar.utils'
 import { OAuthAgentosService } from '../../services/oauth-agentos.service'
 import { questionElementId, QuestionPanelComponent } from '../question-panel/question-panel.component'
 import { ConfigChangeCardComponent } from '../config-change-card/config-change-card.component'
-import { MarkdownRendererService } from '../../services/markdown-renderer.service'
+import { EXCHANGE_LINK_CLASS, MarkdownRendererService } from '../../services/markdown-renderer.service'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
 import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
@@ -934,6 +935,23 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   protected readonly writtenFilesOfCalls = writtenFilesOfCalls
 
+  /**
+   * A click in a message: on a link to an exchange file (see the `exchangeLinks` option of the renderer) the Files panel
+   * opens on it and the browser does not navigate. Any other click is left alone, to the copy button, the annotator and
+   * the ordinary links.
+   */
+  protected onMessageLinkClick(event: MouseEvent): void {
+    const anchor = (event.target as Element | null)?.closest?.<HTMLAnchorElement>(`a.${EXCHANGE_LINK_CLASS}`)
+    if (!anchor) return
+    const scopeWord = anchor.dataset['exchangeScope']
+    const path = anchor.dataset['exchangePath']
+    if (!path || (scopeWord !== 'case' && scopeWord !== 'namespace')) return
+    event.preventDefault()
+    this.openExchangeFile({
+      scope: scopeWord === 'case' ? ExchangeFileEntryScopeEnum.CASE : ExchangeFileEntryScopeEnum.NAMESPACE,
+      path,
+    })
+  }
   protected fileLabel(ref: ExchangeFileRef): string {
     return ref.path.split('/').pop() || ref.path
   }
@@ -3026,10 +3044,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Render markdown to sanitized SafeHtml synchronously.
-   * Called once per MessageEvent at SSE ingestion time.
+   * Called once per MessageEvent at SSE ingestion time. The links to exchange files become in-app links, opened by
+   * [onMessageLinkClick].
    */
   private renderMarkdown(text: string): SafeHtml {
-    return this.markdown.render(text)
+    return this.markdown.render(text, { exchangeLinks: true })
   }
 
   // ---------------------------------------------------------------------------
