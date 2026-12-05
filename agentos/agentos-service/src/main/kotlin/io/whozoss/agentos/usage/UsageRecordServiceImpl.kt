@@ -41,6 +41,8 @@ class UsageRecordServiceImpl(
         to: Instant,
     ): List<UsageAggregateByKey> = repository.aggregateByModel(namespaceId, from, to)
 
+    override fun findFacts(filter: UsageAnalyticsFilter): List<UsageFact> = repository.findFacts(filter)
+
     override fun sumCostByCaseTreeSince(
         rootCaseId: UUID,
         since: Instant,

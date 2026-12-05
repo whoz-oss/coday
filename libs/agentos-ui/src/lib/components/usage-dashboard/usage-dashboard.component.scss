@@ -1,0 +1,208 @@
+// The page itself is made of the design-system kit. This sheet only draws what the kit has no primitive for: the bars
+// of the timeline, the stacked token bar and the ranking rows. No token is defined here.
+:host {
+  display: block;
+  // The category colours, the same as the case usage strip.
+  --usage-input: var(--color-accent, #5980a6);
+  --usage-output: var(--color-accent-800, #2c455d);
+  --usage-cache: var(--color-neutral-500, #98989b);
+}
+
+.usage-dashboard__filters {
+  margin-bottom: 1rem;
+}
+
+// Four headline cards that wrap on a narrow screen.
+.usage-dashboard__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.usage-dashboard__kpi {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+.usage-dashboard__trend {
+  margin: 0.25rem 0 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+
+  // More usage is not good or bad in itself: the arrow says the direction, the colour stays neutral.
+  &--new {
+    color: var(--color-accent, inherit);
+  }
+}
+
+ds-card + ds-card,
+.usage-dashboard__boards {
+  margin-top: 1rem;
+}
+
+// Timeline: a row of bars of one height scale, the date under every seventh one.
+.usage-dashboard__timeline {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 9rem;
+}
+.usage-dashboard__day {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.usage-dashboard__day-bar {
+  display: block;
+  min-height: 1px;
+  background: var(--usage-input);
+  border-radius: var(--radius-sm, 0) var(--radius-sm, 0) 0 0;
+}
+.usage-dashboard__day:hover .usage-dashboard__day-bar {
+  background: var(--usage-output);
+}
+.usage-dashboard__day-label {
+  height: 1rem;
+  overflow: visible;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  white-space: nowrap;
+  color: var(--color-text-tertiary);
+}
+
+// Stacked token bar and its legend.
+.usage-dashboard__stack {
+  display: flex;
+  height: 1.25rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-divider);
+}
+.usage-dashboard__segment {
+  flex-basis: 0;
+  min-width: 0.375rem;
+
+  &--input {
+    background: var(--usage-input);
+  }
+  &--output {
+    background: var(--usage-output);
+  }
+  &--cache {
+    background: var(--usage-cache);
+  }
+}
+.usage-dashboard__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-dashboard__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.usage-dashboard__swatch {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: var(--radius-sm, 0);
+
+  &--input {
+    background: var(--usage-input);
+  }
+  &--output {
+    background: var(--usage-output);
+  }
+  &--cache {
+    background: var(--usage-cache);
+  }
+}
+
+// Leaderboards: cards in a responsive grid, one ranked list per card.
+.usage-dashboard__boards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.75rem;
+}
+.usage-dashboard__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-dashboard__row {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+.usage-dashboard__rank {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.usage-dashboard__row-button {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.15rem 0.25rem;
+  border: 0;
+  border-radius: var(--radius-sm, 0);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--color-bg-hover);
+  }
+  &:disabled {
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+.usage-dashboard__row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-dashboard__row-track {
+  display: block;
+  height: 0.375rem;
+  overflow: hidden;
+  background: var(--color-divider);
+  border-radius: var(--radius-pill, 0);
+}
+.usage-dashboard__row-fill {
+  display: block;
+  height: 100%;
+  background: var(--usage-input);
+  transition: width 0.3s;
+}
+.usage-dashboard__row-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-dashboard__row-fill {
+    transition: none;
+  }
+}

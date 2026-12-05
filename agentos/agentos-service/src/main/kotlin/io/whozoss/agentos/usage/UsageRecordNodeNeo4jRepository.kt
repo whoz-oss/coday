@@ -211,6 +211,62 @@ interface UsageRecordNodeNeo4jRepository : Neo4jRepository<UsageRecordNode, Stri
     ): List<Map<String, Any>>
 
     /**
+     * Usage cube: active records of a time window grouped by UTC day, namespace, user, agent and model.
+     *
+     * Every filter is optional (`null` = no restriction). Records with a null apiModelName are grouped under
+     * 'unknown', like [aggregateByModel]. `userId` may be null in a returned row (record without a user).
+     * `day` is an ISO date string (`date(u.timestamp)`: the timestamp is stored as a UTC datetime).
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (u:UsageRecord)
+            WHERE u.timestamp >= $from
+              AND u.timestamp <= $to
+              AND (u.removed IS NULL OR u.removed = false)
+              AND ($namespaceId IS NULL OR u.namespaceId = $namespaceId)
+              AND ($userId IS NULL OR u.userId = $userId)
+              AND ($agentName IS NULL OR u.agentName = $agentName)
+              AND ($modelName IS NULL OR coalesce(u.apiModelName, 'unknown') = $modelName)
+            WITH toString(date(u.timestamp)) AS day,
+                 u.namespaceId AS namespaceId,
+                 u.userId AS userId,
+                 u.agentName AS agentName,
+                 coalesce(u.apiModelName, 'unknown') AS modelName,
+                 count(u) AS recordCount,
+                 sum(u.inputTokens) AS inputTokens,
+                 sum(u.outputTokens) AS outputTokens,
+                 sum(u.cacheReadTokens) AS cacheReadTokens,
+                 sum(u.cacheWriteTokens) AS cacheWriteTokens,
+                 sum(u.totalTokens) AS totalTokens,
+                 sum(CASE WHEN u.cost IS NOT NULL THEN u.cost ELSE 0 END) AS partialCostSum,
+                 sum(CASE WHEN u.cost IS NULL THEN 1 ELSE 0 END) AS nullCostCount
+            RETURN collect({
+                day: day,
+                namespaceId: namespaceId,
+                userId: userId,
+                agentName: agentName,
+                modelName: modelName,
+                recordCount: recordCount,
+                inputTokens: inputTokens,
+                outputTokens: outputTokens,
+                cacheReadTokens: cacheReadTokens,
+                cacheWriteTokens: cacheWriteTokens,
+                totalTokens: totalTokens,
+                partialCostSum: partialCostSum,
+                nullCostCount: nullCostCount
+            })
+            """,
+    )
+    fun aggregateFacts(
+        from: Instant,
+        to: Instant,
+        namespaceId: String?,
+        userId: String?,
+        agentName: String?,
+        modelName: String?,
+    ): List<Map<String, Any>>
+
+    /**
      * Sum the cost of all active [UsageRecordNode]s in the case tree rooted at [rootCaseId],
      * restricted to records with [UsageRecordNode.timestamp] >= [since].
      *

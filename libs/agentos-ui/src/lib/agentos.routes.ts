@@ -71,6 +71,15 @@ export const AGENTOS_ROUTES: Route[] = [
                     (m) => m.AdminNotificationsComponent
                   ),
               },
+              // --- Admin: Usage analytics ---
+              {
+                path: 'usage-analytics',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/platform-usage-analytics/platform-usage-analytics.component').then(
+                    (m) => m.PlatformUsageAnalyticsComponent
+                  ),
+              },
               // --- Admin: Effective configuration (read-only) ---
               {
                 path: 'configuration',
@@ -332,6 +341,13 @@ export const AGENTOS_ROUTES: Route[] = [
               ),
           },
           {
+            // Before `me`: a static, more specific path of the same prefix.
+            path: 'me/usage',
+            canActivate: [agentosReadyGuard],
+            loadComponent: () =>
+              import('./components/my-usage/my-usage.component').then((m) => m.MyUsageComponent),
+          },
+          {
             path: 'me',
             canActivate: [agentosReadyGuard],
             loadComponent: () =>
@@ -473,6 +489,14 @@ export const AGENTOS_ROUTES: Route[] = [
                 loadComponent: () =>
                   import('./components/namespace-ai-models/namespace-ai-models.component').then(
                     (m) => m.NamespaceAiModelsComponent
+                  ),
+              },
+              {
+                path: 'analytics',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/namespace-usage-analytics/namespace-usage-analytics.component').then(
+                    (m) => m.NamespaceUsageAnalyticsComponent
                   ),
               },
               {
