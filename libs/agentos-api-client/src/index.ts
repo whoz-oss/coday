@@ -1,14 +1,6 @@
 // Generated — do not edit src/lib directly
 export * from './lib/index'
 export { CumulativeUsageApiService, type CumulativeUsageDto } from './custom/cumulative-usage-api.service'
-export {
-  UsageAnalyticsApiService,
-  type UsageAnalytics,
-  type UsageLeaderboard,
-  type UsageLeaderboardEntry,
-  type UsageRankBy,
-  type UsageTimelinePoint,
-} from './custom/usage-analytics-api.service'
 
 // Custom — hand-written, safe from regeneration
 export { CaseEventSseService } from './custom/case-event-sse.service'

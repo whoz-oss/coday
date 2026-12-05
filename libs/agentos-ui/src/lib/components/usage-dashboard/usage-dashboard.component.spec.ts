@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import {
   UsageAnalytics,
-  UsageAnalyticsApiService,
+  UsageAnalyticsControllerService,
   UsageConfigurationControllerService,
 } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
@@ -65,7 +65,7 @@ describe('UsageDashboardComponent', () => {
       imports: [UsageDashboardComponent],
       providers: [
         provideRouter([]),
-        { provide: UsageAnalyticsApiService, useValue: api },
+        { provide: UsageAnalyticsControllerService, useValue: api },
         { provide: UsageConfigurationControllerService, useValue: configuration },
       ],
     })

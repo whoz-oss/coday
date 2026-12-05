@@ -1,5 +1,5 @@
 import { effect, inject, Injectable, signal, untracked } from '@angular/core'
-import { UsageAnalytics, UsageAnalyticsApiService } from '@whoz-oss/agentos-api-client'
+import { UsageAnalytics, UsageAnalyticsControllerService } from '@whoz-oss/agentos-api-client'
 import { catchError, EMPTY, Observable, startWith, Subject, switchMap } from 'rxjs'
 import { UsageConfigurationService } from '../../services/usage-configuration.service'
 import {
@@ -51,7 +51,7 @@ const NO_OPTIONS: Record<UsageDimension, FilterOption[]> = { agent: [], model: [
  */
 @Injectable()
 export class UsageDashboardState {
-  private readonly api = inject(UsageAnalyticsApiService)
+  private readonly api = inject(UsageAnalyticsControllerService)
   readonly configuration = inject(UsageConfigurationService)
 
   readonly filters = signal<UsageFilters>(initialFilters())
