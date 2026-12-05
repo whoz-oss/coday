@@ -7,6 +7,7 @@ import { stackedSegments, tokenParts } from '../case-usage/usage-breakdown'
 import { UsageDashboardState, UsagePreset, UsageScope } from './usage-dashboard.state'
 import {
   isEmptyReport,
+  isFilterable,
   leaderboardRows,
   timelineBars,
   trend,
@@ -104,6 +105,7 @@ export class UsageDashboardComponent {
   })
 
   protected readonly trendLabel = trendLabel
+  protected readonly isFilterable = isFilterable
 
   constructor() {
     effect(() => this.state.configure(this.scope(), this.namespaceId()))

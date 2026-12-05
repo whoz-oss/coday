@@ -216,7 +216,7 @@
                       <button
                         type="button"
                         class="usage-dashboard__row-button"
-                        [disabled]="row.key === 'none'"
+                        [disabled]="!isFilterable(board.dimension, row.key)"
                         [attr.aria-label]="'Filter on ' + row.label"
                         (click)="state.setFilter(board.dimension, row.key)"
                       >

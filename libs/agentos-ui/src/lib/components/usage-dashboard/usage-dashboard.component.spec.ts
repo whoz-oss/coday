@@ -123,8 +123,9 @@ describe('UsageDashboardComponent', () => {
 
   it('requests the namespace level with inclusive UTC instants and ranks by tokens', () => {
     const { fixture, state } = render()
-    state.setDate('from', '2026-09-01')
+    // `to` first: whatever today is, no intermediate range depends on the clock for the final assertion.
     state.setDate('to', '2026-09-22')
+    state.setDate('from', '2026-09-01')
     fixture.detectChanges()
     expect(api.namespaceUsageAnalytics).toHaveBeenLastCalledWith(
       'ns',
@@ -194,13 +195,26 @@ describe('UsageDashboardComponent', () => {
     expect(text()).not.toContain('Agent One')
   })
 
-  it('does not call the server for an invalid range', () => {
+  it('does not call the server for an inverted range, whatever today is', () => {
     const { fixture, state, text } = render()
     const calls = api.namespaceUsageAnalytics.mock.calls.length
-    state.setDate('from', '2026-09-30')
-    state.setDate('to', '2026-09-01')
-    fixture.detectChanges()
+    // The preset `from` is always after 2020: this range is inverted whatever the clock says.
+    state.setDate('to', '2020-01-01')
     expect(api.namespaceUsageAnalytics.mock.calls.length).toBe(calls)
+    state.setDate('from', '2026-09-30')
+    expect(api.namespaceUsageAnalytics.mock.calls.length).toBe(calls)
+    fixture.detectChanges()
+    expect(text()).toContain('Select a valid date range (at most 366 days).')
+    expect(state.report()).toBeNull()
+  })
+
+  it('does not call the server for a range longer than 366 days', () => {
+    const { fixture, state, text } = render()
+    const calls = api.namespaceUsageAnalytics.mock.calls.length
+    state.setDate('to', '2020-01-01')
+    state.setDate('from', '2018-01-01')
+    expect(api.namespaceUsageAnalytics.mock.calls.length).toBe(calls)
+    fixture.detectChanges()
     expect(text()).toContain('Select a valid date range (at most 366 days).')
   })
 

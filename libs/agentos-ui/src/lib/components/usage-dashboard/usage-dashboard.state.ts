@@ -184,10 +184,10 @@ export class UsageDashboardState {
     if (!report) return current
     const next = { ...current }
     // A dimension that is not narrowed lists everything the period holds: refresh its choices from the report.
-    if (!requested.agentName) next.agent = filterOptions(report.agents, '')
-    if (!requested.modelName) next.model = filterOptions(report.models, '')
-    if (!requested.userId) next.user = filterOptions(report.users, '')
-    if (!requested.namespaceId) next.namespace = filterOptions(report.namespaces, '')
+    if (!requested.agentName) next.agent = filterOptions(report.agents, '', 'agent')
+    if (!requested.modelName) next.model = filterOptions(report.models, '', 'model')
+    if (!requested.userId) next.user = filterOptions(report.users, '', 'user')
+    if (!requested.namespaceId) next.namespace = filterOptions(report.namespaces, '', 'namespace')
     return next
   }
 }

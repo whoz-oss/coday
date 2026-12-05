@@ -3,6 +3,7 @@ import {
   dateRangeToInstants,
   filterOptions,
   isEmptyReport,
+  isFilterable,
   leaderboardRows,
   presetRange,
   timelineBars,
@@ -129,19 +130,39 @@ describe('filterOptions', () => {
     ],
   }
 
-  it('lists the keys of the board without the entry that cannot be filtered on', () => {
-    expect(filterOptions(board, '')).toEqual([{ key: 'u1', label: 'Ada' }])
+  it('lists the keys of the board without the user that cannot be filtered on', () => {
+    expect(filterOptions(board, '', 'user')).toEqual([{ key: 'u1', label: 'Ada' }])
+  })
+
+  it('keeps an agent, a model or a namespace that is literally named none', () => {
+    const named: UsageLeaderboard = {
+      otherCount: 0,
+      entries: [{ key: 'none', label: 'none', aggregate: aggregate() }],
+    }
+    for (const dimension of ['agent', 'model', 'namespace'] as const) {
+      expect(filterOptions(named, '', dimension)).toEqual([{ key: 'none', label: 'none' }])
+    }
   })
 
   it('keeps a selected key the board no longer lists', () => {
-    expect(filterOptions(board, 'u9')).toEqual([
+    expect(filterOptions(board, 'u9', 'user')).toEqual([
       { key: 'u1', label: 'Ada' },
       { key: 'u9', label: 'u9' },
     ])
   })
 
   it('has no option without a board', () => {
-    expect(filterOptions(undefined, '')).toEqual([])
+    expect(filterOptions(undefined, '', 'agent')).toEqual([])
+  })
+})
+
+describe('isFilterable', () => {
+  it('refuses only the no-user sentinel of the user dimension', () => {
+    expect(isFilterable('user', 'none')).toBe(false)
+    expect(isFilterable('user', 'u1')).toBe(true)
+    expect(isFilterable('agent', 'none')).toBe(true)
+    expect(isFilterable('model', 'none')).toBe(true)
+    expect(isFilterable('namespace', 'none')).toBe(true)
   })
 })
 

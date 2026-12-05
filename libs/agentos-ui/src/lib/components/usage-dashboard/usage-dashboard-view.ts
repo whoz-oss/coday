@@ -12,6 +12,11 @@ export const MAX_RANGE_DAYS = 366
 /** Leaderboard key the server gives to the usage recorded without a user: it cannot be filtered on. */
 export const NO_USER_KEY = 'none'
 
+/** Whether a leaderboard row can narrow the dashboard: `none` is a sentinel of the user dimension only. */
+export function isFilterable(dimension: UsageDimension, key: string): boolean {
+  return !(dimension === 'user' && key === NO_USER_KEY)
+}
+
 const DAY_MS = 86_400_000
 const TICK_EVERY_DAYS = 7
 const MEDALS = ['\u{1F947}', '\u{1F948}', '\u{1F949}'] as const
@@ -112,8 +117,14 @@ export interface FilterOption {
  * The choices of a filter: the keys of [board], plus the one currently [selected] when the report no longer lists it
  * (the report was narrowed by that very filter, or is being reloaded).
  */
-export function filterOptions(board: UsageLeaderboard | undefined, selected: string): FilterOption[] {
-  const options = (board?.entries ?? []).filter((entry) => entry.key !== NO_USER_KEY).map(({ key, label }) => ({ key, label }))
+export function filterOptions(
+  board: UsageLeaderboard | undefined,
+  selected: string,
+  dimension: UsageDimension
+): FilterOption[] {
+  const options = (board?.entries ?? [])
+    .filter((entry) => isFilterable(dimension, entry.key))
+    .map(({ key, label }) => ({ key, label }))
   return selected && !options.some((option) => option.key === selected)
     ? [...options, { key: selected, label: selected }]
     : options
