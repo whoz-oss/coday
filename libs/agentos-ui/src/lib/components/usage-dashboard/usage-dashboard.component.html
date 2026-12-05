@@ -1,0 +1,249 @@
+<ds-page full>
+  <ds-section-header [title]="heading()" [description]="description()" />
+  @if (state.configuration.state() === 'loading') {
+    <p class="settings-table__status" role="status">Loading usage settings…</p>
+  } @else if (state.configuration.state() === 'error') {
+    <ds-notice>Could not load usage settings. Please try again.</ds-notice>
+    <div>
+      <button dsButton type="button" (click)="state.configuration.retry()">Retry usage settings</button>
+    </div>
+  } @else if (state.configuration.state() === 'disabled') {
+    <p class="settings-table__status" role="status">Usage tracking is disabled.</p>
+  } @else {
+    <!-- Filters: period, metric, then one choice per dimension of the report. -->
+    <div class="ds-inline ds-inline--wrap ds-inline--end usage-dashboard__filters">
+      <ds-form-field label="Period">
+        <ds-segmented
+          label="Period"
+          [options]="presetOptions"
+          [value]="state.filters().preset"
+          (valueChange)="state.setPreset($event)"
+        />
+      </ds-form-field>
+      @if (state.filters().preset === 'custom') {
+        <ds-form-field label="From (UTC)" controlId="usage-dashboard-from">
+          <input
+            dsControl
+            id="usage-dashboard-from"
+            type="date"
+            [value]="state.filters().from"
+            (change)="setDate('from', $event)"
+          />
+        </ds-form-field>
+        <ds-form-field label="To (UTC)" controlId="usage-dashboard-to">
+          <input
+            dsControl
+            id="usage-dashboard-to"
+            type="date"
+            [value]="state.filters().to"
+            (change)="setDate('to', $event)"
+          />
+        </ds-form-field>
+      }
+      <ds-form-field label="Ranked by">
+        <ds-segmented
+          label="Ranked by"
+          [options]="metricOptions"
+          [value]="state.metric()"
+          (valueChange)="state.setMetric($event)"
+        />
+      </ds-form-field>
+      <ds-form-field label="Agent" controlId="usage-dashboard-agent">
+        <select
+          dsControl
+          id="usage-dashboard-agent"
+          [value]="valueOf('agent')"
+          (change)="setSelected('agent', $event)"
+        >
+          <option value="">All agents</option>
+          @for (option of state.options().agent; track option.key) {
+            <option [value]="option.key" [selected]="option.key === valueOf('agent')">{{ option.label }}</option>
+          }
+        </select>
+      </ds-form-field>
+      <ds-form-field label="Model" controlId="usage-dashboard-model">
+        <select
+          dsControl
+          id="usage-dashboard-model"
+          [value]="valueOf('model')"
+          (change)="setSelected('model', $event)"
+        >
+          <option value="">All models</option>
+          @for (option of state.options().model; track option.key) {
+            <option [value]="option.key" [selected]="option.key === valueOf('model')">{{ option.label }}</option>
+          }
+        </select>
+      </ds-form-field>
+      @if (showUsers()) {
+        <ds-form-field label="User" controlId="usage-dashboard-user">
+          <select
+            dsControl
+            id="usage-dashboard-user"
+            [value]="valueOf('user')"
+            (change)="setSelected('user', $event)"
+          >
+            <option value="">All users</option>
+            @for (option of state.options().user; track option.key) {
+              <option [value]="option.key" [selected]="option.key === valueOf('user')">{{ option.label }}</option>
+            }
+          </select>
+        </ds-form-field>
+      }
+      @if (showNamespaces()) {
+        <ds-form-field label="Namespace" controlId="usage-dashboard-namespace">
+          <select
+            dsControl
+            id="usage-dashboard-namespace"
+            [value]="valueOf('namespace')"
+            (change)="setSelected('namespace', $event)"
+          >
+            <option value="">All namespaces</option>
+            @for (option of state.options().namespace; track option.key) {
+              <option [value]="option.key" [selected]="option.key === valueOf('namespace')">{{ option.label }}</option>
+            }
+          </select>
+        </ds-form-field>
+      }
+      <button dsButton variant="primary" type="button" (click)="state.load()">Refresh</button>
+    </div>
+
+    @if (state.error(); as message) {
+      <ds-notice>{{ message }}</ds-notice>
+    }
+
+    @if (state.loading()) {
+      <p class="settings-table__status" role="status">Loading usage…</p>
+    } @else if (state.report(); as report) {
+      <!-- Headline figures, each with its trend against the previous period of the same length. -->
+      <div class="usage-dashboard__kpis">
+        <ds-card heading="Total tokens">
+          <p class="usage-dashboard__kpi">{{ report.totals.totalTokens | agentosTokens }}</p>
+          @if (tokensTrend(); as change) {
+            <p class="usage-dashboard__trend usage-dashboard__trend--{{ change.direction }}">
+              {{ trendLabel(change) }} <span class="ds-meta">vs previous period</span>
+            </p>
+          }
+        </ds-card>
+        <ds-card heading="Estimated cost">
+          <p class="usage-dashboard__kpi">
+            {{ report.totals.cost | agentosCost: report.totals.unknownCostCount : currency }}
+          </p>
+          @if (costTrend(); as change) {
+            <p class="usage-dashboard__trend usage-dashboard__trend--{{ change.direction }}">
+              {{ trendLabel(change) }} <span class="ds-meta">vs previous period</span>
+            </p>
+          }
+          @if (report.totals.unknownCostCount > 0) {
+            <p class="ds-hint">Some usage has no price: this cost is a lower bound.</p>
+          }
+        </ds-card>
+        <ds-card heading="Agent runs">
+          <p class="usage-dashboard__kpi">{{ report.totals.recordCount | number }}</p>
+          @if (runsTrend(); as change) {
+            <p class="usage-dashboard__trend usage-dashboard__trend--{{ change.direction }}">
+              {{ trendLabel(change) }} <span class="ds-meta">vs previous period</span>
+            </p>
+          }
+        </ds-card>
+        @if (showUsers()) {
+          <ds-card heading="Active users">
+            <p class="usage-dashboard__kpi">{{ report.activeUsers | number }}</p>
+          </ds-card>
+        }
+      </div>
+
+      @if (empty()) {
+        <p class="settings-table__status">No recorded usage for this period.</p>
+      } @else {
+        <!-- Timeline: one bar per UTC day, empty days included. The bars are decorative, the summary is the text. -->
+        <ds-card [heading]="state.metric() === 'cost' ? 'Daily cost' : 'Daily tokens'">
+          <div class="usage-dashboard__timeline" role="img" [attr.aria-label]="timelineSummary()">
+            @for (bar of bars(); track bar.day) {
+              <div
+                class="usage-dashboard__day"
+                [title]="
+                  bar.day +
+                  ': ' +
+                  (state.metric() === 'cost'
+                    ? (bar.value | agentosCost: bar.unknownCostCount : currency)
+                    : (bar.value | number))
+                "
+              >
+                <span class="usage-dashboard__day-bar" [style.height.%]="bar.ratio * 100"></span>
+                <span class="usage-dashboard__day-label">{{ bar.label }}</span>
+              </div>
+            }
+          </div>
+        </ds-card>
+
+        <!-- Composition: how the tokens split between input, output and cache. -->
+        <ds-card heading="Token composition">
+          @if (composition().length > 0) {
+            <div class="usage-dashboard__stack">
+              @for (segment of composition(); track segment.key) {
+                <span
+                  class="usage-dashboard__segment usage-dashboard__segment--{{ segment.key }}"
+                  [style.flex-grow]="segment.share"
+                  [title]="segment.label + ': ' + (segment.value | number)"
+                ></span>
+              }
+            </div>
+            <ul class="usage-dashboard__legend">
+              @for (segment of composition(); track segment.key) {
+                <li class="usage-dashboard__legend-item">
+                  <span class="usage-dashboard__swatch usage-dashboard__swatch--{{ segment.key }}" aria-hidden="true"></span>
+                  <span>{{ segment.label }}</span>
+                  <span class="ds-strong">{{ segment.value | agentosTokens }}</span>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="ds-hint">No tokens recorded.</p>
+          }
+        </ds-card>
+
+        <!-- Leaderboards: a row narrows the whole dashboard to that user, agent, model or namespace. -->
+        <div class="usage-dashboard__boards">
+          @for (board of boards(); track board.dimension) {
+            <ds-card [heading]="board.title">
+              @if (board.rows.length === 0) {
+                <p class="ds-hint">Nothing to rank.</p>
+              } @else {
+                <ol class="usage-dashboard__rows">
+                  @for (row of board.rows; track row.key) {
+                    <li class="usage-dashboard__row">
+                      <span class="usage-dashboard__rank" aria-hidden="true">{{ row.medal ?? row.rank }}</span>
+                      <button
+                        type="button"
+                        class="usage-dashboard__row-button"
+                        [disabled]="row.key === 'none'"
+                        [attr.aria-label]="'Filter on ' + row.label"
+                        (click)="state.setFilter(board.dimension, row.key)"
+                      >
+                        <span class="usage-dashboard__row-label">{{ row.label }}</span>
+                        <span class="usage-dashboard__row-track" aria-hidden="true">
+                          <span class="usage-dashboard__row-fill" [style.width.%]="row.share * 100"></span>
+                        </span>
+                      </button>
+                      <span class="usage-dashboard__row-value">
+                        @if (state.metric() === 'cost') {
+                          {{ row.value | agentosCost: row.unknownCostCount : currency }}
+                        } @else {
+                          {{ row.value | agentosTokens }}
+                        }
+                      </span>
+                    </li>
+                  }
+                </ol>
+                @if (board.otherCount > 0) {
+                  <p class="ds-hint">+ {{ board.otherCount }} more</p>
+                }
+              }
+            </ds-card>
+          }
+        </div>
+      }
+      <p class="ds-hint">Active agent runs appear here after they finish. Dates are UTC.</p>
+    }
+  }
+</ds-page>

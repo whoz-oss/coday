@@ -40,6 +40,10 @@ export class AdminSettingsLayoutComponent {
       ],
     },
     {
+      label: 'Monitoring',
+      items: [{ label: 'Usage analytics', commands: ['usage-analytics'] }],
+    },
+    {
       label: 'System',
       items: [
         { label: 'Notifications', commands: ['notifications'] },

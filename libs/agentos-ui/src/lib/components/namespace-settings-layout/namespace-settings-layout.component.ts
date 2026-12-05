@@ -68,6 +68,7 @@ export class NamespaceSettingsLayoutComponent {
     {
       label: 'Monitoring',
       items: [
+        { label: 'Analytics', commands: ['analytics'] },
         { label: 'Usage', commands: ['usage'] },
         { label: 'Cost', commands: ['cost'] },
       ],

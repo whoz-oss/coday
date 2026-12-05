@@ -77,6 +77,15 @@ interface UsageRecordRepository {
     ): List<UsageAggregateByKey>
 
     /**
+     * Aggregate active usage records matching [filter] into cube cells, one per UTC day, namespace, user,
+     * agent name and model name.
+     *
+     * Bounds are inclusive. A null [UsageRecord.userId] stays a null [UsageFact.userId]. Unknown costs are
+     * counted in [UsageAggregate.unknownCostCount], never converted to zero.
+     */
+    fun findFacts(filter: UsageAnalyticsFilter): List<UsageFact>
+
+    /**
      * Sum the cost of all active records in the case tree rooted at [rootCaseId],
      * restricted to records with [UsageRecord.timestamp] >= [since].
      *
