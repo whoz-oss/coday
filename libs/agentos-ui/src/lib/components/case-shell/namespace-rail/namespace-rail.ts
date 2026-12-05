@@ -22,6 +22,6 @@ export function namespaceInitials(name: string | null | undefined): string {
   const trimmed = (name ?? '').trim()
   if (!trimmed) return '?'
   const words = trimmed.split(/[\s\-_.]+/).filter((word) => word.length > 0)
-  const initials = words.length >= 2 ? words[0].charAt(0) + words[1].charAt(0) : trimmed.slice(0, 2)
+  const initials = words.length >= 2 ? words[0]!!.charAt(0) + words[1]!!.charAt(0) : trimmed.slice(0, 2)
   return initials.toUpperCase()
 }
