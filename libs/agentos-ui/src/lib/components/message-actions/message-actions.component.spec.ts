@@ -1,14 +1,25 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { MessageActionsComponent, RELOAD_TOOLTIP, RERUN_TOOLTIP, REWIND_TOOLTIP } from './message-actions.component'
+import {
+  DELETE_MESSAGE_TOOLTIP,
+  MessageActionsComponent,
+  RELOAD_TOOLTIP,
+  RERUN_TOOLTIP,
+  REWIND_TOOLTIP,
+} from './message-actions.component'
 
 describe('MessageActionsComponent', () => {
-  function makeComponent(editable: boolean, rewindable = false): ComponentRef<MessageActionsComponent> {
+  function makeComponent(
+    editable: boolean,
+    rewindable = false,
+    deletable = false
+  ): ComponentRef<MessageActionsComponent> {
     const ref = createComponent(MessageActionsComponent, { environmentInjector: TestBed.inject(EnvironmentInjector) })
     TestBed.inject(ApplicationRef).attachView(ref.hostView)
     ref.setInput('text', 'Some message')
     ref.setInput('editable', editable)
     ref.setInput('rewindable', rewindable)
+    ref.setInput('deletable', deletable)
     ref.changeDetectorRef.detectChanges()
     return ref
   }
@@ -108,6 +119,44 @@ describe('MessageActionsComponent', () => {
     expect(rewinds).toBe(1)
     expect(edits).toBe(0)
     expect(reloads).toBe(0)
+  })
+
+  it('offers no delete button unless the message can be deleted', () => {
+    const ref = makeComponent(true, true)
+
+    expect(buttons(ref).some((button) => button.title === DELETE_MESSAGE_TOOLTIP)).toBe(false)
+  })
+
+  it('adds the delete button last when the message can be deleted, even when it can be neither edited nor rewound', () => {
+    const ref = makeComponent(false, false, true)
+
+    expect(buttons(ref)).toHaveLength(2)
+    expect(buttons(ref)[1]!.textContent).toContain('delete')
+    expect(buttons(ref)[1]!.title).toBe(DELETE_MESSAGE_TOOLTIP)
+  })
+
+  it('puts the delete button after the rewind button', () => {
+    const ref = makeComponent(true, true, true)
+
+    expect(buttons(ref)).toHaveLength(5)
+    expect(buttons(ref)[3]!.title).toBe(REWIND_TOOLTIP)
+    expect(buttons(ref)[4]!.title).toBe(DELETE_MESSAGE_TOOLTIP)
+  })
+
+  it('asks the host to delete the message when the delete button is clicked, and only that', () => {
+    const ref = makeComponent(true, true, true)
+    let deletes = 0
+    let rewinds = 0
+    let edits = 0
+    ref.instance.deleteRequested.subscribe(() => deletes++)
+    ref.instance.rewindRequested.subscribe(() => rewinds++)
+    ref.instance.editRequested.subscribe(() => edits++)
+
+    buttons(ref)[4]!.click()
+
+    expect(deletes).toBe(1)
+    expect(rewinds).toBe(0)
+    expect(edits).toBe(0)
   })
 
   it('offers neither a fork nor a speaker', () => {

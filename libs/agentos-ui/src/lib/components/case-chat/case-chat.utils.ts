@@ -117,6 +117,21 @@ export function rerunErrorMessage(status: number | undefined): string {
 }
 
 /**
+ * What the user is told when the server refuses to delete a message, by the HTTP status it answered. The server
+ * refuses with 403 the message of someone else, and with 409 a case that is not idle (or that has ended).
+ */
+export function deleteMessageErrorMessage(status: number | undefined): string {
+  switch (status) {
+    case 403:
+      return 'You can only delete your own messages.'
+    case 409:
+      return 'Wait for the agent to finish before deleting a message.'
+    default:
+      return 'The message could not be deleted.'
+  }
+}
+
+/**
  * Label above a turn of the conversation, for messages and question answers alike.
  *
  * - an agent turn: its display name, 'Agent' when it has none;
