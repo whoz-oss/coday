@@ -299,6 +299,8 @@
                                       [scope]="file.scope"
                                       [path]="file.path"
                                       [name]="file.name"
+                                      [deletable]="canDeleteFile(file)"
+                                      (deleteRequested)="askDeleteFile(file)"
                                     />
                                   } @else {
                                     <agentos-file-chip
@@ -306,7 +308,11 @@
                                       [path]="file.path"
                                       [scope]="file.scope"
                                       [openable]="true"
+                                      [removable]="canDeleteFile(file)"
+                                      removeIcon="delete"
+                                      removeLabel="Delete"
                                       (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                      (removed)="askDeleteFile(file)"
                                     />
                                   }
                                 }
@@ -348,9 +354,11 @@
                       [text]="messageText(item)"
                       [editable]="canEditMessage(item.event)"
                       [rewindable]="canRewindMessage(item.event)"
+                      [deletable]="canDeleteMessage(item.event)"
                       (reloadRequested)="reloadMessage(item.event)"
                       (editRequested)="startMessageEdit(item.event)"
                       (rewindRequested)="askRewind(item.event)"
+                      (deleteRequested)="askDeleteMessage(item.event)"
                     />
                   }
                   @if (rerunErrorOf(item.event); as rerunFailure) {
@@ -1063,4 +1071,24 @@
   cancelLabel="Cancel"
   (confirmed)="rewind()"
   (cancelled)="rewindTarget.set(null)"
+/>
+
+<ds-confirm-dialog
+  [open]="deleteMessageTarget() !== null"
+  title="Delete this message?"
+  message="This message will be permanently deleted, for everyone, and the agents will no longer see it. This cannot be undone."
+  confirmLabel="Delete"
+  cancelLabel="Cancel"
+  (confirmed)="deleteMessage()"
+  (cancelled)="deleteMessageTarget.set(null)"
+/>
+
+<ds-confirm-dialog
+  [open]="deleteFileTarget() !== null"
+  title="Delete this file?"
+  [message]="deleteFileMessage()"
+  confirmLabel="Delete"
+  cancelLabel="Cancel"
+  (confirmed)="deleteFile()"
+  (cancelled)="deleteFileTarget.set(null)"
 />

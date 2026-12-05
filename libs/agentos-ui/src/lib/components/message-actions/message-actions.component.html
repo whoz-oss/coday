@@ -16,3 +16,11 @@
     (action)="rewindRequested.emit()"
   />
 }
+@if (deletable()) {
+  <ds-icon-button
+    icon="delete"
+    inputTrack="CaseChat-deleteMessage"
+    [title]="deleteTooltip"
+    (action)="deleteRequested.emit()"
+  />
+}

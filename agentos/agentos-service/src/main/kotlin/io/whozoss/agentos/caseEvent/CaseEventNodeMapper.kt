@@ -14,6 +14,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -97,6 +98,7 @@ class CaseEventNodeMapper(
             // storeEvent() in CaseServiceImpl skips TransientCaseEvent instances, so this
             // branch is a programming-error guard rather than a reachable path.
             is CaseUpdatedEvent -> error("CaseUpdatedEvent is transient and must not be persisted")
+            is MessageDeletedEvent -> error("MessageDeletedEvent is transient and must not be persisted")
         }
 
     fun withRemoved(

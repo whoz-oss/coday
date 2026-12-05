@@ -61,6 +61,7 @@ import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseStartedEvent
 import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
@@ -99,6 +100,7 @@ import kotlinx.coroutines.withTimeout
 import org.springframework.dao.OptimisticLockingFailureException
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -3604,6 +3606,254 @@ class CaseServiceImplSpec :
 
                     shouldThrow<ConflictException> { service.rewindCase(case.id, message.id) }
                 }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // deleteMessage: hard-delete one message of an idle case (#1983)
+        // -------------------------------------------------------------------------
+
+        fun agentReply(
+            caseId: UUID,
+            text: String,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = caseId,
+            actor = Actor(id = agentId.toString(), displayName = agentName, role = ActorRole.AGENT),
+            content = listOf(MessageContent.Text(text)),
+        )
+
+        "deleteMessage hard-deletes a user message of its author in the store and in the live runtime, and tells the clients" {
+            val histories = mutableListOf<List<CaseEvent>>()
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agent = recordingAgent(histories), caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                val scope = CoroutineScope(Dispatchers.IO)
+                listOf("first", "second").forEach { text ->
+                    val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                    awaitSubscribers(runtime)
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text(text)))
+                    idle.join()
+                    awaitNotRunning(runtime)
+                }
+                val first =
+                    caseEventService
+                        .findByParent(case.id)
+                        .filterIsInstance<MessageEvent>()
+                        .single { it.content == listOf(MessageContent.Text("first")) }
+                val received = CopyOnWriteArrayList<CaseEvent>()
+                val collector = scope.launch { runtime.events.collect { received.add(it) } }
+                awaitSubscribers(runtime)
+
+                service.deleteMessage(case.id, first.id, userId.toString()) shouldBe listOf(first.id)
+
+                withTimeout(3_000) { while (received.none { it is MessageDeletedEvent }) delay(10) }
+                collector.cancel()
+                // Physically gone, even for a read that includes the removed events.
+                caseEventService.findByParent(case.id).none { it.id == first.id } shouldBe true
+                caseEventService.findByIds(listOf(first.id), withRemoved = true) shouldBe emptyList()
+                runtime.conversationSnapshot().none { it.id == first.id } shouldBe true
+                // The event that told the clients is transient: it is emitted, never stored.
+                val told = received.filterIsInstance<MessageDeletedEvent>().single()
+                told.messageId shouldBe first.id
+                told.deletedEventIds shouldBe listOf(first.id)
+                told.caseId shouldBe case.id
+                caseEventService.findByParent(case.id).none { it is MessageDeletedEvent } shouldBe true
+                service.getById(case.id).status shouldBe CaseStatus.IDLE
+
+                // The agent no longer sees it from the next run on.
+                val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("third")))
+                idle.join()
+                userTexts(histories.last()) shouldBe listOf("second", "third")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage on a case without a live runtime leaves the shortened history for the next rehydration" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, _) = seedTwoTurns(caseRepository, caseEventService)
+
+                service.deleteMessage(case.id, first.id, userId.toString())
+
+                userTexts(caseEventService.findByParent(case.id)) shouldBe listOf("second")
+                // No runtime was created just to delete a message.
+                service.findActiveRuntime(case.id) shouldBe null
+                userTexts(service.getCaseRuntime(case.id).conversationSnapshot()) shouldBe listOf("second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage lets any case writer delete an agent message, whoever they are" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val reply = caseEventService.create(agentReply(case.id, "answer"))
+                val teammate = UUID.randomUUID().toString()
+
+                service.deleteMessage(case.id, reply.id, teammate) shouldBe listOf(reply.id)
+
+                caseEventService.findByIds(listOf(reply.id), withRemoved = true) shouldBe emptyList()
+                userTexts(caseEventService.findByParent(case.id)) shouldBe listOf("first", "second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a user message of someone else with AccessDeniedException and deletes nothing" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, _) = seedTwoTurns(caseRepository, caseEventService)
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<org.springframework.security.access.AccessDeniedException> {
+                    service.deleteMessage(case.id, first.id, UUID.randomUUID().toString())
+                }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        listOf(CaseStatus.RUNNING, CaseStatus.PENDING, CaseStatus.KILLED, CaseStatus.ERROR).forEach { status ->
+            "deleteMessage of a $status case throws ConflictException and deletes nothing" {
+                val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val caseRepository = InMemoryCaseRepository()
+                val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+                try {
+                    val (case, first, _) = seedTwoTurns(caseRepository, caseEventService, status)
+                    val eventCount = caseEventService.findByParent(case.id).size
+
+                    shouldThrow<ConflictException> { service.deleteMessage(case.id, first.id, userId.toString()) }
+
+                    caseEventService.findByParent(case.id).size shouldBe eventCount
+                } finally {
+                    service.shutdown()
+                }
+            }
+        }
+
+        "deleteMessage is refused while an admitted launch has not started yet" {
+            val gate = TestLaunchGate().also { it.open = true }
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(caseLaunchGate = gate, caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                synchronized(runtime) {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("admitted")))
+                    service.hasRunningExecutions(listOf(case.id)) shouldBe true
+                    val message = caseEventService.findByParent(case.id).filterIsInstance<MessageEvent>().single()
+
+                    shouldThrow<ConflictException> { service.deleteMessage(case.id, message.id, userId.toString()) }
+
+                    caseEventService.findByParent(case.id).any { it.id == message.id } shouldBe true
+                }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage of an unknown case throws ResourceNotFoundException" {
+            val service = buildService()
+            shouldThrow<ResourceNotFoundException> {
+                service.deleteMessage(UUID.randomUUID(), UUID.randomUUID(), userId.toString())
+            }
+        }
+
+        "deleteMessage refuses an unknown or a foreign event with ResourceNotFoundException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val (_, _, foreign) = seedTwoTurns(caseRepository, caseEventService)
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, UUID.randomUUID(), userId.toString()) }
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, foreign.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+                userTexts(caseEventService.findByParent(foreign.caseId)) shouldBe listOf("first", "second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a non-message event with BadRequestException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val selected = caseEventService.findByParent(case.id).first { it is AgentSelectedEvent }
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<BadRequestException> { service.deleteMessage(case.id, selected.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a message that a re-run cut out of the conversation with ResourceNotFoundException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, second) = seedTwoTurns(caseRepository, caseEventService)
+                caseEventService.create(userMessage(case.id, "second, edited").copy(rerunOf = second.id))
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, second.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage of a re-run does not bring the events it had cut out back into the conversation" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, second) = seedTwoTurns(caseRepository, caseEventService)
+                val rerun = caseEventService.create(userMessage(case.id, "second, edited").copy(rerunOf = second.id))
+                caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+                caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+                val runtime = service.getCaseRuntime(case.id)
+                val before = runtime.conversationSnapshot()
+                val cutOut = caseEventService.findByParent(case.id).filter { e -> before.none { it.id == e.id } }
+                cutOut.isNotEmpty() shouldBe true
+
+                val deleted = service.deleteMessage(case.id, rerun.id, userId.toString())
+
+                deleted.first() shouldBe rerun.id
+                deleted.toSet() shouldBe setOf(rerun.id) + cutOut.map { it.id }
+                // The conversation is what it was minus the re-run: the replaced message does not come back.
+                runtime.conversationSnapshot().map { it.id } shouldBe before.map { it.id }.filter { it != rerun.id }
+                userTexts(runtime.conversationSnapshot()) shouldBe listOf("first")
+                val stored = caseEventService.findByParent(case.id)
+                stored.none { it.id == second.id || it.id == rerun.id } shouldBe true
+                stored.any { it.id == first.id } shouldBe true
+                caseEventService.findByIds(deleted, withRemoved = true) shouldBe emptyList()
             } finally {
                 service.shutdown()
             }

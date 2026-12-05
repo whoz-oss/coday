@@ -11,6 +11,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -108,6 +109,7 @@ object CaseTranscriptFormatter {
             is ThinkingEvent -> null
             is TextChunkEvent -> null
             is CaseUpdatedEvent -> null
+            is MessageDeletedEvent -> null
         }
 
     private fun renderContent(content: MessageContent): String =

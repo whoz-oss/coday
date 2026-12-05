@@ -61,5 +61,10 @@ class CaseEventServiceImpl(
         eventId: UUID,
     ): Int = repository.deleteFrom(caseId, eventId)
 
+    override fun hardDelete(
+        caseId: UUID,
+        eventIds: Collection<UUID>,
+    ): Int = repository.hardDelete(caseId, eventIds)
+
     companion object : KLogging()
 }
