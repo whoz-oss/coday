@@ -78,6 +78,43 @@ describe('AgentosUserPreferencesService', () => {
     })
   })
 
+  describe('namespaceRail', () => {
+    const NAMESPACE_RAIL_KEY = 'agentos.sidebar.namespaceRail'
+
+    it('is off when nothing is stored', () => {
+      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
+    })
+
+    it('is on when "true" is stored', () => {
+      localStorage.setItem(NAMESPACE_RAIL_KEY, 'true')
+      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(true)
+    })
+
+    it('is off for any other stored value', () => {
+      localStorage.setItem(NAMESPACE_RAIL_KEY, 'false')
+      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
+      localStorage.setItem(NAMESPACE_RAIL_KEY, 'yes')
+      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
+    })
+
+    it('persists and reflects the choice on the signal', () => {
+      const service = new AgentosUserPreferencesService()
+
+      service.setNamespaceRail(true)
+      expect(service.namespaceRail()).toBe(true)
+      expect(localStorage.getItem(NAMESPACE_RAIL_KEY)).toBe('true')
+
+      service.setNamespaceRail(false)
+      expect(service.namespaceRail()).toBe(false)
+      expect(localStorage.getItem(NAMESPACE_RAIL_KEY)).toBe('false')
+    })
+
+    it('is read back by a new instance after being turned on', () => {
+      new AgentosUserPreferencesService().setNamespaceRail(true)
+      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(true)
+    })
+  })
+
   describe('shouldSend — only a real ENTER press', () => {
     it('never sends for a non-Enter key', () => {
       expect(new AgentosUserPreferencesService().shouldSend(keydown({ key: 'a' }))).toBe(false)

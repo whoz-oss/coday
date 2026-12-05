@@ -33,6 +33,20 @@
       </ds-form-field>
     </ds-group>
 
+    <ds-group heading="Sidebar">
+      <ds-form-field
+        label="Namespaces"
+        hint="All at once lists every namespace in a rail on the left of the sidebar, like Slack workspaces. Shown on desktop when you have more than one namespace."
+      >
+        <ds-segmented
+          label="Namespaces in the sidebar"
+          [options]="namespaceRailOptions"
+          [value]="namespaceRail()"
+          (valueChange)="setNamespaceRail($event)"
+        />
+      </ds-form-field>
+    </ds-group>
+
     <ds-group heading="Composer">
       <ds-form-field label="Enter key" hint='In "New line" mode, press Ctrl or Cmd + Enter to send.'>
         <ds-segmented
