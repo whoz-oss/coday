@@ -26,6 +26,10 @@ class InMemoryCaseEventRepository : CaseEventRepository {
         return active.drop(index).count { delegate.delete(it.id) }
     }
 
+    /** Physically removes the events of [caseId] among [eventIds]; an id of another case is left alone. */
+    override fun hardDelete(caseId: UUID, eventIds: Collection<UUID>): Int =
+        delegate.hardDelete(eventIds.filter { id -> delegate.findByIds(listOf(id), withRemoved = true).any { it.caseId == caseId } })
+
     /**
      * Returns the timestamp of the most recent [MessageEvent] per case id.
      * Cases with no messages are absent from the result.

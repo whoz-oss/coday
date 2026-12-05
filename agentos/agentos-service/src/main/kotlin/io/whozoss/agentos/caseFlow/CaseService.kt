@@ -236,6 +236,29 @@ interface CaseService : EntityService<Case, UUID> {
     ): Case
 
     /**
+     * Hard-delete the message [eventId] of [caseId] from an idle case, in persistence (the event node is physically
+     * removed) and in the live runtime's history if there is one, and tell the connected clients with a transient
+     * [io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent]. Nothing is sent to an agent, the status does not change.
+     *
+     * Only the one message goes, except when it is a re-run: the events it had cut out of the conversation are
+     * deleted with it, since they would otherwise come back into it. Only a message of the effective conversation
+     * can be targeted. A user message can only be deleted by its author [actorId]; an agent message by anyone who may
+     * write the case (checked by the caller).
+     *
+     * @return The ids of every event removed, the message first
+     * @throws [io.whozoss.agentos.exception.ResourceNotFoundException] if the case does not exist, or the event is
+     *   unknown, belongs to another case or is no longer part of the conversation
+     * @throws [io.whozoss.agentos.exception.BadRequestException] if the event is not a message
+     * @throws org.springframework.security.access.AccessDeniedException if it is a user message of someone else
+     * @throws [io.whozoss.agentos.exception.ConflictException] if the case is RUNNING, PENDING or terminated
+     */
+    fun deleteMessage(
+        caseId: UUID,
+        eventId: UUID,
+        actorId: String,
+    ): List<UUID>
+
+    /**
      * Set the case-level reasoning effort ([Case.reasoningEffort]), or remove it with null.
      *
      * Goes through [edit], so only that field changes: the status stays as the runtime left it, and

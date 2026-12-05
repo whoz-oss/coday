@@ -66,6 +66,45 @@ describe('MessageImageComponent', () => {
     expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it('offers no delete button unless the file can be deleted', () => {
+    const ref = make()
+
+    expect(host(ref).querySelector('.message-image__delete')).toBeNull()
+  })
+
+  it('puts a delete button next to the thumbnail, outside of the button that opens it, which asks the host to delete', () => {
+    const ref = make()
+    ref.setInput('deletable', true)
+    ref.changeDetectorRef.detectChanges()
+    const deleteRequested = jest.fn()
+    ref.instance.deleteRequested.subscribe(deleteRequested)
+    const remove = host(ref).querySelector<HTMLElement>('.message-image__delete button')!
+
+    expect(remove.title).toBe('Delete pasted.png')
+    expect(host(ref).querySelector('.message-image__thumb')!.contains(remove)).toBe(false)
+    remove.click()
+    ref.changeDetectorRef.detectChanges()
+
+    expect(deleteRequested).toHaveBeenCalledTimes(1)
+    // Asking to delete does not open the image.
+    expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('ends the chip of the fallback with the delete button when the image cannot be read', () => {
+    getBlobIn.mockReturnValue(throwError(() => ({ status: 404 })))
+    const ref = make()
+    ref.setInput('deletable', true)
+    ref.changeDetectorRef.detectChanges()
+    const deleteRequested = jest.fn()
+    ref.instance.deleteRequested.subscribe(deleteRequested)
+    const remove = host(ref).querySelector<HTMLButtonElement>('agentos-file-chip button')!
+
+    expect(remove.title).toBe('Delete pasted.png')
+    remove.click()
+
+    expect(deleteRequested).toHaveBeenCalledTimes(1)
+  })
+
   it('falls back on the file chip when the image cannot be read', () => {
     getBlobIn.mockReturnValue(throwError(() => ({ status: 404 })))
 

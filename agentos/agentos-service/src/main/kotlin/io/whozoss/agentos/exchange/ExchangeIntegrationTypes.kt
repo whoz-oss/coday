@@ -36,7 +36,13 @@ object ExchangeIntegrationTypes {
      * agent's own per-tool allowlist left it no way to write. The frontend's exchange-mutation
      * matcher mirrors the same literals (see [CASE_CONFIG_NAME]), so keep the three in sync.
      */
-    val MUTATING_TOOLS = setOf("editFiles", "moveFile", "remove")
+    val MUTATING_TOOLS = setOf("editFiles", "moveFile", "remove", "copyFile", "embedImages")
+
+    /**
+     * The subset of [MUTATING_TOOLS] that takes a file away from its scope. A cross-scope `move` removes its
+     * source, so it needs the source scope's allowlist to leave one of these.
+     */
+    val REMOVING_TOOLS = setOf("moveFile", "remove")
 
     /**
      * Tokens an integration's parameters may carry to name an exchange directory, resolved per run
