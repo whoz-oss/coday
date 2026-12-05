@@ -243,6 +243,35 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             repo.findByParent(other.id) shouldHaveSize 1
         }
 
+        "hardDelete physically removes the events, even from withRemoved reads, and leaves the others" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val kept = repo.save(msgEvent(case.id, "kept"))
+            val gone = repo.save(msgEvent(case.id, "gone"))
+            val softDeletedGone = repo.save(msgEvent(case.id, "soft-deleted then gone"))
+            repo.delete(softDeletedGone.id).shouldBeTrue()
+
+            repo.hardDelete(case.id, listOf(gone.id, softDeletedGone.id)) shouldBe 2
+
+            repo.findByParent(case.id).map { it.id } shouldBe listOf(kept.id)
+            repo.findByIds(listOf(gone.id, softDeletedGone.id), withRemoved = true).shouldBeEmpty()
+            repo.findByIds(listOf(kept.id), withRemoved = true) shouldHaveSize 1
+        }
+
+        "hardDelete ignores an unknown id and an id of another case" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val other = caseRepo.save(case(ns.id))
+            val own = repo.save(msgEvent(case.id))
+            val foreign = repo.save(msgEvent(other.id))
+
+            repo.hardDelete(case.id, listOf(UUID.randomUUID(), foreign.id)) shouldBe 0
+            repo.hardDelete(case.id, emptyList()) shouldBe 0
+
+            repo.findByParent(case.id).map { it.id } shouldBe listOf(own.id)
+            repo.findByParent(other.id).map { it.id } shouldBe listOf(foreign.id)
+        }
+
         "deleteByParent removes all events for a case" {
             val ns = namespaceRepo.save(namespace())
             val case1 = caseRepo.save(case(ns.id))

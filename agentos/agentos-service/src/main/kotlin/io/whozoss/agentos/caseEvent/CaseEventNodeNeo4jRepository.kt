@@ -49,4 +49,22 @@ interface CaseEventNodeNeo4jRepository : Neo4jRepository<CaseEventNode, String> 
     fun findLastMessageTimestamps(
         @Param("caseIds") caseIds: List<String>,
     ): List<Map<String, Any>>
+
+    /**
+     * Physically remove the events [eventIds] of [caseId], with their relationships (`DETACH DELETE`).
+     * An id that belongs to another case is not touched. Returns the number of nodes removed.
+     *
+     * The one hard delete of the event store: every other deletion is a soft delete (`removed = true`).
+     */
+    @Query(
+        $$"""MATCH (e:CaseEvent)
+            WHERE e.caseId = $caseId AND e.id IN $eventIds
+            DETACH DELETE e
+            RETURN count(*)
+            """,
+    )
+    fun hardDeleteByCaseIdAndIds(
+        @Param("caseId") caseId: String,
+        @Param("eventIds") eventIds: List<String>,
+    ): Long
 }

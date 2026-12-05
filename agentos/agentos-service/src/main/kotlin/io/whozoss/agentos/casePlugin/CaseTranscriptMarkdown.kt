@@ -13,6 +13,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -160,6 +161,7 @@ object CaseTranscriptMarkdown {
             is AgentFinishedEvent,
             is CaseStatusEvent,
             is CaseUpdatedEvent,
+            is MessageDeletedEvent,
             is PendingConfirmationEvent,
             is ConfirmationResolvedEvent,
             is SubCaseStartedEvent,

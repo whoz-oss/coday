@@ -13,6 +13,7 @@ import { AgentFinishedEvent } from './agent-finished-event'
 import { AgentSelectedEvent } from './agent-selected-event'
 import { IntentionGeneratedEvent } from './intention-generated-event'
 import { ThinkingEvent } from './thinking-event'
+import { MessageDeletedEvent } from './message-deleted-event'
 import { MessageEvent } from './message-event'
 import { WarnEvent } from './warn-event'
 import { SubCaseStartedEvent } from './sub-case-started-event'
@@ -38,6 +39,7 @@ export type CaseEvent =
   | ConfirmationResolvedEvent
   | ErrorEvent
   | IntentionGeneratedEvent
+  | MessageDeletedEvent
   | MessageEvent
   | PendingConfirmationEvent
   | QuestionEvent

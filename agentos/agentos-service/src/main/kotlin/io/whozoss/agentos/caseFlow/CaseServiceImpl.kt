@@ -12,6 +12,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseHandRaiseRegistry
 import io.whozoss.agentos.caseEvent.CaseMentionService
 import io.whozoss.agentos.caseEvent.effectiveConversation
+import io.whozoss.agentos.caseEvent.eventsToDeleteWith
 import io.whozoss.agentos.caseEvent.lastUserIdOrNull
 import io.whozoss.agentos.caseFlow.CaseServiceImpl.Companion.MAX_DELEGATION_DEPTH
 import io.whozoss.agentos.chat.CostSplit
@@ -43,6 +44,7 @@ import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseStartedEvent
@@ -1482,6 +1484,51 @@ class CaseServiceImpl(
         logger.info { "Rewinding case $caseId to event $eventId: $removed event(s) removed" }
         handleStatusChange(caseId, CaseStatus.IDLE, postProcess = false)
         return findById(caseId) ?: error("Case $caseId not found after rewind status change")
+    }
+
+    override fun deleteMessage(
+        caseId: UUID,
+        eventId: UUID,
+        actorId: String,
+    ): List<UUID> {
+        val case = findById(caseId) ?: throw ResourceNotFoundException("Case not found: $caseId")
+        // Same guard, and same known race, as rewindCase: a run reads the history in memory, so the case must be idle.
+        // A message posted between this guard and the removal below is accepted as a race: the UI hides the action
+        // while a message is in flight.
+        if (case.status == CaseStatus.RUNNING ||
+            case.status == CaseStatus.PENDING ||
+            case.status.isTerminal() ||
+            hasRunningExecutions(listOf(caseId))
+        ) {
+            throw ConflictException("A message can only be deleted while the case is idle (status: ${case.status})")
+        }
+        val log = caseEventService.findByParent(caseId)
+        val target = log.firstOrNull { it.id == eventId }
+        when {
+            target == null -> throw ResourceNotFoundException("Event not found in case $caseId: $eventId")
+            target !is MessageEvent -> throw BadRequestException("Only a message can be deleted")
+            // Cut by a re-run: shown nowhere, so not something a user can designate.
+            log.effectiveConversation().none { it.id == eventId } ->
+                throw ResourceNotFoundException("Event not found in case $caseId: $eventId")
+            target.actor.role == ActorRole.USER && target.actor.id != actorId ->
+                throw AccessDeniedException("Only the author of a message can delete it")
+        }
+        val toDelete = log.eventsToDeleteWith(eventId)
+        // Persistence first, memory second, like rewindCase: a live runtime runs its agents on its in-memory history.
+        caseEventService.hardDelete(caseId, toDelete)
+        val runtime = activeRuntimes[caseId]
+        runtime?.removeEvents(toDelete)
+        // Transient: told to the connected clients, never stored. No status change, no naming, no summary.
+        runtime?.emitEvent(
+            MessageDeletedEvent(
+                namespaceId = case.namespaceId,
+                caseId = caseId,
+                messageId = eventId,
+                deletedEventIds = toDelete,
+            ),
+        )
+        logger.info { "Case $caseId: message $eventId hard-deleted (${toDelete.size} event(s))" }
+        return toDelete
     }
 
     override fun resumeSubCase(

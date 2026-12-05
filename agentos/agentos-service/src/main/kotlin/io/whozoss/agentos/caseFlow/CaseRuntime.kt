@@ -367,6 +367,15 @@ class CaseRuntime(
     }
 
     /**
+     * Drop the events [eventIds] from the in-memory history (hard deletion of a message), so the next agent run no
+     * longer sees them. Returns the number of events dropped.
+     *
+     * Plain removal: holds no admission lock and does no I/O. Checking that the case is idle is the caller's job
+     * ([CaseServiceImpl.deleteMessage]).
+     */
+    fun removeEvents(eventIds: Collection<UUID>): Int = eventList.removeAll(eventIds)
+
+    /**
      * Claim the [CaseStatus.PENDING] transition atomically, in memory only: a turn is queued and has not
      * started. [GatedRunLauncher] claims it for a turn its gate holds back, then publishes it.
      * [CaseServiceImpl.resumeSubCase] claims it without a gate and does not publish it: [run] replaces it

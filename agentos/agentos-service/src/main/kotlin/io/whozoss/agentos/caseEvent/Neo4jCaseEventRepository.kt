@@ -80,6 +80,20 @@ open class Neo4jCaseEventRepository(
         return tail.size
     }
 
+    @Transactional
+    override fun hardDelete(
+        caseId: UUID,
+        eventIds: Collection<UUID>,
+    ): Int =
+        when {
+            eventIds.isEmpty() -> 0
+            else ->
+                caseEventNodeNeo4jRepository
+                    .hardDeleteByCaseIdAndIds(caseId.toString(), eventIds.map { it.toString() })
+                    .toInt()
+                    .also { logger.debug { "[Neo4jCaseEventRepository] Hard-deleted $it event(s) of case $caseId" } }
+        }
+
     override fun findLastMessageTimestamps(caseIds: Collection<UUID>): Map<UUID, Instant> {
         val rows = caseEventNodeNeo4jRepository.findLastMessageTimestamps(caseIds.map { it.toString() })
         return rows.associate { row ->
