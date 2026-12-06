@@ -108,6 +108,23 @@
     flex-shrink: 0;
     margin: 2px 0;
   }
+
+  // A dot on the corner of a case with an unread notification (the compact rail has no room for a bold title).
+  &__badge--unread {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--color-accent);
+      border: 1px solid var(--color-bg);
+    }
+  }
 }
 
 .case-drawer-compact__tooltip-fixed {
@@ -294,6 +311,11 @@
     white-space: nowrap;
     font-size: 15px;
     font-weight: 400;
+
+    // Something the user has not seen yet: a notification of the case is unread.
+    &--unread {
+      font-weight: 700;
+    }
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions

@@ -81,6 +81,7 @@
           [activeCaseId]="activeCaseId()"
           [compact]="false"
           [filterQuery]="filterQuery()"
+          [unreadCaseIds]="unreadCaseIds()"
           (caseSelected)="caseSelected.emit($event)"
           (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
           (deleteRequested)="deleteRequested.emit($event)"

@@ -5,6 +5,7 @@ import {
   computed,
   ElementRef,
   input,
+  model,
   output,
   signal,
   viewChild,
@@ -66,14 +67,23 @@ export class ShellSidebarComponent {
 
   private static readonly COMPACT_WIDTH = 64
 
-  /** Whether the case drawer is in compact (icons-only) mode. */
-  protected readonly isCompact = signal(false)
-  /** Filter text for the case list — driven by the search input in the top bar. */
-  protected readonly caseFilter = signal('')
+  /**
+   * Whether the case drawer is in compact (icons-only) mode. A model, so that the shell knows when the sections are not
+   * on screen: a search then has no reason to load every namespace.
+   */
+  readonly isCompact = model(false)
+  /**
+   * Filter text for the case list — driven by the search input of the top bar. A model, so that the shell knows what is
+   * searched: in "All at once" mode a search reaches the namespaces that are not open too, and the shell loads them.
+   */
+  readonly caseFilter = model('')
   /** Expanded sidebar: whether the filter input is open (it also stays visible while a filter is active). */
   protected readonly searchOpen = signal(false)
-  /** The expanded filter input is shown while open or while a filter is active. */
-  protected readonly searchVisible = computed(() => this.searchOpen() || !!this.caseFilter())
+  /**
+   * The expanded filter input is shown while open or while a filter is active. In "All at once" mode it is always
+   * there: the search is the way to reach a case of a namespace that is not open.
+   */
+  protected readonly searchVisible = computed(() => this.allNamespaces() || this.searchOpen() || !!this.caseFilter())
   /** Id of the expanded filter input, for the aria-controls of its toggle. */
   protected readonly searchInputId = `shell-sidebar-search-${nextSearchInputId++}`
 
@@ -199,6 +209,12 @@ export class ShellSidebarComponent {
   readonly allNamespaces = input(false)
   /** The sections of the "All at once" mode, already ordered and built by the shell. */
   readonly sections = input<NamespaceSectionView[]>([])
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the namespaces with an unread case: their section name is shown in bold. */
+  readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** A search is waiting for the cases of the namespaces it reaches. */
+  readonly searching = input(false)
 
   // Cases
   readonly workspaces = input<Record<string, WorkspaceView>>({})

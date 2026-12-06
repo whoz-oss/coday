@@ -23,6 +23,8 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+  // "All at once": the user avatar of the shell sits over the top right corner, where the buttons are.
+  padding-right: max(0.5rem, var(--shell-avatar-gutter, 0px));
   border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
   flex-shrink: 0;
   // The formatting toolbar of an editable markdown file takes a row of its own under the buttons.

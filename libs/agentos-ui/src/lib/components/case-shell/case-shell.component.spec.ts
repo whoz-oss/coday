@@ -17,6 +17,17 @@ import { UserStateService } from '../../services/user-state.service'
 import { THEME_PORT } from '../../services/theme.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
+
+/** A stand-in for the unread state: the shell only reads its signals and marks a case read. */
+function makeUnreadStub() {
+  return {
+    unreadCaseIds: signal<ReadonlySet<string>>(new Set<string>()),
+    unreadNamespaceIds: signal<ReadonlySet<string>>(new Set<string>()),
+    start: jest.fn(),
+    markCaseRead: jest.fn(),
+  }
+}
 
 /** A stand-in for the sections service: the shell only drives it, the service has its own spec. */
 function makeSectionsStateStub() {
@@ -84,6 +95,7 @@ describe('CaseShellComponent', () => {
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
   let themeMock: { theme: jest.Mock; setTheme: jest.Mock }
   let sectionsMock: ReturnType<typeof makeSectionsStateStub>
+  let unreadMock: ReturnType<typeof makeUnreadStub>
   let allNamespacesPref: ReturnType<typeof signal<boolean>>
 
   function makeComponent(
@@ -154,6 +166,7 @@ describe('CaseShellComponent', () => {
       setTheme: jest.fn(),
     }
     sectionsMock = makeSectionsStateStub()
+    unreadMock = makeUnreadStub()
     allNamespacesPref = signal(access.allNamespaces ?? false)
 
     TestBed.configureTestingModule({
@@ -177,6 +190,7 @@ describe('CaseShellComponent', () => {
         { provide: THEME_PORT, useValue: themeMock },
         { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: allNamespacesPref } },
         { provide: NamespaceSectionsStateService, useValue: sectionsMock },
+        { provide: UnreadCasesStateService, useValue: unreadMock },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
       ],
     })
@@ -586,6 +600,7 @@ describe('CaseShellComponent', () => {
             useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
           },
           { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: signal(false) } },
+          { provide: UnreadCasesStateService, useValue: makeUnreadStub() },
         ],
       })
       // Every other child of the shell is out of the picture: only the chat is counted. The sections service the shell
@@ -1075,6 +1090,135 @@ describe('CaseShellComponent', () => {
 
       expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-b' } })
       expect(component['selectedNamespace']()?.id).toBe('ns-b')
+    })
+
+    describe('search', () => {
+      const searchable = () => makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+      it('opens every section and holds every namespace once the text is long enough', () => {
+        const component = searchable()
+        sectionsMock.hold.mockClear()
+
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        expect(component['sections']().every((item) => item.expanded)).toBe(true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-c', 'mine')
+      })
+
+      it('does not search with a single letter: nothing more is opened or loaded', () => {
+        const component = searchable()
+        sectionsMock.hold.mockClear()
+
+        component['sidebarFilter'].set('p')
+        TestBed.flushEffects()
+
+        expect(section(component, 'ns-c').expanded).toBe(false)
+        expect(sectionsMock.hold).not.toHaveBeenCalled()
+      })
+
+      it('does not change what the user chose: the sections go back when the search ends', () => {
+        const component = searchable()
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        component['sidebarFilter'].set('')
+        TestBed.flushEffects()
+
+        expect(section(component, 'ns-c').expanded).toBe(false)
+        expect(sectionsMock.release).toHaveBeenCalledWith('ns-c')
+        expect(sectionsMock.setExpanded).not.toHaveBeenCalled()
+      })
+
+      it('says it is still searching while the list of an opened namespace has not arrived', () => {
+        const component = searchable()
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+        expect(component['searchLoading']()).toBe(true)
+
+        sectionsMock.casesOf.mockReturnValue([])
+        sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+        expect(component['searchLoading']()).toBe(false)
+      })
+
+      it('is not searching without a text, nor in the compact rail, nor with the sidebar closed', () => {
+        const component = searchable()
+        expect(component['searchLoading']()).toBe(false)
+
+        component['sidebarFilter'].set('plan')
+        component['sidebarCompact'].set(true)
+        TestBed.flushEffects()
+        expect(section(component, 'ns-c').expanded).toBe(false)
+
+        component['sidebarCompact'].set(false)
+        component['sidebarOpen'].set(false)
+        TestBed.flushEffects()
+        expect(section(component, 'ns-c').expanded).toBe(false)
+      })
+
+      it('is off in menu mode: nothing is loaded for the other namespaces', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three })
+
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        expect(sectionsMock.hold).not.toHaveBeenCalled()
+      })
+    })
+  })
+
+  describe('unread cases', () => {
+    it('starts the unread state, and hands its ids to the sidebar', () => {
+      const component = makeComponent({ ns: NS_ID })
+      unreadMock.unreadCaseIds.set(new Set(['c-9']))
+
+      expect(unreadMock.start).toHaveBeenCalledTimes(1)
+      expect(component['unreadCaseIds']().has('c-9')).toBe(true)
+    })
+
+    it('marks the case read when it is opened, so that its title stops being bold', () => {
+      unreadMock = makeUnreadStub()
+      makeComponent({ ns: NS_ID, case: 'c-1' })
+      unreadMock.unreadCaseIds.set(new Set(['c-1']))
+      TestBed.flushEffects()
+
+      expect(unreadMock.markCaseRead).toHaveBeenCalledWith('c-1')
+    })
+
+    it('leaves the unread cases that are not open alone', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' })
+      unreadMock.unreadCaseIds.set(new Set(['c-2']))
+      TestBed.flushEffects()
+
+      expect(unreadMock.markCaseRead).not.toHaveBeenCalled()
+      expect(component['unreadCaseIds']().has('c-2')).toBe(true)
+    })
+  })
+
+  describe('user menu at the top right', () => {
+    const R = NamespaceListItemRoleEnum
+    const two = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER },
+    ]
+
+    it('is the shell\'s own in "All at once", and only there', () => {
+      expect(makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })['allNamespacesMode']()).toBe(
+        true
+      )
+      TestBed.resetTestingModule()
+      expect(makeComponent({ ns: 'ns-a' }, [], { namespaces: two })['allNamespacesMode']()).toBe(false)
+    })
+
+    it('opens and closes through the same handlers as the sidebar one', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })
+
+      component['toggleMenu']()
+      expect(component['menuOpen']()).toBe(true)
+
+      component['closeMenu'](new Event('click'))
+      expect(component['menuOpen']()).toBe(false)
     })
   })
 

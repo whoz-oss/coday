@@ -22,7 +22,14 @@
             section.expanded ? 'expand_more' : 'chevron_right'
           }}</span>
           <span class="namespace-section__mark" aria-hidden="true">{{ initials(section.namespace.name) }}</span>
-          <span class="namespace-section__name">{{ section.namespace.name }}</span>
+          <span
+            class="namespace-section__name"
+            [class.namespace-section__name--unread]="unreadNamespaceIds().has(section.namespace.id)"
+            >{{ section.namespace.name }}</span
+          >
+          @if (unreadNamespaceIds().has(section.namespace.id)) {
+            <span class="sr-only">(unread)</span>
+          }
           @if (hasRunningCase(section)) {
             <span class="namespace-section__running" role="img" aria-label="A case is running"></span>
           }
@@ -100,6 +107,7 @@
               [activeCaseId]="activeCaseId()"
               [compact]="false"
               [filterQuery]="drawerQuery(section)"
+              [unreadCaseIds]="unreadCaseIds()"
               (caseSelected)="emit({ kind: 'select-case', namespaceId: section.namespace.id, caseId: $event })"
               (createRequested)="emit({ kind: 'create', namespaceId: section.namespace.id })"
               (subCaseCreateRequested)="
@@ -132,7 +140,10 @@
     </section>
   } @empty {
     @if (filtering()) {
-      <p class="namespace-sections__empty" role="status">No case matches</p>
+      <p class="namespace-sections__empty" role="status">{{ searching() ? 'Searching…' : 'No case matches' }}</p>
     }
+  }
+  @if (searching() && filtering() && visibleSections().length > 0) {
+    <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>
   }
 </div>

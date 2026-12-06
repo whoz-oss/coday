@@ -369,18 +369,95 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, 'agentos-case-drawer')).not.toBeNull()
     })
 
-    it('says in the New case title which namespace the case is created in', () => {
-      expect(newCaseButton(makeRef(true)).title).toBe('New case in whoz-sprint')
-      TestBed.resetTestingModule()
-      expect(newCaseButton(makeRef(false)).title).toBe('New case')
+    it('has no New case button in the header: each section has its own +', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(host(ref).querySelector('button[aria-label="New case in whoz-sprint"]')).not.toBeNull()
     })
 
-    it('keeps the explanation of a disabled New case button', () => {
+    it('keeps the New case button in menu mode, titled New case', () => {
+      const ref = makeRef(false)
+
+      expect(newCaseButton(ref).title).toBe('New case')
+    })
+
+    it('says in the title of the compact New case button which namespace the case is created in', () => {
       const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(newCaseButton(ref).title).toBe('New case in whoz-sprint')
+    })
+
+    it('keeps the explanation of a disabled compact New case button', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
       ref.setInput('newCaseDisabled', true)
       ref.changeDetectorRef.detectChanges()
 
       expect(newCaseButton(ref).title).toBe('Already on a new case')
+    })
+
+    it('shows the search input at all times, with no toggle and no second row', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
+      expect(query(ref, 'button.shell-sidebar__search-toggle')).toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom-row')).toBeNull()
+      expect(query<HTMLInputElement>(ref, 'input.shell-sidebar__search')!.getAttribute('aria-label')).toBe(
+        'Search cases in every namespace'
+      )
+    })
+
+    it('keeps the search toggle and the New case row in menu mode', () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, 'button.shell-sidebar__search-toggle')).not.toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom-row')).not.toBeNull()
+    })
+
+    it('puts the collapse button in the header, and renders no bottom bar nor user menu', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, '.shell-sidebar__top-row button.shell-sidebar__collapse-btn')).not.toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom')).toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).toBeNull()
+    })
+
+    it('keeps the bottom bar, with the user menu, in menu mode', () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, '.shell-sidebar__bottom')).not.toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).not.toBeNull()
+    })
+
+    it('collapses from the header button, and the compact rail has no user button either', () => {
+      const ref = makeRef(true)
+
+      query<HTMLButtonElement>(ref, '.shell-sidebar__top-row button.shell-sidebar__collapse-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(ref.instance.isCompact()).toBe(true)
+      expect(query(ref, '.shell-sidebar__user-avatar-btn')).toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).toBeNull()
+    })
+
+    it('keeps the user button in the compact rail in menu mode', () => {
+      const ref = makeRef(false)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__user-avatar-btn')).not.toBeNull()
+    })
+
+    it('hands the unread cases to the sections, and the unread namespaces', () => {
+      const ref = makeRef(true)
+      ref.setInput('unreadNamespaceIds', new Set(['ns-2']))
+      ref.changeDetectorRef.detectChanges()
+
+      const names = Array.from(host(ref).querySelectorAll('.namespace-section__name'))
+      expect(names.map((name) => name.classList.contains('namespace-section__name--unread'))).toEqual([false, true])
     })
 
     it('forwards the actions of a section', () => {

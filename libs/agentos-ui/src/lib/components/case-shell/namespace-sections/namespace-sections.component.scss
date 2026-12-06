@@ -96,6 +96,11 @@
     color: var(--color-accent);
   }
 
+  // A case of the namespace has something the user has not seen.
+  &__name--unread {
+    font-weight: 800;
+  }
+
   &__running {
     width: 8px;
     height: 8px;

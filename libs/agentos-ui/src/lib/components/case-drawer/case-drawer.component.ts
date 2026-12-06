@@ -34,7 +34,13 @@ export interface CaseTreeItem extends CaseListItem {
    * included. Lets a collapsed parent row show that work is going on in its branch.
    */
   hasRunningDescendant: boolean
+  /** The case has an unread notification (its title is shown in bold). */
+  unread?: boolean
+  /** A case below this one, at any depth, is unread: shown on the row while its branch is collapsed. */
+  hasUnreadDescendant?: boolean
 }
+
+const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 
 /**
  * CaseDrawerComponent — presentational drawer for the case list.
@@ -65,6 +71,8 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -92,7 +100,7 @@ export class CaseDrawerComponent {
   protected readonly rootItems = computed(() => {
     const cases = this.cases()
     const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases), modifiedAt)
+    return promoteFavoritesAndGroup(buildTree(cases, this.unreadCaseIds()), modifiedAt)
   })
 
   /**
@@ -269,6 +277,11 @@ export class CaseDrawerComponent {
 
   protected isExpanded(id: string): boolean {
     return this.expandOverrides().get(id) ?? this.autoExpandedIds().has(id)
+  }
+
+  /** Whether a row's title is bold: the case is unread, or a case below it is while the branch is collapsed. */
+  protected isUnread(node: Pick<CaseTreeItem, 'id' | 'unread' | 'hasUnreadDescendant'>): boolean {
+    return !!node.unread || (!!node.hasUnreadDescendant && !this.isExpanded(node.id))
   }
 
   protected toggleExpand(event: Event, id: string): void {
@@ -468,7 +481,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[]): CaseTreeItem[] {
+function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -481,6 +494,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
     canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
     hasRunningDescendant: false,
+    unread: unreadIds.has(c.id ?? ''),
+    hasUnreadDescendant: false,
   })
 
   const nodeMap = new Map<string, CaseTreeItem>()
@@ -507,7 +522,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
         const hasRunningDescendant = children.some(
           (child) => child.status === CaseStatusEventStatusEnum.RUNNING || child.hasRunningDescendant
         )
-        return { ...item, children, hasRunningDescendant }
+        const hasUnreadDescendant = children.some((child) => child.unread || child.hasUnreadDescendant)
+        return { ...item, children, hasRunningDescendant, hasUnreadDescendant }
       })
 
   return sortDesc(roots)

@@ -4,6 +4,19 @@ import { caseMatchesQuery } from '../../case-drawer/case-drawer.component'
 import { CaseItemComponent } from '../../case-item/case-item.component'
 
 /**
+ * Shortest search that goes through every namespace. Searching loads the cases of the namespaces that are not open, so
+ * a single letter, which matches nearly everything, must not start one request per namespace (a platform admin sees
+ * dozens).
+ */
+export const MIN_SEARCH_LENGTH = 2
+
+/** The query a search really runs: the trimmed text, or none while it is shorter than [MIN_SEARCH_LENGTH]. */
+export function searchQueryOf(raw: string): string {
+  const query = raw.trim()
+  return query.length >= MIN_SEARCH_LENGTH ? query : ''
+}
+
+/**
  * Whether the section of a namespace is expanded. An explicit choice of the user wins, except for the active
  * namespace, which is always expanded (the user is working in it). Without a choice: the personal, the starred and the
  * active namespaces are expanded, the others collapsed, so that a platform admin with dozens of namespaces does not

@@ -1,5 +1,12 @@
 import { AdminCaseListing, Case, NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { caseListingFor, forcedListModeFor, isSectionExpanded, sectionMatches } from './namespace-sections'
+import {
+  caseListingFor,
+  forcedListModeFor,
+  isSectionExpanded,
+  MIN_SEARCH_LENGTH,
+  searchQueryOf,
+  sectionMatches,
+} from './namespace-sections'
 
 const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): NamespaceListItem => ({
   id,
@@ -59,6 +66,21 @@ describe('forcedListModeFor', () => {
     expect(forcedListModeFor(AdminCaseListing.OWN)).toBe('mine')
     expect(forcedListModeFor(AdminCaseListing.ALL)).toBe('all')
     expect(forcedListModeFor(AdminCaseListing.SWITCH)).toBeNull()
+  })
+})
+
+describe('searchQueryOf', () => {
+  it('is the trimmed text once it is long enough', () => {
+    expect(searchQueryOf('  plan ')).toBe('plan')
+    expect(searchQueryOf('ab')).toBe('ab')
+  })
+
+  it('is nothing for a single letter, which would match nearly everything, or for blanks', () => {
+    expect(MIN_SEARCH_LENGTH).toBe(2)
+    expect(searchQueryOf('a')).toBe('')
+    expect(searchQueryOf(' a ')).toBe('')
+    expect(searchQueryOf('   ')).toBe('')
+    expect(searchQueryOf('')).toBe('')
   })
 })
 

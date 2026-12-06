@@ -6,7 +6,7 @@ import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { namespaceInitials } from './namespace-order'
-import { sectionMatches } from './namespace-sections'
+import { searchQueryOf, sectionMatches } from './namespace-sections'
 
 /** What the sections component draws for one namespace. Built by the shell, which owns the data. */
 export interface NamespaceSectionView {
@@ -60,19 +60,31 @@ export class NamespaceSectionsComponent {
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the namespaces with an unread case, loaded or not: their name is shown in bold. */
+  readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** The lists of the namespaces a search reaches are still loading: no match yet is not "no match". */
+  readonly searching = input(false)
 
   readonly action = output<NamespaceSectionAction>()
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
 
-  /** The sections that stay under the filter. Without a filter: all of them. */
+  /**
+   * The search the sections apply: the text of the sidebar once it is long enough (see [searchQueryOf]). Under it, no
+   * section is hidden and no list is filtered, like the shell, which loads nothing for it either.
+   */
+  private readonly query = computed(() => searchQueryOf(this.filterQuery()))
+
+  /** The sections that stay under the search. Without a search: all of them. */
   protected readonly visibleSections = computed(() => {
-    const query = this.filterQuery()
+    const query = this.query()
     return this.sections().filter((section) => sectionMatches(section.namespace, section.cases, query))
   })
 
-  protected readonly filtering = computed(() => this.filterQuery().trim().length > 0)
+  protected readonly filtering = computed(() => this.query() !== '')
 
   protected initials(name: string): string {
     return namespaceInitials(name)
@@ -96,7 +108,7 @@ export class NamespaceSectionsComponent {
    * shows all its cases instead of an empty list.
    */
   protected drawerQuery(section: NamespaceSectionView): string {
-    const query = this.filterQuery().trim()
+    const query = this.query()
     return query && section.namespace.name.toLowerCase().includes(query.toLowerCase()) ? '' : query
   }
 

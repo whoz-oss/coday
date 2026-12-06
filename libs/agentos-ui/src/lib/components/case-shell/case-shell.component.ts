@@ -34,11 +34,19 @@ import { CaseListMode, CaseStateService } from '../../services/case-state.servic
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
+import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
 import { buildNamespaceGroups } from './namespace-sections/namespace-order'
-import { caseListingFor, forcedListModeFor, isSectionExpanded } from './namespace-sections/namespace-sections'
+import {
+  caseListingFor,
+  forcedListModeFor,
+  isSectionExpanded,
+  searchQueryOf,
+} from './namespace-sections/namespace-sections'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
+import { ShellUserMenuComponent } from './shell-user-menu/shell-user-menu.component'
 import { ShellTopbarMobileComponent } from './shell-topbar-mobile/shell-topbar-mobile.component'
 import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/shell-case-switcher-mobile.component'
 
@@ -61,6 +69,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
 @Component({
   selector: 'agentos-case-shell',
   imports: [
+    AvatarComponent,
     CaseWorkspaceComponent,
     CaseChatComponent,
     CaseHomeComponent,
@@ -68,6 +77,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
+    ShellUserMenuComponent,
   ],
   // One instance per shell: it holds the case lists of the sidebar sections, and follows the shell's lifetime.
   providers: [NamespaceSectionsStateService],
@@ -88,6 +98,7 @@ export class CaseShellComponent {
   private readonly namespaceState = inject(NamespaceStateService)
   private readonly shellContext = inject(ShellContextService)
   private readonly sectionsState = inject(NamespaceSectionsStateService)
+  private readonly unreadCases = inject(UnreadCasesStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -163,6 +174,23 @@ export class CaseShellComponent {
    */
   protected readonly allNamespacesMode = computed(
     () => this.preferences.allNamespacesInSidebar() && this.showNsPicker()
+  )
+
+  /** Ids of the cases with an unread notification (their title is bold), and of the namespaces that have one. */
+  protected readonly unreadCaseIds = this.unreadCases.unreadCaseIds
+  protected readonly unreadNamespaceIds = this.unreadCases.unreadNamespaceIds
+
+  /** What the sidebar's search box holds, and whether the sidebar shows its compact rail (two-way with the sidebar). */
+  protected readonly sidebarFilter = signal('')
+  protected readonly sidebarCompact = signal(false)
+
+  /**
+   * The search that goes through every namespace: the text of the search box, in "All at once" mode, on the expanded
+   * sidebar, once it is long enough (see [searchQueryOf]). Empty otherwise: the compact rail only filters the active
+   * namespace, and a closed sidebar searches nothing.
+   */
+  private readonly searchQuery = computed(() =>
+    this.allNamespacesMode() && this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
   )
 
   // ---------------------------------------------------------------------------
@@ -281,15 +309,18 @@ export class CaseShellComponent {
    * What the sidebar draws in "All at once" mode. The active section reads the lists of CaseStateService, which the
    * open chat keeps live; the others read NamespaceSectionsStateService, and only once expanded.
    */
-  protected readonly sections = computed<NamespaceSectionView[]>(() =>
-    this.sectionPlan().map(({ namespace, separatorBefore, active, expanded }) => {
+  protected readonly sections = computed<NamespaceSectionView[]>(() => {
+    // A search opens every section, without changing what the user chose: the lists of the closed ones are loaded.
+    const searching = this.searchQuery() !== ''
+    return this.sectionPlan().map(({ namespace, separatorBefore, active, expanded }) => {
       const listing = caseListingFor(namespace)
+      const open = expanded || searching
       return {
         namespace,
         separatorBefore,
         active,
-        expanded,
-        cases: active ? this.cases() : expanded ? this.sectionsState.casesOf(namespace.id) : null,
+        expanded: open,
+        cases: active ? this.cases() : open ? this.sectionsState.casesOf(namespace.id) : null,
         workspaces: active ? this.workspaceService.byRoot() : {},
         canConfigure: this.canConfigure(namespace),
         canSwitchListMode: listing === AdminCaseListing.SWITCH,
@@ -298,6 +329,11 @@ export class CaseShellComponent {
           : (forcedListModeFor(listing) ?? this.sectionsState.listModeOf(namespace.id)),
       }
     })
+  })
+
+  /** A search is running and some of the lists it needs have not arrived: "no match" would be premature. */
+  protected readonly searchLoading = computed(
+    () => this.searchQuery() !== '' && this.sections().some((section) => section.expanded && section.cases === null)
   )
 
   /** Namespaces whose list the sections service keeps fresh. */
@@ -396,11 +432,13 @@ export class CaseShellComponent {
     })
 
     // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is
-    // CaseStateService's). Leaving the mode, or collapsing a section, releases it.
+    // CaseStateService's), and every namespace while a search runs. Leaving the mode, collapsing a section or ending
+    // the search releases it.
     effect(() => {
+      const searching = this.searchQuery() !== ''
       const wanted = new Map<string, CaseListMode | null>()
       for (const section of this.sectionPlan()) {
-        if (section.expanded && !section.active) {
+        if ((section.expanded || searching) && !section.active) {
           wanted.set(section.namespace.id, forcedListModeFor(caseListingFor(section.namespace)))
         }
       }
@@ -415,6 +453,14 @@ export class CaseShellComponent {
           this.heldSections.add(namespaceId)
         }
       })
+    })
+
+    // Which cases have something unread: read from the unread notifications, which the bell shares.
+    this.unreadCases.start()
+    // Opening a case is reading it: its unread notifications are marked read, so its title stops being bold.
+    effect(() => {
+      const caseId = this.activeCaseId()
+      if (caseId && this.unreadCaseIds().has(caseId)) untracked(() => this.unreadCases.markCaseRead(caseId))
     })
   }
 

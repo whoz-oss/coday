@@ -260,6 +260,33 @@ describe('NamespaceSectionsComponent', () => {
     })
   })
 
+  describe('unread', () => {
+    it('shows the name of a namespace with an unread case in bold, loaded or not, and says so to screen readers', () => {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))])
+      fixture.componentRef.setInput('unreadNamespaceIds', new Set(['b']))
+      fixture.detectChanges()
+      const el = fixture.nativeElement as HTMLElement
+      const bold = all(el, '.namespace-section__name').map((name) =>
+        name.classList.contains('namespace-section__name--unread')
+      )
+
+      expect(bold).toEqual([false, true])
+      expect(all(el, '.namespace-section__toggle')[1].textContent).toContain('(unread)')
+      expect(all(el, '.namespace-section__toggle')[0].textContent).not.toContain('(unread)')
+    })
+
+    it('hands the unread cases to the case list of each section', () => {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1')] })])
+      fixture.componentRef.setInput('unreadCaseIds', new Set(['c-1']))
+      fixture.detectChanges()
+      const el = fixture.nativeElement as HTMLElement
+
+      expect(el.querySelector('.case-tree-node__name--unread')?.textContent).toContain('title c-1')
+    })
+  })
+
   describe('filter', () => {
     it('keeps the sections whose name matches, even collapsed', () => {
       const el = render([view(ns('a', 'whoz-sprint')), view(ns('b', 'core'))], 'sprint')
@@ -286,10 +313,51 @@ describe('NamespaceSectionsComponent', () => {
       expect(el.querySelector('.namespace-sections__empty')?.textContent).toContain('No case matches')
     })
 
+    it('says it is still searching, not that nothing matches, while the lists it needs are loading', () => {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'), { expanded: true, cases: null })])
+      fixture.componentRef.setInput('filterQuery', 'zzz')
+      fixture.componentRef.setInput('searching', true)
+      fixture.detectChanges()
+      const el = fixture.nativeElement as HTMLElement
+
+      expect(el.querySelector('.namespace-sections__empty')?.textContent).toContain('Searching')
+      expect(el.textContent).not.toContain('No case matches')
+    })
+
+    it('keeps saying it is searching under the matches already found', () => {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', [
+        view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1', { title: 'Fix login' })] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: null }),
+      ])
+      fixture.componentRef.setInput('filterQuery', 'login')
+      fixture.componentRef.setInput('searching', true)
+      fixture.detectChanges()
+      const el = fixture.nativeElement as HTMLElement
+
+      expect(names(el)).toEqual(['Alpha'])
+      expect(el.querySelector('.namespace-sections__empty')?.textContent).toContain('Searching')
+    })
+
     it('says nothing for an empty list without a filter', () => {
       const el = render([])
 
       expect(el.querySelector('.namespace-sections__empty')).toBeNull()
+    })
+
+    it('does not filter with a single letter: every section stays and no list is filtered', () => {
+      const el = render(
+        [
+          view(ns('a', 'Alpha'), { expanded: true, cases: [caseWith('c-1', { title: 'Fix login' })] }),
+          view(ns('b', 'Bravo'), { expanded: false }),
+        ],
+        'z'
+      )
+
+      expect(names(el)).toEqual(['Alpha', 'Bravo'])
+      const drawer = fixture.debugElement.query((node) => node.name === 'agentos-case-drawer')
+      expect(drawer.componentInstance.filterQuery()).toBe('')
     })
   })
 })
