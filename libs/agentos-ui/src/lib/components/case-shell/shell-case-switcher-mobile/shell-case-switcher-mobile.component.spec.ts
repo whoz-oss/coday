@@ -54,6 +54,12 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     expect(root(fixture).querySelector('.case-drawer-compact')).toBeNull()
   })
 
+  it('renders the shared drawer in mobile mode, so star and kebab are always visible', () => {
+    const fixture = mount([makeCase('a')])
+
+    expect(drawerOf(fixture).mobile()).toBe(true)
+  })
+
   it('nests a sub-case under its parent instead of listing it as a top-level row', () => {
     const fixture = mount([makeCase('parent'), makeCase('child', { parentCaseId: 'parent' })])
 

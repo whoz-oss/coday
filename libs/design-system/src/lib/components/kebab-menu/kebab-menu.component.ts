@@ -59,6 +59,9 @@ export class KebabMenuComponent implements AfterViewInit {
   /** Emits the `key` of the selected menu item. */
   @Output() itemSelected = new EventEmitter<string>()
 
+  /** Emits when the menu has closed, after the focus went back to the trigger. */
+  @Output() closed = new EventEmitter<void>()
+
   @ViewChild('menu') private menu!: MatMenu
 
   ngAfterViewInit(): void {
