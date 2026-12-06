@@ -846,6 +846,45 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `relaunch of a renamed source keeps a single ticket reference in the case title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9 Fix login v2"))
+
+        val response = relaunch(source, "renamed-with-reference")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+        // A replay of the same key still resolves the same run.
+        assertThat(relaunch(source, "renamed-with-reference").statusCode).isEqualTo(HttpStatus.OK)
+    }
+
+    @Test
+    fun `relaunch of a source renamed without the reference prefixes it once`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "Fix login v2"))
+
+        val response = relaunch(source, "renamed-without-reference")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+    }
+
+    @Test
+    fun `relaunch of a source renamed to its reference alone regenerates the title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9"))
+
+        val response = relaunch(source, "renamed-reference-only")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9")
+    }
+
+    @Test
     fun `relaunch inherits a renamed source title as explicit`() {
         val source = setupRelaunchSource()
         rename(source, mapOf("namespaceId" to namespace, "title" to "New source title"))

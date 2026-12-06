@@ -7,6 +7,7 @@ import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowLaunchInputs
+import io.whozoss.factory.workflow.domain.WorkflowTicket
 import io.whozoss.factory.workflow.domain.workflowException
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import org.springframework.stereotype.Service
@@ -200,6 +201,23 @@ class RelaunchWorkflowRunService(
         return inherited
     }
 
+    /**
+     * A renamed source title is shown as `<reference> <title>`. The relaunched run prefixes the ticket reference to
+     * its explicit title again, so a leading reference is removed here to appear exactly once. A title that is the
+     * reference alone yields `null` (regenerated). Only applied to a source display title: a replay re-reads the
+     * stored title of its own target, which must stay byte-identical to keep the creation hash.
+     */
+    private fun withoutTicketReference(title: String, ticket: String?): String? {
+        val reference = WorkflowTicket.displayReference(ticket)
+        val trimmed = title.trim()
+        return when {
+            reference == null -> trimmed
+            trimmed == reference -> null
+            trimmed.startsWith("$reference ") -> trimmed.removePrefix(reference).trim().takeIf { it.isNotEmpty() }
+            else -> trimmed
+        }
+    }
+
     private fun readInherited(
         record: WorkflowInstanceRecord,
         displayTitle: String?,
@@ -214,7 +232,7 @@ class RelaunchWorkflowRunService(
         val inputs = (instance["launchInputs"] as? Map<*, *>)?.entries
             ?.associate { it.key.toString() to it.value } ?: emptyMap()
         val title = when {
-            useDisplayTitle && !displayTitle.isNullOrBlank() -> displayTitle
+            useDisplayTitle && !displayTitle.isNullOrBlank() -> withoutTicketReference(displayTitle, ticket)
             instance["caseTitleExplicit"] == false -> null
             else -> instance["title"] as? String
         }
