@@ -16,13 +16,14 @@ import java.util.UUID
  * the skill's [Skill.namespaceId] and authorize against the OWNING NAMESPACE instead
  * of the (non-existent) Skill node.
  *
- * Used as a fallback branch in `@PreAuthorize` SpEL, e.g.:
+ * Used as a fallback branch in `@PreAuthorize` SpEL (`getById` and `export`), e.g.:
  * ```
  * @PreAuthorize("hasPermission(#id, 'Skill', 'READ') or @skillAuthorizationService.canRead(authentication.name, #id)")
  * ```
  * The primary `hasPermission(...)` branch already covers persisted skills (and super-admin
  * bypass); this fallback only needs to add the namespace-transitive path for skills that
- * resolve exclusively through the filesystem decorator.
+ * resolve exclusively through the filesystem decorator. [canRead] is used on `getById` and on
+ * `export`: whoever can read a skill can also export it as YAML.
  *
  * [canWrite] and [canDelete] are the mutation counterparts, used so that a write attempt on a
  * filesystem-backed skill reaches [SkillService]'s informative 400 instead of being masked as a

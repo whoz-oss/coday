@@ -168,13 +168,19 @@ class WorkflowServiceIntegrationTest : Neo4jDomainIntegrationTest() {
             go.countDown()
             val started = start.get(30, TimeUnit.SECONDS)
             val archived = archive.get(30, TimeUnit.SECONDS)
+            fun expectedFailure(result: Result<*>): WorkflowException {
+                val failure = result.exceptionOrNull()
+                    ?: throw AssertionError("Expected one operation to be refused")
+                return failure as? WorkflowException
+                    ?: throw AssertionError("Unexpected failure during archive/start race", failure)
+            }
             if (started.isSuccess) {
                 assertThat(started.getOrThrow().status).isEqualTo(201)
-                assertThat((archived.exceptionOrNull() as WorkflowException).errorCode)
+                assertThat(expectedFailure(archived).errorCode)
                     .isEqualTo(WorkflowErrorCodes.WORKFLOW_DEFINITION_IN_USE_BY_ACTIVE_RUN)
                 assertThat(repository.findInstance(organizationScope, namespace, "wf-racing-start")).isNotNull
             } else {
-                assertThat((started.exceptionOrNull() as WorkflowException).errorCode)
+                assertThat(expectedFailure(started).errorCode)
                     .isEqualTo(WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED)
                 assertThat(archived.getOrThrow()).isTrue()
                 assertThat(repository.findInstance(organizationScope, namespace, "wf-racing-start")).isNull()

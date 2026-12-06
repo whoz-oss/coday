@@ -33,8 +33,8 @@ class GitWorkspaceStatusService(
     fun worktreeGitDir(binding: CaseResourceBinding): Path =
         commonGitDir(binding).worktreeRegistration(binding.rootCaseId)
 
-    fun view(root: GitExchangeRoot): CaseWorkspaceView {
-        val binding = root.binding ?: return CaseWorkspaceView(equipped = false)
+    fun view(workspace: CaseWorkspace?): CaseWorkspaceView {
+        val binding = workspace?.binding ?: return CaseWorkspaceView(equipped = false)
         return CaseWorkspaceView(
             equipped = true,
             rootCaseId = binding.rootCaseId,

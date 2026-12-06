@@ -6,6 +6,7 @@ import { AgentQuestion, AllowedAction, HumanInteraction, WorkflowBlocker } from 
 import {
   ActionBarComponent,
   CancelIntent,
+  ContinueAgentIntent,
   ReplyIntent,
   ResearchResumptionIntent,
   RetryIntent,
@@ -55,6 +56,275 @@ describe('ActionBarComponent', () => {
     expect(host.querySelector('.actions')).toBeNull()
     expect(host.querySelector('.blockers')).toBeNull()
     expect(buttons(host)).toHaveLength(0)
+  })
+
+  describe('correction decision', () => {
+    const actions: AllowedAction[] = [
+      {
+        type: 'continue_correction',
+        interactionId: 'i',
+        stepId: 'review',
+        expectedRevision: 7,
+        label: 'Continue (+1 cycle)',
+      },
+      { type: 'stop_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Stop run' },
+    ]
+
+    function typeGuidance(host: HTMLElement, value: string): void {
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      textarea.value = value
+      textarea.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+
+    it('renders only authorized buttons and sends guidance only on continue', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const host = render(actions)
+      typeGuidance(host, '  focus on X  ')
+      const choices = host.querySelectorAll<HTMLButtonElement>('.correction-decision button')
+      expect(choices).toHaveLength(2)
+      choices[0]!.click()
+      choices[1]!.click()
+      expect(emitted).toEqual([
+        {
+          interactionId: 'i',
+          stepId: 'review',
+          expectedRevision: 7,
+          decision: 'continue_correction',
+          guidance: 'focus on X',
+        },
+        { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'stop_correction' },
+      ])
+    })
+
+    it('reads the guidance through the typed handler and shows its character counter', () => {
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('0 / 4000 characters')
+      typeGuidance(host, 'abcde')
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('5 / 4000 characters')
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      expect(textarea.maxLength).toBe(4000)
+      expect(host.querySelector('.correction-decision .context-label')?.textContent).toContain(
+        'Guidance for the next cycle'
+      )
+    })
+
+    it('shows the decision feedback of the triggering step only', () => {
+      fixture.componentRef.setInput('correctionDecisionFeedback', {
+        stepId: 'review',
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision [role="alert"]')?.textContent).toContain(
+        'Guidance must not exceed 4000 characters.'
+      )
+      fixture.componentRef.setInput('correctionDecisionFeedback', { stepId: 'other', kind: 'error', message: 'nope' })
+      fixture.detectChanges()
+      expect(host.querySelector('.correction-decision [role="alert"]')).toBeNull()
+    })
+
+    it('renders Continue, Recheck CI and Stop run in order and emits recheck_ci without guidance', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const withRecheck: AllowedAction[] = [
+        ...actions,
+        { type: 'recheck_ci', interactionId: 'i', stepId: 'ci', expectedRevision: 7, label: 'Recheck CI' },
+      ]
+      const host = render(withRecheck)
+      typeGuidance(host, 'ignored on recheck')
+      const choices = Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button'))
+      expect(choices.map((button) => button.textContent?.trim())).toEqual([
+        'Continue (+1 cycle)',
+        'Recheck CI',
+        'Stop run',
+      ])
+      expect(choices[1]?.classList.contains('sf-secondary')).toBe(true)
+      choices[1]!.click()
+      expect(emitted).toEqual([{ interactionId: 'i', stepId: 'ci', expectedRevision: 7, decision: 'recheck_ci' }])
+    })
+
+    it('never creates a card from a blocker alone and disables actions while in flight', () => {
+      expect(
+        render(
+          [],
+          [
+            {
+              code: 'WAITING_HUMAN_INTERACTION',
+              stepId: 'review',
+              label: 'Budget exhausted',
+              details: 'CORRECTION_EXHAUSTED',
+            },
+          ]
+        ).querySelector('.correction-decision')
+      ).toBeNull()
+      fixture.componentRef.setInput('decidingCorrectionInteractionId', 'i')
+      const host = render(actions)
+      expect(
+        Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button')).every(
+          (button) => button.disabled
+        )
+      ).toBe(true)
+    })
+  })
+
+  describe('agent continuation', () => {
+    const limitBlocker: WorkflowBlocker = {
+      code: 'WAITING_HUMAN_INTERACTION',
+      stepId: 'build',
+      label: "Agent 'Builder' reached its tool-call limit (50 iterations) on step 'build'. Continue execution.",
+      details: 'MAX_ITERATIONS_REACHED',
+    }
+    const continueAction: AllowedAction = {
+      type: 'continue_agent',
+      stepId: 'build',
+      attemptId: 'a-1',
+      caseId: 'case-1',
+      pauseEventId: 'pause-1',
+      expectedRevision: 7,
+      label: "Continue agent 'Builder'",
+    }
+
+    function card(host: HTMLElement): HTMLElement | null {
+      return host.querySelector('.continue-agent')
+    }
+
+    it('renders the continue card only when the continue_agent action is present', () => {
+      const host = render([continueAction], [limitBlocker])
+
+      expect(card(host)).not.toBeNull()
+      expect(card(host)?.textContent).toContain("Continue agent 'Builder'")
+      expect(buttons(host)[0]?.textContent?.trim()).toBe('Continue')
+    })
+
+    it('renders nothing from a blocker alone, whatever its kind', () => {
+      const confirmation: WorkflowBlocker = {
+        code: 'WAITING_HUMAN_INTERACTION',
+        stepId: 'build',
+        label: "Agent 'Builder' is waiting for confirmation to run tool 'rm' on step 'build'.",
+        details: 'TOOL_CONFIRMATION_PENDING',
+      }
+      const host = render([], [confirmation, limitBlocker])
+
+      expect(card(host)).toBeNull()
+      expect(host.querySelector('.actions')).toBeNull()
+      expect(buttons(host)).toHaveLength(0)
+      // The blockers stay descriptive: the operator still sees why the agent paused.
+      expect(host.querySelector('.blockers')?.textContent).toContain('waiting for confirmation')
+    })
+
+    it('takes the explanation from the MAX_ITERATIONS_REACHED blocker of the same step', () => {
+      const otherStep: WorkflowBlocker = { ...limitBlocker, stepId: 'deploy', label: 'Deploy agent hit its limit.' }
+      const confirmation: WorkflowBlocker = {
+        ...limitBlocker,
+        label: 'A confirmation is pending.',
+        details: 'TOOL_CONFIRMATION_PENDING',
+      }
+      const host = render([continueAction], [otherStep, confirmation, limitBlocker])
+
+      const prompt = card(host)?.querySelector('.action-prompt')?.textContent ?? ''
+      expect(prompt).toContain('reached its tool-call limit (50 iterations)')
+      expect(prompt).not.toContain('Deploy agent')
+      expect(prompt).not.toContain('confirmation is pending')
+    })
+
+    it('falls back to a generic explanation when the backend sent no matching blocker', () => {
+      const host = render([continueAction], [{ ...limitBlocker, stepId: 'another-step' }])
+
+      expect(card(host)?.querySelector('.action-prompt')?.textContent).toContain('The agent is paused.')
+      expect(card(host)?.textContent).not.toContain('tool-call limit')
+    })
+
+    it('links to the case of the paused attempt', () => {
+      fixture.componentRef.setInput('namespaceId', 'ns-1')
+      const host = render([continueAction], [limitBlocker])
+
+      const link = card(host)?.querySelector('a')
+      expect(link?.textContent).toContain('Open Case')
+      expect(link?.getAttribute('href')).toBe('/agentos/home?ns=ns-1&case=case-1')
+    })
+
+    it('omits the Open Case link when the action carries no case', () => {
+      const host = render([{ ...continueAction, caseId: undefined }], [limitBlocker])
+
+      expect(card(host)?.querySelector('a')).toBeNull()
+    })
+
+    it('emits an intent carrying the pauseEventId and the expected revision', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render([continueAction], [limitBlocker])
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([{ stepId: 'build', pauseEventId: 'pause-1', expectedRevision: 7 }])
+    })
+
+    it('never reads the queryUser questionEventId as the pause to continue', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render(
+        [{ ...continueAction, pauseEventId: undefined, questionEventId: 'question-1' }],
+        [limitBlocker]
+      )
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([])
+    })
+
+    it.each<[string, Partial<AllowedAction>]>([
+      ['stepId', { stepId: undefined }],
+      ['pauseEventId', { pauseEventId: undefined }],
+      ['expectedRevision', { expectedRevision: undefined }],
+    ])('emits nothing when the action has no %s', (_field, missing) => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      const host = render([{ ...continueAction, ...missing }], [limitBlocker])
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([])
+    })
+
+    it('disables Continue while that step is in flight, and only that step', () => {
+      const emitted: ContinueAgentIntent[] = []
+      fixture.componentInstance.continueAgentRequested.subscribe((intent) => emitted.push(intent))
+      fixture.componentRef.setInput('continuingAgentStepIds', new Set(['build']))
+      const host = render(
+        [continueAction, { ...continueAction, stepId: 'deploy', pauseEventId: 'pause-d' }],
+        [limitBlocker]
+      )
+
+      const [build, deploy] = buttons(host)
+      expect(build?.disabled).toBe(true)
+      expect(build?.textContent).toContain('Continuing')
+      expect(deploy?.disabled).toBe(false)
+      expect(deploy?.textContent?.trim()).toBe('Continue')
+
+      build?.click()
+      expect(emitted).toEqual([])
+      deploy?.click()
+      expect(emitted).toEqual([{ stepId: 'deploy', pauseEventId: 'pause-d', expectedRevision: 7 }])
+    })
+
+    it('shows the continuation feedback only on the matching step', () => {
+      fixture.componentRef.setInput('continueAgentFeedback', {
+        stepId: 'build',
+        kind: 'conflict',
+        message: 'The workflow has changed.',
+      })
+      const host = render(
+        [continueAction, { ...continueAction, stepId: 'deploy', pauseEventId: 'pause-d' }],
+        [limitBlocker]
+      )
+
+      const cards = Array.from(host.querySelectorAll('.continue-agent'))
+      expect(cards).toHaveLength(2)
+      expect(cards[0]?.textContent).toContain('The workflow has changed.')
+      expect(cards[1]?.textContent).not.toContain('The workflow has changed.')
+    })
   })
 
   it('renders ONLY the actions present in allowedActions', () => {
@@ -182,6 +452,26 @@ describe('ActionBarComponent', () => {
     expect(emitted).toEqual([{ stepId: 'build', expectedRevision: 7, additionalContext: '' }])
   })
 
+  it('shows the code failure and retries with no prompt field or extra context', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))
+    const host = render(
+      [{ type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 }],
+      [{ code: 'ATTEMPT_FAILED', stepId: 'ci', label: 'Polling timed out', details: 'POLL_TIMEOUT_EXCEEDED' }]
+    )
+    const card = host.querySelector('.code-step-retry')
+    expect(card?.querySelector('.sf-mono')?.textContent).toContain('POLL_TIMEOUT_EXCEEDED')
+    expect(host.querySelector('textarea')).toBeNull()
+    card?.querySelector('button')?.click()
+    expect(emitted).toEqual([{ stepId: 'ci', expectedRevision: 9, additionalContext: '' }])
+  })
+
+  it.each(['agent', undefined] as const)('keeps the agent retry form for stepKind %s', (stepKind) => {
+    const host = render([{ type: 'retry', stepId: 'design', stepKind, expectedRevision: 9 }])
+    expect(host.querySelector('.failed-step-retry textarea')).not.toBeNull()
+    expect(host.querySelector('.code-step-retry')).toBeNull()
+  })
+
   it('emits a RetryIntent carrying the trimmed operator text and the expected revision', () => {
     const emitted: RetryIntent[] = []
     fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))
@@ -244,6 +534,32 @@ describe('ActionBarComponent', () => {
 
     expect(host.querySelector('.failed-step-retry')).toBeNull()
     expect(host.querySelector('button[type="submit"]')).toBeNull()
+  })
+
+  it('shows and submits sub-case retry independently of the in-place retry', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.subCaseRetryRequested.subscribe((intent) => emitted.push(intent))
+    const retry: AllowedAction = { type: 'retry', stepId: 'build', expectedRevision: 7 }
+    const subCase: AllowedAction = {
+      type: 'retry_in_sub_case',
+      stepId: 'review',
+      expectedRevision: 7,
+      caseId: 'failed-case',
+    }
+    expect(render([retry]).querySelector('.sub-case-retry')).toBeNull()
+    expect(render([subCase]).querySelector('.failed-step-retry')).toBeNull()
+    const host = render([retry, subCase])
+    expect(host.querySelector('.failed-step-retry')).not.toBeNull()
+    const textarea = host.querySelector('.sub-case-retry textarea') as HTMLTextAreaElement
+    textarea.value = '  Use staging  '
+    textarea.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
+    const submit = host.querySelector('.sub-case-retry button[type="submit"]') as HTMLButtonElement
+    expect(submit.textContent?.trim()).toBe('Relaunch in new sub-case')
+    const link = host.querySelector('a[href*="failed-case"]')
+    expect(link?.textContent?.trim()).toBe('Open Case')
+    submit.click()
+    expect(emitted).toEqual([{ stepId: 'review', expectedRevision: 7, additionalContext: 'Use staging' }])
   })
 
   it('shows and submits research resumption only for the server allowed action', () => {

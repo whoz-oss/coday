@@ -51,8 +51,8 @@ import org.springframework.stereotype.Component
  * - a key that is not `[A-Z][A-Z0-9_]*`;
  * - a key that spells a token with a meaning of its own, [RESERVED_TOKENS]: the exchange tokens, resolved
  *   per case by [io.whozoss.agentos.exchange.ExchangePathRunIntegration] under permission checks that a
- *   plain value must not be able to shadow, and `{{NAMESPACE_CONFIG_PATH}}`, resolved when a filesystem
- *   config is loaded.
+ *   plain value must not be able to shadow, and `{{NAMESPACE_CONFIG_PATH}}`, resolved per run by
+ *   [NamespaceConfigPathRunIntegration] from what the namespace's [NamespaceConfigPathResolver] answers.
  *
  * A key Spring produced from the environment variable form,
  * `AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_FACTORY_URL`, arrives as `factory.url` (lower case, the

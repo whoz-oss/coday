@@ -13,6 +13,7 @@ import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.notification.NotificationBroadcaster
 import io.whozoss.agentos.notification.NotificationSignal
+import io.whozoss.agentos.notification.NotificationSignalKind
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -262,50 +263,6 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
-        // Mentions — addressed to one user, carried on the same stream
-        // -------------------------------------------------------------------------
-
-        "the mention subscription is taken before the handler returns, so that no mention falls between connecting and listening" {
-            val userId = UUID.randomUUID()
-            val user = User(metadata = EntityMetadata(id = userId), externalId = "u1")
-            val userService = mockk<UserService> { every { getCurrentUser() } returns user }
-            val caseService =
-                mockk<CaseService> {
-                    every { findConcerningUser(userId) } returns emptyList()
-                    every { getAllActiveCases() } returns emptyList()
-                }
-            val subscribedOn = AtomicReference<Thread?>(null)
-            val mentions =
-                mockk<CaseMentionBroadcaster> {
-                    every { events() } answers {
-                        subscribedOn.set(Thread.currentThread())
-                        MutableSharedFlow<CaseMention>()
-                    }
-                }
-
-            val controller =
-                GlobalCaseEventSseController(
-                    caseService = caseService,
-                    userService = userService,
-                    caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
-                    activeCompanionSessionRegistry = ActiveCompanionSessionRegistry(),
-                    permissionService = permissionServiceGrantingNothing(),
-                    caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
-                    mentionBroadcaster = mentions,
-                )
-            val emitter = controller.streamMyEvents()
-
-            subscribedOn.get() shouldBe Thread.currentThread()
-
-            emitter.complete()
-        }
-
-        "the mention channel is the stable case-mention frame" {
-            GlobalCaseEventSseController.CASE_MENTION_CHANNEL shouldBe "case-mention"
-            CaseEventSseController.CASE_PRESENCE_CHANNEL shouldBe "case-presence"
-        }
-
-        // -------------------------------------------------------------------------
         // Notification wake-up hints
         // -------------------------------------------------------------------------
 
@@ -347,8 +304,26 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                 text
             }
 
-        "the notification channel is the stable notification-created frame" {
+        "the notification channels are the stable notification-created and notification-updated frames" {
             GlobalCaseEventSseController.NOTIFICATION_CREATED_CHANNEL shouldBe "notification-created"
+            GlobalCaseEventSseController.NOTIFICATION_UPDATED_CHANNEL shouldBe "notification-updated"
+            CaseEventSseController.CASE_PRESENCE_CHANNEL shouldBe "case-presence"
+        }
+
+        "a notification update signal for the user produces a notification-updated frame carrying only the id" {
+            val userId = UUID.randomUUID()
+            val notificationId = UUID.randomUUID()
+            val notifications = NotificationBroadcaster()
+            val emitter = controllerWith(userId, notifications).streamMyEvents()
+
+            notifications.publish(NotificationSignal(userId, notificationId, NotificationSignalKind.UPDATED))
+
+            val written = emitter.writtenWith("notification-updated")
+            written shouldContain "event:notification-updated"
+            written shouldContain "id:$notificationId"
+            written shouldContain """{id=$notificationId}"""
+            ("event:notification-created" in written) shouldBe false
+            emitter.complete()
         }
 
         "a notification signal for the user produces a notification-created frame carrying only the id" {

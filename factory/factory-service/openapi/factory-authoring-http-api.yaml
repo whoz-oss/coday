@@ -88,6 +88,11 @@ components:
         NEEDS_RESEARCH or human rejection. The only code step allowed to declare it is responsibility.name
         "github-pr-checks", and only a real red CI verdict of its current execution triggers it (a poll timeout,
         a missing token, a draft PR or any other refusal blocks instead). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
+        NEEDS_RESEARCH is routed by the optional needsResearch entry: return is valid on agent steps only (code and human
+        steps never produce NEEDS_RESEARCH) and is triggered by a finalized accepted NEEDS_RESEARCH result of the current
+        execution; it shares the replay ledger, correction context and region budget (maxCycles) with FAIL return. Omitting
+        needsResearch, or declaring block, preserves the append-only needs-research proof and parks the step in
+        needs_research until a governed human resume_research; Factory never spawns an undeclared agent.
         Partial decision regions, overlapping distinct regions and branch-initialization replay are rejected.
         Budget exhaustion waits for human intervention; further work requires an explicitly authorized successor run.
         Runtime support is standalone only; parent-Run fragments declaring this field are refused at initialization.
@@ -106,6 +111,20 @@ components:
                 action: { type: string, enum: [activate] }
                 target: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
         fail:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [block] }
+            - type: object
+              additionalProperties: false
+              required: [action, target]
+              properties:
+                action: { type: string, enum: [return] }
+                target: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+                maxCycles: { type: integer, minimum: 1, maximum: 10, default: 2 }
+        needsResearch:
           oneOf:
             - type: object
               additionalProperties: false
@@ -205,6 +224,12 @@ components:
           properties:
             kind: { type: string, enum: [agent, human, code] }
             name: { type: string, minLength: 1, maxLength: 256 }
+            model:
+              type: string
+              pattern: '^(?!.*://)[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+              description: >-
+                Agent steps only. Alias or API model name of the AgentOS model the step case runs on. Omitted means
+                the agent default. Validated by AgentOS when the step case is created; an unknown name fails the step.
         decision:
           type: object
           additionalProperties: false

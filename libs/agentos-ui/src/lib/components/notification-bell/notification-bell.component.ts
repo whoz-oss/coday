@@ -14,6 +14,7 @@ import { RouterLink } from '@angular/router'
 import { NotificationItem } from '@whoz-oss/agentos-api-client'
 import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
+import { groupNotifications, NotificationGroup } from '../../utils/notification-inbox-groups'
 import { relativeTime } from '../../utils/relative-time'
 
 /** Where the bell sits, which only changes how its button and its panel are anchored. */
@@ -26,6 +27,8 @@ interface NotificationView {
   readonly initiatorName: string | null
   readonly when: string
   readonly unread: boolean
+  /** The action the entry asked for was done (a question answered, an action approved or denied). */
+  readonly resolved: boolean
   /** Where a click leads, null when the entry names no case the user can still open. */
   readonly target: { namespaceId: string; caseId: string } | null
 }
@@ -38,6 +41,9 @@ interface NotificationView {
  * the viewport, so no host `overflow` clips it.
  *
  * An entry is a button: clicking it marks it read and, when it names a case the user can still read, opens it.
+ * Entries are grouped by root case: a group header offers "Open case" (the root case) and deletes the loaded entries of
+ * the group; each entry has its own delete button, a sibling of the entry button (never nested in it). An entry that
+ * names no readable case is shown alone, with no header.
  * The panel is a dialog: Escape and a click outside close it, and focus returns to the bell.
  *
  * The bell is mounted several times at once (the case shell renders the mobile topbar, hidden by CSS on wide screens,
@@ -76,6 +82,7 @@ export class NotificationBellComponent {
   })
 
   protected readonly views = computed<NotificationView[]>(() => this.inbox.items().map((item) => toView(item)))
+  protected readonly groups = computed(() => groupNotifications(this.views()))
 
   protected readonly panelTop = signal(0)
   protected readonly panelLeft = signal(0)
@@ -128,6 +135,21 @@ export class NotificationBellComponent {
     this.inbox.markAllRead()
   }
 
+  /** Opens the root case of a group; marks nothing read. */
+  protected openCase(group: NotificationGroup<NotificationView>): void {
+    if (!group.target) return
+    this.close(false)
+    this.companionNavigation.navigateTo(group.target.namespaceId, group.target.caseId)
+  }
+
+  protected deleteEntry(view: NotificationView): void {
+    this.inbox.delete([view.item.id])
+  }
+
+  protected deleteGroup(group: NotificationGroup<NotificationView>): void {
+    this.inbox.delete(group.entries.map((entry) => entry.item.id))
+  }
+
   protected loadMore(): void {
     this.inbox.loadMore()
   }
@@ -163,6 +185,7 @@ function toView(item: NotificationItem): NotificationView {
     initiatorName: text('initiatorName'),
     when: relativeTime(item.createdAt),
     unread: !item.readAt,
+    resolved: !!item.resolvedAt,
     target: namespaceId && caseId ? { namespaceId, caseId } : null,
   }
 }

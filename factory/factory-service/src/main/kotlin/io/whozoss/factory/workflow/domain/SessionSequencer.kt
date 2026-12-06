@@ -86,8 +86,8 @@ object SessionSequencer {
      * dispatched after a Stop, so a ready branch never revives the run).
      * `waiting_human` wins next (the session is suspended, not terminal); then a step
      * blocked for missing research keeps the session NON-terminal
-     * ([WorkflowStatuses.NEEDS_RESEARCH]) as long as no step genuinely failed —
-     * the engine routes a Searcher and re-arms the step. Otherwise `completed`
+     * ([WorkflowStatuses.NEEDS_RESEARCH]) as long as no step genuinely failed: it waits for a
+     * declared `needsResearch.return` or for the governed human `resume_research`. Otherwise `completed`
      * iff every step completed; otherwise `failed` (a failed/blocked branch, or a
      * deadlock that can never make progress — both are failures).
      */

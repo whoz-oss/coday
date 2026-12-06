@@ -40,6 +40,7 @@ interface ApiStub {
 }
 
 const activeRun: FactoryRun = {
+  governed: true,
   id: 'wf-active',
   title: 'wf-active',
   project: 'coday',
@@ -64,6 +65,7 @@ const activeRun: FactoryRun = {
 }
 
 const destroyedWithRun: FactoryRun = {
+  governed: true,
   id: 'wf-done',
   title: 'wf-done',
   project: 'coday',
@@ -88,6 +90,7 @@ const destroyedWithRun: FactoryRun = {
 }
 
 const destroyedWithoutRun: FactoryRun = {
+  governed: true,
   id: 'wf-teardown',
   title: 'wf-teardown',
   project: 'coday',
@@ -101,6 +104,7 @@ const destroyedWithoutRun: FactoryRun = {
 }
 
 const otherNamespaceRun: FactoryRun = {
+  governed: true,
   id: 'wf-other',
   title: 'wf-other',
   project: 'other-ns',

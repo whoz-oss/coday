@@ -374,6 +374,7 @@ class AgentConfigControllerExportSpec : StringSpec({
         body shouldNotContain "modelName:"
         body shouldNotContain "integrations:"
         body shouldNotContain "subAgents:"
+        body shouldNotContain "delegationModels:"
         body shouldNotContain "docs:"
     }
 
@@ -464,7 +465,7 @@ class AgentConfigControllerExportSpec : StringSpec({
                         "RESTRICTED" to listOf("GetIssue", "true", "*star"),
                     ),
                 subAgents = listOf("*Fixer", "Reviewer"),
-            ).copy(delegationTimeoutSeconds = 3600, skillSelectors = listOf("core/**", "2024-01-01"))
+            ).copy(delegationTimeoutSeconds = 3600, delegationModels = listOf("small", "Large"), skillSelectors = listOf("core/**", "2024-01-01"))
         every { service.findById(source.metadata.id) } returns source
 
         val body = controller.export(source.metadata.id).body!!
@@ -490,6 +491,7 @@ class AgentConfigControllerExportSpec : StringSpec({
         imported.integrations shouldBe source.integrations
         imported.subAgents shouldBe source.subAgents
         imported.delegationTimeoutSeconds shouldBe source.delegationTimeoutSeconds
+        imported.delegationModels shouldBe source.delegationModels
         imported.skillSelectors shouldBe source.skillSelectors
     }
 

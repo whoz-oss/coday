@@ -82,6 +82,8 @@ class ErrorEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    val errorCode: String? = null,
+    val httpStatus: Int? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("AgentSelectedEvent")

@@ -25,23 +25,33 @@ and human steps. Backend validation remains authoritative for partial decision r
 overlapping regions, inconsistent budgets and branch setup; the UI's early validator
 need not claim a composition is execution-ready.
 
-`outcomeTransitions` is opt-in per step: `pass: {action: continue|activate, target?}` and
-`fail: {action: block|return, target?, maxCycles?}`. Destination is mandatory only for
-activate/return. PASS activate names a direct nonconditional successor and is initially
+`outcomeTransitions` is opt-in per step: `pass: {action: continue|activate, target?}`,
+`fail: {action: block|return, target?, maxCycles?}` and `needsResearch: {action: block|return, target?, maxCycles?}`.
+Destination is mandatory only for activate/return. PASS activate names a direct nonconditional successor and is initially
 redundant with DAG activation: all other successors and all AND prerequisites remain.
 It cannot replace a decision, skip work or bypass an approval. Return is restricted to
 agent steps with a finalized accepted structured FAIL. Technical termination, timeout,
-indeterminate state, validator-rejected PASS, code failure and NEEDS_RESEARCH do not
+indeterminate state, validator-rejected PASS and code failure do not
 consume correction budget. Code/human return declarations are rejected, not ignored.
+
+`needsResearch` (#1929): Factory no longer spawns an implicit `Searcher` agent when a step ends with an accepted
+`NEEDS_RESEARCH` result (`NeedsResearchRouter.route` and its hardcoded `<stepId>--searcher` step are removed). The
+append-only `needs-research` proof is always preserved (`NeedsResearchRouter.preserveProof`) and the step is parked in
+`needs_research`. Without `needsResearch.return` it waits for the governed human `resume_research`; with
+`needsResearch.return` (agent steps only, code/human steps are rejected with `return_requires_agent_result`) the
+sequencer replays the target scope like a `fail.return`, sharing the same ledger, `correctionContext` and region
+`maxCycles` budget, and escalates to `waiting_human` (`correction_exhausted`) when the budget is spent. `resume_research`
+is then not advertised for that step, and a `AGENT_NEEDS_RESEARCH` attempt pinned to a previous execution is not a
+`NEEDS_RESEARCH` blocker. Omitting `needsResearch` leaves the canonical definition hash unchanged.
 
 `OutcomeReplayPlan` validates self/ancestor returns, target plus all descendants,
 complete decision regions (or rejection), and rejects distinct overlapping regions,
 inconsistent budgets and branch initialization in replay. Default budget is two NEW
 correction cycles after initial execution, bounded to 1–10. Counts are persisted per
 region so failures at different steps cannot reset a shared budget. At exhaustion a
-read-only correction_exhausted interaction exposes the need for human intervention;
-this patch does not implement in-place human budget reset. Further work requires an
-explicitly authorized successor workflow. Legacy retry does not reopen an outcome run.
+correction_exhausted interaction offers a human decision: extend by one cycle with optional
+guidance, recheck CI when applicable, or stop the run. There is no automatic reset.
+Legacy retry does not reopen an outcome run.
 
 `OutcomeTransitionService` stores `stepExecutions`, `correction`, decision deduplication,
 context and region counters in the existing instance/projection aggregate. Current

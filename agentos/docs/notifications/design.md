@@ -1,6 +1,6 @@
 # Multi-channel notifications: design and SDK contracts
 
-Status: Lot 0 (design and SDK contracts) accepted; Lot 1+2 implemented (#1884): catalog-backed persisted in-app inbox, user preferences, and "added to a case" as the first producer; Lot 3 implemented (#1885): administration of channels and types by a super-admin. Lot 4 is not implemented. How to declare a type: [declaring-a-notification-type.md](declaring-a-notification-type.md). How to declare a channel and its configuration schema: [declaring-a-notification-channel.md](declaring-a-notification-channel.md). How an administrator configures them: [administering-notifications.md](administering-notifications.md). Where the implementation departs from the first proposal below, the section says so and the decision log has the reason.
+Status: Lot 0 (design and SDK contracts) accepted; Lot 1+2 implemented (#1884): catalog-backed persisted in-app inbox, user preferences, and "added to a case" as the first producer; Lot 3 implemented (#1885): administration of channels and types by a super-admin; Lot 4 implemented (#1886): the Companion events (mentions, agent questions, confirmations, end of turn, errors) are notifications of the catalog. How to declare a type: [declaring-a-notification-type.md](declaring-a-notification-type.md). How to declare a channel and its configuration schema: [declaring-a-notification-channel.md](declaring-a-notification-channel.md). How an administrator configures them: [administering-notifications.md](administering-notifications.md). Where the implementation departs from the first proposal below, the section says so and the decision log has the reason.
 
 ## Invariants
 
@@ -9,7 +9,7 @@ Status: Lot 0 (design and SDK contracts) accepted; Lot 1+2 implemented (#1884): 
 3. Category policy supplies the default opt-in or opt-out behaviour. No notification type is mandatory in the first iterations.
 4. Instance administration is the upper bound: a disabled channel or type is neither sent nor shown to users. A user can choose only among options the instance allows.
 5. User preferences store explicit `(user, type, channel)` overrides only. Unchanged choices are resolved from the instance and catalog defaults.
-6. Channel activation or device permission is independent of a user's type preferences.
+6. Channel activation is independent of a user's type preferences. The browser pop-up of this device is not a channel: it is a presentation surface of the in-app notification, muted per device (see [Defaults](#defaults-administration-and-user-preferences)).
 7. The persisted inbox is the source of truth for in-app notification history. SSE is a wake-up hint, not the delivery record.
 8. A channel failure cannot block another channel or remove an inbox item.
 9. Channel configuration values and secrets never appear in a catalog response or an admin read response. Secret fields are write-only.
@@ -25,7 +25,8 @@ Producer
             └─ User preference resolution
                  └─ Per-channel delivery records and dispatcher
                       ├─ In-app inbox (persisted)
-                      ├─ This device (current browser notification; tab must be connected)
+                      │    └─ presentation surfaces of the same in-app notification, open tab only, not Web Push:
+                      │       the Companion, and the browser pop-up of this device (muted per device)
                       ├─ E-mail (later, optional SMTP)
                       └─ External channel (for example Slack or a host application)
 ```
@@ -40,7 +41,7 @@ Use Neo4j and Spring Data Neo4j, following the flat-property node style used by 
 
 | Record | Proposed node and links | Important properties and constraints |
 |---|---|---|
-| Inbox item | `(:Notification)-[:TO_USER]->(:User)`; optional `[:ABOUT]->(:Case)` | `id`, `recipientUserId`, `typeId`, `entityType`, `entityId`, `variablesJson`, `languageTag`, `createdAt`, `expiresAt`, nullable `readAt`, `idempotencyKey`. Unique idempotency key per recipient. Index `(recipientUserId, createdAt)` and `expiresAt`. |
+| Inbox item | `(:Notification)-[:TO_USER]->(:User)`; optional `[:ABOUT]->(:Case)` | `id`, `recipientUserId`, `typeId`, `entityType`, `entityId`, `variablesJson`, `languageTag`, `createdAt`, `expiresAt`, nullable `readAt`, nullable `resolvedAt` (the action the notification asked for was done, see "Actionable notifications"), `idempotencyKey`. Unique idempotency key per recipient. Index `(recipientUserId, createdAt)`, `expiresAt` and `idempotencyKey`. |
 | Channel delivery | `(:NotificationDelivery)-[:FOR_NOTIFICATION]->(:Notification)` | `deliveryId`, `channelId`, status, attempt count, next attempt, last safe error code, provider reference, timestamps. Unique `(notificationId, channelId)`. |
 | User override | `(:NotificationPreference)-[:FOR_USER]->(:User)` | `userId`, `typeId`, `channelId`, `enabled`, `modifiedAt`. Unique `(userId, typeId, channelId)`; index `userId`. Delete the record to return to inherited defaults. |
 | Instance channel setting | `(:NotificationChannelSetting)` | `id`, `channelId`, `enabled`, `configurationJson` (the whole configuration as one JSON, **encrypted** with `FieldEncryptor`, secrets included), `modifiedAt`, `modifiedBy`. Unique `id` and unique `channelId`. Sparse: no row means enabled with no configuration. |
@@ -62,7 +63,7 @@ The instance setting is a hard gate, not a user preference. If the administrator
 
 Implemented (#1885): the precedence for a `(type, channel)` is the user's override, then the instance default an administrator set for that pair, then the catalog default (`NotificationPreferenceResolver`, pure). The gates (type enabled, channel available) are decided by `NotificationInstancePolicy`, which reads the settings again on every operation: there is no cache, so a change applies to the next publication on every instance. A registered channel is enabled unless an administrator turned it off; it can deliver only when it is enabled, its required configuration fields are present, and its own `availability(configuration)` answers `AVAILABLE`. Administration is described in [administering-notifications.md](administering-notifications.md).
 
-Device/browser permission is separate again. The existing `window.Notification` path requires an open connected tab and browser permission. It is not Web Push. A per-device subscription for true push (service worker and VAPID) belongs to a later lot; the user may still set type preferences before activating a device.
+Implemented (#1886): the browser pop-up of this device is **not a channel**. It is a presentation surface of the in-app notification, like the Companion: it shows the very notification of the inbox (same id, same content) and never creates a record. "Alerts on this device" is a device-local mute of pop-ups only (`localStorage`, key `agentos.notifications.enabled`): it never touches the inbox, the unread count or the Companion, and there is no per-type "this device" preference. A pop-up needs the Companion closed, the toggle on, the browser permission granted and a connected tab, and it uses the existing `window.Notification` path: it is not Web Push, and the browser and the OS own its sound (the app plays no beep). A per-device subscription for true push (service worker and VAPID) belongs to a later lot.
 
 ## SDK and plugin contracts (Question 3)
 
@@ -89,13 +90,13 @@ The durable notification/outbox write should share a transaction with the busine
 
 ## Multiple instances and SSE (Question 2)
 
-`CaseMentionBroadcaster`, `NamespaceCaseListUpdateBroadcaster`, and the active case event flow are in-process `MutableSharedFlow`s with no replay. They are useful for local live UI updates, but they are neither a durable queue nor a cross-instance bus.
+`NamespaceCaseListUpdateBroadcaster` and the active case event flow are in-process `MutableSharedFlow`s with no replay. They are useful for local live UI updates, but they are neither a durable queue nor a cross-instance bus. (`CaseMentionBroadcaster`, which was one of them, is removed in Lot 4: a mention is a `case.mention` notification.)
 
-For the first inbox release, Neo4j is authoritative. Fetch the inbox when the app opens and when SSE reconnects; an SSE frame only tells a connected client to refetch. The frame is named `notification-created` and carries only `{"id": "<notificationId>"}` on the global stream (`GET /api/cases/events/mine`). Add bounded periodic refresh while an inbox view is open (every 60 seconds, only while the panel is open) so a client connected to another instance still sees a newly persisted item. This gives eventual visibility without claiming instant cross-node delivery. A missed frame cannot lose the notification.
+For the first inbox release, Neo4j is authoritative. Fetch the inbox when the app opens and when SSE reconnects; an SSE frame only tells a connected client to refetch. The frame is named `notification-created` and carries only `{"id": "<notificationId>"}` on the global stream (`GET /api/cases/events/mine`). Lot 4 adds `notification-updated`, with the same `{"id"}` payload, sent when a notification of the user changed (it was resolved): the client refetches that notification with `GET /api/notifications/inbox/{id}`. Like `notification-created`, it is sent only for a notification whose in-app delivery was accepted. Add bounded periodic refresh while an inbox view is open (every 60 seconds, only while the panel is open) so a client connected to another instance still sees a newly persisted item. This gives eventual visibility without claiming instant cross-node delivery. A missed frame cannot lose the notification.
 
 If prompt cross-instance delivery becomes a requirement, add a transactional outbox relay and a shared broker (or another explicitly chosen shared event transport). Publish only a notification ID/user ID invalidation; the recipient then fetches its authorized inbox. Use leases/claims for worker ownership and the same per-channel idempotency key to tolerate duplicate broker messages. Do not try to make a local `SharedFlow` reliable by increasing its buffer.
 
-`ActiveCompanionSessionRegistry` is process-local; its current `isActive()` method has no caller. Do not use it to skip persistence or delivery state. A later browser/push implementation may use presence as a best-effort noise reduction, while the inbox remains canonical and clients deduplicate visible events by notification ID.
+`ActiveCompanionSessionRegistry` is process-local, a presence count of the global-stream connections, and its `isActive()` method has no consumer today. Do not use it to skip persistence or delivery state. A later browser/push implementation may use presence as a best-effort noise reduction, while the inbox remains canonical and clients deduplicate visible events by notification ID.
 
 ## API outline (Question 10)
 
@@ -108,8 +109,10 @@ All user routes derive the recipient from authentication; they do not accept a c
 | `PUT /api/notifications/preferences` | Upsert or delete `(typeId, channelId)` overrides in a batch; reject unknown or disallowed catalog/channel pairs. |
 | `GET /api/notifications/inbox?offset=…&limit=…` | Page the authenticated user's unexpired items, unread first and then newest first (offset pagination, `limit` clamped to 1..100, default 20). Item entity and variables are dropped when the caller can no longer read the linked entity. |
 | `GET /api/notifications/inbox/unread-count` | Count unexpired items with no `readAt`. |
+| `GET /api/notifications/inbox/{id}` | One item of the caller (Lot 4), with the same visibility rules as the list; not found for another user's, an unknown, an expired or an in-app-suppressed id. The items carry `resolvedAt`. |
 | `PATCH /api/notifications/inbox/{id}/read` | Mark an owned item read; return not-found for another user's ID. |
 | `POST /api/notifications/inbox/read-all` | Mark every unread item of the caller read; returns how many. |
+| `POST /api/notifications/inbox/delete` | Delete items of the caller (#1953): `{ids: [...]}`, at most 100 (`400` above), returns `{deleted}`. An id that is not the caller's visible item is ignored. Soft delete, see the decision log. |
 | `GET /api/admin/notifications/configuration` | Admin-only channel/type status and schemas, with safe secret-present flags only. |
 | `PUT /api/admin/notifications/channels/{channelId}` | Admin-only enablement and configuration update. Omitted secrets preserve stored values; `clearSecrets` names the secrets to remove (same route, see the decision log). A refused configuration is a `400` `{message, fieldErrors: [{field, code, message}]}`. |
 | `PUT /api/admin/notifications/types/{typeId}` | Admin-only type enablement and default overrides: `{enabled?, defaults: [{channelId, enabled?}]}`, a `null` default returning the pair to the catalog default. |
@@ -142,12 +145,14 @@ This contract is independent of any one host product. Slack can be a later chann
 
 ## Existing flow migration (Question 8)
 
+Implemented (#1886), see "Final catalog (Lot 4)" below for the types, the recipients and the keys.
+
 Keep case events as the conversation/runtime history. The catalog migration adds a notification projection for the events that warrant attention away from the active view; it does not replace event persistence or live UI updates.
 
 | Existing event/signal | Notification treatment |
 |---|---|
 | Case shared/invited | The `case.added` type (the name of #1884, not `case.shared`), implemented in Lot 1+2. Direct recipient is the newly granted case member; do not notify every existing member, nor a user who already held a relation (a role change is not an addition), nor the initiator. E-mail is opt-out/default-on for this type when the channel is configured, as already decided; it is declared but no e-mail channel is registered yet, so it is hidden. |
-| `case-mention` | Add a direct `case.mention` type in Lot 4 for the resolved mentioned member(s). Retain the existing message snippet only as bounded semantic context. |
+| `case-mention` | The `case.mention` type, implemented in Lot 4 (the `case-mention` frame and `CaseMentionBroadcaster` are removed). Recipient: each mentioned member of the case. The message snippet stays only as bounded semantic context (200 characters). |
 | `QuestionEvent` | Notify the run initiator that an answer is needed; it remains a live case event too. |
 | `PendingConfirmationEvent` | Notify the run initiator that an explicit confirmation is needed. |
 | `AgentFinishedEvent` | Notify the initiating user that their run ended. Do not fan out to all case readers by default. |
@@ -161,7 +166,38 @@ The current `NOTIFIABLE_EVENT_TYPES` set is an SSE filter, not a product notific
 
 ## Documentation debt (Question 11)
 
-`agentos/docs/collaborative-case-chat.md` said that HUMAN messages have ordinary-text-only mentions. `CaseServiceImpl.addMessage` calls `CaseMentionService.notifyMentions` in both explicit HUMAN mode and AGENT mode (excluding the addressed agent name). The sentence is corrected in this change: a HUMAN message still does not start an agent turn, but a recognized person mention emits the existing best-effort live mention signal.
+`agentos/docs/collaborative-case-chat.md` said that HUMAN messages have ordinary-text-only mentions. `CaseServiceImpl.addMessage` calls `CaseMentionService.notifyMentions` in both explicit HUMAN mode and AGENT mode (excluding the addressed agent name). The sentence was corrected in Lot 1+2, and again in Lot 4: a HUMAN message still does not start an agent turn, but a recognized person mention is a `case.mention` notification of the mentioned member's inbox, shown by the Companion when it is open. The debt is resolved.
+
+## Final catalog (Lot 4)
+
+The types the service itself contributes. Every one of them is in-app only: the Companion and the browser pop-up are presentation surfaces of the in-app notification, not channels.
+
+| Category (default) | Type | Title | Recipient | Idempotency key | Notes |
+|---|---|---|---|---|---|
+| `shared-cases` (in-app opt-out, e-mail opt-out) | `case.added` | Added to a case | the user newly added | per operation | Lot 1+2, unchanged. In-app and e-mail (declared, not registered). |
+| `shared-cases` | `case.mention` | Mentioned in a case | the member named with `@handle` | `case.mention:{caseId}:{userId}:{operationId}` | In-app only. A message that names someone is a mention: there is no distinct "shared-case message" type, no existing flow produces one. |
+| `my-agents` (in-app opt-out) | `agent.question` | An agent asks you a question | the run owner, or the person a question is addressed to | `agent.question:{questionEventId}` | Not for an OAuth authorization question (its text is an authorization URL with a `state`). |
+| `my-agents` | `agent.confirmation_required` | An agent needs your confirmation | the run owner | `agent.confirmation_required:{pendingEventId}` | |
+| `my-agents` | `agent.finished` | Agent finished | the run owner | `agent.finished:{caseId}:{turn anchor}` | Not for a sub-case. One per user turn. |
+| `my-agents` | `agent.error` | Agent error | the run owner | `agent.error:{caseId}:{turn anchor}` | Not for a sub-case. No error text: only ids, the case title and the agent name. |
+
+The run owner is the user of the last `MessageEvent` that started an agent turn in the effective conversation, the identity the runtime runs the agent with; members who did not start a run are not alerted for it. The turn anchor is the id of that message, or of the last answer: a redirect chain, a resumption, the synthetic end of a stopped turn and repeated errors of one turn collapse into one notification (#392). A question or a confirmation of a sub-case is notified with the root case in its variables, so that the Companion groups it there.
+
+Variables: `caseId`, `namespaceId`, `caseTitle`, `rootCaseId`, `rootCaseTitle`, `initiatorName` on every type; `sourceEventId`, `agentName`, `question` (500 characters), `options` (20 of 200), `questionType` for a question; `sourceEventId`, `toolName`, `inputPreview` (160) for a confirmation; `agentName` for the end and the error; `byUserId`, `byName`, `snippet` (200) for a mention.
+
+The producers are `CaseMentionService` and `CaseEventNotifier`, fed by `CaseServiceImpl.storeEvent`, the single persistence path of every case event. They only publish an event, or ask the resolver to close a key: `NotificationProducerBoundarySpec` fails when they name a channel, a broadcaster, the recorder, a repository or the dispatcher.
+
+### Actionable notifications
+
+A question and a confirmation ask for an action. When it is done (an `AnswerEvent`, a `ConfirmationResolvedEvent`), the notification of the same id is **resolved**: `resolvedAt` is set (and `readAt`, if it was not), the item keeps its place and its label, and the bell shows it as resolved. The service-side `NotificationResolver.resolve(idempotencyKey)` does it (it is not in the SDK: no plugin needs it yet), and a `notification-updated` frame tells the recipient's tabs. An answer of someone else to a question addressed to a user does not resolve it. Dismissing a Companion card resolves nothing and changes nothing in the inbox.
+
+## Events that remain UI signals
+
+These are not notifications and are not part of the catalog:
+
+- `namespace-case-list-updated` (the case list went stale), and the per-case `case-event`, `case-presence` and `case-hand-raises` frames (the raised hands of the agents invited into a room, #1938: a pure UI signal of the per-case stream);
+- the raw notifiable case events still sent on the global stream (`QuestionEvent`, `PendingConfirmationEvent`, `AgentFinishedEvent`, `ErrorEvent`, `AnswerEvent`, `ConfirmationResolvedEvent`): live UI only, the Companion no longer reads them;
+- `AgentRunningEvent`, status changes, tool, thinking and text-chunk events, `CaseUpdatedEvent` and the sub-case lifecycle.
 
 ## Lot boundaries and exit conditions
 
@@ -170,7 +206,7 @@ The design keeps the planned sequence:
 0. This document, SDK contracts and producer/channel boundary test; no channel implementation.
 1+2. Catalog-backed persisted in-app inbox/preferences, with case sharing as the first producer. **Implemented (#1884).**
 3. Instance admin controls for channels/types and secret-safe configuration. **Implemented (#1885).**
-4. Migrate mentions and selected actionable agent events; leave UI synchronization events alone.
+4. Migrate mentions and selected actionable agent events; leave UI synchronization events alone. **Implemented (#1886).**
 Later. Optional SMTP, real Web Push, host channel and other channels. E-mail for `case.added` defaults on for the user only when configured and permitted by the instance.
 
 Before each later lot: verify the previous implementation against this document, update this document and its decision log for any accepted deviation, and pass the repository's tests/CI. A run must receive this file as required context; an issue link alone is not enough for a factory run.
@@ -221,3 +257,21 @@ Human review is required for the V1 polling interval and whether the 30-day rete
 | 2026-12-01 | The settings are read from Neo4j on every publication and every catalog read, with no cache. | A change applies at once, on every instance, at the price of two small reads per operation. | #1885 |
 | 2026-12-01 | An instance default may only target a channel that is registered and allowed by the type; anything else is a `400`. | A default for a pair that can never deliver would be a silent no-op. | #1885 |
 | 2026-12-01 | Lot 3 is implemented. | Sparse encrypted instance settings, the instance policy gating the recorder, the dispatcher and the user catalog, the three super-admin routes, the administration screen. Lot 4 (mentions and agent events) is not. | #1885 |
+| 2026-12-02 | In-app is the only catalog channel of the migrated types. The Companion and the browser pop-up are presentation surfaces of the same in-app notification: no device channel, no per-type device preference, no second delivery record. | One notification, one id: the bell, the Companion and the pop-up cannot disagree, and the in-app preference of a type governs all three. | #1886 |
+| 2026-12-02 | "Alerts on this device" is a device-local mute of browser pop-ups (the `localStorage` key `agentos.notifications.enabled` is kept); it never affects the inbox, the unread count or the Companion. A pop-up needs the Companion closed, the toggle on, the permission granted and a connected tab. Not Web Push. | The user keeps the setting they had, and a device choice does not belong on the server. | #1886 |
+| 2026-12-02 | Catalog: category `my-agents` (in-app opt-out) with `agent.question`, `agent.confirmation_required`, `agent.finished`, `agent.error`; `case.mention` in `shared-cases`. No distinct "shared-case message" type. | No existing flow produces a shared-case message, and a message that names someone is a mention. | #1886 |
+| 2026-12-02 | Agent events are projected from `CaseServiceImpl.storeEvent`, the single persistence path, by `CaseEventNotifier`. The recipient is the run owner, or `QuestionEvent.userId`. Members who did not start a run are no longer alerted for it. | Deliberate change from the fan-out of the raw stream: an alert is for the person who can act on it (design, Existing flow migration). | #1886 |
+| 2026-12-02 | Bursts collapse by idempotency key: finished and error once per user turn (the id of the opening message or answer), question and confirmation once per source event. | #392 and #378: too many completion notifications. | #1886 |
+| 2026-12-02 | A question or a confirmation of a sub-case is notified with the root case in the variables; the end and the error of a sub-case are not notified. | Same grouping rule as the Companion had. | #1886 |
+| 2026-12-02 | An OAuth authorization question is not notified, and `agent.error` carries no error text. | The text of an authorization question is a URL with a `state`, which must not stay 30 days in an inbox; an error text can quote a secret. | #1886 |
+| 2026-12-02 | Resolution: an answer or a resolved confirmation sets `resolvedAt` (and `readAt`) on the same notification, through the service-side `NotificationResolver.resolve(idempotencyKey)` (not in the SDK), and sends `notification-updated {id}`. Dismissing a Companion card resolves nothing. | The inbox keeps the history, and what was acted on says so. No plugin needs the resolver yet. | #1886 |
+| 2026-12-02 | The Companion is driven by `notification-created`, `notification-updated` and `GET /api/notifications/inbox/{id}`, keyed by the notification id; it no longer reads raw case events. The raw frames stay on the global stream for now. | One source for the bell and the Companion. Removing the raw frames is a follow-up once nothing reads them. | #1886 |
+| 2026-12-02 | The `case-mention` frame and `CaseMentionBroadcaster` are removed. The question text, the options and the mention snippet are bounded variables (500, 20 of 200, 200 characters). | A mention is a notification now; unbounded text would be stored 30 days. | #1886 |
+| 2026-12-02 | Known limit: the "Companion open" check is per tab. Two tabs of one browser, one with the Companion open, may still show a pop-up from the other; the OS collapses copies by the tag, which is the notification id. A cross-tab Companion presence is a follow-up. | Bounded by the tag, and rare. | #1886 |
+| 2026-12-02 | Lot 4 is implemented. | Catalog, resolver, `CaseEventNotifier`, `case.mention`, `GET /api/notifications/inbox/{id}`, `notification-updated`, the Companion and the device toggle on notifications. | #1886 |
+| 2026-12-02 | The `notification-updated` frame is documented here and in the KDoc of `GlobalCaseEventSseController`, not in the OpenAPI description of `GET /api/cases/events/mine`. That description is generated into the committed spec and is left unchanged in this lot. | The spec is maintained by hand while the generator cannot be run by the delivery agent: a rewrapped description cannot be produced reliably. Updating it is a follow-up for the next regeneration. | #1886 |
+| 2026-12-02 | The raised hands of the agent room (#1938, `case-hand-raises`) stay a UI signal of the per-case stream. They are not a notification type in this lot. | An "agent raised its hand" notification is a new type, and needs its own ticket. | #1886 |
+| 2026-12-03 | Deleting from the inbox is a soft delete: `deletedAt` is set, the record is purged at expiry by the existing cleanup, and the idempotency key still finds it. One route, `POST /api/notifications/inbox/delete` (at most 100 ids), and each deleted id is signalled `notification-updated`. | A late duplicate of the same event (a retried producer, a second `agent.finished` of the turn) must not recreate what the user just deleted. One nullable property, no migration. | #1953 |
+| 2026-12-03 | The inbox groups by root case on the client, from `variables.rootCaseId` (fallback: the Case entity of the item); there is no server-side grouping and no extra call. | The items already carry `rootCaseId` and `rootCaseTitle`; the grouping key is the Companion's. | #1953 |
+| 2026-12-03 | The admin default of a type per channel is an explicit On/Off switch showing the effective default; the screen no longer offers "inherit". The API still accepts `null`. | One plain control; the effective default is already computed, so there is no migration. | #1953 |
+| 2026-12-03 | The in-app channel is titled "In-app"; the channel statuses stay internal (no badge), and a channel that cannot deliver still shows its consequence sentence. | The status vocabulary meant nothing to an administrator; revisit with a second channel. | #1953 |

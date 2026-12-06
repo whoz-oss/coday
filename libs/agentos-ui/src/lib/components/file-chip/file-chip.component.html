@@ -13,7 +13,12 @@
     <ng-container *ngTemplateOutlet="content" />
   }
   @if (removable()) {
-    <ds-icon-button icon="close" [title]="'Remove ' + name()" [disabled]="disabled()" (action)="removed.emit()" />
+    <ds-icon-button
+      [icon]="removeIcon()"
+      [title]="removeLabel() + ' ' + name()"
+      [disabled]="disabled()"
+      (action)="removed.emit()"
+    />
   }
 </div>
 

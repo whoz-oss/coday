@@ -20,7 +20,7 @@ package io.whozoss.agentos.exchange
  *   tool description (OpenAI rejects one past 1024 characters) and the plugin's `readSpreadsheet`,
  *   `readDocument` and `readAsImage` descriptions are already close enough to that ceiling that
  *   only the write tools carry them. [ExchangeToolGrantService] hands them to the plugin, which
- *   appends them to `editFiles`, `moveFile` and `remove` only.
+ *   appends them to `editFiles`, `moveFile`, `remove`, `copyFile` and `embedImages` only.
  *
  * Every string here is a constant. Tool definitions sit in the provider's cached prompt prefix (see
  * `agentos.anthropic.prompt-caching-enabled`), so a text that varied per run — a case id, a

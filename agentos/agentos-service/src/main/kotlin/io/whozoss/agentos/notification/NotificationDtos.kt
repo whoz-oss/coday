@@ -90,6 +90,8 @@ data class NotificationItemDto(
     val createdAt: Instant,
     @field:Schema(nullable = true)
     val readAt: Instant? = null,
+    @field:Schema(description = "Set when the action asked for was done.", nullable = true)
+    val resolvedAt: Instant? = null,
     val expiresAt: Instant,
     @field:Schema(description = "Null when the caller can no longer read the entity.", nullable = true)
     val entity: NotificationEntityDto? = null,
@@ -112,4 +114,14 @@ data class NotificationUnreadCountDto(
 @Schema(name = "NotificationMarkAllRead")
 data class NotificationMarkAllReadDto(
     val updated: Int,
+)
+
+@Schema(name = "NotificationDeleteRequest")
+data class NotificationDeleteRequestDto(
+    val ids: List<UUID> = emptyList(),
+)
+
+@Schema(name = "NotificationDeleteResult")
+data class NotificationDeleteResultDto(
+    val deleted: Int,
 )

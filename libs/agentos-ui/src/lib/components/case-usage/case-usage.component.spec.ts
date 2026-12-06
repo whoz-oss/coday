@@ -422,6 +422,53 @@ describe('CaseUsageComponent', () => {
     warning.destroy()
   }))
 
+  it('shows a decorative ring in the Context metric, filled by the ratio, with the exact counts as accessible name', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+    const button = metric(fixture, 'context')
+    const gauge = button.querySelector('svg.usage__gauge') as SVGElement
+    const circumference = 2 * Math.PI * 7
+
+    expect(gauge).not.toBeNull()
+    expect(gauge.getAttribute('aria-hidden')).toBe('true')
+    expect(gauge.querySelectorAll('circle').length).toBe(2)
+    const fill = gauge.querySelector('.usage__gauge-fill') as SVGCircleElement
+    expect(parseFloat(fill.getAttribute('stroke-dasharray') ?? '')).toBeCloseTo(circumference, 3)
+    expect(parseFloat(fill.getAttribute('stroke-dashoffset') ?? '')).toBeCloseTo(circumference * 0.79, 3)
+    expect(button.getAttribute('aria-label')).toBe('Context used: 42,000 of 200,000 tokens (21%)')
+    expect(gauge.classList.contains('usage__gauge--warning')).toBe(false)
+    expect(gauge.classList.contains('usage__gauge--critical')).toBe(false)
+    fixture.destroy()
+  }))
+
+  it('tints the ring to a warning from 70% of the window and critical from 90%', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 150_000, windowTokens: 200_000, ratio: 0.75 })
+    const gauge = () => metric(fixture, 'context').querySelector('svg.usage__gauge') as SVGElement
+    expect(gauge().classList.contains('usage__gauge--warning')).toBe(true)
+    expect(gauge().classList.contains('usage__gauge--critical')).toBe(false)
+    fixture.componentRef.setInput('context', { usedTokens: 190_000, windowTokens: 200_000, ratio: 0.95 })
+    fixture.detectChanges()
+    expect(gauge().classList.contains('usage__gauge--critical')).toBe(true)
+    expect(gauge().classList.contains('usage__gauge--warning')).toBe(false)
+    fixture.destroy()
+  }))
+
+  it('shows no ring while the context is unknown', fakeAsync(() => {
+    const fixture = renderWithContext(null)
+
+    expect(fixture.nativeElement.querySelector('svg.usage__gauge')).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('keeps the context meter in its popover only: the strip ring is no meter', fakeAsync(() => {
+    const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
+
+    expect(metric(fixture, 'context').querySelector('[role="meter"]')).toBeNull()
+    open(fixture, 'context')
+    expect(popover(fixture)!.querySelectorAll('[role="meter"]').length).toBe(1)
+    expect(popover(fixture)!.querySelector('svg.usage__gauge')).toBeNull()
+    fixture.destroy()
+  }))
+
   it('closes the context popover when the context becomes unknown', fakeAsync(() => {
     const fixture = renderWithContext({ usedTokens: 42_000, windowTokens: 200_000, ratio: 0.21 })
     open(fixture, 'context')

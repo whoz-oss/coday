@@ -92,9 +92,8 @@ Exactly one of the three sources is set:
   on the service host, and what it contains or whether a path exists there is not for the agent prompt.
 
 In a filesystem integration config (`<configPath>/integrations/<NAME>.yaml`) write the path with the
-`{{NAMESPACE_CONFIG_PATH}}` token, which the service substitutes before the plugin sees the config (see
-[plugin-system.md](plugin-system.md)); configs saved through the API or the UI must carry the absolute path
-themselves, a relative path is refused at parse time.
+`{{NAMESPACE_CONFIG_PATH}}` token, which the service substitutes on each run before the plugin sees the
+config (see [plugin-system.md](plugin-system.md)); a relative path is refused at parse time.
 
 **Trust boundary.** Whoever can write the namespace config directory can point the plugin at any file the
 service process can read, the same boundary as the `rootPath` of a `FILE_ACCESS` integration. Beyond the

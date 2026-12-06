@@ -651,6 +651,98 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // DELETE /api/cases/{caseId}/messages/{eventId}
+        // -------------------------------------------------------------------------
+
+        "DELETE /api/cases/{id}/messages/{eventId} returns 204 and physically removes the message, keeping the others" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-delete-message"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val author = Actor(id = userService.getCurrentUser().id.toString(), displayName = "User", role = ActorRole.USER)
+            val doomed = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = author, content = listOf(MessageContent.Text("delete me"))),
+            )
+            val kept = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = author, content = listOf(MessageContent.Text("keep me"))),
+            )
+
+            mockMvc.perform(delete("/api/cases/$caseId/messages/${doomed.id}"))
+                .andExpect(status().isNoContent)
+
+            // Hard delete: the node is gone, even for a read that includes the removed events.
+            caseEventService.findByParent(caseId).map { it.id } shouldBe listOf(kept.id)
+            caseEventService.findByIds(listOf(doomed.id), withRemoved = true) shouldBe emptyList()
+        }
+
+        "DELETE /api/cases/{id}/messages/{eventId} returns 404 for an unknown event and 400 for a non-message event" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-delete-message-errors"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val warn = caseEventService.create(WarnEvent(namespaceId = ns.id, caseId = caseId, message = "warn"))
+
+            mockMvc.perform(delete("/api/cases/$caseId/messages/${UUID.randomUUID()}"))
+                .andExpect(status().isNotFound)
+            mockMvc.perform(delete("/api/cases/$caseId/messages/${warn.id}"))
+                .andExpect(status().isBadRequest)
+            caseEventService.findByParent(caseId).any { it.id == warn.id } shouldBe true
+        }
+
+        "DELETE /api/cases/{id}/messages/{eventId} returns 409 on a KILLED case and removes nothing" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-delete-message-killed"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val author = Actor(id = userService.getCurrentUser().id.toString(), displayName = "User", role = ActorRole.USER)
+            val message = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = author, content = listOf(MessageContent.Text("hi"))),
+            )
+            caseService.killCase(caseId)
+
+            mockMvc.perform(delete("/api/cases/$caseId/messages/${message.id}"))
+                .andExpect(status().isConflict)
+
+            caseEventService.findByParent(caseId).any { it.id == message.id } shouldBe true
+        }
+
+        "DELETE /api/cases/{id}/messages/{eventId} returns 403 for the user message of someone else and removes nothing" {
+            val ns = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-delete-message-foreign"),
+            )
+            val createResponse = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}" }""")
+            ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val caseId = UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(createResponse)!!.groupValues[1])
+            val teammate = Actor(id = UUID.randomUUID().toString(), displayName = "Teammate", role = ActorRole.USER)
+            val theirs = caseEventService.create(
+                MessageEvent(namespaceId = ns.id, caseId = caseId, actor = teammate, content = listOf(MessageContent.Text("hi"))),
+            )
+
+            mockMvc.perform(delete("/api/cases/$caseId/messages/${theirs.id}"))
+                .andExpect(status().isForbidden)
+
+            caseEventService.findByParent(caseId).any { it.id == theirs.id } shouldBe true
+        }
+
+        // -------------------------------------------------------------------------
         // PUT /api/cases/{id}/star and DELETE /api/cases/{id}/star
         // -------------------------------------------------------------------------
 

@@ -1,7 +1,14 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionDecision,
+  GetActionsResponse,
+  ParentRunDetail,
+  WorkflowBlocker,
+} from './models'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -116,12 +123,14 @@ export interface LegacyContract {
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
+  /** Agent steps only: `return` replays an upstream step on an accepted agent NEEDS_RESEARCH, `block` parks it for a human. */
+  needsResearch?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
 }
 
 export interface FullWorkflowStep {
   id: string
   name: string
-  responsibility?: { kind?: string; name?: string }
+  responsibility?: { kind?: string; name?: string; model?: string }
   dependsOn?: string[]
   decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
   join?: string
@@ -233,6 +242,36 @@ export interface CreateWorkflowRunResponse {
   revision: number
 }
 
+export interface RelaunchWorkflowRunRequest {
+  namespaceId: string
+  title?: string
+  initialRequest?: string
+}
+export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
+  sourceWorkflowId: string
+  namespaceId: string
+}
+
+export interface CorrectionDecisionRequest {
+  namespaceId: string
+  interactionId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
+
+export interface CorrectionDecisionResponse {
+  workflowId: string
+  interactionId: string
+  decision: CorrectionDecision
+  evidenceId: string
+  revision: number
+  status: string
+  idempotent: boolean
+  submissionId?: string
+  queued?: boolean
+}
+
 /** Body of a governed research-resumption command. */
 export interface ResearchResumptionRequest {
   namespaceId: string
@@ -251,6 +290,30 @@ export interface ResearchResumptionResponse {
   queued: boolean
 }
 
+/**
+ * Body of a governed agent-continuation command. `pauseEventId` and `expectedRevision` come from the backend
+ * `continue_agent` allowed action. `message` is optional (the backend defaults to "Continue", 2000 characters max).
+ */
+export interface ContinueAgentRequest {
+  namespaceId: string
+  pauseEventId: string
+  expectedRevision: number
+  message?: string
+}
+
+/**
+ * Answer of an agent continuation: 202 `accepted`, or 200 for an idempotent replay (`accepted`) or a pause that was
+ * already continued (`already_continued`).
+ */
+export interface ContinueAgentResponse {
+  workflowId: string
+  stepId: string
+  attemptId: string
+  pauseEventId: string
+  status: string
+  idempotent: boolean
+}
+
 /** Body of a governed failed-step retry command. `additionalContext` is optional (0 to 4000 characters). */
 export interface FailedStepRetryRequest {
   namespaceId: string
@@ -262,13 +325,25 @@ export interface FailedStepRetryRequest {
 export interface FailedStepRetryResponse {
   workflowId: string
   stepId: string
-  attemptId: string
-  previousAttemptId: string
-  attemptNumber: number
+  stepKind?: 'agent' | 'code'
+  previousFailureCode?: string
+  attemptId?: string
+  previousAttemptId?: string
+  attemptNumber?: number
   revision: number
   idempotent: boolean
   submissionId: string
   queued: boolean
+  executionId?: string
+}
+
+export interface SubCaseRetryResponse extends FailedStepRetryResponse {
+  attemptId: string
+  previousAttemptId: string
+  attemptNumber: number
+  caseId: string
+  previousCaseId: string
+  rootCaseId: string
 }
 
 /** @deprecated Compatibility request for callers still using the old start route. */
@@ -497,6 +572,21 @@ export class FactoryApiService {
     )
   }
 
+  relaunchWorkflowRun(
+    workflowId: string,
+    payload: RelaunchWorkflowRunRequest,
+    idempotencyKey: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<RelaunchWorkflowRunResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/relaunch`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /**
    * POST `/api/factory/workflows/:id/interactions/:interactionId/reply`.
    * `actionId` and `expectedRevision` come from the backend `reply` allowed
@@ -562,6 +652,21 @@ export class FactoryApiService {
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
   }
 
+  decideCorrection(
+    workflowId: string,
+    payload: CorrectionDecisionRequest,
+    idempotencyKey: string
+  ): Observable<CorrectionDecisionResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<CorrectionDecisionResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /**
    * POST `/api/factory/workflows/:workflowId/steps/:stepId/research-resumptions`.
    * Starts a new attempt of the same step after the operator supplies information
@@ -598,6 +703,44 @@ export class FactoryApiService {
     const namespaceId = requireNamespaceId(payload.namespaceId)
     return this.post<FailedStepRetryResponse>(
       `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/failed-step-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /** Reruns a context-overflow failure in a fresh sub-case of the same root. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    stepId: string,
+    payload: FailedStepRetryRequest,
+    idempotencyKey: string
+  ): Observable<SubCaseRetryResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<SubCaseRetryResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/sub-case-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /**
+   * POST `/api/factory/workflows/:workflowId/steps/:stepId/agent-continuations`.
+   * Posts one "Continue" to an agent paused on its iteration limit. The idempotency key is caller-owned so an
+   * ambiguous transport failure can be retried without a second message to the agent.
+   */
+  continueAgent(
+    workflowId: string,
+    stepId: string,
+    payload: ContinueAgentRequest,
+    idempotencyKey: string
+  ): Observable<ContinueAgentResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<ContinueAgentResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/agent-continuations`,
       { ...payload, namespaceId },
       namespaceId,
       undefined,

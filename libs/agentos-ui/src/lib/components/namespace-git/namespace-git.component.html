@@ -1,7 +1,7 @@
 <ds-page>
   <ds-section-header
     title="Git repository"
-    description="Associating a repository enables Git workspaces for this namespace. When worktree creation is enabled, the new-case form offers a worktree, and a case created with one gets a repo/ directory shared by its sub-cases. Namespace files remain shared documents outside Git. Agents create branches and pull requests in their workflows."
+    description="Associating a repository enables Git workspaces for this namespace. When worktree creation is enabled, the new-case form offers a worktree: each new root case gets its own worktree in the worktrees folder, outside the case files, shared with its sub-cases for Git operations. The case files are no longer the place of the code. Agents create branches and pull requests in their workflows."
   />
 
   @if (isLoading()) {
@@ -98,6 +98,61 @@
       </ds-form-field>
     </ds-fieldset>
 
+    <ds-fieldset legend="Locations" [disabled]="!associationLoaded() || isSaving()">
+      <ds-form-field label="Git root path" controlId="git-root-path" [hint]="gitRootHint">
+        <input
+          dsControl
+          mono
+          id="git-root-path"
+          type="text"
+          placeholder="/srv/repos/project"
+          [ngModel]="gitRootPath()"
+          (ngModelChange)="gitRootPath.set($event)"
+          name="gitRootPath"
+        />
+        @if (resolvedGitRoot(); as resolved) {
+          <p id="git-root-resolved" class="ds-hint">
+            {{ resolved.edited ? 'Currently resolves to:' : 'Resolves to:' }}
+            <code>{{ resolved.path }}</code>
+            @if (resolved.edited) {
+              (saved)
+            }
+          </p>
+        }
+      </ds-form-field>
+
+      <ds-form-field
+        label="Worktrees folder"
+        labelHint="optional"
+        controlId="git-worktrees-path"
+        [hint]="worktreesHint"
+      >
+        <input
+          dsControl
+          mono
+          id="git-worktrees-path"
+          type="text"
+          [placeholder]="worktreesPlaceholder"
+          [ngModel]="worktreesPath()"
+          (ngModelChange)="worktreesPath.set($event)"
+          name="worktreesPath"
+        />
+        @if (resolvedWorktrees(); as resolved) {
+          <p id="git-worktrees-resolved" class="ds-hint">
+            @if (resolved.isDefault) {
+              {{ resolved.edited ? 'Currently using the default:' : 'Default in use:' }}
+            } @else {
+              {{ resolved.edited ? 'Currently resolves to:' : 'Resolves to:' }}
+            }
+            <code>{{ resolved.path }}</code>
+            @if (resolved.edited) {
+              (saved)
+            }
+          </p>
+        }
+      </ds-form-field>
+    </ds-fieldset>
+
     <ds-fieldset legend="Automation" [disabled]="!associationLoaded() || isSaving()">
       <div class="ds-stack ds-stack--sm">
         <label dsCheck>
@@ -114,6 +169,11 @@
           has no Git. Applies to cases created from now on: turning this on later never equips existing cases, and
           turning it off never removes a worktree already created.
         </p>
+        @if (worktreeWithoutGitRoot()) {
+          <ds-notice id="git-root-warning" tone="warning">
+            No conversation will get a worktree until the Git root path is set.
+          </ds-notice>
+        }
       </div>
 
       <ds-form-field label="Setup command (optional)" controlId="git-setup">

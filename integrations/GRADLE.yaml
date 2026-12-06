@@ -1,8 +1,9 @@
 # GRADLE integration (agentos-gradle-plugin): exposes gradle_compile, gradle_tests and
 # gradle_dependency_insight, run through the gradlew found in gradlewDirectory.
 #
-# {{NAMESPACE_CONFIG_PATH}} resolves to the namespace configPath (the repository root),
-# so this file stays portable across developer machines.
+# {{NAMESPACE_CONFIG_PATH}} is resolved for each run, to the namespace configPath (the repository root),
+# or to the same location inside the case worktree when the case has one. The file stays portable across
+# developer machines.
 #
 # projectDirectory is the root of the project: nothing outside it is ever run.
 # gradlewDirectory is the directory that contains gradlew, relative to projectDirectory

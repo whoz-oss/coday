@@ -50,8 +50,10 @@ class KtlintToolProviderUnitSpec :
                     .get("description")
                     .asText()
 
-            description shouldContain "{{CASE_EXCHANGE}}/repo"
             description shouldContain "{{NAMESPACE_CONFIG_PATH}}"
+            description shouldContain "follows the case's Git worktree"
+            description shouldContain "{{CASE_EXCHANGE}}"
+            ("/repo" in description) shouldBe false
         }
 
         // --- null / missing / invalid config: the provider must not throw, returns empty ---

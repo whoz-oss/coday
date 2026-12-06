@@ -18,7 +18,8 @@ import kotlin.io.path.pathString
 /**
  * Move or rename a file or directory within the configured root directory.
  *
- * Fails if source doesn't exist or destination already exists.
+ * Fails if source doesn't exist or destination already exists: both refusals are error results,
+ * never a success carrying an error sentence.
  */
 class MoveFileTool(
     private val projectRoot: Path,
@@ -30,11 +31,17 @@ class MoveFileTool(
         private const val IO_TIMEOUT = 30L
     }
 
+    /** A refusal that must reach the agent as a failed tool result, with its own error type. */
+    private class MoveRefusedException(
+        val errorType: String,
+        message: String,
+    ) : RuntimeException(message)
+
     override val name: String = if (configName != null) "${configName}__moveFile" else "FILES__moveFile"
 
     override val description: String =
         """
-        Move or rename a file or directory. Fails if the source does not exist, the destination already exists, or any moved entry is protected.
+        Move or rename a file or directory. Fails if the source does not exist, the destination already exists, or any moved entry is protected. Binary-safe: the bytes are not altered.
         """.trimIndent().withScopeGuidance(scopeGuidance)
 
     override val version: String = "1.0.0"
@@ -80,6 +87,12 @@ class MoveFileTool(
             ToolExecutionResult.error(
                 "Operation timed out after ${IO_TIMEOUT} seconds",
                 errorType = "TIMEOUT",
+                errorMessage = e.message,
+            )
+        } catch (e: MoveRefusedException) {
+            ToolExecutionResult.error(
+                e.message ?: "Move refused",
+                errorType = e.errorType,
                 errorMessage = e.message,
             )
         } catch (e: IllegalArgumentException) {
@@ -177,7 +190,7 @@ class MoveFileTool(
 
         // Check destination doesn't exist
         if (Files.exists(resolvedTo, LinkOption.NOFOLLOW_LINKS)) {
-            return "Destination already exists: $to"
+            throw destinationExists(to)
         }
 
         // Create parent directories if needed
@@ -193,9 +206,15 @@ class MoveFileTool(
             }
             "File moved successfully"
         } catch (e: FileAlreadyExistsException) {
-            "Destination already exists: $to"
+            throw destinationExists(to)
         } catch (e: NoSuchFileException) {
-            "Source file not found: $from"
+            throw MoveRefusedException("NOT_FOUND", "Source file not found: $from")
         }
     }
+
+    private fun destinationExists(to: String) =
+        MoveRefusedException(
+            "DESTINATION_EXISTS",
+            "Destination already exists: $to. Choose another destination or remove it first.",
+        )
 }

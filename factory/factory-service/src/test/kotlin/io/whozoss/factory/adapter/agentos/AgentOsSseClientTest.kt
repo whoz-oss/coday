@@ -1,5 +1,6 @@
 package io.whozoss.factory.adapter.agentos
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
@@ -495,5 +496,257 @@ class AgentOsSseClientTest {
         assertThat(counts).doesNotContainKey("e1")
         // …yet the warm history still fed the verdict derivation (message precedes IDLE)
         assertThat((verdict as AgentOsExecutionVerdict.Indeterminate).evidence["summary"]).isEqualTo("late message")
+    }
+
+    // ---- agent pauses (iteration limit / tool confirmation) ----
+
+    /** Decode a scripted JSON event into the view a REST catch-up would return. */
+    private fun view(json: String): CaseEventView {
+        @Suppress("UNCHECKED_CAST")
+        val map = ObjectMapper().readValue(json, Map::class.java) as Map<String, Any?>
+        return CaseEventView.fromJson(map)!!
+    }
+
+    @Test
+    fun `an iteration limit resumed by a user message is one intermediate verdict, one resume and a final Indeterminate`() {
+        val intermediate = mutableListOf<AgentOsExecutionVerdict.WaitingHuman>()
+        val resumed = mutableListOf<String>()
+        val answers = mutableListOf<String>()
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.agentFinishedEvent("limit", "case-1", "Builder", 50, "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
+            FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "Continue", timestamp = "2026-01-01T00:00:03Z"),
+            FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:04Z"),
+            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "all done", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.statusEvent("e4", "case-1", "IDLE", "2026-01-01T00:00:06Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client().observe(
+            caseId = "case-1",
+            timeoutMs = 5_000,
+            onIntermediateVerdict = intermediate::add,
+            onAnswerObserved = { answers.add(it.eventId) },
+            onPauseResumed = { resumed.add(it.eventId) },
+        )
+
+        assertThat(intermediate).hasSize(1)
+        val pause = intermediate.single()
+        assertThat(pause.waitKind).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        assertThat(pause.questionRef).isEqualTo("limit")
+        assertThat(pause.evidence).containsEntry("agentName", "Builder")
+        assertThat(pause.evidence).containsEntry("maxIterationsReached", 50)
+        assertThat(resumed).containsExactly("u1")
+        // the resume of a pause is never reported as the answer to a question
+        assertThat(answers).isEmpty()
+        // the agent then finished normally without a structured result: never a success
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.AGENT_NO_STRUCTURED_RESULT)
+        assertThat(verdict.evidence["summary"]).isEqualTo("all done")
+    }
+
+    @Test
+    fun `a pause that is never resumed times out with its wait kind in the evidence`() {
+        val intermediate = mutableListOf<AgentOsExecutionVerdict.WaitingHuman>()
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.agentFinishedEvent("limit", "case-1", "Builder", 50, "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client(humanWaitTimeoutMs = 100)
+            .observe(caseId = "case-1", timeoutMs = 5_000, onIntermediateVerdict = intermediate::add)
+
+        assertThat(intermediate).hasSize(1)
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.HUMAN_WAIT_TIMEOUT)
+        assertThat(verdict.evidence["questionRef"]).isEqualTo("limit")
+        assertThat(verdict.evidence["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        // the caller can park it as a pause that is still waiting
+        val parked = VerdictDeriver.parkedPause(verdict)
+        assertThat(parked?.questionRef).isEqualTo("limit")
+        assertThat(parked?.waitKind).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+    }
+
+    @Test
+    fun `a pending tool confirmation times out with its wait kind in the evidence`() {
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.agentRunningEvent("r1", "case-1", "Reviewer", "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.pendingConfirmationEvent("p1", "case-1", "deploy", "2026-01-01T00:00:02Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:03Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client(humanWaitTimeoutMs = 100).observe(caseId = "case-1", timeoutMs = 5_000)
+
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.HUMAN_WAIT_TIMEOUT)
+        assertThat(verdict.evidence["questionRef"]).isEqualTo("p1")
+        assertThat(verdict.evidence["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION)
+    }
+
+    @Test
+    fun `an AMBIGUOUS confirmation pauses again on the same ref and each round is resumed once`() {
+        val intermediate = mutableListOf<AgentOsExecutionVerdict.WaitingHuman>()
+        val resumed = mutableListOf<String>()
+        val answers = mutableListOf<String>()
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.agentRunningEvent("r1", "case-1", "Reviewer", "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.pendingConfirmationEvent("p1", "case-1", "deploy", "2026-01-01T00:00:02Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:03Z"),
+            // round 1: an ambiguous answer is a user message, the confirmation stays unresolved
+            FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "maybe", timestamp = "2026-01-01T00:00:04Z"),
+            FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "please answer yes or no", "2026-01-01T00:00:06Z"),
+            FakeAgentOsSseServer.statusEvent("e4", "case-1", "IDLE", "2026-01-01T00:00:07Z"),
+            // round 2: the confirmation is resolved
+            FakeAgentOsSseServer.confirmationResolvedEvent("c1", "case-1", "p1", "2026-01-01T00:00:08Z"),
+            FakeAgentOsSseServer.statusEvent("e5", "case-1", "RUNNING", "2026-01-01T00:00:09Z"),
+            FakeAgentOsSseServer.agentMessageEvent("m2", "case-1", "deployed", "2026-01-01T00:00:10Z"),
+            FakeAgentOsSseServer.statusEvent("e6", "case-1", "IDLE", "2026-01-01T00:00:11Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client().observe(
+            caseId = "case-1",
+            timeoutMs = 5_000,
+            onIntermediateVerdict = intermediate::add,
+            onAnswerObserved = { answers.add(it.eventId) },
+            onPauseResumed = { resumed.add(it.eventId) },
+        )
+
+        assertThat(intermediate).hasSize(2)
+        assertThat(intermediate.map { it.questionRef }).containsExactly("p1", "p1")
+        assertThat(intermediate.map { it.waitKind }.toSet()).containsExactly(VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION)
+        assertThat(intermediate.map { it.evidence["agentName"] }.toSet()).containsExactly("Reviewer")
+        // one resume per round, each with its own event id (the refresh generation of the round)
+        assertThat(resumed).containsExactly("u1", "c1")
+        assertThat(resumed.toSet()).hasSize(2)
+        assertThat(answers).isEmpty()
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.AGENT_NO_STRUCTURED_RESULT)
+        assertThat(verdict.evidence["summary"]).isEqualTo("deployed")
+    }
+
+    @Test
+    fun `a stream drop between the user message and RUNNING derives no verdict and the observation continues`() {
+        val intermediate = mutableListOf<AgentOsExecutionVerdict.WaitingHuman>()
+        val resumed = mutableListOf<String>()
+        val reconcileCalls = AtomicInteger(0)
+        val running = FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z")
+        val limit = FakeAgentOsSseServer.agentFinishedEvent("limit", "case-1", "Builder", 50, "2026-01-01T00:00:01Z")
+        val idle = FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z")
+        val userMessage = FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "Continue", timestamp = "2026-01-01T00:00:03Z")
+        // first connection: the pause, then the stream drops before the message and RUNNING arrive
+        server.enqueueEvents(running, limit, idle)
+        // second connection: the full replay and the end of the resumed turn
+        server.enqueueEvents(
+            running,
+            limit,
+            idle,
+            userMessage,
+            FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:04Z"),
+            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "final result", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.statusEvent("e4", "case-1", "IDLE", "2026-01-01T00:00:06Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client().observe(
+            caseId = "case-1",
+            timeoutMs = 5_000,
+            onIntermediateVerdict = intermediate::add,
+            onPauseResumed = { resumed.add(it.eventId) },
+            reconcile = {
+                reconcileCalls.incrementAndGet()
+                // the REST catch-up ends on the user message: the old IDLE is stale, the case runs again
+                AgentOsSseClient.ReconcileResult(
+                    events = listOf(view(running), view(limit), view(idle), view(userMessage)),
+                    verdict = null,
+                )
+            },
+        )
+
+        assertThat(reconcileCalls.get()).isGreaterThanOrEqualTo(1)
+        // the catch-up did not conclude: the observation went on to the second stream and its real end
+        assertThat(server.connectionCount.get()).isEqualTo(2)
+        assertThat(intermediate).hasSize(1)
+        assertThat(resumed).containsExactly("u1")
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.AGENT_NO_STRUCTURED_RESULT)
+        assertThat(verdict.evidence["summary"]).isEqualTo("final result")
+    }
+
+    @Test
+    fun `a question reports each answer once and never a pause resume`() {
+        val intermediate = mutableListOf<AgentOsExecutionVerdict.WaitingHuman>()
+        val answers = mutableListOf<String>()
+        val resumed = mutableListOf<String>()
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.questionEvent("q1", "case-1", "Which branch?", "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
+            // a user message while the question is open must not read as a resume of a pause
+            FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "main", timestamp = "2026-01-01T00:00:03Z"),
+            FakeAgentOsSseServer.answerEvent("a1", "case-1", "q1", "2026-01-01T00:00:04Z"),
+            FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.questionEvent("q2", "case-1", "Which tag?", "2026-01-01T00:00:06Z"),
+            FakeAgentOsSseServer.statusEvent("e4", "case-1", "IDLE", "2026-01-01T00:00:07Z"),
+            FakeAgentOsSseServer.answerEvent("a2", "case-1", "q2", "2026-01-01T00:00:08Z"),
+            FakeAgentOsSseServer.statusEvent("e5", "case-1", "RUNNING", "2026-01-01T00:00:09Z"),
+            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "final result", "2026-01-01T00:00:10Z"),
+            FakeAgentOsSseServer.statusEvent("e6", "case-1", "IDLE", "2026-01-01T00:00:11Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client().observe(
+            caseId = "case-1",
+            timeoutMs = 5_000,
+            onIntermediateVerdict = intermediate::add,
+            onAnswerObserved = { answers.add(it.eventId) },
+            onPauseResumed = { resumed.add(it.eventId) },
+        )
+
+        assertThat(answers).containsExactly("a1", "a2")
+        assertThat(resumed).isEmpty()
+        assertThat(intermediate.map { it.questionRef }).containsExactly("q1", "q2")
+        assertThat(intermediate.map { it.waitKind }.toSet()).containsExactly(VerdictDeriver.WAIT_KIND_QUESTION)
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        assertThat((verdict as AgentOsExecutionVerdict.Indeterminate).evidence["summary"]).isEqualTo("final result")
+    }
+
+    @Test
+    fun `an unanswered question never reports a pause resume`() {
+        val resumed = mutableListOf<String>()
+        server.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.questionEvent("q1", "case-1", "Which branch?", "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
+            FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "hello", timestamp = "2026-01-01T00:00:03Z"),
+            FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:04Z"),
+            holdAfterMs = 1_000,
+        )
+
+        val verdict = client(humanWaitTimeoutMs = 100).observe(
+            caseId = "case-1",
+            timeoutMs = 5_000,
+            onPauseResumed = { resumed.add(it.eventId) },
+        )
+
+        assertThat(resumed).isEmpty()
+        assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.HUMAN_WAIT_TIMEOUT)
+        assertThat(verdict.evidence["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_QUESTION)
+        // a question timeout is never parked as a pause
+        assertThat(VerdictDeriver.parkedPause(verdict)).isNull()
     }
 }

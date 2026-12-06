@@ -70,6 +70,15 @@ class AgentOsSseClient(
      *   non-transient, case-matching) event — useful for tests and auditing.
      * @param abandoned polled at every loop turn and at most every [ABANDON_POLL_MS] while the stream is idle;
      *   once true the observation returns [abandonedObservation] without waiting for the case.
+     * @param onIntermediateVerdict called when the case waits for a human (a question, an iteration limit or a tool
+     *   confirmation) while the observation keeps going. Called once per wait; an AMBIGUOUS confirmation, which
+     *   pauses again on the same ref after a resume, is notified again.
+     * @param onAnswerObserved called for every `AnswerEvent` of the case (the answer to a `queryUser` question), on
+     *   the live stream and on the REST catch-up alike. It is only about answers: it is never called for the resume
+     *   of a pause.
+     * @param onPauseResumed called once, with the resume event, when the pause the observation was holding
+     *   (iteration limit or tool confirmation) is resumed: a turn-starting user message, a `RUNNING` status or, for
+     *   a confirmation, its `ConfirmationResolvedEvent`. It is never called for a question.
      */
     fun observe(
         caseId: String,
@@ -82,6 +91,7 @@ class AgentOsSseClient(
         onEvent: (CaseEventView) -> Unit = {},
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit = {},
         onAnswerObserved: (CaseEventView) -> Unit = {},
+        onPauseResumed: (CaseEventView) -> Unit = {},
     ): AgentOsExecutionVerdict {
         var activeBudgetMs = timeoutMs
         var deadline = now() + activeBudgetMs
@@ -101,15 +111,30 @@ class AgentOsSseClient(
             if (current is HumanWaitPhase.Active) {
                 activeBudgetMs = (deadline - observedAt).coerceAtLeast(0)
             }
-            phase = HumanWaitPhase.WaitingHuman(verdict.questionRef, observedAt + humanWaitTimeoutMs)
+            phase = HumanWaitPhase.WaitingHuman(verdict.questionRef, observedAt + humanWaitTimeoutMs, verdict.waitKind)
             onIntermediateVerdict(verdict)
+        }
+        fun onQuestionLifecycle(event: CaseEventView, current: HumanWaitPhase.WaitingHuman) {
+            if (event.answeredQuestionId == current.questionRef) {
+                phase = HumanWaitPhase.WaitingForResume(current.questionRef)
+                deadline = now() + activeBudgetMs
+            }
+        }
+        fun onPauseLifecycle(event: CaseEventView, current: HumanWaitPhase.WaitingHuman) {
+            if (!VerdictDeriver.isResumeEvent(event, current.questionRef, current.waitKind)) return
+            val running = event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING"
+            phase = if (running) HumanWaitPhase.Active else HumanWaitPhase.WaitingForResume(current.questionRef)
+            deadline = now() + activeBudgetMs
+            onPauseResumed(event)
         }
         fun applyLifecycleEvent(event: CaseEventView) {
             when (val current = phase) {
-                is HumanWaitPhase.WaitingHuman -> if (event.answeredQuestionId == current.questionRef) {
-                    phase = HumanWaitPhase.WaitingForResume(current.questionRef)
-                    deadline = now() + activeBudgetMs
-                }
+                is HumanWaitPhase.WaitingHuman ->
+                    if (current.waitKind == VerdictDeriver.WAIT_KIND_QUESTION) {
+                        onQuestionLifecycle(event, current)
+                    } else {
+                        onPauseLifecycle(event, current)
+                    }
                 is HumanWaitPhase.WaitingForResume -> {
                     val resumedBySelection = event.selectedQuestionId == current.questionRef
                     val resumedByStatus = event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING"
@@ -123,7 +148,7 @@ class AgentOsSseClient(
             else -> deadline
         }
         fun timeoutVerdict(): AgentOsExecutionVerdict = when (val current = phase) {
-            is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current.questionRef)
+            is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current)
             else -> observationTimeout(caseId)
         }
         // Seed from the warm checkpoint (fresh start ⇒ empty ⇒ full replay + dedup).
@@ -213,10 +238,15 @@ class AgentOsSseClient(
             mapOf("caseId" to caseId),
         )
 
-    private fun humanWaitTimeout(caseId: String, questionRef: String?): AgentOsExecutionVerdict =
+    private fun humanWaitTimeout(caseId: String, current: HumanWaitPhase.WaitingHuman): AgentOsExecutionVerdict =
         AgentOsExecutionVerdict.Indeterminate(
             VerdictDeriver.HUMAN_WAIT_TIMEOUT,
-            mapOf("caseId" to caseId, "questionRef" to questionRef, "humanWaitTimeoutMs" to humanWaitTimeoutMs),
+            mapOf(
+                "caseId" to caseId,
+                "questionRef" to current.questionRef,
+                "waitKind" to current.waitKind,
+                "humanWaitTimeoutMs" to humanWaitTimeoutMs,
+            ),
         )
 
     private fun interruptedObservation(caseId: String): AgentOsExecutionVerdict =
@@ -234,7 +264,7 @@ class AgentOsSseClient(
 
     private sealed interface HumanWaitPhase {
         data object Active : HumanWaitPhase
-        data class WaitingHuman(val questionRef: String, val deadline: Long) : HumanWaitPhase
+        data class WaitingHuman(val questionRef: String, val deadline: Long, val waitKind: String) : HumanWaitPhase
         data class WaitingForResume(val questionRef: String) : HumanWaitPhase
     }
 

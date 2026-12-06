@@ -7,6 +7,7 @@ import { MatIconModule } from '@angular/material/icon'
 import { MatFormFieldModule } from '@angular/material/form-field'
 import { MatSelectModule } from '@angular/material/select'
 import { FactoryStore } from '../../core/factory.store'
+import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamView } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
 import { TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
@@ -95,6 +96,15 @@ export class WorkstreamsPageComponent {
   protected onAction(event: WorkstreamActionEvent): void {
     const { runId, action } = event
     switch (action) {
+      case 'relaunch': {
+        const run = this.store.runs().find((r) => r.id === runId)
+        if (run)
+          this.dialog.open(RelaunchRunDialogComponent, {
+            width: '560px',
+            data: { workflowId: run.id, namespaceId: run.namespaceId },
+          })
+        return
+      }
       case 'stop':
         this.store.stop(runId)
         return

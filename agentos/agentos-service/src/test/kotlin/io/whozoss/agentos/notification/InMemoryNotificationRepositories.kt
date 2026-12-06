@@ -38,6 +38,7 @@ class InMemoryNotificationRepository : NotificationRepository {
     ) = notifications.values.filter { n ->
         n.recipientUserId == userId &&
             n.expiresAt.isAfter(now) &&
+            n.deletedAt == null &&
             deliveries.values.any {
                 it.notificationId == n.id &&
                     it.channelId == NotificationIds.IN_APP &&
@@ -60,6 +61,21 @@ class InMemoryNotificationRepository : NotificationRepository {
     }
 
     override fun findDeliveries(notificationId: UUID) = deliveries.values.filter { it.notificationId == notificationId }
+
+    override fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ) = visible(userId, now).firstOrNull { it.id == id }
+
+    override fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification> =
+        notifications.values
+            .filter { it.idempotencyKey == idempotencyKey && it.resolvedAt == null }
+            .map { it.copy(resolvedAt = now, readAt = it.readAt ?: now) }
+            .onEach { notifications[it.id] = it }
 
     override fun findInbox(
         userId: UUID,
@@ -98,6 +114,16 @@ class InMemoryNotificationRepository : NotificationRepository {
         val unread = visible(userId, now).filter { it.readAt == null }
         unread.forEach { notifications[it.id] = it.copy(readAt = now) }
         return unread.size
+    }
+
+    override fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID> {
+        val targets = visible(userId, now).filter { it.id in ids }
+        targets.forEach { notifications[it.id] = it.copy(deletedAt = now) }
+        return targets.map { it.id }
     }
 
     override fun deleteExpired(

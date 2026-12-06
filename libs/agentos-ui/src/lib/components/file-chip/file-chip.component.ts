@@ -9,7 +9,9 @@ import { kindLabel, mentionScopeWord, middleTruncate } from '../composer-attachm
  * drawer and as a message shows the files it carries: a kind icon, the name cut in the middle, its extension, and
  * the exchange (case or namespace) it is in.
  *
- * Read-only unless [removable]: then a remove button ends the chip and emits [removed]. With [openable], the icon and
+ * Read-only unless [removable]: then a remove button ends the chip and emits [removed]. [removeIcon] and
+ * [removeLabel] let the host say what that button does (a close cross and "Remove" by default; a bin and "Delete"
+ * when it deletes the file for good). With [openable], the icon and
  * the name become a button that emits [opened], the remove button staying outside of it. It knows nothing of the list
  * it is in, nor of what removing or opening means.
  *
@@ -31,6 +33,10 @@ export class FileChipComponent {
   readonly scope = input.required<ExchangeScope>()
   /** Ends the chip with a remove button. */
   readonly removable = input(false)
+  /** Icon of the remove button. */
+  readonly removeIcon = input('close')
+  /** Verb of the remove button, followed by the file name in its title. */
+  readonly removeLabel = input('Remove')
   /** Disables the remove button. */
   readonly disabled = input(false)
   /** Makes the icon and the name a button that emits [opened] (the host decides what opening means). */

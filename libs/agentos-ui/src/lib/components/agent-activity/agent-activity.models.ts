@@ -45,8 +45,10 @@ interface ToolPhrase {
  */
 const TOOL_PHRASES: Record<string, ToolPhrase> = {
   answer: { plain: 'Writing the answer' },
+  copyfile: { plain: 'Copying a file', detailed: 'Copying {}', args: ['from'] },
   delegate: { plain: 'Delegating a task', detailed: 'Delegating to {}', args: ['agentName'] },
   editfiles: { plain: 'Editing files', detailed: 'Editing {}', args: ['path', 'filePaths'] },
+  embedimages: { plain: 'Embedding images', detailed: 'Embedding images in {}', args: ['path'] },
   getcurrentdatetime: { plain: 'Checking the date and time' },
   gitcommit: { plain: 'Committing', detailed: 'Committing {}', args: ['message'] },
   gitcreatebranch: { plain: 'Creating a branch', detailed: 'Creating the branch {}', args: ['name'] },
@@ -65,6 +67,7 @@ const TOOL_PHRASES: Record<string, ToolPhrase> = {
   redirect: { plain: 'Handing over', detailed: 'Handing over to {}', args: ['agentName'] },
   remove: { plain: 'Removing a file', detailed: 'Removing {}', args: ['path'] },
   searchfiles: { plain: 'Searching files', detailed: 'Searching files for {}', args: ['fileName', 'fileContent'] },
+  transferfile: { plain: 'Transferring a file', detailed: 'Transferring {}', args: ['from'] },
 }
 
 /** Gerund of the verbs that open an action name, e.g. `createIssue` → `Creating issue`. */

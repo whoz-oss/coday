@@ -33,4 +33,16 @@ interface CaseEventRepository : EntityRepository<CaseEvent, UUID> {
         caseId: UUID,
         eventId: UUID,
     ): Int
+
+    /**
+     * Physically remove the events [eventIds] of [caseId], active or soft-deleted. This is the one non-soft delete of
+     * the event store: the nodes and their relationships are gone and cannot be read back, even with `withRemoved`.
+     * An id that belongs to another case is not touched.
+     *
+     * @return the number of events removed
+     */
+    fun hardDelete(
+        caseId: UUID,
+        eventIds: Collection<UUID>,
+    ): Int
 }

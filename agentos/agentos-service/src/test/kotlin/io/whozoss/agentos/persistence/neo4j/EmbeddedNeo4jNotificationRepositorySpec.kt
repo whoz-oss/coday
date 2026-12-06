@@ -187,6 +187,57 @@ class EmbeddedNeo4jNotificationRepositorySpec : StringSpec() {
             repository.markAllRead(alice, now) shouldBe 0
         }
 
+        "softDelete returns only the caller's visible ids and hides them from every read" {
+            val alice = UUID.randomUUID()
+            val bob = UUID.randomUUID()
+            val mine = shown(alice, now.minusSeconds(10))
+            val kept = shown(alice, now.minusSeconds(20))
+            val bobs = shown(bob, now.minusSeconds(10))
+            val expired = shown(alice, now.minus(INBOX_RETENTION).minusSeconds(60))
+            val suppressed = repository.save(notification(alice, now.minusSeconds(30)))
+            repository.saveDelivery(delivery(suppressed.id, NotificationIds.IN_APP, NotificationDeliveryState.SUPPRESSED))
+
+            val deleted =
+                repository.softDelete(alice, listOf(mine.id, bobs.id, expired.id, suppressed.id, UUID.randomUUID()), now)
+
+            deleted shouldContainExactly listOf(mine.id)
+            repository.findInbox(alice, now, 0, 10).map { it.id } shouldContainExactly listOf(kept.id)
+            repository.countInbox(alice, now) shouldBe 1
+            repository.countUnread(alice, now) shouldBe 1
+            repository.findVisible(alice, mine.id, now) shouldBe null
+            repository.markRead(alice, mine.id, now) shouldBe false
+            repository.countUnread(bob, now) shouldBe 1
+        }
+
+        "softDelete of an already deleted notification returns nothing, and an empty list is a no-op" {
+            val user = UUID.randomUUID()
+            val target = shown(user, now.minusSeconds(10))
+
+            repository.softDelete(user, listOf(target.id), now) shouldContainExactly listOf(target.id)
+            repository.softDelete(user, listOf(target.id), now.plusSeconds(60)) shouldBe emptyList()
+            repository.softDelete(user, emptyList(), now) shouldBe emptyList()
+        }
+
+        "markAllRead leaves a deleted notification alone" {
+            val user = UUID.randomUUID()
+            val deleted = shown(user, now.minusSeconds(10))
+            shown(user, now.minusSeconds(20))
+            repository.softDelete(user, listOf(deleted.id), now)
+
+            repository.markAllRead(user, now) shouldBe 1
+        }
+
+        "a deleted notification is still found by its idempotency key, and purged at expiry" {
+            val user = UUID.randomUUID()
+            val target = shown(user, now.minusSeconds(10))
+            repository.softDelete(user, listOf(target.id), now)
+
+            repository.findByIdempotencyKey(user, target.idempotencyKey)?.id shouldBe target.id
+            repository.findByIdempotencyKey(user, target.idempotencyKey)?.deletedAt shouldBe now
+            repository.deleteExpired(now.plus(INBOX_RETENTION).plusSeconds(60), 10) shouldBe 1
+            repository.findByIdempotencyKey(user, target.idempotencyKey) shouldBe null
+        }
+
         "deleteExpired removes the expired notifications with their deliveries, and nothing else" {
             val user = UUID.randomUUID()
             val expired = shown(user, now.minus(INBOX_RETENTION).minusSeconds(60))
@@ -218,6 +269,53 @@ class EmbeddedNeo4jNotificationRepositorySpec : StringSpec() {
             repository.findByIdempotencyKey(bob, "same-key") shouldBe null
             repository.save(notification(bob, now, key = "same-key"))
             shouldThrow<DataIntegrityViolationException> { repository.save(notification(alice, now, key = "same-key")) }
+        }
+
+        "resolveByIdempotencyKey marks the notification resolved and read, once, and keeps the first read time" {
+            val user = UUID.randomUUID()
+            val target = repository.save(notification(user, now.minusSeconds(60), key = "agent.question:q1"))
+            repository.saveDelivery(delivery(target.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+            val alreadyRead = repository.save(notification(user, now.minusSeconds(50), key = "agent.question:q2", readAt = now.minusSeconds(40)))
+            repository.saveDelivery(delivery(alreadyRead.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+
+            val first = repository.resolveByIdempotencyKey("agent.question:q1", now)
+            val second = repository.resolveByIdempotencyKey("agent.question:q1", now.plusSeconds(60))
+            val read = repository.resolveByIdempotencyKey("agent.question:q2", now)
+
+            first.single().id shouldBe target.id
+            first.single().resolvedAt shouldBe now
+            first.single().readAt shouldBe now
+            second shouldBe emptyList()
+            read.single().readAt shouldBe now.minusSeconds(40)
+            read.single().resolvedAt shouldBe now
+            repository.resolveByIdempotencyKey("unknown-key", now) shouldBe emptyList()
+        }
+
+        "findVisible answers only a notification of the user that is unexpired and accepted in-app" {
+            val alice = UUID.randomUUID()
+            val bob = UUID.randomUUID()
+            val mine = shown(alice, now.minusSeconds(10))
+            val expired = shown(alice, now.minus(INBOX_RETENTION).minusSeconds(60))
+            val suppressed = repository.save(notification(alice, now.minusSeconds(20)))
+            repository.saveDelivery(delivery(suppressed.id, NotificationIds.IN_APP, NotificationDeliveryState.SUPPRESSED))
+            val bare = repository.save(notification(alice, now.minusSeconds(30)))
+
+            repository.findVisible(alice, mine.id, now)?.id shouldBe mine.id
+            repository.findVisible(bob, mine.id, now) shouldBe null
+            repository.findVisible(alice, expired.id, now) shouldBe null
+            repository.findVisible(alice, suppressed.id, now) shouldBe null
+            repository.findVisible(alice, bare.id, now) shouldBe null
+            repository.findVisible(alice, UUID.randomUUID(), now) shouldBe null
+        }
+
+        "resolvedAt survives a round trip, and a notification that was never resolved has none" {
+            val user = UUID.randomUUID()
+            val unresolved = shown(user, now.minusSeconds(20))
+            val resolved = repository.save(notification(user, now.minusSeconds(10), key = "k-resolved").copy(resolvedAt = now))
+            repository.saveDelivery(delivery(resolved.id, NotificationIds.IN_APP, NotificationDeliveryState.ACCEPTED))
+
+            repository.findVisible(user, unresolved.id, now)?.resolvedAt shouldBe null
+            repository.findVisible(user, resolved.id, now)?.resolvedAt shouldBe now
         }
 
         "a delivery is unique per notification and channel" {

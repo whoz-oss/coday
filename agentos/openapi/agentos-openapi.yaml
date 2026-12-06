@@ -997,6 +997,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1038,6 +1039,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1077,6 +1079,7 @@ paths:
                 - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                 - $ref: "#/components/schemas/ErrorEvent"
                 - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                - $ref: "#/components/schemas/MessageDeletedEvent"
                 - $ref: "#/components/schemas/MessageEvent"
                 - $ref: "#/components/schemas/PendingConfirmationEvent"
                 - $ref: "#/components/schemas/QuestionEvent"
@@ -1296,6 +1299,63 @@ paths:
       summary: Count unread cases
       tags:
       - case-controller
+  /api/cases/{caseId}/agents:
+    get:
+      description: "GET /api/cases/{caseId}/agents: the agents invited as silent observers,\
+        \ each with the description of its configuration (null when it has none or\
+        \ is no longer available in the namespace)."
+      operationId: listAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: List the agents invited into a case
+      tags:
+      - case-agent-room-controller
+    put:
+      description: "PUT /api/cases/{caseId}/agents: replaces the invited agents with\
+        \ the given names (an empty list empties the room). Duplicates are ignored.\
+        \ 400 when an agent is not available to the caller in the namespace of the\
+        \ case, or when more than 10 agents are given. The hands of the agents that\
+        \ leave the room are lowered."
+      operationId: updateAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCaseAgentsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: Replace the agents invited into a case
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/config-changes/{questionId}:
     get:
       operationId: viewConfigChange
@@ -1724,6 +1784,89 @@ paths:
           description: OK
       tags:
       - exchange-controller
+  /api/cases/{caseId}/hand-raises:
+    get:
+      description: "GET /api/cases/{caseId}/hand-raises: the invited agents that currently\
+        \ have their hand up, oldest first. The same list is pushed on the `case-hand-raises`\
+        \ frame of the collaborative event stream."
+      operationId: listHandRaisesCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseHandRaiseItem"
+          description: OK
+      summary: List the hands raised in a case
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}:
+    delete:
+      description: "DELETE /api/cases/{caseId}/hand-raises/{agentName}: lowers the\
+        \ hand without hearing the agent. The observer does not raise the same point\
+        \ again unless something new contradicts it. Idempotent: 204 whether the hand\
+        \ was up or not."
+      operationId: dismissHandRaiseCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      summary: Dismiss a raised hand
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:
+    post:
+      description: "POST /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:\
+        \ starts a normal agent turn, under the identity and the cost budget of the\
+        \ caller, on the point the agent raised. The message that opens the turn carries\
+        \ `sessionContext.handRaise` ({agentName, reason, invitedBy, instructions}).\
+        \ Needs Case WRITE (404 otherwise). 409 when the agent has no hand up, when\
+        \ the case is terminated or when a turn is already active (the hand then stays\
+        \ up), 400 when the agent is not available to the caller."
+      operationId: yieldFloorCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/YieldFloorRequest"
+      responses:
+        "202":
+          description: Accepted
+      summary: Give the floor to the agent that raised its hand
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/interrupt:
     post:
       description: "POST /api/cases/{caseId}/interrupt — interrupt the current agent\
@@ -1781,6 +1924,29 @@ paths:
         "200":
           description: OK
       summary: Add a message
+      tags:
+      - case-controller
+  /api/cases/{caseId}/messages/{eventId}:
+    delete:
+      description: Hard-deletes one message of an idle case.
+      operationId: deleteMessageCase
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: eventId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Delete a message
       tags:
       - case-controller
   /api/cases/{caseId}/read:
@@ -3531,6 +3697,25 @@ paths:
       summary: "The caller's inbox: unread first, then newest first"
       tags:
       - notifications
+  /api/notifications/inbox/delete:
+    post:
+      operationId: deleteNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationDeleteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDeleteResult"
+          description: OK
+      summary: Deletes notifications of the caller; ids of anyone else are ignored
+      tags:
+      - notifications
   /api/notifications/inbox/read-all:
     post:
       operationId: markAllNotificationsRead
@@ -3555,6 +3740,26 @@ paths:
                 $ref: "#/components/schemas/NotificationUnreadCount"
           description: OK
       summary: "Number of unread, unexpired notifications of the caller"
+      tags:
+      - notifications
+  /api/notifications/inbox/{id}:
+    get:
+      operationId: getNotification
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItem"
+          description: OK
+      summary: One of the caller's notifications; 404 for anyone else's
       tags:
       - notifications
   /api/notifications/inbox/{id}/read:
@@ -4244,6 +4449,26 @@ paths:
       summary: Enable a scheduled prompt (idempotent)
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/{id}/run:
+    post:
+      operationId: runNowScheduledPrompt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptRun"
+          description: Accepted
+      summary: "Start one run of a scheduled prompt now, outside its schedule"
+      tags:
+      - scheduled-prompt-controller
   /api/skills:
     post:
       operationId: createSkill
@@ -4401,6 +4626,32 @@ paths:
                 $ref: "#/components/schemas/Skill"
           description: OK
       summary: Update a Skill
+      tags:
+      - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
       tags:
       - skill-controller
   /api/tools:
@@ -5043,6 +5294,10 @@ components:
         createdOn:
           type: string
           format: date-time
+        delegationModels:
+          type: array
+          items:
+            type: string
         delegationTimeoutSeconds:
           type: integer
           format: int32
@@ -5585,6 +5840,14 @@ components:
         id:
           type: string
           format: uuid
+        invitedAgentNames:
+          type: array
+          description: "Names of the agents invited into the case as silent observers,\
+            \ who raise their hand when they spot a risk. Empty when nobody is invited.\
+            \ Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents\
+            \ only."
+          items:
+            type: string
         lastMessageAt:
           type: string
           format: date-time
@@ -5704,6 +5967,7 @@ components:
           - CaseUpdatedEvent
           - SubCaseStartedEvent
           - SubCaseFinishedEvent
+          - MessageDeletedEvent
       required:
       - caseId
       - id
@@ -5746,6 +6010,37 @@ components:
       required:
       - acknowledgedNamespaceRisk
       - externalId
+    CaseHandRaiseItem:
+      type: object
+      properties:
+        agentName:
+          type: string
+          description: Exact name of the agent that raised its hand.
+        raisedAt:
+          type: string
+          format: date-time
+          description: When the hand was first raised.
+        reason:
+          type: string
+          description: "One concise sentence, in the language of the conversation,\
+            \ saying why."
+      required:
+      - agentName
+      - raisedAt
+      - reason
+    CaseInvitedAgentItem:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Description of the agent, read from its configuration. Null\
+            \ when the agent has none, or when it is no longer available in the namespace\
+            \ of the case."
+        name:
+          type: string
+          description: "Exact name of the agent, as in its configuration."
+      required:
+      - name
     CaseModelRequest:
       type: object
       properties:
@@ -6258,6 +6553,11 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          errorCode:
+            type: string
+          httpStatus:
+            type: integer
+            format: int32
           message:
             type: string
       required:
@@ -6917,6 +7217,28 @@ components:
           type: string
       required:
       - type
+    MessageDeletedEvent:
+      allOf:
+      - $ref: "#/components/schemas/CaseEvent"
+      - type: object
+        properties:
+          deletedEventIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+          messageId:
+            type: string
+            format: uuid
+      required:
+      - caseId
+      - deletedEventIds
+      - id
+      - messageId
+      - metadata
+      - namespaceId
+      - timestamp
+      - type
     MessageEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -7058,6 +7380,9 @@ components:
           - PREPARING
           - READY
           - FAILED
+        gitRootPath:
+          type: string
+          description: "Git root expression as saved, possibly starting with {{NAMESPACE_CONFIG_PATH}}"
         lastFetchedAt:
           type: string
           format: date-time
@@ -7065,6 +7390,14 @@ components:
           type: string
         repositoryUrl:
           type: string
+        resolvedGitRootPath:
+          type: string
+          description: Absolute Git root the expression resolves to now. Null when
+            none is set or it cannot be resolved
+        resolvedWorktreesPath:
+          type: string
+          description: Absolute folder that holds the case worktrees (the default
+            when worktreesPath is not set). Null when it cannot be resolved
         serviceAuthSettingId:
           type: string
           format: uuid
@@ -7072,6 +7405,10 @@ components:
           type: string
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: Worktrees folder expression as saved. Null when the default
+            is used
       required:
       - associated
       - autoWorktreeForRootCases
@@ -7080,6 +7417,14 @@ components:
       properties:
         autoWorktreeForRootCases:
           type: boolean
+        gitRootPath:
+          type: string
+          description: "Git root of the main clone of the repository on the server:\
+            \ an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for\
+            \ example {{NAMESPACE_CONFIG_PATH}}/..). Entered by the admin, never computed.\
+            \ Must contain a .git, and contain the namespace's config path when it\
+            \ has one. Without it no new case gets a worktree, even with autoWorktreeForRootCases\
+            \ on."
         mainBranch:
           type: string
         repositoryUrl:
@@ -7098,6 +7443,11 @@ components:
             \ sent. Wins when both are sent."
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: "Folder that holds the case worktrees, same syntax as gitRootPath,\
+            \ never inside the Git root. Defaults to '<parent of the Git root>/<Git\
+            \ root folder name>-worktrees'."
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
@@ -7401,6 +7751,24 @@ components:
       - code
       - field
       - message
+    NotificationDeleteRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - ids
+    NotificationDeleteResult:
+      type: object
+      properties:
+        deleted:
+          type: integer
+          format: int32
+      required:
+      - deleted
     NotificationEntity:
       type: object
       properties:
@@ -7430,6 +7798,10 @@ components:
         readAt:
           type: string
           format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          description: Set when the action asked for was done.
         title:
           type: string
           description: Label of the type; the type id when the type is no longer registered.
@@ -8076,15 +8448,22 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
+        interval:
+          type: integer
+          format: int32
         timeUtc:
           type: string
         unit:
           type: string
           enum:
+          - MINUTE
+          - HOUR
+          - DAY
           - WEEK
           - MONTH
       required:
       - days
+      - interval
       - timeUtc
       - unit
     RewindCaseRequest:
@@ -8218,6 +8597,28 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduledFor:
+          type: string
+          format: date-time
+        scheduledPromptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        trigger:
+          type: string
+      required:
+      - id
+      - scheduledFor
+      - scheduledPromptId
+      - status
+      - trigger
     ScheduledPromptSearchRequest:
       type: object
       properties:
@@ -8613,6 +9014,19 @@ components:
           format: int64
       required:
       - unreadCount
+    UpdateCaseAgentsRequest:
+      type: object
+      properties:
+        agentNames:
+          type: array
+          description: "The complete list of invited agents, by exact name. Replaces\
+            \ the current one: an empty list empties the room. Duplicates are ignored,\
+            \ at most 10 agents, each of them must be available to the caller in the\
+            \ namespace of the case."
+          items:
+            type: string
+      required:
+      - agentNames
     UsageAggregate:
       type: object
       properties:
@@ -8975,3 +9389,10 @@ components:
           type: boolean
       required:
       - acknowledgeSetupReplay
+    YieldFloorRequest:
+      type: object
+      properties:
+        guidance:
+          type: string
+          description: "Optional guidance of the person giving the floor, appended\
+            \ to the message that invites the agent."

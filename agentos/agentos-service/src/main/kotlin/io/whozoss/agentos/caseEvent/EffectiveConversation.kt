@@ -3,6 +3,7 @@ package io.whozoss.agentos.caseEvent
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import java.util.UUID
 
 /**
  * The conversation as it effectively stands, computed from the ordered event log of a case.
@@ -43,3 +44,29 @@ fun List<CaseEvent>.effectiveConversation(): List<CaseEvent> {
 }
 
 private fun CaseEvent.isRerun(): Boolean = this is MessageEvent && actor.role == ActorRole.USER && rerunOf != null
+
+/**
+ * The ids to hard-delete so that deleting [messageId] from this log does not bring hidden history back.
+ *
+ * Deleting a plain message removes only that message. Deleting a re-run message R is different: R is what cut the
+ * replaced message and everything recorded after it out of the effective conversation, so without R they would come
+ * back into it. Those events are invisible today and are deleted with R: the result is [messageId] first, then every
+ * event that would be part of the effective conversation without it and is not part of it now. The computation is
+ * repeated on what is left until nothing comes back: with chained re-runs, deleting the last one would bring back the
+ * previous one, whose own removal would in turn bring back the message it replaced.
+ *
+ * Pure: reads the log, deletes nothing. The log is the whole ordered log of the case (see [effectiveConversation]).
+ */
+fun List<CaseEvent>.eventsToDeleteWith(messageId: UUID): List<UUID> {
+    val visibleNow = effectiveConversation().mapTo(HashSet()) { it.id }
+    val deleted = linkedSetOf(messageId)
+    while (true) {
+        val comingBack =
+            filterNot { it.id in deleted }
+                .effectiveConversation()
+                .filter { it.id !in visibleNow }
+                .map { it.id }
+        if (comingBack.isEmpty()) return deleted.toList()
+        deleted.addAll(comingBack)
+    }
+}

@@ -13,7 +13,9 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
+import java.util.Collections
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
 
@@ -67,6 +69,25 @@ object GitWorktreeTestKit {
         val namespaceId: UUID,
     )
 
+    /**
+     * The bindings of each fixture's provisioner, which say which layout a family uses. Weak, so a fixture's
+     * entry never outlives it.
+     */
+    private val fixtureBindings = Collections.synchronizedMap(WeakHashMap<CaseWorktreeProvisioner, CaseResourceBindingService>())
+
+    /**
+     * Where the worktree of [rootCase] is, as its binding says: the frozen path of a new-layout binding, `repo/` in
+     * the case Exchange otherwise (also when the family has no binding yet). Lets the specs ask after preparing a
+     * family without spelling the layout out, whichever one it uses.
+     */
+    fun CaseWorktreeProvisioner.worktreePath(rootCase: Case): Path {
+        val bindings = checkNotNull(fixtureBindings[this]) { "Not a provisioner built by GitWorktreeTestKit.fixture()" }
+        val binding =
+            bindings.findByRootCaseId(rootCase.id)
+                ?: CaseResourceBinding(rootCaseId = rootCase.id, namespaceId = rootCase.namespaceId, integrationConfigId = UUID.randomUUID())
+        return worktreePath(binding, rootCase)
+    }
+
     fun fixture(): Fixture {
         val mount = Files.createTempDirectory("agentos-mount-")
         val storage = ExchangeStorageService(ExchangeStorageConfigProperties(mountRoot = mount.toString()), listOf(GitMetadataEntries()))
@@ -104,6 +125,7 @@ object GitWorktreeTestKit {
                 setupRunner = WorktreeSetupRunner(gitProperties),
                 clock = Clock.systemUTC(),
             )
+        fixtureBindings[provisioner] = bindings
         return Fixture(storage, provisioner, bindings, namespaceId)
     }
 
@@ -142,6 +164,31 @@ object GitWorktreeTestKit {
             ),
         )
 
+    /**
+     * A binding of the new layout: its worktree is frozen at `<worktreesRoot>/<root case id>`, outside the case
+     * Exchange, as allocation records it. [worktreesRoot] need not exist: preparation creates it.
+     */
+    fun layoutBinding(
+        fixture: Fixture,
+        rootCase: Case,
+        configured: GitRepositorySettings,
+        worktreesRoot: Path,
+        configPathInRepository: String? = null,
+    ): CaseResourceBinding =
+        fixture.bindings.create(
+            CaseResourceBinding(
+                rootCaseId = rootCase.id,
+                namespaceId = fixture.namespaceId,
+                integrationConfigId = configured.configId,
+                settings = configured,
+                worktreePath = worktreesRoot.resolve(rootCase.id.toString()).toString(),
+                configPathInRepository = configPathInRepository,
+            ),
+        )
+
+    /** A worktrees root that does not exist yet, in a fresh temporary directory. */
+    fun freshWorktreesRoot(): Path = Files.createTempDirectory("agentos-worktrees-").resolve("clone-worktrees")
+
     /** Cleanup as the worker runs it once every case of the family has been deleted. */
     fun deletedFamilyLifecycle(f: Fixture, root: Case): GitWorkspaceLifecycleService {
         val removed = root.copy(metadata = root.metadata.copy(removed = true))
@@ -151,7 +198,7 @@ object GitWorktreeTestKit {
         }
         return GitWorkspaceLifecycleService(f.bindings, cases,
             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-            GitExchangeRootResolver(cases, f.bindings, f.storage), f.storage, runner)
+            CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
     }
 
     fun commitIdentity(path: Path) {

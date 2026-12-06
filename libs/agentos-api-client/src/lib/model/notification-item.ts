@@ -19,6 +19,10 @@ export interface NotificationItem {
   id: string
   readAt?: string
   /**
+   * Set when the action asked for was done.
+   */
+  resolvedAt?: string
+  /**
    * Label of the type; the type id when the type is no longer registered.
    */
   title: string

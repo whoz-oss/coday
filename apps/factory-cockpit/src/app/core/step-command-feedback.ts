@@ -27,6 +27,14 @@ export function stepCommandFeedback(stepId: string, error: FactoryApiError, subj
       message: `The submission key already exists with different content. The ${subject} was not resent.`,
     }
   }
+  if (error.code === 'SUB_CASE_RECOVERY_REFUSED') {
+    const reason = error.details?.['reason']
+    return {
+      stepId,
+      kind: 'conflict',
+      message: `Sub-case recovery refused (${typeof reason === 'string' ? reason : 'unknown reason'}). Manual intervention is required.`,
+    }
+  }
   if (error.status === 409) {
     return {
       stepId,

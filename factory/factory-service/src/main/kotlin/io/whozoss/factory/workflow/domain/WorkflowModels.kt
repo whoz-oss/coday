@@ -41,10 +41,10 @@ object WorkflowStatuses {
     const val SKIPPED = "skipped"
 
     /**
-     * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
-     * BLOCKED (its dependants are not launched) but the status is NOT terminal
-     * and NEVER sealed as [FAILED]: the engine routes a Searcher attempt then
-     * re-arms the step as a brand-new attempt.
+     * A step whose authoritative result was `NEEDS_RESEARCH`. The step is BLOCKED (its dependants are not
+     * launched) but the status is NOT terminal and NEVER sealed as [FAILED]. Factory spawns no undeclared agent:
+     * the proof is preserved, then either the definition's `outcomeTransitions.needsResearch.return` replays an
+     * upstream region, or the step waits for the governed human `resume_research`.
      */
     const val NEEDS_RESEARCH = "needs_research"
 
@@ -98,14 +98,32 @@ object WorkflowStatuses {
     fun isTerminal(status: String?): Boolean = status != null && status in TERMINAL
 }
 
-/** Responsibility of a workflow step (`kind` + optional display `name`). */
+/**
+ * Responsibility of a workflow step (`kind` + optional display `name`).
+ *
+ * [model] is an optional AgentOS model override, meaningful on `agent` steps only. It is serialized only when
+ * declared, so a definition without it keeps its historical canonical hash.
+ */
 data class WorkflowStepResponsibility(
     val kind: ResponsibilityKind,
     val name: String? = null,
+    val model: String? = null,
 ) {
     fun toJson(): Map<String, Any?> = buildMap {
         put("kind", kind.wire)
         if (name != null) put("name", name)
+        if (model != null) put("model", model)
+    }
+
+    companion object {
+        /** Reads trusted, already validated persisted data. */
+        fun fromJson(raw: Map<*, *>?): WorkflowStepResponsibility? = raw?.let {
+            WorkflowStepResponsibility(
+                ResponsibilityKind.fromWire(it["kind"] as? String) ?: ResponsibilityKind.AGENT,
+                it["name"] as? String,
+                it["model"] as? String,
+            )
+        }
     }
 }
 
@@ -120,7 +138,25 @@ data class WorkflowStepDefinition(
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
     val outcomeTransitions: OutcomeTransitions? = null,
-)
+) {
+    companion object {
+        /** Rebuilds a step from an already validated projection. */
+        fun fromProjection(raw: Map<*, *>): WorkflowStepDefinition? {
+            val id = raw["id"] as? String ?: return null
+            return WorkflowStepDefinition(
+                id = id,
+                name = raw["name"] as? String ?: id,
+                responsibility = WorkflowStepResponsibility.fromJson(raw["responsibility"] as? Map<*, *>)
+                    ?: WorkflowStepResponsibility(ResponsibilityKind.AGENT),
+                dependsOn = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                contract = WorkflowStepContract.fromJson(raw),
+                decision = WorkflowDecision.parse(raw["decision"]),
+                join = raw["join"] as? String,
+                outcomeTransitions = OutcomeTransitions.parse(raw["outcomeTransitions"]),
+            )
+        }
+    }
+}
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
 data class WorkflowStepContract(
@@ -246,6 +282,8 @@ data class WorkflowStartCommand(
      * `null` = caller without declared-input validation (compatibility start, parent Run fragments).
      */
     val launchInputs: Map<String, Any?>? = null,
+    /** `{ sourceWorkflowId, requestHash }` of a relaunch; null for every other start. */
+    val relaunchOrigin: Map<String, Any?>? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */

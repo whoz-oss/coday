@@ -3,7 +3,6 @@ description: Frontend specialist agent for Angular development - components, des
 modelName: BIG
 integrations:
   FACTORY_WORKER:
-  FILES_NAMESPACE:
   FILES:
   AI:
   MEMORY:

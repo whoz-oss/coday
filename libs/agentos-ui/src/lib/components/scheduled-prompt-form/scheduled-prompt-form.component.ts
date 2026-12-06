@@ -23,6 +23,7 @@ import {
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { catchError, forkJoin, of, Observable } from 'rxjs'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
+import { localTimeHint } from '../../utils/schedule-label'
 
 /**
  * ScheduledPromptFormComponent — full-page create / edit form for a scheduled prompt.
@@ -79,6 +80,7 @@ export class ScheduledPromptFormComponent implements OnInit {
         validators: [Validators.required],
       }),
       days: new FormControl<DayOfWeek[]>([], { nonNullable: true }),
+      interval: new FormControl<number>(1, { nonNullable: true }),
       timeUtc: new FormControl<string>('09:00', {
         nonNullable: true,
         validators: [Validators.required, Validators.pattern(/^([01]\d|2[0-3]):[0-5]\d$/)],
@@ -106,7 +108,14 @@ export class ScheduledPromptFormComponent implements OnInit {
         validators: [jsonValidator],
       }),
     },
-    { validators: [endDateRequiredValidator, occurrenceCountRequiredValidator, daysRequiredForWeekValidator] }
+    {
+      validators: [
+        endDateRequiredValidator,
+        occurrenceCountRequiredValidator,
+        daysRequiredForWeekValidator,
+        intervalRangeValidator,
+      ],
+    }
   )
 
   protected get nameControl() {
@@ -129,6 +138,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   }
   protected get timeUtcControl() {
     return this.form.controls.timeUtc
+  }
+  protected get intervalControl() {
+    return this.form.controls.interval
   }
   protected get startDateControl() {
     return this.form.controls.startDate
@@ -166,6 +178,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   protected readonly SchedulerEndType = SchedulerEndType
 
   protected readonly schedulerUnits: { value: SchedulerUnit; label: string }[] = [
+    { value: SchedulerUnit.MINUTE, label: 'Minute(s)' },
+    { value: SchedulerUnit.HOUR, label: 'Hour(s)' },
+    { value: SchedulerUnit.DAY, label: 'Day(s)' },
     { value: SchedulerUnit.WEEK, label: 'Week(s)' },
     { value: SchedulerUnit.MONTH, label: 'Month(s)' },
   ]
@@ -181,9 +196,39 @@ export class ScheduledPromptFormComponent implements OnInit {
   ).map(([value, label]) => ({ value, label }))
 
   private readonly unitSignal = toSignal(this.unitControl.valueChanges.pipe(startWith(this.unitControl.value)))
+  private readonly timeUtcSignal = toSignal(this.timeUtcControl.valueChanges.pipe(startWith(this.timeUtcControl.value)))
+  private readonly startDateSignal = toSignal(
+    this.startDateControl.valueChanges.pipe(startWith(this.startDateControl.value))
+  )
   private readonly endTypeSignal = toSignal(this.endTypeControl.valueChanges.pipe(startWith(this.endTypeControl.value)))
 
   protected readonly showDayFilter = computed(() => this.unitSignal() === SchedulerUnit.WEEK)
+  /** MINUTE, HOUR and DAY repeat every N units; WEEK and MONTH are always every 1. */
+  protected readonly showInterval = computed(() => FIXED_PERIOD_UNITS.includes(this.unitSignal() as SchedulerUnit))
+  /** Word after the interval field: "minute(s)", "hour(s)" or "day(s)". */
+  protected readonly intervalUnitWord = computed(() => {
+    switch (this.unitSignal()) {
+      case SchedulerUnit.MINUTE:
+        return 'minute(s)'
+      case SchedulerUnit.HOUR:
+        return 'hour(s)'
+      default:
+        return 'day(s)'
+    }
+  })
+  /** Upper bound of the interval for the selected unit, as accepted by the backend. */
+  protected readonly intervalMax = computed(() => INTERVAL_MAX[this.unitSignal() as SchedulerUnit] ?? 1)
+  /** MINUTE and HOUR only use the time as the anchor of the first run, on the start date. */
+  protected readonly timeHint = computed(() => {
+    const unit = this.unitSignal()
+    return unit === SchedulerUnit.MINUTE || unit === SchedulerUnit.HOUR
+      ? 'Time of the first run on the start date (UTC).'
+      : null
+  })
+  /** The UTC time of the form, in the time zone of the browser: the form asks for UTC, people think local. */
+  protected readonly localTimeHint = computed(() =>
+    localTimeHint(this.timeUtcSignal() ?? '', this.startDateSignal() ?? '')
+  )
   protected readonly showEndDate = computed(() => this.endTypeSignal() === SchedulerEndType.ON_DATE)
   protected readonly showOccurrenceCount = computed(() => this.endTypeSignal() === SchedulerEndType.OCCURRENCES)
 
@@ -259,6 +304,7 @@ export class ScheduledPromptFormComponent implements OnInit {
       if (startDay) this.daysControl.setValue([startDay])
     }
     this.timeUtcControl.setValue(def.recurrence.timeUtc)
+    this.intervalControl.setValue(def.recurrence.interval ?? 1)
     this.startDateControl.setValue(def.planning.startDate)
     this.endTypeControl.setValue(def.planning.endType)
     this.endDateControl.setValue(def.planning.endDate ?? null)
@@ -308,6 +354,7 @@ export class ScheduledPromptFormComponent implements OnInit {
       recurrence: {
         unit: this.unitControl.value,
         days: this.unitControl.value === SchedulerUnit.WEEK ? this.daysControl.value : [],
+        interval: this.showInterval() ? this.intervalControl.value : 1,
         timeUtc: this.timeUtcControl.value,
       },
       planning: {
@@ -384,6 +431,26 @@ function daysRequiredForWeekValidator(group: AbstractControl): ValidationErrors 
   const days = group.get('days')?.value as DayOfWeek[] | null | undefined
   if (unit === SchedulerUnit.WEEK && (!days || days.length === 0)) {
     return { daysRequired: true }
+  }
+  return null
+}
+
+/** Units that repeat every N units, anchored on the start date and the time. */
+const FIXED_PERIOD_UNITS: SchedulerUnit[] = [SchedulerUnit.MINUTE, SchedulerUnit.HOUR, SchedulerUnit.DAY]
+
+/** Largest interval the backend accepts per unit (the smallest is 1). */
+const INTERVAL_MAX: Partial<Record<SchedulerUnit, number>> = {
+  [SchedulerUnit.MINUTE]: 59,
+  [SchedulerUnit.HOUR]: 23,
+  [SchedulerUnit.DAY]: 31,
+}
+
+function intervalRangeValidator(group: AbstractControl): ValidationErrors | null {
+  const unit = group.get('unit')?.value as SchedulerUnit | undefined
+  const interval = group.get('interval')?.value as number | null | undefined
+  const max = unit ? INTERVAL_MAX[unit] : undefined
+  if (max !== undefined && (!Number.isInteger(interval) || (interval as number) < 1 || (interval as number) > max)) {
+    return { intervalOutOfRange: true }
   }
   return null
 }

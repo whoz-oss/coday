@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -257,6 +258,8 @@ class CaseController(
                     // modelName is not changed here for the same reason. See setModel.
                     // summary and summaryMessageCount are not changed here either: they belong to
                     // CaseSummaryService, a client cannot overwrite them.
+                    // invitedAgentNames is not changed here either: see PUT /api/cases/{caseId}/agents
+                    // (CaseAgentRoomController), which validates the agents.
                 )
             }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
@@ -432,6 +435,25 @@ class CaseController(
         return rewound.withCallerMeta(userId)
     }
 
+    /**
+     * DELETE /api/cases/{caseId}/messages/{eventId}: hard-delete one message of an idle case.
+     *
+     * Additive: it is not part of [CaseApi], whose abstract methods would break its external implementers. A user
+     * message can only be deleted by its author (403 otherwise); see [CaseService.deleteMessage] for the other
+     * statuses (404, 400, 409).
+     */
+    @Operation(summary = "Delete a message", description = "Hard-deletes one message of an idle case.")
+    @DeleteMapping("/{caseId}/messages/{eventId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun deleteMessage(
+        @PathVariable caseId: UUID,
+        @PathVariable eventId: UUID,
+    ) {
+        logger.info { "Deleting message $eventId of case: $caseId" }
+        caseService.deleteMessage(caseId, eventId, userService.getCurrentUser().id.toString())
+    }
+
     /** POST /api/cases/{caseId}/read — record that the current user has read this case. Returns the updated case. */
     @PostMapping("/{caseId}/read", consumes = [MediaType.APPLICATION_JSON_VALUE, MediaType.ALL_VALUE])
     @ResponseStatus(HttpStatus.OK)
@@ -538,6 +560,7 @@ internal fun toDto(entity: Case) =
         reasoningEffort = entity.reasoningEffort,
         modelName = entity.modelName,
         summary = entity.summary,
+        invitedAgentNames = entity.invitedAgentNames,
         created = entity.metadata.created,
         modified = entity.metadata.modified,
         // lastMessageAt is not stored on Case — it is resolved at list time by

@@ -65,12 +65,15 @@ class NamespaceCreationLockSpec : StringSpec({
                 return persisted.save(entity)
             }
         }
-        val settings = GitRepositorySettings(UUID.randomUUID(), namespaceId, "https://forge.example/repo.git", "main", UUID.randomUUID(), true, null)
+        val settings = GitRepositorySettings(
+            UUID.randomUUID(), namespaceId, "https://forge.example/repo.git", "main", UUID.randomUUID(), true, null,
+            gitRootPath = "/srv/clone",
+        )
         val bindings = InMemoryCaseResourceBindingService()
         val provisioning = GitCaseWorkspaceProvisioning(mockk {
-            every { automationEnabled(namespaceId) } returns true
+            every { worktreeAutomation(namespaceId) } returns WorktreeAutomation.ENABLED
             every { findAutomaticSettings(namespaceId) } returns settings
-        }, bindings, mockk { every { isAvailable() } returns true }, workerOn())
+        }, bindings, mockk { every { isAvailable() } returns true }, workerOn(), mockk { every { findById(namespaceId) } returns null })
         val observed = object : CaseWorkspaceProvisioning by provisioning {
             override fun <T> aroundCreation(case: Case, worktree: Boolean?, action: () -> T): T {
                 enteredCreation.countDown()
@@ -84,7 +87,7 @@ class NamespaceCreationLockSpec : StringSpec({
             caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true),
             caseWorkspaceProvisioning = observed,
         )
-        val policy = GitRepositoryConfigPolicy(mockk(), mockk(), mockk(), mockk(), mockk())
+        val policy = GitRepositoryConfigPolicy(mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
         val config = IntegrationConfig(namespaceId = namespaceId, name = "git", integrationType = GitRepositoryIntegration.TYPE)
         val executor = Executors.newFixedThreadPool(2)
         try {
