@@ -7,6 +7,7 @@ import io.whozoss.factory.adapter.agentos.ObservationEscalationPolicy
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.stepCaseTitle
 import io.whozoss.factory.adapter.agentos.rootCaseTitle
+import io.whozoss.factory.adapter.agentos.shortStepName
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -249,10 +250,14 @@ class CapabilityExecutionService(
         if (parentRunIdOf(instance) != null ||
             !projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE } ||
             durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, step.id) != null) return
-        val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
+        val entryStep = requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        val entry = entryStep?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
+        // Same rule as the run title and the binding title (R7); the generic fallbacks only apply without any title.
+        val rootTitle = instance?.instance?.let { rootCaseTitle(it, entryStep?.name) }
+            ?: instance?.instance?.get("title") as? String ?: workflowId
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            rootTitle, resolveExternalUserId(scope, instance),
             modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
@@ -2173,6 +2178,8 @@ class CapabilityExecutionService(
                 "EXECUTION_GENERATION_FENCED"
             }
         }
+        val entryStepOfWorkflow = requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        val isRootCase = reservation.parentCaseId == null && step.id == entryStepOfWorkflow?.id
         val binding = TrustedCaseBinding(
             caseId = reservation.caseId,
             namespaceId = namespaceId,
@@ -2180,15 +2187,13 @@ class CapabilityExecutionService(
             // The entry-agent/root case retains its workflow title. Child cases
             // use the step label and persisted attempt number; recovery never
             // updates an existing AgentOS case.
-            title = if (reservation.parentCaseId == null && step.id == requireSingleEntryAgentStep(
-                    scope, namespaceId, workflowId,
-                )?.id
-            ) {
+            title = if (isRootCase) {
                 val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)?.instance
-                instance?.let { rootCaseTitle(it) }
+                instance?.let { rootCaseTitle(it, entryStepOfWorkflow?.name) }
             } else {
                 stepCaseTitle(stepLabel = step.name, attemptNumber = persistedAttempt.attemptNumber)
             },
+            stepTitleBase = if (isRootCase) null else shortStepName(step.name).takeIf { it.isNotBlank() },
             attemptId = reservation.attemptId,
             capabilityToken = reservation.capabilityToken,
             agentName = agentId,

@@ -38,6 +38,50 @@ class CreateWorkflowRunServiceTest {
     }
 
     @Test
+    fun `run title follows the shared root title rule and is left blank for the start use case when nothing is given`() {
+        val titles = mutableListOf<String>()
+        every { workflowService.start(any(), any(), any(), any(), any()) } answers {
+            titles.add(thirdArg<io.whozoss.factory.workflow.domain.WorkflowStartCommand>().title)
+            WorkflowHttpResult(201, emptyMap<String, Any?>())
+        }
+        fun create(title: String?, request: String?, ticket: String?) = service.create(
+            scope, "ns-a", "actor", null,
+            CreateWorkflowRunService.Command(
+                "delivery", title, request,
+                parameters = ticket?.let { mapOf("ticket" to it) } ?: emptyMap(),
+                idempotencyKey = "key-a",
+            ),
+            null,
+        )
+
+        create("My title", "Do it", "#12")
+        create(null, "Do it", "#12")
+        create(null, null, "#12")
+        create(null, "Do it", null)
+        // #1954: an unrecognised ticket is kept as typed.
+        create(null, null, "github issue 1909")
+        // Nothing at all: blank here, WorkflowService.start resolves the entry step name once the definition is pinned.
+        create(null, null, null)
+
+        assertThat(titles).containsExactly("My title", "#12 Do it", "#12", "Do it", "github issue 1909", "")
+    }
+
+    @Test
+    fun `the response carries the effective persisted title`() {
+        every { workflowService.start(any(), any(), any(), any(), any()) } returns
+            WorkflowHttpResult(201, mapOf("instance" to mapOf("title" to "Technical assessment")))
+
+        val result = service.create(
+            scope, "ns-a", "actor", null,
+            CreateWorkflowRunService.Command("delivery", null, null, idempotencyKey = "key-a"),
+            null,
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        assertThat((result.data as Map<String, Any?>)["title"]).isEqualTo("Technical assessment")
+    }
+
+    @Test
     fun `create and relaunch identity domains are independent`() {
         for (key in listOf("k", "relaunch:source:k")) {
             val create = service.workflowIdFor(scope, "ns-a", RunIdentity.Create, key)

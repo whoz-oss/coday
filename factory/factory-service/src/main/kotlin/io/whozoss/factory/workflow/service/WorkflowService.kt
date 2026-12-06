@@ -4,6 +4,8 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.CaseEventView
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.adapter.agentos.entryAgentStepName
+import io.whozoss.factory.adapter.agentos.shortStepName
 import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
@@ -455,7 +457,7 @@ class WorkflowService(
         }
         // Create-run parameters are validated against the PINNED definition (new and replayed runs alike: the pin is
         // the same, so is the verdict). The normalized values replace the raw ones; `ticket` travels as `command.ticket`.
-        val effectiveCommand = command.launchInputs?.let { raw ->
+        val validatedCommand = command.launchInputs?.let { raw ->
             val declared = WorkflowLaunchInputs.declaredInputs(definitionRecord.definition)
             command.copy(launchInputs = WorkflowLaunchInputs.validate(declared, raw) - WorkflowLaunchInputs.TICKET)
         } ?: command
@@ -470,6 +472,16 @@ class WorkflowService(
             steps = definitionRecord.toPolicyDefinition().steps,
             executionPolicy = executionPolicy,
         )
+        // A run launched with nothing to name it (blank title) is named after its entry step, once the pinned
+        // definition is known, else after its type. Replays resolve the same pinned definition: same title, same hash.
+        val effectiveCommand = if (validatedCommand.title.isBlank()) {
+            validatedCommand.copy(
+                title = entryAgentStepName(definitionInput.steps)?.let(::shortStepName)?.takeIf { it.isNotBlank() }
+                    ?: readableFallbackTitle(definitionRecord.workflowType),
+            )
+        } else {
+            validatedCommand
+        }
         if (existing != null) {
             if (existing.status != "active") throw workflowException(WorkflowErrorCodes.WORKFLOW_REMOVED)
             // Historical instances have no explicit-title marker in their stored hash.
@@ -521,6 +533,12 @@ class WorkflowService(
             ) + publicInstanceSnapshot(record),
         )
     }
+
+    /** Last-resort run title when nothing names the run and its definition has no entry step name. */
+    private fun readableFallbackTitle(workflowType: String): String =
+        workflowType.replace('-', ' ').replace('_', ' ').trim()
+            .ifBlank { "workflow run" }
+            .replaceFirstChar { it.uppercase() }
 
     private fun submitCreatedWorkflow(
         scope: TenantScope,
