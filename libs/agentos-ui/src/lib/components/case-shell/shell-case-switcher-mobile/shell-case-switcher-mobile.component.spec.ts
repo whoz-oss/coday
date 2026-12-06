@@ -54,6 +54,13 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     expect(root(fixture).querySelector('.case-drawer-compact')).toBeNull()
   })
 
+  it('puts the shared case drawer in touch mode: its host carries the touch class', () => {
+    const fixture = mount([makeCase('a')])
+
+    expect(drawerOf(fixture).touch()).toBe(true)
+    expect(root(fixture).querySelector('agentos-case-drawer')?.classList).toContain('case-drawer--touch')
+  })
+
   it('nests a sub-case under its parent instead of listing it as a top-level row', () => {
     const fixture = mount([makeCase('parent'), makeCase('child', { parentCaseId: 'parent' })])
 

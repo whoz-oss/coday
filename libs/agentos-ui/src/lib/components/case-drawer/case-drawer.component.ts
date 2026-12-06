@@ -14,6 +14,7 @@ import {
   ViewChild,
 } from '@angular/core'
 import { NgTemplateOutlet } from '@angular/common'
+import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
@@ -53,10 +54,17 @@ export interface CaseTreeItem extends CaseListItem {
  */
 @Component({
   selector: 'agentos-case-drawer',
-  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent],
+  imports: [
+    NgTemplateOutlet,
+    CaseStatusGlyphComponent,
+    CaseGitBadgeComponent,
+    ConfirmDialogComponent,
+    KebabMenuComponent,
+  ],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.case-drawer--touch]': 'touch()' },
 })
 export class CaseDrawerComponent {
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -65,6 +73,11 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /**
+   * Touch layout (burger drawer below 900px): 44px rows and chevrons, statuses always shown, actions behind
+   * one '⋯' menu with confirmations. The desktop sidebar leaves it off.
+   */
+  readonly touch = input<boolean>(false)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -381,28 +394,94 @@ export class CaseDrawerComponent {
     this.renameError.set(null)
   }
 
-  /**
-   * @internal Used by tests via component['menuItemsFor']
-   * Kept for backward-compat with existing specs.
-   */
-  protected menuItemsFor(node: CaseTreeItem): Array<{ key: string; label: string; variant?: string }> {
-    const items: Array<{ key: string; label: string; variant?: string }> = []
-    if (node.canStar) {
-      items.push({ key: 'star', label: node.favorite ? 'Remove from favorites' : 'Add to favorites' })
-    }
-    if (node.canDelete) {
-      items.push({ key: 'delete', label: 'Delete', variant: 'danger' })
-    }
-    return items
-  }
+  // ---------------------------------------------------------------------------
+  // Touch mode: one '⋯' menu per row
+  // ---------------------------------------------------------------------------
+
+  /** Stop or delete waiting for the user's confirmation (touch mode), null while no dialog is open. */
+  protected readonly pendingConfirm = signal<{ kind: 'stop' | 'delete'; id: string; name: string } | null>(null)
+
+  protected readonly pendingConfirmTitle = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop this case?' : 'Delete this case?'
+  )
+
+  protected readonly pendingConfirmMessage = computed(() => {
+    const pending = this.pendingConfirm()
+    if (!pending) return ''
+    return pending.kind === 'stop'
+      ? 'The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards.'
+      : `"${pending.name}" and its history will be deleted. This cannot be undone.`
+  })
+
+  protected readonly pendingConfirmLabel = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop case' : 'Delete case'
+  )
 
   /**
-   * @internal Used by tests via component['onMenuAction']
-   * Kept for backward-compat with existing specs.
+   * Items of the '⋯' menu of a row, following the gating of the inline buttons of the desktop row. Stop and delete
+   * come last, behind a separator, as danger items.
    */
-  protected onMenuAction(node: CaseTreeItem, action: string): void {
-    if (action === 'star' && node.canStar) this.onStarToggled(node)
-    if (action === 'delete') this.onDeleteRequested(node.id)
+  protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
+    const track = (key: string) => `CaseDrawer-${key}_${node.id}`
+    const safe: KebabMenuItem[] = []
+    if (node.canCreateSubCase) {
+      safe.push({ key: 'subCase', label: 'Create sub-case', icon: 'add_comment', track: track('subCase') })
+    }
+    if (node.canStar) {
+      safe.push({
+        key: 'star',
+        label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
+        icon: node.favorite ? 'star' : 'star_border',
+        track: track('star'),
+      })
+    }
+    if (node.canRename) {
+      safe.push({ key: 'rename', label: 'Rename', icon: 'drive_file_rename_outline', track: track('rename') })
+    }
+    const ended = node.status === CaseStatusEventStatusEnum.KILLED || node.status === CaseStatusEventStatusEnum.ERROR
+    const danger: KebabMenuItem[] = []
+    if (node.canDelete && !ended) {
+      danger.push({ key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', track: track('stop') })
+    }
+    if (node.canDelete) {
+      danger.push({ key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger', track: track('delete') })
+    }
+    const separator: KebabMenuItem[] =
+      safe.length > 0 && danger.length > 0 ? [{ key: 'sep', label: '', variant: 'separator' }] : []
+    return [...safe, ...separator, ...danger]
+  }
+
+  /** Handles an entry of the '⋯' menu. Stop and delete only ask for confirmation: see [onConfirmPending]. */
+  protected onMenuAction(node: CaseTreeItem, key: string): void {
+    switch (key) {
+      case 'subCase':
+        if (node.canCreateSubCase) this.subCaseCreateRequested.emit(node.id)
+        break
+      case 'star':
+        if (node.canStar) this.onStarToggled(node)
+        break
+      case 'rename':
+        if (node.canRename) this.startRename(node)
+        break
+      case 'stop':
+        if (node.canDelete) this.pendingConfirm.set({ kind: 'stop', id: node.id, name: node.name })
+        break
+      case 'delete':
+        if (node.canDelete) this.pendingConfirm.set({ kind: 'delete', id: node.id, name: node.name })
+        break
+    }
+  }
+
+  protected onConfirmPending(): void {
+    const pending = this.pendingConfirm()
+    this.pendingConfirm.set(null)
+    if (!pending) return
+    if (pending.kind === 'stop') this.onKillRequested(pending.id)
+    else this.onDeleteRequested(pending.id)
+  }
+
+  protected onCancelPending(): void {
+    this.pendingConfirm.set(null)
   }
 
   protected onStarToggled(item: CaseListItem): void {

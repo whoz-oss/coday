@@ -234,20 +234,23 @@ describe('CaseDrawerComponent', () => {
     expect(component['rootItems']()[0].groupKey).toBe('older')
   })
 
-  it('builds overflow-menu items: star toggle, and delete only when the caller may delete', () => {
+  it('builds overflow-menu items: create sub-case, star, rename, then stop and delete behind a separator', () => {
     const component = makeComponent()
 
     const admin = component['menuItemsFor'](adminNode())
-    expect(admin.map((i) => i.key)).toEqual(['star', 'delete'])
-    expect(admin[0].label).toBe('Add to favorites')
+    expect(admin.map((i) => i.key)).toEqual(['subCase', 'star', 'rename', 'sep', 'stop', 'delete'])
+    expect(admin.find((i) => i.key === 'star')?.label).toBe('Add to favorites')
+    expect(admin.find((i) => i.key === 'sep')?.variant).toBe('separator')
+    expect(admin.find((i) => i.key === 'stop')?.variant).toBe('danger')
     expect(admin.find((i) => i.key === 'delete')?.variant).toBe('danger')
+    expect(admin.find((i) => i.key === 'delete')?.label).toBe('Delete case')
 
-    const favMember = component['menuItemsFor'](memberNode({ favorite: true }))
+    const favMember = component['menuItemsFor'](memberNode({ favorite: true, canCreateSubCase: false }))
     expect(favMember.map((i) => i.key)).toEqual(['star'])
     expect(favMember[0].label).toBe('Remove from favorites')
   })
 
-  it('dispatches overflow-menu actions to star and delete', () => {
+  it('dispatches overflow-menu actions: star emits, delete only asks for a confirmation', () => {
     const component = makeComponent()
     const stars: Array<{ id: string; starred: boolean }> = []
     const deletes: string[] = []
@@ -259,6 +262,10 @@ describe('CaseDrawerComponent', () => {
     component['onMenuAction'](node, 'delete')
 
     expect(stars).toEqual([{ id: 'case-1', starred: true }])
+    expect(deletes).toEqual([])
+
+    component['onConfirmPending']()
+
     expect(deletes).toEqual(['case-1'])
   })
 
@@ -317,7 +324,279 @@ describe('CaseDrawerComponent', () => {
       component['onMenuAction'](adminNode({ canStar: false }), 'star')
 
       expect(stars).toEqual([])
-      expect(component['menuItemsFor'](adminNode({ canStar: false })).map((i) => i.key)).toEqual(['delete'])
+      expect(component['menuItemsFor'](adminNode({ canStar: false })).map((i) => i.key)).toEqual([
+        'subCase',
+        'rename',
+        'sep',
+        'stop',
+        'delete',
+      ])
+    })
+  })
+
+  // Touch mode (burger drawer below 900px): 44px targets and one '⋯' menu per row. Without the input, the
+  // drawer is the desktop one, which every other spec of this file guards.
+  describe('touch mode', () => {
+    const mk = (id: string, extra: Record<string, unknown> = {}): Case =>
+      ({
+        id,
+        namespaceId: 'ns',
+        title: `Title ${id}`,
+        role: CaseRoleEnum.ADMIN,
+        status: 'IDLE',
+        ...extra,
+      }) as unknown as Case
+    const CASE_A = mk('a')
+
+    function touchRef(cases: Case[], touch = true): ComponentRef<CaseDrawerComponent> {
+      const ref = makeComponentRef(cases)
+      ref.setInput('touch', touch)
+      render(ref)
+      return ref
+    }
+
+    const trigger = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+      host(ref).querySelector<HTMLButtonElement>(`[data-track="CaseDrawer-menu_${id}"]`)
+
+    /** Opens the menu of a row: its panel is in the CDK overlay, outside the host. */
+    function openMenu(ref: ComponentRef<CaseDrawerComponent>, id: string): void {
+      trigger(ref, id)!.click()
+      render(ref)
+    }
+
+    const menuItem = (key: string, id: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-track="CaseDrawer-${key}_${id}"]`)
+
+    describe('desktop guard', () => {
+      it('keeps the hover actions and renders no menu without the touch input', () => {
+        const ref = touchRef([CASE_A], false)
+
+        expect(host(ref).classList).not.toContain('case-drawer--touch')
+        expect(host(ref).querySelector('.case-tree-node__actions')).not.toBeNull()
+        expect(host(ref).querySelector('ds-kebab-menu')).toBeNull()
+      })
+    })
+
+    describe('rendering', () => {
+      it('marks the host, drops the hover actions and gives each admin row one named trigger', () => {
+        const ref = touchRef([CASE_A, mk('b')])
+
+        expect(host(ref).classList).toContain('case-drawer--touch')
+        expect(host(ref).querySelector('.case-tree-node__actions')).toBeNull()
+        expect(host(ref).querySelectorAll('.case-tree-node__row')).toHaveLength(2)
+        expect(host(ref).querySelectorAll('ds-kebab-menu')).toHaveLength(2)
+        expect(trigger(ref, 'a')!.getAttribute('aria-label')).toBe('Actions for Title a')
+        expect(trigger(ref, 'b')!.getAttribute('aria-label')).toBe('Actions for Title b')
+      })
+
+      it('keeps the status label on every row', () => {
+        const ref = touchRef([CASE_A, mk('b', { status: 'RUNNING' })])
+
+        const labels = Array.from(host(ref).querySelectorAll('.case-tree-node__status-label')).map((n) =>
+          n.textContent?.trim()
+        )
+        expect(labels.sort()).toEqual(['idle', 'running'])
+      })
+
+      it('renders no trigger on a case with no role, which can still be opened', () => {
+        const noRole = { id: 'n', namespaceId: 'ns', title: 'Not mine' } as unknown as Case
+        const ref = touchRef([noRole])
+        const selected: string[] = []
+        ref.instance.caseSelected.subscribe((id) => selected.push(id))
+
+        expect(ref.instance['menuItemsFor'](ref.instance['rootItems']()[0])).toEqual([])
+        expect(host(ref).querySelector('ds-kebab-menu')).toBeNull()
+
+        host(ref).querySelector<HTMLButtonElement>('.case-tree-node__select')!.click()
+        expect(selected).toEqual(['n'])
+      })
+    })
+
+    describe('menu content', () => {
+      it('lists the actions of an admin root, with stop and delete as danger items behind a separator', () => {
+        const ref = touchRef([CASE_A])
+        openMenu(ref, 'a')
+
+        const items = Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-panel [role="menuitem"]'))
+        expect(items.map((i) => i.getAttribute('data-track'))).toEqual([
+          'CaseDrawer-subCase_a',
+          'CaseDrawer-star_a',
+          'CaseDrawer-rename_a',
+          'CaseDrawer-stop_a',
+          'CaseDrawer-delete_a',
+        ])
+        expect(document.querySelectorAll('.mat-mdc-menu-panel mat-divider')).toHaveLength(1)
+        expect(menuItem('stop', 'a')!.getAttribute('data-variant')).toBe('danger')
+        expect(menuItem('delete', 'a')!.getAttribute('data-variant')).toBe('danger')
+        expect(menuItem('star', 'a')!.textContent).toContain('Add to favorites')
+      })
+
+      it.each(['KILLED', 'ERROR'])('offers no stop on a %s case', (status) => {
+        const items = makeComponent()['menuItemsFor'](adminNode({ status }))
+
+        expect(items.map((i) => i.key)).toEqual(['subCase', 'star', 'rename', 'sep', 'delete'])
+      })
+
+      it('offers no sub-case on a child case', () => {
+        const ref = touchRef([mk('p'), mk('c', { parentCaseId: 'p' })], true)
+        const child = ref.instance['rootItems']()[0].children[0]
+
+        const keys = ref.instance['menuItemsFor'](child).map((i) => i.key)
+
+        expect(keys).toEqual(['star', 'rename', 'sep', 'stop', 'delete'])
+      })
+
+      it('offers the star only to a member, with no separator', () => {
+        const ref = touchRef([mk('m', { role: CaseRoleEnum.MEMBER })])
+        const member = ref.instance['rootItems']()[0]
+
+        expect(ref.instance['menuItemsFor'](member).map((i) => i.key)).toEqual(['star'])
+      })
+
+      it('offers to remove a favorite from the favorites', () => {
+        const ref = touchRef([mk('f', { favorite: true })])
+        const fav = ref.instance['rootItems']()[0]
+
+        expect(ref.instance['menuItemsFor'](fav).find((i) => i.key === 'star')?.label).toBe('Remove from favorites')
+      })
+    })
+
+    describe('actions', () => {
+      it('does not select the case when the trigger is tapped', () => {
+        const ref = touchRef([CASE_A])
+        const selected: string[] = []
+        ref.instance.caseSelected.subscribe((id) => selected.push(id))
+
+        openMenu(ref, 'a')
+
+        expect(selected).toEqual([])
+      })
+
+      it('emits starToggled with the opposite state', () => {
+        const ref = touchRef([CASE_A])
+        const stars: Array<{ id: string; starred: boolean }> = []
+        ref.instance.starToggled.subscribe((e) => stars.push(e))
+        openMenu(ref, 'a')
+
+        menuItem('star', 'a')!.click()
+
+        expect(stars).toEqual([{ id: 'a', starred: true }])
+      })
+
+      it('emits subCaseCreateRequested for the parent, without selecting it', () => {
+        const ref = touchRef([CASE_A])
+        const created: string[] = []
+        const selected: string[] = []
+        ref.instance.subCaseCreateRequested.subscribe((id) => created.push(id))
+        ref.instance.caseSelected.subscribe((id) => selected.push(id))
+        openMenu(ref, 'a')
+
+        menuItem('subCase', 'a')!.click()
+
+        expect(created).toEqual(['a'])
+        expect(selected).toEqual([])
+      })
+
+      const dialog = (ref: ComponentRef<CaseDrawerComponent>) => host(ref).querySelector('[role="dialog"]')
+      const confirmButton = (ref: ComponentRef<CaseDrawerComponent>) =>
+        host(ref).querySelector<HTMLButtonElement>('.ds-confirm-dialog__button--confirm')!
+      const cancelButton = (ref: ComponentRef<CaseDrawerComponent>) =>
+        host(ref).querySelector<HTMLButtonElement>('.ds-confirm-dialog__button--cancel')!
+
+      it('asks before stopping, then emits killRequested once on confirm', () => {
+        const ref = touchRef([CASE_A])
+        const killed: string[] = []
+        ref.instance.killRequested.subscribe((id) => killed.push(id))
+        openMenu(ref, 'a')
+
+        menuItem('stop', 'a')!.click()
+        render(ref)
+
+        expect(dialog(ref)?.getAttribute('aria-label')).toBe('Stop this case?')
+        expect(killed).toEqual([])
+
+        confirmButton(ref).click()
+        render(ref)
+
+        expect(killed).toEqual(['a'])
+        expect(dialog(ref)).toBeNull()
+      })
+
+      it('emits nothing when the stop is cancelled', () => {
+        const ref = touchRef([CASE_A])
+        const killed: string[] = []
+        ref.instance.killRequested.subscribe((id) => killed.push(id))
+        openMenu(ref, 'a')
+        menuItem('stop', 'a')!.click()
+        render(ref)
+
+        cancelButton(ref).click()
+        render(ref)
+
+        expect(killed).toEqual([])
+        expect(dialog(ref)).toBeNull()
+      })
+
+      it('asks before deleting, then emits deleteRequested once on confirm', () => {
+        const ref = touchRef([CASE_A])
+        const deleted: string[] = []
+        ref.instance.deleteRequested.subscribe((id) => deleted.push(id))
+        openMenu(ref, 'a')
+
+        menuItem('delete', 'a')!.click()
+        render(ref)
+
+        expect(dialog(ref)?.getAttribute('aria-label')).toBe('Delete this case?')
+        expect(dialog(ref)?.textContent).toContain('"Title a" and its history will be deleted')
+        expect(deleted).toEqual([])
+
+        confirmButton(ref).click()
+        render(ref)
+
+        expect(deleted).toEqual(['a'])
+        expect(dialog(ref)).toBeNull()
+      })
+
+      it('emits nothing when the delete is cancelled, and the row stays', () => {
+        const ref = touchRef([CASE_A])
+        const deleted: string[] = []
+        ref.instance.deleteRequested.subscribe((id) => deleted.push(id))
+        openMenu(ref, 'a')
+        menuItem('delete', 'a')!.click()
+        render(ref)
+
+        cancelButton(ref).click()
+        render(ref)
+
+        expect(deleted).toEqual([])
+        expect(dialog(ref)).toBeNull()
+        expect(trigger(ref, 'a')).not.toBeNull()
+      })
+    })
+
+    // The menu gives the focus back to its trigger when it closes: the editor must keep the one it takes.
+    describe('rename from the menu', () => {
+      it('opens the editor focused, hides the trigger while editing and brings it back after', fakeAsync(() => {
+        const ref = touchRef([CASE_A])
+        openMenu(ref, 'a')
+
+        menuItem('rename', 'a')!.click()
+        render(ref)
+        flush()
+
+        const input = host(ref).querySelector<HTMLInputElement>('.case-tree-node__name-input')
+        expect(input).not.toBeNull()
+        expect(document.activeElement).toBe(input)
+        expect(ref.instance['editingCaseId']()).toBe('a')
+        expect(trigger(ref, 'a')).toBeNull()
+
+        input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+        render(ref)
+        flush()
+
+        expect(ref.instance['editingCaseId']()).toBeNull()
+        expect(trigger(ref, 'a')).not.toBeNull()
+      }))
     })
   })
 
