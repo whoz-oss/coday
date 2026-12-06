@@ -16,6 +16,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
+import { KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 
 /**
@@ -53,10 +54,11 @@ export interface CaseTreeItem extends CaseListItem {
  */
 @Component({
   selector: 'agentos-case-drawer',
-  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent],
+  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent, KebabMenuComponent],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.case-drawer--mobile]': 'mobile()' },
 })
 export class CaseDrawerComponent {
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -65,6 +67,8 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
+  readonly mobile = input<boolean>(false)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -381,28 +385,60 @@ export class CaseDrawerComponent {
     this.renameError.set(null)
   }
 
-  /**
-   * @internal Used by tests via component['menuItemsFor']
-   * Kept for backward-compat with existing specs.
-   */
-  protected menuItemsFor(node: CaseTreeItem): Array<{ key: string; label: string; variant?: string }> {
-    const items: Array<{ key: string; label: string; variant?: string }> = []
-    if (node.canStar) {
-      items.push({ key: 'star', label: node.favorite ? 'Remove from favorites' : 'Add to favorites' })
-    }
-    if (node.canDelete) {
-      items.push({ key: 'delete', label: 'Delete', variant: 'danger' })
-    }
-    return items
+  /** Case whose rename was chosen in the kebab menu, started once the menu has closed (see [onMenuClosed]). */
+  private pendingRename: CaseTreeItem | null = null
+
+  /** What a row offers, from the caller's rights, the case status and the display mode. */
+  protected rowActions(node: CaseTreeItem): CaseRowActions {
+    return caseRowActions(node, this.mobile())
   }
 
-  /**
-   * @internal Used by tests via component['onMenuAction']
-   * Kept for backward-compat with existing specs.
-   */
+  /** Entries of the kebab menu of a row, in display order. */
+  protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
+    return this.rowActions(node).menu.flatMap((action) => MENU_ITEMS[action] ?? [])
+  }
+
   protected onMenuAction(node: CaseTreeItem, action: string): void {
-    if (action === 'star' && node.canStar) this.onStarToggled(node)
-    if (action === 'delete') this.onDeleteRequested(node.id)
+    switch (action) {
+      case 'subCase':
+        if (node.canCreateSubCase) this.subCaseCreateRequested.emit(node.id)
+        break
+      case 'rename':
+        // Not started here: the menu gives the focus back to its trigger when it closes, which would
+        // blur the editor at once and commit it. See [onMenuClosed].
+        if (node.canRename) this.pendingRename = node
+        break
+      case 'stop':
+        this.askKill(node.id)
+        break
+      case 'delete':
+        this.askDelete(node.id)
+        break
+    }
+  }
+
+  /** The kebab menu closed, its focus restore included: a rename chosen in it can now open its editor. */
+  protected onMenuClosed(): void {
+    const node = this.pendingRename
+    this.pendingRename = null
+    if (node) this.startRename(node)
+  }
+
+  /** Opens the inline stop confirmation of a row, closing any delete confirmation. */
+  protected askKill(id: string): void {
+    this.expandedConfirmingDeleteId.set(null)
+    this.expandedConfirmingKillId.set(id)
+  }
+
+  /** Opens the inline delete confirmation of a row, closing any stop confirmation. */
+  protected askDelete(id: string): void {
+    this.expandedConfirmingKillId.set(null)
+    this.expandedConfirmingDeleteId.set(id)
+  }
+
+  /** Whether a row waits for the answer to a stop or delete confirmation. */
+  protected isConfirming(id: string): boolean {
+    return this.expandedConfirmingKillId() === id || this.expandedConfirmingDeleteId() === id
   }
 
   protected onStarToggled(item: CaseListItem): void {
@@ -421,6 +457,58 @@ export class CaseDrawerComponent {
 /** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
 export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): boolean {
   return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
+}
+
+export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'stop' | 'delete'
+
+export interface CaseRowActions {
+  /** Buttons of the inline bar, in display order (the kebab, when the menu is not empty, comes after them). */
+  bar: CaseRowAction[]
+  /** Entries of the kebab menu, in display order. */
+  menu: CaseRowAction[]
+}
+
+/**
+ * What a case row offers, from the caller's rights and the case status. The status only decides where Stop goes
+ * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
+ *
+ * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: only the star in
+ * the bar, every other action in the menu.
+ */
+export function caseRowActions(
+  node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
+  mobile: boolean
+): CaseRowActions {
+  const running = node.status === CaseStatusEventStatusEnum.RUNNING
+  const canStop =
+    node.canDelete &&
+    node.status !== CaseStatusEventStatusEnum.KILLED &&
+    node.status !== CaseStatusEventStatusEnum.ERROR
+
+  const bar: CaseRowAction[] = []
+  const menu: CaseRowAction[] = []
+  if (node.canStar) bar.push('star')
+  if (mobile) {
+    if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canRename) menu.push('rename')
+    if (canStop) menu.push('stop')
+    if (node.canDelete) menu.push('delete')
+  } else {
+    if (canStop && running) bar.push('stop')
+    if (node.canDelete) bar.push('delete')
+    if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canRename) menu.push('rename')
+    if (canStop && !running) menu.push('stop')
+  }
+  return { bar, menu }
+}
+
+/** Kebab entry of each action that can sit in the menu. */
+const MENU_ITEMS: Partial<Record<CaseRowAction, KebabMenuItem>> = {
+  subCase: { key: 'subCase', label: 'Create sub-case', icon: 'subdirectory_arrow_right', track: 'CaseDrawer-subCase' },
+  rename: { key: 'rename', label: 'Rename', icon: 'edit', track: 'CaseDrawer-rename' },
+  stop: { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', track: 'CaseDrawer-stop' },
+  delete: { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger', track: 'CaseDrawer-delete' },
 }
 
 /**
