@@ -25,15 +25,25 @@ interface ContinueCall {
   body: { targetNamespaceId: string; caseId: string; includeFiles: boolean }
 }
 
+/** The people of the target namespace, as the share panel lists them when the new case offers to be shared. */
+const OTHER_NS_MEMBERS = [
+  { id: 'user-1', externalId: 'user-1', email: 'e2e@example.test', firstname: 'Test', lastname: 'U', role: 'ADMIN' },
+  { id: 'user-2', externalId: 'user-2', email: 'bob@example.test', firstname: 'Bob', lastname: 'B', role: 'MEMBER' },
+]
+
 /**
  * Mocks the AgentOS API. `continueAnswer` decides what the continue endpoint answers; the calls it received are
- * returned, so that the test can check what the dialog sent.
+ * returned, so that the test can check what the dialog sent. The case the server created (when it answered 200) can then
+ * be opened in its namespace, and every other mutation is refused and listed in `mutations`.
  */
 async function mockApi(
   page: Page,
   continueAnswer: (call: ContinueCall, attempt: number) => { status: number; body: unknown } | 'abort'
-): Promise<{ calls: ContinueCall[] }> {
+): Promise<{ calls: ContinueCall[]; mutations: string[] }> {
   const calls: ContinueCall[] = []
+  const mutations: string[] = []
+  /** The case the continue endpoint created, once it answered 200: the user is its ADMIN. */
+  let created: { id: string; namespaceId: string; title: string; status: string; role: string } | null = null
   await page.addInitScript(() => {
     class FakeEventSource extends EventTarget {
       readonly readyState = 1
@@ -60,9 +70,16 @@ async function mockApi(
       const answer = continueAnswer(call, calls.length)
       // A network failure: the browser gets no answer at all (status 0).
       if (answer === 'abort') return route.abort('failed')
+      if (answer.status === 200) {
+        const body = answer.body as { id: string; namespaceId: string }
+        created = { ...body, title: 'Continued: Billing migration', status: 'IDLE', role: 'ADMIN' }
+      }
       return json(answer.status, answer.body)
     }
-    if (method !== 'GET') return json(405, { message: `Unexpected ${method} ${path}` })
+    if (method !== 'GET') {
+      mutations.push(`${method} ${path}`)
+      return json(405, { message: `Unexpected ${method} ${path}` })
+    }
 
     if (path.endsWith('/users/me')) {
       return json(200, {
@@ -75,8 +92,12 @@ async function mockApi(
     }
     if (path.endsWith('/namespaces')) return json(200, NAMESPACES)
     if (path.endsWith(`/cases/by-parentId/${SOURCE_NS}/mine`)) return json(200, [CASE])
+    if (created && path.endsWith(`/cases/by-parentId/${created.namespaceId}/mine`)) return json(200, [created])
     if (path.endsWith('/mine')) return json(200, [])
     if (path.endsWith(`/cases/${SOURCE_CASE}`)) return json(200, CASE)
+    if (created && path.endsWith(`/cases/${created.id}`)) return json(200, created)
+    if (created && path.endsWith(`/cases/${created.id}/members`)) return json(200, OTHER_NS_MEMBERS.slice(0, 1))
+    if (path.endsWith(`/namespaces/${OTHER_NS}/members`)) return json(200, OTHER_NS_MEMBERS)
     if (path.endsWith('/directory')) {
       return json(200, { path: '', entries: [], totalEntries: 0, hasMore: false, page: 0, capability: 'READ_WRITE' })
     }
@@ -89,7 +110,7 @@ async function mockApi(
     }
     return json(404, {})
   })
-  return { calls }
+  return { calls, mutations }
 }
 
 /** The overflow menu of the case header: the one of the sidebar rows is not the one of the open case. */
@@ -232,4 +253,83 @@ test('continue in: cancelling creates nothing', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
   expect(calls).toHaveLength(0)
   await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
+})
+
+// The offer to share the new case (#1902): right after "Continue in…", a banner offers to share it with the people of the
+// target namespace. It is held in memory by the page, so it is shown once and never after a reload.
+
+const SHARE_QUESTION = 'Share this case with people in Alpha?'
+
+/** Continues the source case in Alpha (a namespace the user is a plain member of) and waits for the new case. */
+async function continueInAlpha(page: Page, calls: ContinueCall[]): Promise<void> {
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  await dialog.locator('select').selectOption(OTHER_NS)
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect.poll(() => calls.length).toBe(1)
+  await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
+}
+
+const continuedOk = (call: ContinueCall) => ({
+  status: 200,
+  body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId },
+})
+
+test('continue in: the new case offers to share it with the people of the target namespace', async ({ page }) => {
+  const { calls, mutations } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  const banner = page.locator('agentos-share-offer-banner')
+  const panel = page.locator('agentos-case-members')
+
+  await expect(banner).toContainText(SHARE_QUESTION)
+  await expect(panel).toHaveCount(0)
+
+  await banner.getByRole('button', { name: 'Share...' }).click()
+
+  // The share panel of the new case opens, with the people of the target namespace to pick from, and the banner is gone.
+  await expect(panel.getByRole('heading', { name: 'Share case' })).toBeVisible()
+  await expect(banner).toHaveCount(0)
+
+  await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(banner).toHaveCount(0)
+  expect(mutations).toEqual([])
+})
+
+test('continue in: Not now closes the banner and changes nothing', async ({ page }) => {
+  const { calls, mutations } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  const banner = page.locator('agentos-share-offer-banner')
+  await expect(banner).toContainText(SHARE_QUESTION)
+  const url = page.url()
+
+  await banner.getByRole('button', { name: 'Not now' }).click()
+
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('agentos-case-members')).toHaveCount(0)
+  expect(page.url()).toBe(url)
+  // Nothing was written: no request other than the reads the page makes.
+  expect(mutations).toEqual([])
+  expect(calls).toHaveLength(1)
+})
+
+test('continue in: the banner is not shown again after a reload', async ({ page }) => {
+  const { calls } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  await expect(page.locator('agentos-share-offer-banner')).toContainText(SHARE_QUESTION)
+
+  await page.reload()
+
+  await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
+  await expect(page.locator('.case-chat__header')).toBeVisible()
+  await expect(page.locator('agentos-share-offer-banner')).toHaveCount(0)
+})
+
+test('continue in: a case opened directly never shows the banner', async ({ page }) => {
+  await mockApi(page, continuedOk)
+
+  await page.goto(`/home?ns=${SOURCE_NS}&case=${SOURCE_CASE}`)
+
+  await expect(page.locator('.case-chat__header')).toBeVisible()
+  await expect(page.locator('agentos-share-offer-banner')).toHaveCount(0)
 })

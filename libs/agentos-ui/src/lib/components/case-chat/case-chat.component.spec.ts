@@ -61,6 +61,7 @@ import { COMPOSER_DRAFT_KEY_PREFIX } from '../../services/composer-draft.service
 import { ConfirmDialogComponent, DrawerComponent, KebabMenuComponent } from '@whoz-oss/design-system'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseUsageComponent } from '../case-usage/case-usage.component'
+import { CaseMembersComponent } from '../case-members/case-members.component'
 import { ComposerAttachmentsComponent } from '../composer-attachments/composer-attachments.component'
 import { VoiceRecorderComponent } from '../voice-recorder/voice-recorder.component'
 import { REWIND_TOOLTIP } from '../message-actions/message-actions.component'
@@ -151,6 +152,14 @@ class StubVoiceRecorderComponent {
   readonly error = input<string | null>(null)
   readonly sendKey = input('')
   readonly keyPressed = output<KeyboardEvent>()
+}
+
+/** The share panel, which has its own spec: here it only has to be shown, or not. */
+@Component({ selector: 'agentos-case-members', template: '' })
+class StubCaseMembersComponent {
+  readonly caseId = input('')
+  readonly namespaceId = input('')
+  readonly closeRequested = output<void>()
 }
 
 /* eslint-enable @angular-eslint/component-selector */
@@ -4216,6 +4225,155 @@ describe('CaseChatComponent — submit with attachments', () => {
         const first = ref.instance['fileOpenRequest']()
         expect(first?.ref).toEqual({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'report.pdf' })
         expect(first!.seq).toBeGreaterThan(second!.seq)
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  /**
+   * The offer to share the case, made by the shell right after "Continue in…" (#1902). The banner is the real one; the
+   * heavy children are stubbed, and the share panel is a stand-in that only says whether it is shown.
+   */
+  describe('offer to share the case (#1902)', () => {
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat with [offer] given by the shell, as a member (or as a guest) of the case. */
+    function render(
+      offer: { namespaceName: string } | null,
+      guest = false
+    ): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement; closed: jest.Mock } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            CaseMembersComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubCaseMembersComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      memberState.listMembers.mockReturnValue(
+        of([{ id: 'u-0', email: 'me@example.com', role: 'ADMIN', guest } as MemberItem])
+      )
+      const ref = makeComponent()
+      ref.setInput('shareOffer', offer)
+      const closed = jest.fn()
+      ref.instance.shareOfferClosed.subscribe(closed)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement, closed }
+    }
+
+    const banner = (host: HTMLElement): HTMLElement | null => host.querySelector('agentos-share-offer-banner')
+    const click = (host: HTMLElement, label: string): void =>
+      Array.from(host.querySelectorAll('agentos-share-offer-banner button'))
+        .find((candidate) => candidate.textContent?.trim() === label)!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    it('shows the banner, naming the namespace, under the header of the case', () => {
+      const { ref, host } = render({ namespaceName: 'Alpha' })
+      try {
+        expect(banner(host)?.textContent?.replace(/\s+/g, ' ')).toContain('Share this case with people in Alpha?')
+        expect(
+          host.querySelector('.case-chat__header')!.compareDocumentPosition(banner(host)!) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows no banner without an offer', () => {
+      const { ref, host } = render(null)
+      try {
+        expect(banner(host)).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows no banner to a guest, who has no share panel', () => {
+      const { ref, host } = render({ namespaceName: 'Alpha' }, true)
+      try {
+        expect(ref.instance['isGuest']()).toBe(true)
+        expect(banner(host)).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the share panel on Share..., and tells the shell the offer is spent', () => {
+      const { ref, host, closed } = render({ namespaceName: 'Alpha' })
+      try {
+        click(host, 'Share...')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['drawerPanel']()).toBe('members')
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+        expect(host.querySelector('agentos-case-members')).not.toBeNull()
+        expect(closed).toHaveBeenCalledTimes(1)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('only tells the shell on Not now: nothing opens and nothing is sent', () => {
+      const { ref, host, closed } = render({ namespaceName: 'Alpha' })
+      try {
+        click(host, 'Not now')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(closed).toHaveBeenCalledTimes(1)
+        expect(ref.instance['exchangeOpen']()).toBe(false)
+        expect(ref.instance['drawerPanel']()).toBe('files')
+        expect(host.querySelector('agentos-case-members')).toBeNull()
+        expect(http.post).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('removes the banner when the shell withdraws the offer', () => {
+      const { ref, host } = render({ namespaceName: 'Alpha' })
+      try {
+        expect(banner(host)).not.toBeNull()
+
+        ref.setInput('shareOffer', null)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(banner(host)).toBeNull()
       } finally {
         ref.destroy()
       }

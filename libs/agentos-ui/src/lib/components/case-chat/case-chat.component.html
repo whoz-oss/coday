@@ -182,6 +182,16 @@
     @if (caseId) {
       <agentos-case-usage [context]="contextUsage()" />
     }
+    @if (shareOffer(); as offer) {
+      <!-- Right after "Continue in…": a guest has no share panel, so none is offered to them. -->
+      @if (!isGuest()) {
+        <agentos-share-offer-banner
+          [namespaceName]="offer.namespaceName"
+          (shareRequested)="onShareOfferAccepted()"
+          (dismissed)="onShareOfferDismissed()"
+        />
+      }
+    }
 
     <div
       class="case-chat"

@@ -120,6 +120,8 @@
         <agentos-case-chat
           [showToolCallsOverride]="showToolCalls()"
           [canContinue]="canContinueActiveCase()"
+          [shareOffer]="activeShareOffer()"
+          (shareOfferClosed)="onShareOfferClosed()"
           (starToggled)="onStarToggled($event)"
           (deleteRequested)="onDeleteRequested($event)"
           (continueRequested)="continueSourceId.set($event)"
