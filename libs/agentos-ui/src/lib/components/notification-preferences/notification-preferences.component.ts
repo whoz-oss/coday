@@ -9,8 +9,10 @@ import { NotificationPreferencesStateService } from '../../services/notification
  */
 function definitionOf(description: string): string {
   const text = description.trim().replace(/\.$/, '')
-  return text.length > 1 && text[0] === text[0].toUpperCase() && text[1] === text[1].toLowerCase()
-    ? text[0].toLowerCase() + text.slice(1)
+  const first = text.charAt(0)
+  const second = text.charAt(1)
+  return text.length > 1 && first === first.toUpperCase() && second === second.toLowerCase()
+    ? first.toLowerCase() + text.slice(1)
     : text
 }
 
