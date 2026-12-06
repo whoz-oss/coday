@@ -290,6 +290,61 @@ class NotificationControllerIntegrationSpec : StringSpec() {
             mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
         }
 
+        // ---------------------------------------------------------------------
+        // Deletion
+        // ---------------------------------------------------------------------
+
+        fun deleteBody(ids: List<UUID>) = """{"ids":[${ids.joinToString(",") { "\"$it\"" }}]}"""
+
+        "deleting a notification removes it from the inbox, the unread count and the read by id" {
+            val id = publishCaseAdded(alice)
+            val kept = publishCaseAdded(alice)
+
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(id))),
+            ).andExpect(status().isOk).andExpect(jsonPath("""$.deleted""").value(1))
+
+            mockMvc.perform(get("/api/notifications/inbox"))
+                .andExpect(jsonPath("""$.items.length()""").value(1))
+                .andExpect(jsonPath("""$.items[0].id""").value(kept.toString()))
+                .andExpect(jsonPath("""$.unreadCount""").value(1))
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
+            mockMvc.perform(get("/api/notifications/inbox/$id")).andExpect(status().isNotFound)
+        }
+
+        "another user's id is ignored by a deletion and their notification stays intact" {
+            val bobs = publishCaseAdded(bob)
+
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(bobs))),
+            ).andExpect(status().isOk).andExpect(jsonPath("""$.deleted""").value(0))
+
+            actAs(bob)
+            mockMvc.perform(get("/api/notifications/inbox/$bobs")).andExpect(status().isOk)
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
+        }
+
+        "more than 100 ids in one deletion is a 400" {
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(deleteBody((1..101).map { UUID.randomUUID() })),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "publishing again under the key of a deleted notification creates no new inbox entry" {
+            val key = "case.added:deleted-once"
+            val id = publishCaseAdded(alice, key = key)
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(id))),
+            ).andExpect(status().isOk)
+
+            publishCaseAdded(alice, key = key)
+
+            mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(0))
+        }
+
         "the inbox page size is clamped and a negative offset is read as zero" {
             repeat(3) { publishCaseAdded(alice) }
 

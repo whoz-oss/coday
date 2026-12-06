@@ -115,3 +115,13 @@ data class NotificationUnreadCountDto(
 data class NotificationMarkAllReadDto(
     val updated: Int,
 )
+
+@Schema(name = "NotificationDeleteRequest")
+data class NotificationDeleteRequestDto(
+    val ids: List<UUID> = emptyList(),
+)
+
+@Schema(name = "NotificationDeleteResult")
+data class NotificationDeleteResultDto(
+    val deleted: Int,
+)

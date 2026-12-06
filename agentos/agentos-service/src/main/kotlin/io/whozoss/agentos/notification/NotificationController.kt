@@ -91,4 +91,11 @@ class NotificationController(
     @PostMapping("/inbox/read-all")
     @PreAuthorize("isAuthenticated()")
     fun markAllNotificationsRead(): NotificationMarkAllReadDto = inboxService.markAllRead(userService.getCurrentUser())
+
+    @Operation(summary = "Deletes notifications of the caller; ids of anyone else are ignored")
+    @PostMapping("/inbox/delete", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("isAuthenticated()")
+    fun deleteNotifications(
+        @RequestBody request: NotificationDeleteRequestDto,
+    ): NotificationDeleteResultDto = inboxService.delete(userService.getCurrentUser(), request.ids)
 }

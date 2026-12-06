@@ -12,16 +12,17 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryStatus
 import org.springframework.stereotype.Component
 
 /**
- * The persisted inbox. The inbox record, written before any channel is called, is the delivery: there is nothing
- * left to do here, so [send] accepts.
+ * The persisted inbox, titled "In-app". The inbox record, written before any channel is called, is the delivery: there
+ * is nothing left to do here, so [send] accepts. The description says that it always reaches the inbox and may also be
+ * shown in the Companion and as a device alert.
  */
 @Component
 class InAppNotificationChannel : NotificationChannel {
     override val descriptor =
         NotificationChannelDescriptor(
             id = NotificationIds.IN_APP,
-            title = "In the app",
-            description = "Shown in the notification bell.",
+            title = "In-app",
+            description = "Always delivered to the inbox. It may also be shown in the Companion and as a device alert.",
         )
 
     override fun availability(configuration: JsonNode?) =

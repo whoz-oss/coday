@@ -1,5 +1,6 @@
 package io.whozoss.agentos.notification
 
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.notification.catalog.NotificationCatalogRegistry
 import io.whozoss.agentos.permissions.Action
@@ -25,6 +26,7 @@ class NotificationInboxService(
     private val permissionService: PermissionService,
     private val objectMapper: ObjectMapper,
     private val clock: Clock,
+    private val broadcaster: NotificationBroadcaster,
 ) {
     fun list(
         user: User,
@@ -70,6 +72,29 @@ class NotificationInboxService(
     fun markAllRead(user: User): NotificationMarkAllReadDto =
         NotificationMarkAllReadDto(repository.markAllRead(user.id, Instant.now(clock)))
 
+    /**
+     * Deletes the caller's notifications among [ids]; an id that is not theirs, unknown, expired or already deleted is
+     * ignored. Each deleted id is signalled as updated, so that the other tabs reload and a pending card is dropped.
+     *
+     * @throws BadRequestException above [MAX_DELETE] distinct ids.
+     */
+    fun delete(
+        user: User,
+        ids: List<UUID>,
+    ): NotificationDeleteResultDto {
+        val distinctIds = ids.distinct()
+        if (distinctIds.size > MAX_DELETE) {
+            throw BadRequestException("At most $MAX_DELETE notifications can be deleted at once")
+        }
+        val deleted =
+            when {
+                distinctIds.isEmpty() -> emptyList()
+                else -> repository.softDelete(user.id, distinctIds, Instant.now(clock))
+            }
+        deleted.forEach { broadcaster.publish(NotificationSignal(user.id, it, NotificationSignalKind.UPDATED)) }
+        return NotificationDeleteResultDto(deleted.size)
+    }
+
     private fun toItem(
         user: User,
         notification: Notification,
@@ -106,5 +131,6 @@ class NotificationInboxService(
     companion object {
         const val DEFAULT_LIMIT = 20
         const val MAX_LIMIT = 100
+        const val MAX_DELETE = 100
     }
 }

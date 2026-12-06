@@ -123,6 +123,24 @@ export class NotificationInboxStateService {
     })
   }
 
+  /**
+   * Removes entries from the list at once, lowering the count by the unread ones, then tells the server; refreshes to
+   * the server's truth if it refuses. The paging offset stays aligned: the server no longer counts what it deleted.
+   */
+  delete(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const removed = new Set(ids)
+    const unreadRemoved = this.items().filter((item) => removed.has(item.id) && !item.readAt).length
+    this.items.update((items) => items.filter((item) => !removed.has(item.id)))
+    this.unreadCount.update((count) => Math.max(0, count - unreadRemoved))
+    this.api.deleteNotifications({ ids: [...ids] }).subscribe({
+      error: (error: unknown) => {
+        console.warn('[NotificationInbox] could not delete', error)
+        this.refresh()
+      },
+    })
+  }
+
   /** The count, and the first page too while the panel is open. */
   private refresh(): void {
     if (this.open()) {
