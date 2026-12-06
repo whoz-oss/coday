@@ -251,6 +251,14 @@ class CaseContinuationServiceUnitSpec :
             case.runCostThreshold shouldBe null
         }
 
+        "the caller is recorded as the creator of the new case" {
+            val f = Fixture()
+
+            f.continueCase()
+
+            f.created.single().metadata.createdBy shouldBe caller.id.toString()
+        }
+
         "the title is capped at 80 characters" {
             val f = Fixture()
             f.cases[f.source.id] = f.source.copy(title = "t".repeat(200))

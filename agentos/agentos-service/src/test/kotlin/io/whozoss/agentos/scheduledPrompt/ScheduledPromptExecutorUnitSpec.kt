@@ -403,6 +403,8 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseSlot = slot<Case>()
             verify(exactly = 1) { caseService.create(capture(caseSlot), any()) }
             caseSlot.captured.title shouldBe "Weekly Digest"
+            // The user the schedule runs for gets ADMIN on the case, so they are its creator.
+            caseSlot.captured.metadata.createdBy shouldBe userId1.toString()
             verify(exactly = 1) {
                 permissionService.grantPermission(
                     userId1.toString(),

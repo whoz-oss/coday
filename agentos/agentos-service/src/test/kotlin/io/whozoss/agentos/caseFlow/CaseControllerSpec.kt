@@ -55,6 +55,7 @@ class CaseControllerSpec :
         val favoriteService = mockk<FavoriteService>()
         val caseReadService = mockk<CaseReadService>()
         val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
+        val sharedCaseInfoResolver = mockk<SharedCaseInfoResolver>()
         val controller =
             CaseController(
                 caseService,
@@ -65,6 +66,7 @@ class CaseControllerSpec :
                 favoriteService,
                 caseReadService,
                 caseListUpdateBroadcaster,
+                sharedCaseInfoResolver,
             )
 
         val callerId = UUID.randomUUID()
@@ -190,6 +192,21 @@ class CaseControllerSpec :
                 )
             }
             verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseCreated(namespaceId) }
+        }
+
+        "create records the caller as the creator of the case" {
+            val saved = caseEntity()
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+            val seen = mutableListOf<String?>()
+            every { caseService.create(any(), any()) } answers {
+                seen.add(firstArg<Case>().metadata.createdBy)
+                saved
+            }
+
+            controller.create(caseResource(id = null))
+
+            seen shouldBe listOf(callerId.toString())
         }
 
         "create preserves runCostThreshold from the request" {
@@ -667,6 +684,59 @@ class CaseControllerSpec :
             every { caseService.findConcerningUserInNamespace(callerId, namespaceId) } returns emptyList()
 
             controller.listMineByParent(namespaceId) shouldBe emptyList()
+        }
+
+        // -------------------------------------------------------------------------
+        // listSharedWithMe — GET /api/cases/shared-with-me
+        // -------------------------------------------------------------------------
+
+        "listSharedWithMe returns the cases shared with the current user, with the caller meta and the sharing info" {
+            val shared = caseEntity(title = "shared")
+            val msgTimestamp = Instant.parse("2025-06-01T10:00:00Z")
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findSharedWithUser(callerId) } returns listOf(shared)
+            every {
+                favoriteService.listDirectRelations(callerId.toString(), EntityType.CASE)
+            } returns mapOf(shared.metadata.id.toString() to DirectRelation(PermissionRelation.MEMBER, favorite = true))
+            every { caseEventService.findLastMessageTimestamps(listOf(shared.id)) } returns mapOf(shared.id to msgTimestamp)
+            every { sharedCaseInfoResolver.resolve(caller, listOf(shared)) } returns
+                mapOf(shared.id to SharedCaseInfo(sharedBy = "Alice Smith", guest = true, namespaceName = null))
+
+            val result = controller.listSharedWithMe().single()
+
+            result.id shouldBe shared.id
+            result.role shouldBe "MEMBER"
+            result.favorite shouldBe true
+            result.lastMessageAt shouldBe msgTimestamp
+            result.sharedBy shouldBe "Alice Smith"
+            result.guest shouldBe true
+            result.namespaceName shouldBe null
+        }
+
+        "listSharedWithMe carries the namespace name of a member of the namespace, who is not a guest" {
+            val shared = caseEntity(title = "shared by a colleague")
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findSharedWithUser(callerId) } returns listOf(shared)
+            every { sharedCaseInfoResolver.resolve(caller, listOf(shared)) } returns
+                mapOf(shared.id to SharedCaseInfo(sharedBy = "Bob", guest = false, namespaceName = "Finance"))
+
+            val result = controller.listSharedWithMe().single()
+
+            result.guest shouldBe false
+            result.namespaceName shouldBe "Finance"
+        }
+
+        "listSharedWithMe only ever asks for the list of the current user, and never takes a user parameter" {
+            val otherId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findSharedWithUser(callerId) } returns emptyList()
+            every { sharedCaseInfoResolver.resolve(caller, emptyList()) } returns emptyMap()
+
+            controller.listSharedWithMe() shouldBe emptyList()
+
+            verify(exactly = 1) { caseService.findSharedWithUser(callerId) }
+            verify(exactly = 0) { caseService.findSharedWithUser(otherId) }
+            verify(exactly = 0) { caseService.findConcerningUser(any()) }
         }
 
         // -------------------------------------------------------------------------

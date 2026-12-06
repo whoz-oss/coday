@@ -69,6 +69,44 @@ class MethodSecurityIntegrationSpec : StringSpec() {
 
     init {
 
+        // The by-user endpoints carry no @PreAuthorize on the controller: the guard is the @PreAuthorize of
+        // CaseServiceImpl.findConcerningUser (super-admin or self). These tests pin it, since nothing else does.
+        "a regular user gets 403 on the case list of another user" {
+            val otherId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc.perform(get("/api/cases/by-user/$otherId"))
+                .andExpect(status().isForbidden)
+        }
+
+        "a regular user can list their own cases by user id" {
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc.perform(get("/api/cases/by-user/${regularUser.id}"))
+                .andExpect(status().isOk)
+        }
+
+        "a regular user gets 403 on the case list of another user by external id" {
+            val other = User(
+                metadata = EntityMetadata(id = UUID.randomUUID()),
+                externalId = "bob@example.com",
+                email = "bob@example.com",
+                isAdmin = false,
+            )
+            every { userService.getCurrentUser() } returns regularUser
+            every { userService.findByExternalId(other.externalId) } returns other
+
+            mockMvc.perform(get("/api/cases/by-user/external/${other.externalId}"))
+                .andExpect(status().isForbidden)
+        }
+
+        "the shared-with-me list answers for the caller, with no user to name" {
+            every { userService.getCurrentUser() } returns regularUser
+
+            mockMvc.perform(get("/api/cases/shared-with-me"))
+                .andExpect(status().isOk)
+        }
+
         "agent message modes require case WRITE, while team (HUMAN) messages only need case READ" {
             val caseId = UUID.randomUUID()
             val userId = regularUser.id.toString()

@@ -650,7 +650,8 @@ class CaseServiceImplSpec :
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team chat"))
                 val runtime = service.getCaseRuntime(case.id)
                 val controller = CaseController(service, events, mockk(relaxed = true), users,
-                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster)
+                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster,
+                    mockk(relaxed = true))
                 val request = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(
                     """{"content":"@test-agent /prompt is just discussion", "mode":"HUMAN"}""",
                     io.whozoss.agentos.sdk.api.case.AddMessageRequest::class.java,
@@ -2860,6 +2861,8 @@ class CaseServiceImplSpec :
             val subCase = service.getById(subCaseId)
             subCase.namespaceId shouldBe namespaceId
             subCase.parentCaseId shouldBe parentCase.id
+            // The delegating user gets ADMIN on the sub-case, so they are its creator.
+            subCase.metadata.createdBy shouldBe userId.toString()
         }
 
         "startSubCase persists the trimmed model and clears a blank model" {

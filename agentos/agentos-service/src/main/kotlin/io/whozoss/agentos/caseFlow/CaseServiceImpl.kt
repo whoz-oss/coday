@@ -382,6 +382,10 @@ class CaseServiceImpl(
         namespaceId: UUID,
     ): List<Case> = caseRepository.findConcerningUserInNamespace(userId, namespaceId)
 
+    // Own-only, super-admins included: nobody lists the cases shared with someone else.
+    @PreAuthorize("#userId.toString() == authentication.name")
+    override fun findSharedWithUser(userId: UUID): List<Case> = caseRepository.findSharedWithUser(userId)
+
     /**
      * Deletes [id] and its whole subtree of sub-cases, whatever their status: the sub-cases of a deleted case must
      * not survive as top-level cases. Descendants go first (leaves first), so that a failure half-way never leaves a
@@ -1614,6 +1618,8 @@ class CaseServiceImpl(
         val subCase =
             create(
                 Case(
+                    // The delegating user gets ADMIN on the sub-case just below, so they are its creator.
+                    metadata = EntityMetadata(createdBy = userId.toString()),
                     namespaceId = namespaceId,
                     title = "Sub-case: $task".take(MAX_SUBCASE_TITLE_LENGTH),
                     parentCaseId = parentCaseId,

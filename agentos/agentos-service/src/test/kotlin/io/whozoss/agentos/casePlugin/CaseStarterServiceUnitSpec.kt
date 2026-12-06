@@ -213,6 +213,16 @@ class CaseStarterServiceUnitSpec :
             f.created.single().parentCaseId shouldBe null
         }
 
+        "the user the case runs for is recorded as its creator, the caller or the other user" {
+            val f = Fixture()
+            f.namespacePermission(caller, Action.WRITE, true)
+
+            f.service.start(request())
+            f.service.start(request(targetUserId = other.id))
+
+            f.created.map { it.metadata.createdBy } shouldBe listOf(caller.id.toString(), other.id.toString())
+        }
+
         "the first message is the prompt addressed to the agent, sent as the user the case runs for" {
             val f = Fixture()
 

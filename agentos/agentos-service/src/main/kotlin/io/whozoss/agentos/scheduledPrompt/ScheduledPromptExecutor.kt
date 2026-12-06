@@ -14,6 +14,7 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.user.UserService
 import jakarta.annotation.PostConstruct
@@ -504,6 +505,8 @@ class ScheduledPromptExecutor(
         val case =
             caseService.create(
                 Case(
+                    // The target user gets ADMIN on the case just below, so they are its creator.
+                    metadata = EntityMetadata(createdBy = userRun.userId.toString()),
                     namespaceId = context.namespaceId,
                     title = context.caseTitle,
                     scheduledPromptId = context.scheduledPromptId,
