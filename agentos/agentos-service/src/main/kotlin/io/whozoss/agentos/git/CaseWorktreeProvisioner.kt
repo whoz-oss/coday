@@ -20,7 +20,14 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 
-/** Creates a detached worktree at a frozen base. Branches and PRs belong to agent workflows. */
+/**
+ * Creates a detached worktree at a frozen base. Branches and PRs belong to agent workflows.
+ *
+ * Where the worktree goes is decided once, at allocation, and read from the binding afterwards
+ * ([worktreePath]): `<worktrees root>/<root case id>` outside every Exchange for a binding that froze a
+ * path, `repo/` in the root case's Exchange for a legacy binding. Nothing here recomputes it from the
+ * namespace settings, so changing them never moves or re-creates an existing worktree.
+ */
 @Service
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class CaseWorktreeProvisioner(
@@ -47,7 +54,7 @@ class CaseWorktreeProvisioner(
         // Persist the failing operation, never subprocess output or exception messages.
         var failureReason = "Cannot validate the existing worktree. Inspect its location and Git metadata before retrying."
         return try {
-            val worktreePath = worktreePath(rootCase)
+            val worktreePath = worktreePath(binding, rootCase)
             val gitDir = exchangeStorageService.namespaceGitDirectory(settings.namespaceId).toAbsolutePath().normalize()
             if (binding.status == CaseResourceStatus.READY &&
                 verifyAndAdoptWorktree(worktreePath, gitDir, binding.rootCaseId)
@@ -94,15 +101,20 @@ class CaseWorktreeProvisioner(
     }
 
     /**
-     * Where the family's worktree lives: repo/ in the root case's Exchange directory.
+     * Where the family's worktree lives: the path frozen on [binding] when it has one (outside every
+     * Exchange, `<worktrees root>/<root case id>`), otherwise `repo/` in [rootCase]'s Exchange, the
+     * layout of bindings created before the path was frozen. The rule itself is
+     * [CaseResourceBinding.worktreeDirectory], shared with [CaseWorkspaceResolver].
      *
      * Absolute, because git records the worktree location in its own metadata and resolves it
      * from processes whose working directory is not the JVM's.
      */
-    fun worktreePath(rootCase: Case): Path =
-        exchangeStorageService
-            .caseRoot(rootCase.namespaceId, rootCase.id, rootCase.metadata.created)
-            .resolve(GitExchangeRoot.REPOSITORY_DIRECTORY)
+    fun worktreePath(
+        binding: CaseResourceBinding,
+        rootCase: Case,
+    ): Path =
+        binding
+            .worktreeDirectory(exchangeStorageService.caseRoot(rootCase.namespaceId, rootCase.id, rootCase.metadata.created))
             .toAbsolutePath()
             .normalize()
 
@@ -143,7 +155,13 @@ class CaseWorktreeProvisioner(
      * A checkout interrupted before the workspace was ever ready (typically a redeploy during
      * `worktree add`) is refused by [verifyAndAdoptWorktree] on every retry. Nothing but Git wrote
      * into it: agents and setup only start once the checkout has completed. Keep its files for
-     * inspection in workspace support storage, drop its registration, and let the checkout start over.
+     * inspection, drop its registration, and let the checkout start over.
+     *
+     * Where the files are kept depends on the layout. A binding that froze a worktree path sets the
+     * checkout aside next to it, in `<worktrees root>/.interrupted/<root case id>-<millis>`: the move
+     * stays on the volume of the worktree (a rename, never a copy of a large checkout), and the leading
+     * dot keeps the folder from ever being taken for a worktree, which are named by root case id. A legacy
+     * binding keeps using workspace support storage, as before.
      */
     private fun setAsideInterruptedCheckout(
         binding: CaseResourceBinding,
@@ -158,10 +176,17 @@ class CaseWorktreeProvisioner(
             } catch (e: IncompleteWorktreeException) {
                 e.registration
             }
-        val support = Files.createDirectories(
-            exchangeStorageService.workspaceSupportDirectory(binding.namespaceId, binding.rootCaseId),
-        )
-        val setAside = support.resolve("interrupted-checkout-${clock.millis()}")
+        val setAside =
+            when (binding.worktreePath) {
+                null ->
+                    Files
+                        .createDirectories(exchangeStorageService.workspaceSupportDirectory(binding.namespaceId, binding.rootCaseId))
+                        .resolve("interrupted-checkout-${clock.millis()}")
+                else ->
+                    Files
+                        .createDirectories(interruptedCheckoutsDirectory(worktreePath))
+                        .resolve("${binding.rootCaseId}-${clock.millis()}")
+            }
         Files.move(worktreePath, setAside)
         // Its HEAD is the frozen base, still referenced by refs/agentos/base/<root case id>.
         deleteTreeWithoutFollowingLinks(registration)
@@ -176,8 +201,10 @@ class CaseWorktreeProvisioner(
         if (verifyAndAdoptWorktree(worktreePath, gitDir, binding.rootCaseId)) return
 
         // `git worktree add` refuses a target that exists and is not empty. An empty directory is
-        // fine, and one is routinely pre-created by the exchange tool grant, so only a populated
-        // one is a real problem — and it is one we must not resolve by deleting whatever is there.
+        // fine, so only a populated one is a real problem — and it is one we must not resolve by
+        // deleting whatever is there. (Nothing creates the directory beforehand any more; an empty one can
+        // only be a leftover, for instance of a legacy `repo/`, and holds nothing to lose.) A missing
+        // target is the normal case, and its parent, the worktrees root, may not exist yet either.
         if (worktreePath.exists()) {
             check(worktreePath.isDirectory()) { "Cannot create a worktree at $worktreePath: a file is in the way" }
             val entries = worktreePath.listDirectoryEntries()
@@ -198,7 +225,8 @@ class CaseWorktreeProvisioner(
                 timeout = gitProperties.cloneTimeout,
             ),
         )
-        // Git chooses an administrative name from the leaf directory (now always "repo").
+        // Git chooses an administrative name from the leaf directory: the root case id for a worktree
+        // of the new layout, which is already the pinned name, and "repo" (or "repo1"...) for a legacy one.
         // Pin it to the root case id so status/lifecycle never trust the writable pointer file.
         check(verifyAndAdoptWorktree(worktreePath, gitDir, binding.rootCaseId)) { "Git did not register the new worktree" }
         logger.info { "Worktree for root case ${binding.rootCaseId} created at $worktreePath at ${binding.baseSha} (detached)" }
@@ -210,7 +238,9 @@ class CaseWorktreeProvisioner(
      *
      * Not a pure check: a crash during `worktree add` can leave the registration under Git's own
      * name, or renamed before the pointer was rewritten. A registration that points back to this
-     * exact Exchange is adopted, by renaming it to the root case id and rewriting the pointer.
+     * exact worktree is adopted, by renaming it to the root case id and rewriting the pointer. That
+     * rename is a no-op for the new layout, where Git already names the registration after the leaf
+     * directory, the root case id; it only does work for legacy worktrees named `repo`.
      *
      * @throws IncompleteWorktreeException when Git registered the worktree but never completed its checkout
      * @throws IllegalStateException when the directory or its registration belongs to something else
@@ -221,7 +251,7 @@ class CaseWorktreeProvisioner(
         val admin = commonGitDir.toRealPath().worktreeRegistration(rootCaseId)
         val registrations = admin.parent
         check(Files.isRegularFile(pointer, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(admin)) {
-            "The case Exchange is not the registered workspace"
+            "The worktree is not the registered workspace"
         }
         val contents = Files.readString(pointer).trim()
         check(contents.startsWith(GitLayout.GITDIR_POINTER_PREFIX)) { "The worktree has an invalid Git pointer" }
@@ -230,7 +260,7 @@ class CaseWorktreeProvisioner(
             "The worktree points to another repository"
         }
         // A crash can leave Git's allocated name, or move it to the pinned name before updating
-        // the pointer. Adopt only a registration that points back to this exact Exchange.
+        // the pointer. Adopt only a registration that points back to this exact worktree.
         val registration = when {
             Files.exists(target) -> target
             Files.isDirectory(admin) -> admin
@@ -240,7 +270,7 @@ class CaseWorktreeProvisioner(
             "The worktree no longer belongs to the namespace repository"
         }
         check(registration.resolve(Files.readString(registration.resolve(GitLayout.GITDIR_FILE)).trim()).normalize().toRealPath() == pointer.toRealPath()) {
-            "The worktree registration points to another Exchange"
+            "The worktree registration points to another location"
         }
         // HEAD and both pointers are written before checkout starts. They cannot prove that
         // worktree add finished: a crash may leave an initializing lock and no index at all.

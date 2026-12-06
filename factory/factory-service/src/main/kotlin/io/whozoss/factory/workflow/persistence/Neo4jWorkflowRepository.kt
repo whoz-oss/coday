@@ -9,6 +9,7 @@ import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
+import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.workflowException
@@ -272,6 +273,51 @@ class Neo4jWorkflowRepository(
         stepStates.save(node)
         return node.toDomain(objectMapper)
     }
+
+    override fun replaceStepStateIfUnchanged(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        expectedStatuses: List<String>,
+        status: String,
+        payload: Map<String, Any?>,
+    ): Boolean =
+        stepStates.replaceIfUnchanged(
+            id = WorkflowStepStateNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                stepId,
+            ),
+            expectedRevision = expectedRevision,
+            expectedStatuses = expectedStatuses,
+            status = status,
+            payload = objectMapper.writeJson(payload),
+            updatedAt = Instant.now(),
+        ) > 0
+
+    override fun blockStepIfUnchanged(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        fromStatuses: List<String>,
+        payload: Map<String, Any?>,
+    ): Boolean =
+        replaceStepStateIfUnchanged(
+            scope = scope,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            stepId = stepId,
+            expectedRevision = expectedRevision,
+            expectedStatuses = fromStatuses,
+            status = WorkflowStatuses.BLOCKED,
+            payload = payload,
+        )
 
     override fun updateStepStatus(
         scope: TenantScope,

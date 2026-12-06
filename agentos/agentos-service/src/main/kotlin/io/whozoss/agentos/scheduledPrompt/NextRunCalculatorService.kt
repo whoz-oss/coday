@@ -4,6 +4,7 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -31,6 +32,11 @@ import java.time.temporal.TemporalAdjusters
  * - If the target month is shorter than `startDate.dayOfMonth`, the last day of that month is used.
  * - [Recurrence.days] is ignored for MONTH.
  *
+ * **MINUTE / HOUR / DAY** (fixed periods):
+ * - Slots are `anchor + k * interval * unit` for `k >= 0`, where `anchor = startDate@timeUtc`.
+ * - Computed in O(1) (no loop), in UTC wall-clock arithmetic: a DAY is exactly 86 400 s.
+ * - [Recurrence.days] is ignored.
+ *
  * The calculator is **pure** (no side effects beyond reading [clock]). [clock] is injected as a
  * Spring bean (see `ClockConfiguration`) so production code gets `Clock.systemUTC()` while tests
  * can substitute a fixed [Clock] without needing a Spring context — this class can be
@@ -54,9 +60,43 @@ class NextRunCalculatorService(
         val candidate = if (startDateTime.isAfter(now)) startDateTime else now
 
         return when (scheduledPrompt.recurrence.unit) {
+            SchedulerUnit.MINUTE, SchedulerUnit.HOUR, SchedulerUnit.DAY ->
+                computeFixedPeriod(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
             SchedulerUnit.WEEK -> computeWeek(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
             SchedulerUnit.MONTH -> computeMonth(candidate = candidate, recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning)
         }.toInstant(ZoneOffset.UTC)
+    }
+
+    // -------------------------------------------------------------------------
+    // MINUTE / HOUR / DAY
+    // -------------------------------------------------------------------------
+
+    /**
+     * Fixed-period units: slots are `anchor + k * period` (k >= 0), anchor = `startDate@timeUtc`.
+     * Returns the first slot at or after [candidate]. O(1), no loop.
+     *
+     * [candidate] may carry sub-second precision (`now`, or `after + 1 s`); the elapsed time is
+     * rounded **up** to whole seconds so that the returned slot is always `>= candidate`.
+     */
+    private fun computeFixedPeriod(candidate: LocalDateTime, recurrence: Recurrence, planning: Planning): LocalDateTime {
+        val anchor = planning.startDate.atTime(recurrence.timeUtc)
+        return when {
+            !candidate.isAfter(anchor) -> anchor
+            else -> {
+                val unitSeconds =
+                    when (recurrence.unit) {
+                        SchedulerUnit.MINUTE -> 60L
+                        SchedulerUnit.HOUR -> 3_600L
+                        SchedulerUnit.DAY -> 86_400L
+                        else -> error("Not a fixed-period unit: ${recurrence.unit}")
+                    }
+                val periodSeconds = unitSeconds * recurrence.interval.coerceAtLeast(1)
+                val elapsed = Duration.between(anchor, candidate)
+                val elapsedSeconds = if (elapsed.nano > 0) elapsed.seconds + 1 else elapsed.seconds
+                val k = Math.floorDiv(elapsedSeconds + periodSeconds - 1, periodSeconds)
+                anchor.plusSeconds(k * periodSeconds)
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -203,6 +243,8 @@ class NextRunCalculatorService(
         val candidate = if (startDateTime.isAfter(candidateLdt)) startDateTime else candidateLdt
 
         return when (recurrence.unit) {
+            SchedulerUnit.MINUTE, SchedulerUnit.HOUR, SchedulerUnit.DAY ->
+                computeFixedPeriod(candidate = candidate, recurrence = recurrence, planning = planning)
             SchedulerUnit.WEEK -> computeWeek(candidate = candidate, recurrence = recurrence, planning = planning)
             SchedulerUnit.MONTH -> computeMonth(candidate = candidate, recurrence = recurrence, planning = planning)
         }.toInstant(ZoneOffset.UTC)

@@ -10,6 +10,7 @@ import io.mockk.verify
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
+import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
 import io.whozoss.factory.agentattempt.domain.StepQuestionLimits
@@ -137,6 +138,21 @@ class NeedsResearchRouterRetryFailedTest {
         val envelope = mapper.readTree(successor.contextEnvelope)
         assertThat(envelope.path("briefHash").asText()).isEqualTo(CanonicalJsonHash.sha256(brief))
         assertThat(envelope.path("attemptNumber").asInt()).isEqualTo(2)
+    }
+
+    @Test
+    fun `outcome retry re-pins the successor and audit to the new execution`() {
+        stubAll()
+        val from = predecessor.copy(brief = "${predecessor.brief} Inputs: old-execution", contextEnvelope = AttemptContextEnvelope(
+            organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+            workflowId = workflowId, stepId = "A", attemptNumber = 1, agentName = "builder", briefHash = "hash",
+            inputs = mapOf("stepExecutionId" to "old-execution"),
+        ).toJson())
+        router.retryFailed(scope, namespace, workflowId, step, from, previous, "", "alice", "new-execution")
+        val successor = registered.captured
+        assertThat(successor.brief).contains("Inputs: new-execution").doesNotContain("old-execution")
+        assertThat(AttemptContextEnvelope.fromJson(successor.contextEnvelope!!).inputs).containsEntry("stepExecutionId", "new-execution")
+        assertThat(persistedEvidence.single().facts).containsEntry("stepExecutionId", "new-execution")
     }
 
     @Test

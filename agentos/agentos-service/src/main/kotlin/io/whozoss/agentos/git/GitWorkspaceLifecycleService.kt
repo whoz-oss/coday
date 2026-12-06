@@ -27,7 +27,7 @@ class GitWorkspaceLifecycleService(
     private val bindings: CaseResourceBindingService,
     private val cases: CaseRepository,
     private val caseService: ObjectProvider<CaseService>,
-    private val roots: GitExchangeRootResolver,
+    private val workspaces: CaseWorkspaceResolver,
     private val storage: ExchangeStorageService,
     private val runner: GitCommandRunner,
     private val processes: WorkspaceProcessGuard = WorkspaceProcessGuard(),
@@ -86,7 +86,7 @@ class GitWorkspaceLifecycleService(
     ): List<UUID> {
         val withRuntime = service.getAllActiveCases().filter { it.namespaceId == root.namespaceId }.map { it.id }
         if (withRuntime.isEmpty()) return listOf(root.id)
-        return listOf(root.id) + roots.familyAmong(root, cases.findByIds(withRuntime, withRemoved = true)).map { it.id }
+        return listOf(root.id) + workspaces.familyAmong(root, cases.findByIds(withRuntime, withRemoved = true)).map { it.id }
     }
 
     fun cleanupDeleted(rootId: UUID): CaseResourceBinding {
@@ -101,7 +101,7 @@ class GitWorkspaceLifecycleService(
         var b = requireBinding(rootId)
         if (b.status == CaseResourceStatus.REMOVED) return b
         // Deleting a case never cascaded to its children. Their shared files must remain usable.
-        if (roots.familyAmong(root, cases.findByParent(root.namespaceId)).isNotEmpty()) return b
+        if (workspaces.familyAmong(root, cases.findByParent(root.namespaceId)).isNotEmpty()) return b
         b = bindings.update(b.copy(status = CaseResourceStatus.DELETING))
         var reason = "Cannot confirm that the deleted case has stopped its execution."
         return try {
@@ -109,7 +109,7 @@ class GitWorkspaceLifecycleService(
                 throw ConflictException("A deleted case is still stopping its execution")
             }
             reason = "Cannot resolve the deleted case's workspace directory."
-            val path = roots.resolveGit(root).repositoryPath.toAbsolutePath().normalize()
+            val path = workspaces.of(b).worktreePath
             reason = "Cannot confirm that local Git configuration is safe for cleanup."
             if (Files.isDirectory(commonGitDir(b))) runner.assertNoHostileLocalConfig(commonGitDir(b))
             if (Files.exists(path)) {
@@ -141,12 +141,32 @@ class GitWorkspaceLifecycleService(
                 // Setup can create symlinks. Delete links themselves, never their external targets.
                 deleteTreeWithoutFollowingLinks(support)
             }
+            // A new-layout family sets an interrupted checkout aside next to its worktree, not in workspace
+            // support: remove the copies of this family, and only those (the folder is shared by the others).
+            setAsideCheckouts(b).forEach { copy ->
+                reason = "A checkout set aside during preparation is still in use or cannot be deleted."
+                processes.stopProcesses(copy)
+                processes.assertIdle(copy)
+                deleteTreeWithoutFollowingLinks(copy)
+            }
             bindings.update(b.copy(status = CaseResourceStatus.REMOVED, cleanupReason = null))
         } catch (e: Exception) {
             val recorded = (e as? CleanupStepFailed)?.reason ?: reason
             if (b.cleanupReason != recorded) logger.warn(e) { "Worktree of deleted case $rootId retained: $recorded" }
             bindings.update(b.copy(cleanupReason = recorded))
         }
+    }
+
+    /**
+     * The interrupted checkouts [CaseWorktreeProvisioner] set aside for [b] in its worktrees root, named
+     * `<root case id>-<millis>`. None for a legacy binding, whose copies live in workspace support storage
+     * and go with it.
+     */
+    private fun setAsideCheckouts(b: CaseResourceBinding): List<Path> {
+        val directory = b.worktreePath?.let { interruptedCheckoutsDirectory(Path.of(it)) } ?: return emptyList()
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return emptyList()
+        val prefix = "${b.rootCaseId}-"
+        return Files.list(directory).use { entries -> entries.filter { it.fileName.toString().startsWith(prefix) }.toList() }
     }
 
     /** Each step fails with the reason recorded for the user, never Git's own output. */

@@ -6,41 +6,45 @@ import io.kotest.data.forAll
 import io.kotest.data.headers
 import io.kotest.data.row
 import io.kotest.data.table
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
-import io.whozoss.agentos.exchange.ExchangeRootResolver
-import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
- * The central invariant of the design: every case of an equipped family resolves to the *same*
- * directory — the root case's worktree — so grooming, development and review sub-cases work on the
- * same files and the same branch, while an ordinary family keeps its historic per-case directory.
+ * Where a case family's Git worktree is, from any case of the family.
+ *
+ * It is the Git side only. Where a case's *files* are is each case's own exchange directory, whatever the
+ * family looks like; that is [io.whozoss.agentos.exchange.DefaultExchangeRootResolver] and is not asked
+ * here, see [GitWorkspacesExchangeWiringSpec] for the Spring wiring.
  */
-class GitExchangeRootResolverSpec :
+class CaseWorkspaceResolverSpec :
     StringSpec({
 
         val namespaceId = UUID.randomUUID()
 
         class Fixture(
-            val resolver: GitExchangeRootResolver,
+            val resolver: CaseWorkspaceResolver,
             val storage: ExchangeStorageService,
             val bindings: InMemoryCaseResourceBindingService,
         )
 
         fun fixture(vararg cases: Case): Fixture {
             val mount = Files.createTempDirectory("agentos-resolver-")
-            val storage = ExchangeStorageService(ExchangeStorageConfigProperties(mountRoot = mount.toString()), listOf(GitMetadataEntries()))
+            val storage =
+                ExchangeStorageService(ExchangeStorageConfigProperties(mountRoot = mount.toString()), listOf(GitMetadataEntries()))
             val byId = cases.associateBy { it.id }
             val repository =
                 mockk<CaseRepository> {
@@ -50,7 +54,7 @@ class GitExchangeRootResolverSpec :
                         }
                 }
             val bindings = InMemoryCaseResourceBindingService()
-            return Fixture(GitExchangeRootResolver(repository, bindings, storage), storage, bindings)
+            return Fixture(CaseWorkspaceResolver(repository, bindings, storage), storage, bindings)
         }
 
         fun case(
@@ -68,6 +72,7 @@ class GitExchangeRootResolverSpec :
             fixture: Fixture,
             rootCase: Case,
             status: CaseResourceStatus = CaseResourceStatus.READY,
+            worktreePath: String? = null,
         ): CaseResourceBinding =
             fixture.bindings.create(
                 CaseResourceBinding(
@@ -75,18 +80,16 @@ class GitExchangeRootResolverSpec :
                     namespaceId = namespaceId,
                     integrationConfigId = UUID.randomUUID(),
                     status = status,
+                    worktreePath = worktreePath,
                 ),
             )
 
-        "an ordinary case resolves to its own historic directory" {
+        "an ordinary case has no workspace" {
             val ordinary = case("Ordinary")
             val f = fixture(ordinary)
 
-            val resolved = f.resolver.resolveGit(ordinary)
-
-            resolved.binding shouldBe null
-            resolved.isUsable shouldBe true
-            resolved.path shouldBe f.storage.caseRoot(namespaceId, ordinary.id, ordinary.metadata.created)
+            f.resolver.resolve(ordinary).shouldBeNull()
+            f.resolver.resolve(ordinary.id).shouldBeNull()
         }
 
         "the walk to the root follows 32 ancestors and refuses a deeper chain" {
@@ -158,50 +161,75 @@ class GitExchangeRootResolverSpec :
             }
         }
 
-        "an ordinary sub-case keeps its own directory, separate from its parent" {
+        "an ordinary sub-case has no workspace, and the family of an ordinary root has none" {
             val parent = case("Parent")
             val child = case("Child", parent = parent)
             val f = fixture(parent, child)
 
-            f.resolver.resolveGit(child).path shouldNotBe f.resolver.resolveGit(parent).path
+            f.resolver.resolve(child).shouldBeNull()
         }
 
-        "an equipped root resolves to its worktree" {
-            val root = case("Corriger les exports")
-            val f = fixture(root)
-            equip(f, root)
-
-            f.resolver.resolveGit(root).path shouldBe f.storage.caseRoot(namespaceId, root.id, root.metadata.created)
-        }
-
-        "a sub-case of an equipped family resolves to the root's worktree" {
+        "a sub-case of an equipped family resolves the workspace of its root, owned by the root" {
             val root = case("Corriger les exports")
             val child = case("Developpement", parent = root)
             val f = fixture(root, child)
-            equip(f, root)
+            val binding = equip(f, root)
 
-            f.resolver.resolveGit(child).path shouldBe f.resolver.resolveGit(root).path
-            f.resolver.resolveGit(child).binding shouldNotBe null
+            val fromChild = f.resolver.resolve(child).shouldNotBeNull()
+
+            fromChild.binding shouldBe binding
+            fromChild.ownerCaseId shouldBe root.id
+            fromChild.worktreePath shouldBe f.resolver.resolve(root)!!.worktreePath
         }
 
-        "a grandchild resolves to the same worktree as the root" {
+        "a grandchild resolves the same workspace as the root" {
             val root = case("Corriger les exports")
             val child = case("Developpement", parent = root)
             val grandchild = case("Revue", parent = child)
             val f = fixture(root, child, grandchild)
             equip(f, root)
 
-            f.resolver.resolveGit(grandchild).path shouldBe f.resolver.resolveGit(root).path
+            f.resolver.resolve(grandchild)!!.worktreePath shouldBe f.resolver.resolve(root)!!.worktreePath
+            f.resolver.resolve(grandchild)!!.ownerCaseId shouldBe root.id
         }
 
-        "two equipped families never share a directory" {
+        "a legacy family's worktree is repo/ in the exchange of its ROOT case, whichever case asks" {
+            val root = case("Legacy root")
+            val child = case("Legacy child", parent = root)
+            val f = fixture(root, child)
+            equip(f, root, worktreePath = null)
+            val expected =
+                f.storage
+                    .caseRoot(namespaceId, root.id, root.metadata.created)
+                    .resolve("repo")
+                    .toAbsolutePath()
+                    .normalize()
+
+            f.resolver.resolve(root)!!.worktreePath shouldBe expected
+            f.resolver.resolve(child)!!.worktreePath shouldBe expected
+            // The child's own exchange is another directory entirely.
+            f.storage.caseRoot(namespaceId, child.id, child.metadata.created) shouldNotBe expected.parent
+        }
+
+        "a new family's worktree is the path frozen on its binding, wherever the exchange is" {
+            val root = case("New root")
+            val child = case("New child", parent = root)
+            val f = fixture(root, child)
+            val frozen = Files.createTempDirectory("agentos-worktrees-").resolve(root.id.toString())
+            equip(f, root, worktreePath = frozen.toString())
+
+            f.resolver.resolve(root)!!.worktreePath shouldBe frozen.toAbsolutePath().normalize()
+            f.resolver.resolve(child)!!.worktreePath shouldBe frozen.toAbsolutePath().normalize()
+        }
+
+        "two equipped families never share a worktree" {
             val first = case("Premiere racine")
             val second = case("Seconde racine")
             val f = fixture(first, second)
             equip(f, first)
             equip(f, second)
 
-            f.resolver.resolveGit(first).path shouldNotBe f.resolver.resolveGit(second).path
+            f.resolver.resolve(first)!!.worktreePath shouldNotBe f.resolver.resolve(second)!!.worktreePath
         }
 
         "a soft-deleted root still anchors its family" {
@@ -211,119 +239,80 @@ class GitExchangeRootResolverSpec :
             val f = fixture(removedRoot, child)
             equip(f, root)
 
-            // Deleting a parent does not delete its children, so the family must keep resolving to
-            // the same worktree rather than every descendant falling back to its own directory.
-            f.resolver.resolveGit(child).path shouldBe f.storage.caseRoot(namespaceId, root.id, root.metadata.created)
+            // Deleting a parent does not delete its children, so the family keeps resolving to the same
+            // workspace rather than every descendant losing it while its worktree is still there.
+            f.resolver.resolve(child)!!.worktreePath shouldBe
+                f.storage
+                    .caseRoot(namespaceId, root.id, root.metadata.created)
+                    .resolve("repo")
+                    .toAbsolutePath()
+                    .normalize()
         }
 
-        "a workspace that is not ready refuses to hand out its path" {
+        "a workspace that is not ready refuses to hand out its path, and says why" {
             val root = case("Preparing")
             val child = case("Child", parent = root)
             val f = fixture(root, child)
             equip(f, root, status = CaseResourceStatus.PREPARING)
 
-            val resolved = f.resolver.resolveGit(child)
+            val workspace = f.resolver.resolve(child)!!
 
-            resolved.isUsable shouldBe false
-            resolved.isPending shouldBe true
-            shouldThrow<ConflictException> { resolved.requireUsable() }
+            workspace.isUsable shouldBe false
+            workspace.isPending shouldBe true
+            workspace.unavailableReason() shouldBe "The workspace for this case is still being prepared. It will be ready in a moment."
+            shouldThrow<ConflictException> { workspace.requireUsable() }
         }
 
-        "a removed workspace is not pending, and still refuses its path" {
-            val root = case("Removed workspace")
+        "a failed workspace reports its failure reason, a removed one that it is gone" {
+            val root = case("Failed")
             val f = fixture(root)
-            equip(f, root, status = CaseResourceStatus.REMOVED)
+            val binding = equip(f, root, status = CaseResourceStatus.FAILED)
+            f.bindings.update(binding.copy(failureReason = "clone refused"))
 
-            val resolved = f.resolver.resolveGit(root)
+            f.resolver.resolve(root)!!.unavailableReason() shouldBe "The workspace for this case could not be prepared: clone refused"
 
-            resolved.isPending shouldBe false
-            shouldThrow<ConflictException> { resolved.requireUsable() }
+            f.bindings.update(f.bindings.findByRootCaseId(root.id)!!.copy(status = CaseResourceStatus.REMOVED))
+            val removed = f.resolver.resolve(root)!!
+            removed.isPending shouldBe false
+            removed.unavailableReason() shouldBe "The workspace for this case has been removed."
+            shouldThrow<ConflictException> { removed.requireUsable() }
         }
 
-        "a ready workspace hands out its path" {
+        "every state but READY refuses to hand out the worktree, with no directory fallback" {
+            val root = case("Root")
+            val f = fixture(root)
+            var binding = equip(f, root)
+
+            CaseResourceStatus.entries.filter { !it.isUsable }.forEach { status ->
+                binding = f.bindings.update(binding.copy(status = status))
+                shouldThrow<ConflictException> { f.resolver.resolve(root)!!.requireUsable() }
+            }
+        }
+
+        "a ready workspace hands out its worktree" {
             val root = case("Ready")
             val f = fixture(root)
             equip(f, root)
 
-            f.resolver.resolveGit(root).requireUsable() shouldBe f.resolver.resolveGit(root).path
+            val workspace = f.resolver.resolve(root)!!
+
+            workspace.requireUsable() shouldBe workspace.worktreePath
+            workspace.unavailableReason().shouldBeNull()
         }
 
-        "the exchange contract keeps ordinary ownership and maps the equipped family without Git details" {
-            val root = case("Root")
-            val child = case("Child", root)
-            val f = fixture(root, child)
-            val resolver: ExchangeRootResolver = f.resolver
-
-            val ordinary = resolver.resolve(child)
-            ordinary.ownerCaseId shouldBe child.id
-            ordinary.requireUsable() shouldBe f.storage.caseRoot(namespaceId, child.id, child.metadata.created)
-
-            equip(f, root)
-            val shared = resolver.resolve(child)
-            shared.ownerCaseId shouldBe root.id
-            shared.requireUsable() shouldBe f.storage.caseRoot(namespaceId, root.id, root.metadata.created)
-        }
-
-        "the exchange contract refuses every unavailable Git state without a directory fallback" {
-            val root = case("Root")
-            val f = fixture(root)
-            var binding = equip(f, root)
-            val resolver: ExchangeRootResolver = f.resolver
-
-            CaseResourceStatus.entries.filter { !it.isUsable }.forEach { status ->
-                binding = f.bindings.update(binding.copy(status = status))
-                val resolved = resolver.resolve(root)
-                shouldThrow<ConflictException> { resolved.requireUsable() }
-            }
-        }
-
-        "a shared file mutation cannot enter while preparation or cleanup owns the root lock" {
-            val root = case("Root")
-            val child = case("Child", root)
-            val f = fixture(root, child)
-            equip(f, root)
-            val acquired = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val owner = Thread.ofVirtual().start {
-                WorkspaceLifecycleLocks.withRoot(root.id) {
-                    acquired.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                }
-            }
-            try {
-                acquired.await(5, TimeUnit.SECONDS) shouldBe true
-                var mutated = false
-                shouldThrow<ConflictException> {
-                    f.resolver.withFileMutation(child) { mutated = true }
-                }
-                mutated shouldBe false
-            } finally {
-                release.countDown()
-                owner.join(5000)
-            }
-            f.resolver.withFileMutation(child) { it.ownerCaseId } shouldBe root.id
-        }
-
-        "mutation rechecks availability after taking the lifecycle lock" {
+        "the workspace of a binding already in hand needs no ancestry walk, only its root case" {
             val root = case("Root")
             val f = fixture(root)
             val binding = equip(f, root)
-            val changingBindings = mockk<CaseResourceBindingService> {
-                every { findByRootCaseId(root.id) } returnsMany listOf(
-                    binding, binding.copy(status = CaseResourceStatus.DELETING),
-                )
-            }
-            val repository = mockk<CaseRepository> {
-                every { findByIds(listOf(root.id), any()) } returns listOf(root)
-            }
-            val resolver = GitExchangeRootResolver(repository, changingBindings, f.storage)
-            var mutated = false
 
-            shouldThrow<ConflictException> {
-                resolver.withFileMutation(root) { mutated = true }
-            }
+            f.resolver.of(binding) shouldBe f.resolver.resolve(root)
+        }
 
-            mutated shouldBe false
-            WorkspaceLifecycleLocks.tryWithRoot(root.id, onBusy = { false }) { true } shouldBe true
+        "the workspace of a binding whose root case is gone is a 404" {
+            val root = case("Gone")
+            val f = fixture()
+            val binding = equip(f, root)
+
+            shouldThrow<ResourceNotFoundException> { f.resolver.of(binding) }
         }
     })

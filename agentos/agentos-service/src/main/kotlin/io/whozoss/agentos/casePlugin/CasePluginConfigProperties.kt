@@ -4,7 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 
 /**
  * Platform-level policy for the built-in `CASE` integration ([CaseToolPlugin]: `ReadCase`,
- * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext` and `CompactContext`).
+ * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext` and `CurrentCase`).
  *
  * Bound from the `agentos.case-plugin` prefix in `application.yml`. A prefix of its own, because
  * `agentos.case` is already bound to [io.whozoss.agentos.caseFlow.CaseConfigProperties].
@@ -22,7 +22,7 @@ data class CasePluginConfigProperties(
      * When `true`, [CaseIntegrationConfigSeeder] ensures a platform-scoped
      * [io.whozoss.agentos.integrationConfig.IntegrationConfig] named
      * [CaseIntegrationConfigSeeder.DEFAULT_CONFIG_NAME] exists at startup, so that an agent only has to
-     * name it in its `integrations` to receive `ReadCase`, `FreeCaseStarter`, `ShareCase`, `ClearContext` and `CompactContext`.
+     * name it in its `integrations` to receive `ReadCase`, `FreeCaseStarter`, `ShareCase`, `ClearContext`, `CompactContext` and `CurrentCase`.
      *
      * The seeded configuration is **not** auto-granted: `CASE` is not an auto-grantable type
      * ([io.whozoss.agentos.integrationConfig.IntegrationsProperties.autoGrantableTypes]), and

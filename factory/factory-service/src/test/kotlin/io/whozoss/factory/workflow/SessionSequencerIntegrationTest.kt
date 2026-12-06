@@ -51,15 +51,24 @@ import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
+import io.whozoss.factory.agentattempt.service.OutboxDrainService
+import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
+import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.service.SessionRunResult
+import io.whozoss.factory.workflow.service.WorkflowHttpResult
 
 /**
  * Integration tests of the W8.3 session DAG sequencer.
@@ -1249,5 +1258,434 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
             registry,
             oracleService,
         )
+    }
+
+    // ----- WZ-36558: human decision on an exhausted correction budget ------------------------------------------
+
+    @Autowired
+    private lateinit var idempotencyRepository: io.whozoss.factory.agentattempt.persistence.IdempotencyRepository
+
+    private fun reviewJson(): Map<String, Any?> =
+        stepJson("review", "agent", "Reviewer", listOf("design")) + (
+            "outcomeTransitions" to mapOf(
+                "fail" to mapOf("action" to "return", "target" to "design", "maxCycles" to 1),
+            )
+            )
+
+    private fun simpleSteps(): List<Map<String, Any?>> =
+        listOf(stepJson("design", "agent", "Architect", emptyList()), reviewJson())
+
+    /**
+     * `design -> review` is the correction region (review FAIL returns to design, one cycle). Around it: `ci` (code,
+     * every dependency completed), an independent agent branch `side` with its dependant `sideNext`, and a failed
+     * `broken` step whose dependant `after` is already blocked by `dependency_non_success`.
+     */
+    private fun fencedSteps(): List<Map<String, Any?>> = listOf(
+        stepJson("prep", "agent", "Preparer", emptyList()),
+        stepJson("design", "agent", "Architect", emptyList()),
+        reviewJson(),
+        stepJson("ci", "code", "check", listOf("prep")),
+        stepJson("side", "agent", "Sider", emptyList()),
+        stepJson("sideNext", "agent", "Sider", listOf("side")),
+        stepJson("broken", "agent", "Breaker", emptyList()),
+        stepJson("after", "agent", "Sider", listOf("broken")),
+    )
+
+    /** A real Neo4j run driven by a mocked capability and a real [OutcomeTransitionService] (mocked attempts/results). */
+    private inner class Harness(val workflowId: String, steps: List<Map<String, Any?>>) {
+        val resolved = mutableListOf<String>()
+        var reviewShouldPass = false
+        var guidanceSeen: Any? = null
+        private var reviewExecutionId: String? = null
+        var onPrepare: (WorkflowStepDefinition) -> Unit = {}
+        var behaviour: (WorkflowStepDefinition) -> CapabilityExecution? = { null }
+        val drain = mockk<OutboxDrainService>(relaxed = true)
+        val outcomes: OutcomeTransitionService
+        val runner: SessionRunService
+        private val decisions: WorkflowService
+
+        init {
+            startSession("fence-$workflowId", workflowId, steps)
+            val attemptsMock = mockk<DurableAgentAttemptService>(relaxed = true)
+            every { attemptsMock.findByWorkflow(any(), any(), any()) } returns emptyList()
+            every { attemptsMock.findLatestForStep(any(), any(), any(), any()) } returns null
+            every { attemptsMock.findLatestForStep(any(), any(), any(), "review") } answers {
+                reviewExecutionId?.let { executionId ->
+                    DurableAgentAttempt(
+                        "attempt-$executionId", "case", namespace, workflowId, "review", 1, "Reviewer",
+                        status = AgentAttemptStatus.FAILED, failureCode = "FACTORY_STEP_RESULT_FAILED",
+                        contextEnvelope = AttemptContextEnvelope(
+                            organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+                            workflowId = workflowId, stepId = "review", attemptNumber = 1, agentName = "Reviewer",
+                            briefHash = "brief", inputs = mapOf("stepExecutionId" to executionId),
+                        ).toJson(),
+                    )
+                }
+            }
+            val resultsMock = mockk<AgentStepResultService>(relaxed = true)
+            every { resultsMock.acceptedResult(any(), any(), any(), any(), any()) } returns null
+            every { resultsMock.acceptedResult(any(), any(), any(), "review", any()) } answers {
+                AgentStepResultSubmitted(
+                    "result-submitted", "result-$reviewExecutionId", arg(4), workflowId, "review", namespace, "case",
+                    "Reviewer", "brief", AgentStepResultStatus.FAIL, "Rejected", emptyList(),
+                    AgentStepResultClaim(emptyList()), emptyList(), "2026-01-01T00:00:00Z", "hash",
+                )
+            }
+            outcomes = spyk(
+                OutcomeTransitionService(
+                    workflowRepository, evidenceRepository, interactionRepository, attemptsMock, resultsMock,
+                    mockk<SessionRunSubmissionService>(relaxed = true),
+                ),
+            )
+            val capability = mockk<CapabilityExecutionService>()
+            every { capability.attemptsOf(any(), any(), any()) } returns emptyList()
+            every { capability.userCancelledAttemptId(any(), any(), any(), any(), any()) } returns null
+            every { capability.hasAcceptedFinalResult(any(), any(), any(), any()) } returns false
+            every { capability.hasFinalizedAttempt(any(), any(), any(), any()) } returns false
+            every { capability.canResumeWaitingAgentStep(any(), any(), any(), any()) } returns false
+            every { capability.prepareAgentWorkspace(any(), any(), any(), any()) } answers {
+                onPrepare(invocation.args[3] as WorkflowStepDefinition)
+            }
+            every { capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } answers {
+                val step = invocation.args[3] as WorkflowStepDefinition
+                resolved += step.id
+                behaviour(step) ?: defaultExecution(step)
+            }
+            runner = SessionRunService(
+                workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
+                outcomeTransitionService = outcomes, outboxDrainService = drain,
+            )
+            val proxy = mockk<AgentOsProxyClient>()
+            every { proxy.resolveRepoRoot(any(), any()) } returns "/repo"
+            decisions = WorkflowService(
+                workflowRepository, evidenceRepository, interactionRepository, sseHub,
+                agentOsProxyClient = proxy, idempotencyRepository = idempotencyRepository,
+                objectMapper = objectMapper, outcomeTransitionService = outcomes,
+            )
+        }
+
+        private fun defaultExecution(step: WorkflowStepDefinition): CapabilityExecution = when (step.id) {
+            "review" -> {
+                val executionId = executionIdOf(step.id)
+                reviewExecutionId = executionId
+                if (reviewShouldPass) {
+                    CapabilityExecution(CapabilityOutcome.AgentCompleted(step.id, "Reviewer", "PASS", emptyMap()))
+                } else {
+                    CapabilityExecution(
+                        CapabilityOutcome.AgentFailed(step.id, "Reviewer", "FACTORY_STEP_RESULT_FAILED", "Rejected"),
+                        attemptId = "attempt-$executionId",
+                    )
+                }
+            }
+            "design" -> {
+                val context = workflowRepository.findInstance(scope, namespace, workflowId)!!.projection["correctionContext"]
+                ((context as? Map<*, *>)?.get("humanGuidance") as? Map<*, *>)?.get("text")?.let { guidanceSeen = it }
+                CapabilityExecution(CapabilityOutcome.AgentCompleted(step.id, "Architect", "PASS", emptyMap()))
+            }
+            else -> CapabilityExecution(CapabilityOutcome.AgentCompleted(step.id, "Sider", "PASS", emptyMap()))
+        }
+
+        fun executionIdOf(stepId: String): String =
+            (workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == stepId }
+                .payload["execution"] as Map<*, *>)["executionId"] as String
+
+        fun run(): SessionRunResult = runner.runSession(scope, namespace, workflowId, repoRoot)
+
+        /** Runs until the second review FAIL exhausts the budget and the run waits for a human. */
+        fun exhaust() {
+            assertThat(run().status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+            assertThat(interactionRepository.list(scope, namespace, workflowId, openOnly = true).map { it.interactionType })
+                .containsExactly("correction_exhausted")
+        }
+
+        fun decide(decision: String, guidance: String? = null): WorkflowHttpResult {
+            val instance = workflowRepository.findInstance(scope, namespace, workflowId)!!
+            val interaction = interactionRepository.list(scope, namespace, workflowId, openOnly = true)
+                .single { it.interactionType == "correction_exhausted" }
+            return decisions.decideCorrection(
+                scope, namespace, workflowId, interaction.interactionId, instance.revision, decision, guidance,
+                "operator", "key-${UUID.randomUUID()}",
+            )
+        }
+
+        fun stop(): WorkflowHttpResult = decide("stop_correction")
+
+        /**
+         * A Stop can only be taken while the correction waits for a human, but a pass stops dispatching in that state.
+         * To exercise a Stop taken while a pass is in flight, the correction is reopened before the pass...
+         */
+        fun reopen() = setCorrectionStatus("active")
+
+        /** ...and re-marked exhausted from inside the dispatch hook, right before the operator's decision. */
+        fun stopNow() {
+            setCorrectionStatus("waiting_human")
+            stop()
+        }
+
+        private fun setCorrectionStatus(status: String) {
+            val current = workflowRepository.findInstance(scope, namespace, workflowId)!!
+            val correction = (current.projection["correction"] as Map<*, *>).entries.associate { it.key.toString() to it.value }
+            val next = current.copy(
+                revision = current.revision + 1,
+                projection = current.projection + ("correction" to (correction + ("status" to status))),
+            )
+            check(workflowRepository.updateInstance(scope, namespace, workflowId, current.revision, next))
+        }
+
+        private fun reseed(stepId: String, status: String, extra: Map<String, Any?> = emptyMap()) {
+            val state = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == stepId }
+            workflowRepository.upsertStepState(scope, state.copy(status = status, payload = state.payload + extra))
+        }
+
+        /** `broken` failed with its dependant `after` already blocked, and (optionally) `ci` parked with a poll. */
+        fun seed(parkCi: Boolean) {
+            reseed("broken", WorkflowStatuses.FAILED)
+            reseed(
+                "after", WorkflowStatuses.BLOCKED,
+                mapOf("cause" to "dependency_non_success", "rootStepId" to "broken", "executed" to false),
+            )
+            if (parkCi) {
+                val poll = mapOf(
+                    "executionId" to executionIdOf("ci"), "source" to "ci-checks", "pollCount" to 1,
+                    "firstPollStartedAt" to "2026-01-01T00:00:00Z", "lastPollAt" to "2026-01-01T00:00:00Z",
+                    "nextPollAt" to "2099-01-01T00:00:00Z", "deadlineAt" to "2099-01-02T00:00:00Z", "intervalSeconds" to 60,
+                )
+                reseed("ci", WorkflowStatuses.WAITING_EXTERNAL, mapOf("poll" to poll))
+            }
+        }
+    }
+
+    private fun stepStatesOf(workflowId: String) =
+        workflowRepository.findStepStates(scope, namespace, workflowId).associateBy { it.stepId }
+
+    private fun assertBlockedByStop(workflowId: String, vararg stepIds: String) {
+        val states = stepStatesOf(workflowId)
+        for (id in stepIds) {
+            assertThat(states.getValue(id).status).describedAs(id).isEqualTo(WorkflowStatuses.BLOCKED)
+            assertThat(states.getValue(id).payload).describedAs(id)
+                .containsEntry("cause", "correction_stopped").doesNotContainKey("poll")
+        }
+    }
+
+    private fun assertRunStopped(workflowId: String, result: SessionRunResult) {
+        assertThat(result.status).isEqualTo(WorkflowStatuses.FAILED)
+        val instance = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        assertThat(instance.instance["status"]).isEqualTo(WorkflowStatuses.FAILED)
+        assertThat(instance.projection["status"]).isEqualTo(WorkflowStatuses.FAILED)
+        assertThat((instance.projection["correction"] as Map<*, *>)["status"]).isEqualTo("stopped")
+    }
+
+    /** The pending wake of a stopped run: a following pass appends no evidence, rewrites no step and dispatches nothing. */
+    private fun assertFollowingPassIsInert(harness: Harness) {
+        val evidenceBefore = evidenceRepository.list(scope, namespace, harness.workflowId).size
+        val revisionsBefore = stepStatesOf(harness.workflowId).mapValues { it.value.revision }
+        val resolvedBefore = harness.resolved.size
+        assertThat(harness.run().status).isEqualTo(WorkflowStatuses.FAILED)
+        assertThat(evidenceRepository.list(scope, namespace, harness.workflowId)).hasSize(evidenceBefore)
+        assertThat(stepStatesOf(harness.workflowId).mapValues { it.value.revision }).isEqualTo(revisionsBefore)
+        assertThat(harness.resolved).hasSize(resolvedBefore)
+    }
+
+    private fun assertNoImmediateWake(harness: Harness) {
+        verify(exactly = 0) { harness.drain.scheduleWake(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `reviewer FAIL exhausts the single cycle, then continue with guidance replays the region and a PASS completes the run`() {
+        val harness = Harness("wf-correction-continue", simpleSteps())
+        harness.exhaust()
+        assertThat(harness.resolved).containsExactly("design", "review", "design", "review")
+
+        val decision = harness.decide("continue_correction", "focus on X")
+
+        assertThat(decision.status).isEqualTo(200)
+        val extended = workflowRepository.findInstance(scope, namespace, harness.workflowId)!!.projection["correction"] as Map<*, *>
+        assertThat(extended["status"]).isEqualTo("active")
+        assertThat(extended["maxCycles"]).isEqualTo(2)
+        assertThat(extended["budgetExtensions"]).isEqualTo(1)
+        assertThat(interactionRepository.list(scope, namespace, harness.workflowId, openOnly = true)).isEmpty()
+
+        harness.reviewShouldPass = true
+        assertThat(harness.run().status).isEqualTo(WorkflowStatuses.COMPLETED)
+
+        // The replayed target saw the guidance in its correction context, then both steps completed.
+        assertThat(harness.guidanceSeen).isEqualTo("focus on X")
+        assertThat(harness.resolved.takeLast(2)).containsExactly("design", "review")
+        assertThat(statusOf(harness.workflowId, "design")).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertThat(statusOf(harness.workflowId, "review")).isEqualTo(WorkflowStatuses.COMPLETED)
+        val projection = workflowRepository.findInstance(scope, namespace, harness.workflowId)!!.projection
+        assertThat((projection["correction"] as Map<*, *>)["status"]).isEqualTo("completed")
+    }
+
+    @Test
+    fun `a stopped run dispatches nothing, blocks what remained with correction_stopped and a second pass is inert`() {
+        val harness = Harness("wf-correction-stop-fence", fencedSteps())
+        harness.exhaust()
+        harness.seed(parkCi = true)
+
+        harness.stop()
+        val resolvedBefore = harness.resolved.size
+        val result = harness.run()
+
+        assertThat(harness.resolved).hasSize(resolvedBefore)
+        assertRunStopped(harness.workflowId, result)
+        // `ci` has every dependency completed: re-evaluating the DAG would have re-armed it to ready.
+        assertBlockedByStop(harness.workflowId, "side", "sideNext", "ci")
+        val states = stepStatesOf(harness.workflowId)
+        assertThat(states.getValue("after").status).isEqualTo(WorkflowStatuses.BLOCKED)
+        assertThat(states.getValue("after").payload).containsEntry("cause", "dependency_non_success")
+        assertThat(states.getValue("broken").status).isEqualTo(WorkflowStatuses.FAILED)
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a Stop taken while the pass exits through WAITING_HUMAN still reconciles and returns failed`() {
+        val harness = Harness("wf-correction-stop-human", fencedSteps())
+        harness.exhaust()
+        harness.seed(parkCi = true)
+        harness.reopen()
+        harness.behaviour = { step ->
+            if (step.id != "side") {
+                null
+            } else {
+                harness.stopNow()
+                CapabilityExecution(CapabilityOutcome.HumanCheckpointRequired("side", "Sider"))
+            }
+        }
+
+        val result = harness.run()
+
+        assertRunStopped(harness.workflowId, result)
+        assertThat(harness.resolved.takeLast(1)).containsExactly("side")
+        assertBlockedByStop(harness.workflowId, "ci", "sideNext")
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a Stop taken while the pass exits through ExternalPending blocks the parked step and removes its poll`() {
+        val harness = Harness("wf-correction-stop-external", fencedSteps())
+        harness.exhaust()
+        // `ci` stays ready: it is the step the pass dispatches.
+        harness.seed(parkCi = false)
+        harness.reopen()
+        harness.behaviour = { step ->
+            if (step.id != "ci") {
+                null
+            } else {
+                harness.stopNow()
+                CapabilityExecution(CapabilityOutcome.ExternalPending("ci", "ci-checks", "CI_PENDING", "checks pending"))
+            }
+        }
+
+        val result = harness.run()
+
+        assertRunStopped(harness.workflowId, result)
+        assertBlockedByStop(harness.workflowId, "ci", "side", "sideNext")
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a Stop taken before the claim fails the claim and the step is never dispatched`() {
+        val harness = Harness("wf-correction-stop-before-claim", fencedSteps())
+        harness.exhaust()
+        harness.seed(parkCi = true)
+        harness.reopen()
+        var fired = false
+        harness.onPrepare = { step ->
+            if (step.id == "side" && !fired) {
+                fired = true
+                harness.stopNow()
+            }
+        }
+        val resolvedBefore = harness.resolved.size
+
+        val result = harness.run()
+
+        assertThat(fired).isTrue()
+        assertThat(harness.resolved).hasSize(resolvedBefore)
+        assertRunStopped(harness.workflowId, result)
+        assertBlockedByStop(harness.workflowId, "side", "sideNext", "ci")
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a Stop taken between the claim and the dispatch releases the claimed step and dispatches nothing`() {
+        val harness = Harness("wf-correction-stop-after-claim", fencedSteps())
+        harness.exhaust()
+        harness.seed(parkCi = true)
+        harness.reopen()
+        var fired = false
+        every { harness.outcomes.record(any(), any(), any(), "side", any(), "running", any(), any()) } answers {
+            callOriginal()
+            if (!fired) {
+                fired = true
+                harness.stopNow()
+            }
+        }
+        val resolvedBefore = harness.resolved.size
+
+        val result = harness.run()
+
+        assertThat(fired).isTrue()
+        assertThat(harness.resolved).hasSize(resolvedBefore)
+        assertRunStopped(harness.workflowId, result)
+        assertBlockedByStop(harness.workflowId, "side", "sideNext", "ci")
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a Stop taken after the dispatch lets the work in flight complete and blocks its dependants`() {
+        val harness = Harness("wf-correction-stop-after-dispatch", fencedSteps())
+        harness.exhaust()
+        harness.seed(parkCi = true)
+        harness.reopen()
+        harness.behaviour = { step ->
+            if (step.id != "side") {
+                null
+            } else {
+                harness.stopNow()
+                CapabilityExecution(CapabilityOutcome.AgentCompleted("side", "Sider", "PASS", emptyMap()))
+            }
+        }
+        val resolvedBefore = harness.resolved.size
+
+        val result = harness.run()
+
+        assertRunStopped(harness.workflowId, result)
+        // Only the step in flight ran, and it was not killed: it completed. Nothing else started.
+        assertThat(harness.resolved.drop(resolvedBefore)).containsExactly("side")
+        assertThat(statusOf(harness.workflowId, "side")).isEqualTo(WorkflowStatuses.COMPLETED)
+        assertBlockedByStop(harness.workflowId, "sideNext", "ci")
+        assertNoImmediateWake(harness)
+        assertFollowingPassIsInert(harness)
+    }
+
+    @Test
+    fun `a revision conflict while reconciling a stopped run is logged and the pass still finishes failed`() {
+        val harness = Harness("wf-correction-stop-conflict", fencedSteps())
+        harness.exhaust()
+        harness.stop()
+        // Seed unblocked steps AFTER decide(STOP) so only the sequencer reconciliation can block them.
+        harness.seed(parkCi = true)
+        var calls = 0
+        every { harness.outcomes.blockRemainingAfterStop(any(), any(), any(), any()) } answers {
+            if (calls++ == 0) throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "lost the race")
+            callOriginal()
+        }
+
+        // First pass: reconciliation loses the revision race, logs it, and still finishes failed.
+        val result = harness.run()
+        assertThat(calls).isEqualTo(1)
+        assertRunStopped(harness.workflowId, result)
+
+        // Second pass: reconciliation succeeds and blocks the remaining steps.
+        assertThat(harness.run().status).isEqualTo(WorkflowStatuses.FAILED)
+        assertThat(calls).isEqualTo(2)
+        assertBlockedByStop(harness.workflowId, "side", "sideNext", "ci")
     }
 }

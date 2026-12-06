@@ -23,6 +23,7 @@
         <tr role="row">
           <th role="columnheader">Name</th>
           <th role="columnheader">Schedule</th>
+          <th role="columnheader">Next run</th>
           <th role="columnheader">Status</th>
           <th role="columnheader"><span class="sr-only">Actions</span></th>
         </tr>
@@ -37,6 +38,7 @@
               }
             </td>
             <td role="cell" data-label="Schedule">{{ scheduleLabel(prompt) }}</td>
+            <td role="cell" data-label="Next run">{{ nextRunLabel(prompt) }}</td>
             <td role="cell" data-label="Status">
               <ds-tag [variant]="prompt.enabled ? 'accent' : 'outline'">{{
                 prompt.enabled ? 'Enabled' : 'Disabled'

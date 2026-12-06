@@ -58,6 +58,117 @@ describe('ActionBarComponent', () => {
     expect(buttons(host)).toHaveLength(0)
   })
 
+  describe('correction decision', () => {
+    const actions: AllowedAction[] = [
+      {
+        type: 'continue_correction',
+        interactionId: 'i',
+        stepId: 'review',
+        expectedRevision: 7,
+        label: 'Continue (+1 cycle)',
+      },
+      { type: 'stop_correction', interactionId: 'i', stepId: 'review', expectedRevision: 7, label: 'Stop run' },
+    ]
+
+    function typeGuidance(host: HTMLElement, value: string): void {
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      textarea.value = value
+      textarea.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+
+    it('renders only authorized buttons and sends guidance only on continue', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const host = render(actions)
+      typeGuidance(host, '  focus on X  ')
+      const choices = host.querySelectorAll<HTMLButtonElement>('.correction-decision button')
+      expect(choices).toHaveLength(2)
+      choices[0]!.click()
+      choices[1]!.click()
+      expect(emitted).toEqual([
+        {
+          interactionId: 'i',
+          stepId: 'review',
+          expectedRevision: 7,
+          decision: 'continue_correction',
+          guidance: 'focus on X',
+        },
+        { interactionId: 'i', stepId: 'review', expectedRevision: 7, decision: 'stop_correction' },
+      ])
+    })
+
+    it('reads the guidance through the typed handler and shows its character counter', () => {
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('0 / 4000 characters')
+      typeGuidance(host, 'abcde')
+      expect(host.querySelector('.correction-decision .context-help')?.textContent).toContain('5 / 4000 characters')
+      const textarea = host.querySelector('.correction-decision textarea') as HTMLTextAreaElement
+      expect(textarea.maxLength).toBe(4000)
+      expect(host.querySelector('.correction-decision .context-label')?.textContent).toContain(
+        'Guidance for the next cycle'
+      )
+    })
+
+    it('shows the decision feedback of the triggering step only', () => {
+      fixture.componentRef.setInput('correctionDecisionFeedback', {
+        stepId: 'review',
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      const host = render(actions)
+      expect(host.querySelector('.correction-decision [role="alert"]')?.textContent).toContain(
+        'Guidance must not exceed 4000 characters.'
+      )
+      fixture.componentRef.setInput('correctionDecisionFeedback', { stepId: 'other', kind: 'error', message: 'nope' })
+      fixture.detectChanges()
+      expect(host.querySelector('.correction-decision [role="alert"]')).toBeNull()
+    })
+
+    it('renders Continue, Recheck CI and Stop run in order and emits recheck_ci without guidance', () => {
+      const emitted: unknown[] = []
+      fixture.componentInstance.correctionDecisionRequested.subscribe((value) => emitted.push(value))
+      const withRecheck: AllowedAction[] = [
+        ...actions,
+        { type: 'recheck_ci', interactionId: 'i', stepId: 'ci', expectedRevision: 7, label: 'Recheck CI' },
+      ]
+      const host = render(withRecheck)
+      typeGuidance(host, 'ignored on recheck')
+      const choices = Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button'))
+      expect(choices.map((button) => button.textContent?.trim())).toEqual([
+        'Continue (+1 cycle)',
+        'Recheck CI',
+        'Stop run',
+      ])
+      expect(choices[1]?.classList.contains('sf-secondary')).toBe(true)
+      choices[1]!.click()
+      expect(emitted).toEqual([{ interactionId: 'i', stepId: 'ci', expectedRevision: 7, decision: 'recheck_ci' }])
+    })
+
+    it('never creates a card from a blocker alone and disables actions while in flight', () => {
+      expect(
+        render(
+          [],
+          [
+            {
+              code: 'WAITING_HUMAN_INTERACTION',
+              stepId: 'review',
+              label: 'Budget exhausted',
+              details: 'CORRECTION_EXHAUSTED',
+            },
+          ]
+        ).querySelector('.correction-decision')
+      ).toBeNull()
+      fixture.componentRef.setInput('decidingCorrectionInteractionId', 'i')
+      const host = render(actions)
+      expect(
+        Array.from(host.querySelectorAll<HTMLButtonElement>('.correction-decision button')).every(
+          (button) => button.disabled
+        )
+      ).toBe(true)
+    })
+  })
+
   describe('agent continuation', () => {
     const limitBlocker: WorkflowBlocker = {
       code: 'WAITING_HUMAN_INTERACTION',
@@ -341,6 +452,26 @@ describe('ActionBarComponent', () => {
     expect(emitted).toEqual([{ stepId: 'build', expectedRevision: 7, additionalContext: '' }])
   })
 
+  it('shows the code failure and retries with no prompt field or extra context', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))
+    const host = render(
+      [{ type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 }],
+      [{ code: 'ATTEMPT_FAILED', stepId: 'ci', label: 'Polling timed out', details: 'POLL_TIMEOUT_EXCEEDED' }]
+    )
+    const card = host.querySelector('.code-step-retry')
+    expect(card?.querySelector('.sf-mono')?.textContent).toContain('POLL_TIMEOUT_EXCEEDED')
+    expect(host.querySelector('textarea')).toBeNull()
+    card?.querySelector('button')?.click()
+    expect(emitted).toEqual([{ stepId: 'ci', expectedRevision: 9, additionalContext: '' }])
+  })
+
+  it.each(['agent', undefined] as const)('keeps the agent retry form for stepKind %s', (stepKind) => {
+    const host = render([{ type: 'retry', stepId: 'design', stepKind, expectedRevision: 9 }])
+    expect(host.querySelector('.failed-step-retry textarea')).not.toBeNull()
+    expect(host.querySelector('.code-step-retry')).toBeNull()
+  })
+
   it('emits a RetryIntent carrying the trimmed operator text and the expected revision', () => {
     const emitted: RetryIntent[] = []
     fixture.componentInstance.retryRequested.subscribe((intent) => emitted.push(intent))
@@ -403,6 +534,32 @@ describe('ActionBarComponent', () => {
 
     expect(host.querySelector('.failed-step-retry')).toBeNull()
     expect(host.querySelector('button[type="submit"]')).toBeNull()
+  })
+
+  it('shows and submits sub-case retry independently of the in-place retry', () => {
+    const emitted: RetryIntent[] = []
+    fixture.componentInstance.subCaseRetryRequested.subscribe((intent) => emitted.push(intent))
+    const retry: AllowedAction = { type: 'retry', stepId: 'build', expectedRevision: 7 }
+    const subCase: AllowedAction = {
+      type: 'retry_in_sub_case',
+      stepId: 'review',
+      expectedRevision: 7,
+      caseId: 'failed-case',
+    }
+    expect(render([retry]).querySelector('.sub-case-retry')).toBeNull()
+    expect(render([subCase]).querySelector('.failed-step-retry')).toBeNull()
+    const host = render([retry, subCase])
+    expect(host.querySelector('.failed-step-retry')).not.toBeNull()
+    const textarea = host.querySelector('.sub-case-retry textarea') as HTMLTextAreaElement
+    textarea.value = '  Use staging  '
+    textarea.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
+    const submit = host.querySelector('.sub-case-retry button[type="submit"]') as HTMLButtonElement
+    expect(submit.textContent?.trim()).toBe('Relaunch in new sub-case')
+    const link = host.querySelector('a[href*="failed-case"]')
+    expect(link?.textContent?.trim()).toBe('Open Case')
+    submit.click()
+    expect(emitted).toEqual([{ stepId: 'review', expectedRevision: 7, additionalContext: 'Use staging' }])
   })
 
   it('shows and submits research resumption only for the server allowed action', () => {

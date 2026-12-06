@@ -45,6 +45,7 @@ import {
   CaseUpdatedEvent,
   Configuration,
   ErrorEvent,
+  ExchangeFileEntryScopeEnum,
   IntentionGeneratedEvent,
   MemberItem,
   MessageEvent as CaseMessageEvent,
@@ -120,6 +121,7 @@ import { ExchangeSelectionRequestService } from '../../services/exchange-selecti
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseMembersComponent } from '../case-members/case-members.component'
 import {
+  deleteMessageErrorMessage,
   effectiveConversation,
   findLegitimateAnswer,
   handRaiseContextOf,
@@ -684,6 +686,24 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /** A rewind request is in flight: a second one would race the first on the same history. */
   private rewinding = false
+
+  /** The message the delete confirmation dialog is asking about, or null when it is closed. */
+  protected readonly deleteMessageTarget = signal<CaseMessageEvent | null>(null)
+
+  /** A delete request is in flight: a second one would race the first on the same history. */
+  private deletingMessage = false
+
+  /** The file the delete confirmation dialog is asking about, or null when it is closed. */
+  protected readonly deleteFileTarget = signal<MentionedFile | null>(null)
+
+  /** What the delete dialog of a file says: which exchange it leaves, and that the message stays. */
+  protected readonly deleteFileMessage = computed(() => {
+    const file = this.deleteFileTarget()
+    return file
+      ? `"${file.name}" will be permanently deleted from the ${mentionScopeWord(file.scope)} files. ` +
+          'The message stays. This cannot be undone.'
+      : ''
+  })
 
   /**
    * Overflow menu of the case header. "Continue in…" comes first, when the shell offers it (see [canContinue]); the
@@ -1457,9 +1477,17 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return isImageFile(file.name)
   }
 
-  /** Whether the buttons are offered under a message: not under a teammate's turn, nor under a message to the team. */
+  /**
+   * Whether the buttons are offered under a message: not under a teammate's turn, nor under a message to the team,
+   * except the user's own message to the team, which can be copied and deleted (nothing runs from it, so it has no
+   * re-run, edit or rewind: see [canEditMessage] and [canRewindMessage]).
+   */
   protected hasMessageActions(message: CaseMessageEvent): boolean {
-    return !this.isTeammate(message.actor) && !this.isTeamMessage(message) && !this.isHandoffMessage(message)
+    return (
+      !this.isTeammate(message.actor) &&
+      (!this.isTeamMessage(message) || isAuthorOf(message.actor, this.currentUserId())) &&
+      !this.isHandoffMessage(message)
+    )
   }
 
   /** Initials of the author of a human turn: of their name in the member list, else of the name the event carries. */
@@ -1795,6 +1823,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       try {
         const event = JSON.parse(raw) as CaseEvent
         this.zone.run(() => {
+          // A deletion is not an event of the timeline: it tells which events left the history. It is never kept, and
+          // never replayed (a stream opened later simply no longer carries the deleted events).
+          if (event.type === 'MessageDeletedEvent') {
+            this.removeEvents(event.deletedEventIds?.length ? event.deletedEventIds : [event.messageId])
+            return
+          }
+
           // Reconnection replays persisted history. The last event that tells whether the case runs
           // restores the running indicator after a transport error; older ones must not undo it.
           // This deliberately skips the terminal-close debounce the live branch applies: deciding on
@@ -1932,6 +1967,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.exchangeState.refreshCase()
             } else if (mutatedScope === 'namespace') {
               this.exchangeState.refreshNamespace()
+            } else if (mutatedScope === 'both') {
+              this.exchangeState.refreshManifest()
             }
             return
           }
@@ -1964,6 +2001,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       'case-event',
       'CaseStatusEvent',
       'CaseUpdatedEvent',
+      'MessageDeletedEvent',
       'AgentSelectedEvent',
       'AgentRunningEvent',
       'AgentFinishedEvent',
@@ -2311,6 +2349,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this._sseStatus.set('')
     this.confirmingDelete.set(false)
     this.rewindTarget.set(null)
+    this.deleteMessageTarget.set(null)
+    this.deleteFileTarget.set(null)
     this.streamingText.set('')
     this.collapsedTools.set(new Set())
     this.expandedToolGroups.set(new Set())
@@ -2805,6 +2845,116 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           console.error('[CaseChat] Failed to rewind case', err)
         },
       })
+  }
+
+  /**
+   * Whether the delete button is offered under [message]: an agent message (also in a shared case, where it may be the
+   * answer to a message that was just deleted), or a message of the current user. Never a teammate's message, nor the
+   * marker that gave an agent the floor. The server holds the same rules (author, idle case, Case WRITE); these only
+   * decide what is offered. Like Rewind, only while nothing else is moving on the case.
+   */
+  protected canDeleteMessage(message: CaseMessageEvent): boolean {
+    return (
+      !this.isGuest() &&
+      this.canAttach() &&
+      !this.isRunning() &&
+      !this.composerClosed() &&
+      !this.submitting &&
+      !this.deletingMessage &&
+      this.activeEditId() === null &&
+      this.pendingRerun() === null &&
+      !this.isHandoffMessage(message) &&
+      (message.actor.role === 'AGENT' || isAuthorOf(message.actor, this.currentUserId()))
+    )
+  }
+
+  /** Opens the confirmation for a message; a deletion cannot be undone, so it never acts directly. */
+  protected askDeleteMessage(message: CaseMessageEvent): void {
+    if (!this.canDeleteMessage(message)) return
+    this.deleteMessageTarget.set(message)
+  }
+
+  /**
+   * Deletes the confirmed message for good. It leaves the timeline at once; the event of the stream that follows tells
+   * every client, this one included, which events went (removing them again is harmless). On a refusal the message
+   * stays and the reason is shown.
+   */
+  protected deleteMessage(): void {
+    const target = this.deleteMessageTarget()
+    this.deleteMessageTarget.set(null)
+    if (!target || !this.canDeleteMessage(target)) return
+    const caseIdAtDelete = this.caseId
+    this.sendError.set('')
+    this.deletingMessage = true
+    this.http
+      .delete(`${this.config.basePath}/api/cases/${caseIdAtDelete}/messages/${target.id}`)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.deletingMessage = false
+          if (this.caseId === caseIdAtDelete) this.removeEvents([target.id])
+        },
+        error: (err: unknown) => {
+          this.deletingMessage = false
+          console.error('[CaseChat] Failed to delete a message', err)
+          // The chat moved to another case meanwhile: its state was reset, and is not ours to touch.
+          if (this.caseId !== caseIdAtDelete) return
+          this.sendError.set(deleteMessageErrorMessage(err instanceof HttpErrorResponse ? err.status : undefined))
+        },
+      })
+  }
+
+  /**
+   * Takes events out of the timeline for good: they were deleted. Everything the chat holds about them goes too (their
+   * rendered markdown, the editor or the error open on one of them, the comments written about them).
+   */
+  private removeEvents(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const removed = new Set(ids)
+    this.events.update((previous) => previous.filter((event) => !removed.has(event.id)))
+    for (const id of ids) this.messageHtmlCache.delete(id)
+    const editing = this.editingId()
+    if (editing !== null && removed.has(editing)) this.editingId.set(null)
+    const failure = this.rerunError()
+    if (failure && removed.has(failure.eventId)) this.rerunError.set(null)
+    const pending = this.pendingRerun()
+    if (pending && removed.has(pending.targetId)) this.pendingRerun.set(null)
+    const comments = this.annotations()
+    const kept = comments.filter((annotation) => !removed.has(annotation.eventId))
+    if (kept.length !== comments.length) this.annotations.set(kept)
+  }
+
+  /**
+   * Whether the delete button is offered on a file a message carries: the user can write the exchange the file is in
+   * (the case, or the namespace). Deleting it removes the file from the exchange, not the message that mentions it.
+   */
+  protected canDeleteFile(file: MentionedFile): boolean {
+    return (
+      !this.isGuest() &&
+      !this.composerClosed() &&
+      (file.scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.exchangeState.canWriteCase()
+        : this.exchangeState.canWriteNamespace())
+    )
+  }
+
+  /** Opens the confirmation for a file; the deletion cannot be undone, so it never acts directly. */
+  protected askDeleteFile(file: MentionedFile): void {
+    if (!this.canDeleteFile(file)) return
+    this.deleteFileTarget.set(file)
+  }
+
+  /** Deletes the confirmed file from its exchange. The message that carries it is left as it is. */
+  protected async deleteFile(): Promise<void> {
+    const target = this.deleteFileTarget()
+    this.deleteFileTarget.set(null)
+    if (!target || !this.canDeleteFile(target)) return
+    const caseIdAtDelete = this.caseId
+    this.sendError.set('')
+    const result = await this.exchangeState.deleteFile(target.scope, target.path)
+    if (!result.success && this.caseId === caseIdAtDelete) {
+      this.sendError.set(result.error ?? 'The file could not be deleted.')
+    }
   }
 
   protected extractText(event: CaseMessageEvent): string {

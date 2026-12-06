@@ -11,6 +11,7 @@ package io.whozoss.factory.adapter.agentos
  * - `IDLE`:
  *   - a stale `IDLE` of a resumed pause (the pause was resumed after that `IDLE`, see [pausedThenResumed]) →
  *     **null**: the case runs again and the caller keeps observing;
+ *   - else a coded provider error in the current turn → [AgentOsExecutionVerdict.Failed];
  *   - else an unanswered `QuestionEvent` (no matching `AnswerEvent.questionId`) →
  *     [AgentOsExecutionVerdict.WaitingHuman] with `questionRef = questionId` and `waitKind = QUESTION`;
  *   - else an unresolved `PendingConfirmationEvent` of the still active agent →
@@ -72,6 +73,12 @@ object VerdictDeriver {
      * indeterminate — never `Succeeded`, never a failure proof.
      */
     const val RUNTIME_UNREACHABLE = "RUNTIME_UNREACHABLE"
+
+    const val CONTEXT_TOO_LARGE = "CONTEXT_TOO_LARGE"
+    const val AGENT_PROVIDER_ERROR = "AGENT_PROVIDER_ERROR"
+    const val MAX_PROVIDER_MESSAGE_CHARS = 500
+    val PROVIDER_FAILURE_CODES = setOf(CONTEXT_TOO_LARGE, AGENT_PROVIDER_ERROR)
+    private val AGENTOS_PROVIDER_CODES = setOf(CaseEventView.PROVIDER_CONTEXT_TOO_LARGE, CaseEventView.PROVIDER_CLIENT_ERROR, CaseEventView.PROVIDER_SERVER_ERROR)
 
     const val AGENT_CASE_ERROR = "AGENT_CASE_ERROR"
     const val AGENT_CASE_KILLED = "AGENT_CASE_KILLED"
@@ -200,6 +207,7 @@ object VerdictDeriver {
             )
             "IDLE" -> {
                 if (pausedThenResumed(durable)) return null
+                currentTurnProviderError(durable, statusIndex)?.let { return providerFailed(it, facts) }
                 val pending = pendingHumanWait(durable)
                 if (pending != null) {
                     waitingHuman(pending, durable, facts)
@@ -218,6 +226,25 @@ object VerdictDeriver {
             // Any other status (RUNNING, PENDING, unexpected values) is not a verdict.
             else -> null
         }
+    }
+
+    private fun currentTurnProviderError(events: List<CaseEventView>, statusIndex: Int): CaseEventView? {
+        for (index in statusIndex - 1 downTo 0) {
+            val event = events[index]
+            if (event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING") break
+            if (event.errorCode != null && event.errorCode in AGENTOS_PROVIDER_CODES) return event
+        }
+        return null
+    }
+
+    private fun providerFailed(event: CaseEventView, facts: Map<String, Any?>): AgentOsExecutionVerdict.Failed {
+        val message = (event.errorMessage ?: "The AI provider rejected the request.").trim()
+        val bounded = if (message.length > MAX_PROVIDER_MESSAGE_CHARS) message.take(MAX_PROVIDER_MESSAGE_CHARS) + "…" else message
+        return AgentOsExecutionVerdict.Failed(
+            if (event.errorCode == CaseEventView.PROVIDER_CONTEXT_TOO_LARGE) CONTEXT_TOO_LARGE else AGENT_PROVIDER_ERROR,
+            bounded,
+            facts + mapOf("providerErrorCode" to event.errorCode, "httpStatus" to event.errorHttpStatus, "errorEventId" to event.eventId),
+        )
     }
 
     /**

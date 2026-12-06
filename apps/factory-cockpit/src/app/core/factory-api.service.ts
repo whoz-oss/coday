@@ -1,7 +1,14 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionDecision,
+  GetActionsResponse,
+  ParentRunDetail,
+  WorkflowBlocker,
+} from './models'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -245,6 +252,26 @@ export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
   namespaceId: string
 }
 
+export interface CorrectionDecisionRequest {
+  namespaceId: string
+  interactionId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
+
+export interface CorrectionDecisionResponse {
+  workflowId: string
+  interactionId: string
+  decision: CorrectionDecision
+  evidenceId: string
+  revision: number
+  status: string
+  idempotent: boolean
+  submissionId?: string
+  queued?: boolean
+}
+
 /** Body of a governed research-resumption command. */
 export interface ResearchResumptionRequest {
   namespaceId: string
@@ -298,13 +325,25 @@ export interface FailedStepRetryRequest {
 export interface FailedStepRetryResponse {
   workflowId: string
   stepId: string
-  attemptId: string
-  previousAttemptId: string
-  attemptNumber: number
+  stepKind?: 'agent' | 'code'
+  previousFailureCode?: string
+  attemptId?: string
+  previousAttemptId?: string
+  attemptNumber?: number
   revision: number
   idempotent: boolean
   submissionId: string
   queued: boolean
+  executionId?: string
+}
+
+export interface SubCaseRetryResponse extends FailedStepRetryResponse {
+  attemptId: string
+  previousAttemptId: string
+  attemptNumber: number
+  caseId: string
+  previousCaseId: string
+  rootCaseId: string
 }
 
 /** @deprecated Compatibility request for callers still using the old start route. */
@@ -613,6 +652,21 @@ export class FactoryApiService {
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
   }
 
+  decideCorrection(
+    workflowId: string,
+    payload: CorrectionDecisionRequest,
+    idempotencyKey: string
+  ): Observable<CorrectionDecisionResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<CorrectionDecisionResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /**
    * POST `/api/factory/workflows/:workflowId/steps/:stepId/research-resumptions`.
    * Starts a new attempt of the same step after the operator supplies information
@@ -649,6 +703,23 @@ export class FactoryApiService {
     const namespaceId = requireNamespaceId(payload.namespaceId)
     return this.post<FailedStepRetryResponse>(
       `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/failed-step-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /** Reruns a context-overflow failure in a fresh sub-case of the same root. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    stepId: string,
+    payload: FailedStepRetryRequest,
+    idempotencyKey: string
+  ): Observable<SubCaseRetryResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<SubCaseRetryResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/sub-case-retries`,
       { ...payload, namespaceId },
       namespaceId,
       undefined,

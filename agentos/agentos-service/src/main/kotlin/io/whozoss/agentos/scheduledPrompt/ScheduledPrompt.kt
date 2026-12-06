@@ -17,14 +17,16 @@ import java.util.UUID
 /**
  * Describes how often and at what time a [ScheduledPrompt] fires.
  *
- * [unit] is either WEEK or MONTH.
+ * [unit] is MINUTE, HOUR, DAY, WEEK or MONTH.
  * [days] is an optional filter on days of the week; only meaningful for WEEK
- * (ignored for MONTH). Empty list = fires on the same day-of-week as startDate.
- * [timeUtc] is the execution time in UTC.
+ * (ignored for the other units). Empty list = fires on the same day-of-week as startDate.
+ * [interval] is used by the fixed-period units MINUTE, HOUR and DAY (every N units); always 1 for WEEK and MONTH.
+ * [timeUtc] is the execution time in UTC (first run time on startDate for the fixed-period units).
  */
 data class Recurrence(
     val unit: SchedulerUnit,
     val days: List<DayOfWeek> = emptyList(),
+    val interval: Int = 1,
     val timeUtc: LocalTime,
 )
 

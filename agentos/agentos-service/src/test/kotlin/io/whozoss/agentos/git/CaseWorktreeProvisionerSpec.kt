@@ -13,6 +13,7 @@ import io.whozoss.agentos.git.GitWorktreeTestKit.originRepository
 import io.whozoss.agentos.git.GitWorktreeTestKit.rawGit
 import io.whozoss.agentos.git.GitWorktreeTestKit.rootCase
 import io.whozoss.agentos.git.GitWorktreeTestKit.settings
+import io.whozoss.agentos.git.GitWorktreeTestKit.worktreePath
 import io.whozoss.agentos.git.core.GitCommandException
 import java.nio.file.Files
 import java.nio.file.Path

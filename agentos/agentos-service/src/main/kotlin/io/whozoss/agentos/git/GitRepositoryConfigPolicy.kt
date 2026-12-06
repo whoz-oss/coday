@@ -11,6 +11,9 @@ import org.springframework.stereotype.Component
 /**
  * Validates namespace Git settings and queues preparation after either configuration API saves them.
  *
+ * Both APIs end in [io.whozoss.agentos.integrationConfig.IntegrationConfigServiceImpl.create] or `update`,
+ * the dedicated namespace screen included, so every rule checked in [validate] holds for both.
+ *
  * Reuses [GitRepositorySettingsFactory] for the same stored shape on reads and saves. Saving
  * additionally validates the remote URL and its current DNS resolution; ordinary reads avoid
  * network validation, and the Git runner checks the destination again before remote work.
@@ -22,11 +25,14 @@ class GitRepositoryConfigPolicy(
     private val checkoutProvisioner: RepositoryCheckoutProvisioner,
     private val availability: GitAvailability,
     private val worker: ObjectProvider<CaseWorkspaceWorker>,
+    private val locationValidator: GitWorkspaceLocationValidator,
 ) : IntegrationConfigPolicy {
-    override fun supports(integrationType: String): Boolean =
-        integrationType.equals(GitRepositoryIntegration.TYPE, ignoreCase = true)
+    override fun supports(integrationType: String): Boolean = integrationType.equals(GitRepositoryIntegration.TYPE, ignoreCase = true)
 
-    override fun <T> aroundSave(config: IntegrationConfig, action: () -> T): T {
+    override fun <T> aroundSave(
+        config: IntegrationConfig,
+        action: () -> T,
+    ): T {
         val namespaceId = config.namespaceId ?: return action() // Validation reports an invalid scope.
         return WorkspaceLifecycleLocks.withNamespace(namespaceId, action)
     }
@@ -55,9 +61,15 @@ class GitRepositoryConfigPolicy(
         }
         // Parsing is the validation: the factory raises BadRequestException on anything unusable.
         val settings = gitRepoSettingsFactory.fromConfig(config)
+        // Where the worktrees would live needs the namespace and the host's filesystem, so it is a save-time
+        // check like the remote URL: reading a saved association never repeats it. Both configuration APIs
+        // reach this method (the dedicated screen through unsecuredCreate/unsecuredUpdate), so the rules
+        // live here once.
+        locationValidator.validate(settings)
         val checkout = checkoutService.findByNamespaceId(settings.namespaceId) ?: return
         if ((checkout.repositoryUrl != settings.repositoryUrl || checkout.mainBranch != settings.mainBranch) &&
-            !checkoutProvisioner.canReplaceFailedCheckout(checkout)) {
+            !checkoutProvisioner.canReplaceFailedCheckout(checkout)
+        ) {
             throw ConflictException(
                 "This namespace already has a checkout of a different repository or main branch. " +
                     "Changing it requires an explicit migration; other settings can still be changed.",

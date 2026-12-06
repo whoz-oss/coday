@@ -211,6 +211,7 @@ class GitServiceAccountResolverSpec : StringSpec({
                 GitRepositoryConfigPolicy::class.java,
                 RepositoryCheckoutProvisioner::class.java,
                 GitRepositorySettingsFactory::class.java,
+                GitWorkspaceLocationValidator::class.java,
             )
             context.refresh()
             block(context.getBean(GitServiceAccountResolver::class.java), repository)

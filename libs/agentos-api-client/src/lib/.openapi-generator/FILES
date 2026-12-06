@@ -131,6 +131,7 @@ model/llm-usage.ts
 model/member-item.ts
 model/message-annotation-request.ts
 model/message-content.ts
+model/message-deleted-event.ts
 model/message-event-all-of-content.ts
 model/message-event.ts
 model/model-pricing.ts

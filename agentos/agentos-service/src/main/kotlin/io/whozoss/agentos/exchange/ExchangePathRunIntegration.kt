@@ -45,20 +45,20 @@ import java.util.UUID
  *
  * The case token is resolved through [ExchangeRootResolver], the seam both the REST endpoints and
  * the agent file tools already use, so it answers with or without `agentos.git.workspaces.enabled`.
- * It resolves to the exchange root itself; in an equipped family the worktree is `repo/` underneath
- * and an integration that must run there writes `{{CASE_EXCHANGE}}/repo`.
+ * It resolves to the case's own exchange root: every case has one, equipped family or not, and the
+ * Git worktree is not in it. An integration that must run in the code writes
+ * `{{NAMESPACE_CONFIG_PATH}}`, which follows the case's worktree when it has one.
  *
  * ## What it grants, and what it does not
  *
  * Each token asks for a permission at least as strict as the agent's own file tools on the same
  * directory, because a directory handed to a shell is a write surface:
  * - the case token: the run's own directory needs no gate, since the invoking user already holds
- *   Case WRITE on that case to have reached this point, but a directory owned by *another* case
- *   — a family's shared workspace — additionally requires that user's permission on the owner.
- *   Delegation does not confer its rights. This is the rule
- *   [io.whozoss.agentos.agent.AgentServiceImpl.resolveCaseScope] applies, not the stricter one of
- *   [io.whozoss.agentos.git.GitToolsRunIntegration], which asks for Case WRITE even
- *   on the case's own directory. A run always has that identity, whatever started it:
+ *   Case WRITE on that case to have reached this point. The resolver hands every case its own
+ *   directory, so no other case's permission is ever involved; the owner check below is kept
+ *   because [ExchangeRootResolver] does not promise it, and a provider that shares directories would
+ *   require the owner's rights. Delegation does not confer them. A run always has that identity,
+ *   whatever started it:
  *   [io.whozoss.agentos.caseFlow.CaseServiceImpl] refuses to build a context without a user found
  *   in the case's event history, and an existing one, so a webhook or a scheduled prompt carries
  *   the identity its triggering event recorded. The only context with no user resolves no case
@@ -89,16 +89,16 @@ import java.util.UUID
  * This one runs **after** [io.whozoss.agentos.git.GitToolsRunIntegration], pinned by
  * [RunIntegrationCustomizerOrder]. For almost everything the order is indifferent: that one only
  * touches `GIT` configs, and on those it writes its five keys with `put` on a deep copy,
- * unconditionally, so it wins on them from either side, their permission gates cannot disagree
- * (its own is the stricter, Case `WRITE` on the owning case even where this one short-circuits),
- * and neither writes a `{{TOKEN}}` spelling the other would then expand.
+ * unconditionally, so it wins on them from either side, and neither writes a `{{TOKEN}}` spelling
+ * the other would then expand.
  *
  * One combination does depend on it. A `GIT` config whose parameters carry
  * [ExchangeIntegrationTypes.CASE_EXCHANGE_TOKEN], on a family whose workspace is not usable yet:
  * running first, that customizer reaches `requireUsable()` and raises a `ConflictException`, the
  * answer it gave before these tokens existed; running second, it would never see the config,
  * because this one drops it as unresolvable and the resolution succeeds without it. Git first keeps
- * the louder, older answer.
+ * the louder, older answer. Such a config is unusual now that an exchange holds no worktree, and the
+ * order is pinned all the same.
  */
 @Component
 @Order(RunIntegrationCustomizerOrder.EXCHANGE_PATHS)

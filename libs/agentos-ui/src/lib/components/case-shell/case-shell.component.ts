@@ -414,12 +414,14 @@ export class CaseShellComponent {
   }
 
   protected onDeleteRequested(caseId: string): void {
+    // Worked out before the request: the reload that follows the delete replaces the list the chain is read from.
+    const openCaseGoesAway = this.isSelfOrDescendant(this.activeCaseId(), caseId, this.cases())
     this.caseState
       .deleteCase(caseId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
-          if (caseId === this.activeCaseId()) {
+          if (openCaseGoesAway) {
             this.router.navigate(['/agentos/home'], { queryParams: { ns: this.namespaceId() } })
           }
         },
@@ -427,6 +429,22 @@ export class CaseShellComponent {
           console.error(`[CaseShell] Failed to delete case ${caseId}:`, err)
         },
       })
+  }
+
+  /**
+   * Whether [candidateId] is [ancestorId] itself or one of its sub-cases, at any depth: deleting a case deletes its
+   * whole subtree, so the open case goes away with it. Walks `parentCaseId` up from the candidate; the visited set
+   * keeps a malformed chain from looping.
+   */
+  private isSelfOrDescendant(candidateId: string | null, ancestorId: string, cases: Case[]): boolean {
+    const visited = new Set<string>()
+    let currentId = candidateId
+    while (currentId && !visited.has(currentId)) {
+      if (currentId === ancestorId) return true
+      visited.add(currentId)
+      currentId = cases.find((item) => item.id === currentId)?.parentCaseId ?? null
+    }
+    return false
   }
 
   /**

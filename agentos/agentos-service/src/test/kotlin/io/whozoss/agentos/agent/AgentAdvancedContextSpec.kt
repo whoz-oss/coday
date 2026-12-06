@@ -918,4 +918,35 @@ class AgentAdvancedContextSpec :
             messages shouldHaveSize 3
             messages[0].text shouldContain "turn 1"
         }
+
+        // -------------------------------------------------------------------------
+        // A deleted message can leave two messages of the same role in a row
+        // -------------------------------------------------------------------------
+
+        "two consecutive agent messages, left by a deleted user message between them, are two assistant messages" {
+            val events =
+                listOf(
+                    userMessage("first question"),
+                    agentMessage(agentId, "Agent", "first answer"),
+                    agentMessage(agentId, "Agent", "second answer"),
+                    userMessage("next question"),
+                )
+            val messages = context.convertEventsToMessages(events)
+
+            messages shouldHaveSize 4
+            messages[0].shouldBeInstanceOf<UserMessage>()
+            (messages[1] as AssistantMessage).text shouldBe "first answer"
+            (messages[2] as AssistantMessage).text shouldBe "second answer"
+            messages[3].shouldBeInstanceOf<UserMessage>()
+        }
+
+        "two consecutive user messages, left by a deleted agent message between them, are two user messages" {
+            val events = listOf(userMessage("first question"), userMessage("second question"))
+            val messages = context.convertEventsToMessages(events)
+
+            messages shouldHaveSize 2
+            messages.forEach { it.shouldBeInstanceOf<UserMessage>() }
+            messages[0].text shouldContain "first question"
+            messages[1].text shouldContain "second question"
+        }
     })

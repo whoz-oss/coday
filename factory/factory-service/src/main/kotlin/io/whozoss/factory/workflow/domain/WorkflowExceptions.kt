@@ -79,7 +79,22 @@ object WorkflowErrorCodes {
     const val INVALID_INTERACTION = "INVALID_INTERACTION"
     const val INVALID_REPLY = "INVALID_REPLY"
     const val INVALID_RETRY_REQUEST = "INVALID_RETRY_REQUEST"
+
+    /** 409: recovery is left to a human. `details.reason` says why; nothing was written. */
+    const val SUB_CASE_RECOVERY_REFUSED = "SUB_CASE_RECOVERY_REFUSED"
     const val ACTION_NOT_ALLOWED = "ACTION_NOT_ALLOWED"
+
+    /** 409 — another step of the correction scope is still active, so the region cannot be replayed. */
+    const val CORRECTION_SCOPE_ACTIVE = "CORRECTION_SCOPE_ACTIVE"
+
+    /** 409 — an agent attempt of the correction scope is still active, so the region cannot be replayed. */
+    const val CORRECTION_ATTEMPT_ACTIVE = "CORRECTION_ATTEMPT_ACTIVE"
+
+    /** 409 — a step state changed concurrently while the correction region was replayed; nothing was written. */
+    const val CORRECTION_STEP_CONFLICT = "CORRECTION_STEP_CONFLICT"
+
+    /** 409 — the evidence of the correction decision collided with an existing item. */
+    const val CORRECTION_DECISION_COLLISION = "CORRECTION_DECISION_COLLISION"
 
     /** 403 — AgentOS refused the Stop caller's kill: the caller may not stop this run. Nothing was changed. */
     const val STOP_NOT_AUTHORIZED = "STOP_NOT_AUTHORIZED"

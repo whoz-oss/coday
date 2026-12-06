@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import java.nio.file.Path
 import java.util.UUID
 
 /**
@@ -17,6 +18,13 @@ import java.util.UUID
  * [baseSha] is frozen once, when preparation first resolves the main branch, and never
  * recomputed: a retry after a crash must reuse the same base, without
  * silently rebasing the case onto whatever was pushed meanwhile.
+ *
+ * [worktreePath] and [configPathInRepository] are frozen the same way, once, when the family is
+ * equipped (see [GitCaseWorkspaceProvisioning]), from the namespace settings and configuration of that
+ * moment. Changing the Git root or the worktrees folder of the namespace later moves no existing
+ * worktree: the binding keeps pointing at where the worktree was created. A null [worktreePath] is a
+ * binding created before the setting existed (legacy layout), whose worktree is `repo/` in the root
+ * case's Exchange. Always go through [worktreeDirectory] rather than reading either layout by hand.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class CaseResourceBinding(
@@ -43,7 +51,27 @@ data class CaseResourceBinding(
     val cleanupReason: String? = null,
     /** Progress of the setup command, which a retry must never replay without acknowledgement. */
     val setup: SetupState = SetupState.NOT_STARTED,
+    /**
+     * Absolute path of the family's worktree, outside every Exchange: `<worktrees root>/<root case id>`
+     * as [GitWorkspaceLocations] computed it at allocation. Frozen, never recomputed. Null for a legacy
+     * binding, whose worktree is `repo/` in the root case's Exchange; no migration moves those.
+     */
+    val worktreePath: String? = null,
+    /**
+     * The namespace's config path relative to the Git root, as it was at allocation: the empty string
+     * when they are the same directory, null when the namespace had no config path (or for a legacy
+     * binding). Tells where the namespace configuration lives inside the worktree. Frozen like [worktreePath].
+     */
+    val configPathInRepository: String? = null,
 ) : Entity {
+    /**
+     * The single source of truth for where this family's worktree is: [worktreePath] when the binding
+     * has one, otherwise the legacy `repo/` directory of [legacyExchangeRoot], the root case's Exchange.
+     * The result is not normalized: callers that hand it to Git or a process make it absolute themselves.
+     */
+    fun worktreeDirectory(legacyExchangeRoot: Path): Path =
+        worktreePath?.let(Path::of) ?: legacyExchangeRoot.resolve(CaseWorkspace.LEGACY_REPOSITORY_DIRECTORY)
+
     /** A family deleted before its workspace was ever prepared: nothing on disk depends on it. */
     val removedBeforePreparation: Boolean
         get() = status == CaseResourceStatus.REMOVED && baseSha == null && setup == SetupState.NOT_STARTED

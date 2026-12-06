@@ -84,6 +84,15 @@ export class NamespaceGitComponent implements OnInit {
   readonly serviceAuthSettingName = signal('')
   readonly autoWorktree = signal(false)
   readonly setupCommand = signal('')
+  readonly gitRootPath = signal('')
+  readonly worktreesPath = signal('')
+
+  /** Spelled as constants: a literal `{{` in a template is read as an interpolation. */
+  protected readonly gitRootHint =
+    'Git root of the main clone on the server: an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for example {{NAMESPACE_CONFIG_PATH}}/..). It must contain a .git.'
+  protected readonly worktreesPlaceholder = '<parent of the Git root>/<Git root folder name>-worktrees'
+  protected readonly worktreesHint =
+    'Optional. Same syntax as the Git root, outside of it. Each new root case gets its own folder here.'
 
   private namespaceId = ''
 
@@ -126,6 +135,36 @@ export class NamespaceGitComponent implements OnInit {
       this.repositoryUrl().trim().length > 0 &&
       this.serviceAuthSettingName().length > 0
   )
+
+  /** Automatic worktrees are on but nothing says where the code lives: no conversation would get one. */
+  readonly worktreeWithoutGitRoot = computed(() => this.autoWorktree() && this.gitRootPath().trim().length === 0)
+
+  /**
+   * What the server resolved for the saved Git root. It describes the saved configuration, so it stays
+   * displayed while the field is edited; `edited` tells the template to label it as the saved state.
+   */
+  readonly resolvedGitRoot = computed(() => {
+    const saved = this.association()
+    if (!saved?.resolvedGitRootPath) return null
+    return { path: saved.resolvedGitRootPath, edited: this.gitRootPath().trim() !== (saved.gitRootPath ?? '').trim() }
+  })
+
+  /**
+   * The saved worktrees folder, and whether it is the default (nothing saved) rather than a saved expression.
+   * `edited` is also true when the Git root changed, since the default derives from it.
+   */
+  readonly resolvedWorktrees = computed(() => {
+    const saved = this.association()
+    if (!saved?.resolvedWorktreesPath) return null
+    const savedExpression = (saved.worktreesPath ?? '').trim()
+    return {
+      path: saved.resolvedWorktreesPath,
+      isDefault: savedExpression.length === 0,
+      edited:
+        this.worktreesPath().trim() !== savedExpression ||
+        this.gitRootPath().trim() !== (saved.gitRootPath ?? '').trim(),
+    }
+  })
 
   /** Preparation state of the managed clone, when one has been attempted. */
   readonly checkoutStatus = computed(() => this.association()?.checkoutStatus ?? null)
@@ -211,6 +250,8 @@ export class NamespaceGitComponent implements OnInit {
     this.serviceAuthSettingName.set(this.nameOf(association))
     this.autoWorktree.set(association.autoWorktreeForRootCases ?? false)
     this.setupCommand.set(association.setupCommand ?? '')
+    this.gitRootPath.set(association.gitRootPath ?? '')
+    this.worktreesPath.set(association.worktreesPath ?? '')
   }
 
   /**
@@ -241,6 +282,8 @@ export class NamespaceGitComponent implements OnInit {
         serviceAuthSettingName: this.serviceAuthSettingName(),
         autoWorktreeForRootCases: this.autoWorktree(),
         setupCommand: this.setupCommand().trim() || undefined,
+        gitRootPath: this.gitRootPath().trim() || undefined,
+        worktreesPath: this.worktreesPath().trim() || undefined,
       })
       .pipe(
         takeUntilDestroyed(this.destroyRef),

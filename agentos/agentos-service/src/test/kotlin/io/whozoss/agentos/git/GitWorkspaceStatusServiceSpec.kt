@@ -19,6 +19,7 @@ import io.whozoss.agentos.git.GitWorktreeTestKit.rawGit
 import io.whozoss.agentos.git.GitWorktreeTestKit.rootCase
 import io.whozoss.agentos.git.GitWorktreeTestKit.runner
 import io.whozoss.agentos.git.GitWorktreeTestKit.settings
+import io.whozoss.agentos.git.GitWorktreeTestKit.worktreePath
 import io.whozoss.agentos.git.core.GitCommandRunner
 import io.whozoss.agentos.git.core.GitCredentials
 import io.whozoss.agentos.git.core.GitLayout
