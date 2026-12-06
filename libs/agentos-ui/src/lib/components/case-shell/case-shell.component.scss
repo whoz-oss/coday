@@ -1,3 +1,5 @@
+@use '../../layout/breakpoints' as bp;
+
 :host {
   display: flex;
   flex-direction: column;
@@ -42,9 +44,9 @@
 }
 
 // ══════════════════════════════════════════════════════════
-// RESPONSIVE — Mobile layout (< 900px)
+// RESPONSIVE — Mobile layout (MOBILE_SHELL_QUERY)
 // ══════════════════════════════════════════════════════════
-@media (max-width: 900px) {
+@media #{bp.$mobile-shell-query} {
   .case-shell {
     flex-direction: column;
     overflow: hidden;
@@ -89,7 +91,7 @@
   }
 
   // Hidden on mobile — the mobile topbar handles navigation there
-  @media (max-width: 900px) {
+  @media #{bp.$mobile-shell-query} {
     display: none;
   }
 }

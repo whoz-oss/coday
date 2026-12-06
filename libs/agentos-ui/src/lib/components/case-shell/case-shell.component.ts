@@ -30,6 +30,7 @@ import {
 import { UserStateService } from '../../services/user-state.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
+import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
@@ -78,6 +79,7 @@ export class CaseShellComponent {
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
   private readonly shellContext = inject(ShellContextService)
+  private readonly notificationInbox = inject(NotificationInboxStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -129,6 +131,9 @@ export class CaseShellComponent {
 
   /** Whether the user context menu is open */
   protected readonly menuOpen = signal(false)
+
+  /** Whether there are unread notifications: the dot on ☰ of the case bar. The bells of the page start the inbox. */
+  protected readonly hasUnreadNotifications = computed(() => this.notificationInbox.unreadCount() > 0)
 
   /** Whether the namespace dropdown is open */
   protected readonly nsMenuOpen = signal(false)
@@ -273,11 +278,13 @@ export class CaseShellComponent {
 
     // Leaving the offered case spends the offer, so that coming back to it (Back included) shows nothing. Only a
     // departure FROM that case counts: the navigation that arrives on it, from the source case, keeps the offer.
+    // A change of case also closes the mobile drawer: a bell entry or the namespace picker of the drawer navigated.
     toObservable(this.activeCaseId)
       .pipe(pairwise(), takeUntilDestroyed(this.destroyRef))
       .subscribe(([previous, current]) => {
         const offer = this.shareOffer()
         if (offer && previous === offer.caseId && current !== offer.caseId) this.shareOffer.set(null)
+        if (previous !== current) this.mobileDrawerOpen.set(false)
       })
 
     effect((cleanup) => {
@@ -374,6 +381,8 @@ export class CaseShellComponent {
   protected onConfigureNamespace(): void {
     const nsId = this.selectedNamespace()?.id ?? this.namespaceId()
     this.nsMenuOpen.set(false)
+    // It navigates away: the drawer, which may be where the picker was used, closes with it.
+    this.mobileDrawerOpen.set(false)
     if (!nsId) return
     void this.router.navigate(['/agentos', nsId, 'edit'])
   }
@@ -619,6 +628,8 @@ export class CaseShellComponent {
   // ---------------------------------------------------------------------------
 
   protected toggleMobileDrawer(): void {
+    // The namespace menu is shared by the top bar and the drawer: it never stays open across the drawer.
+    this.nsMenuOpen.set(false)
     this.mobileDrawerOpen.update((v) => !v)
   }
 

@@ -1,4 +1,5 @@
 import { computed, inject, Injectable, InjectionToken, signal, Signal } from '@angular/core'
+import { MOBILE_SHELL_QUERY } from '../layout/layout-breakpoints'
 
 /** Supported ENTER-key behaviors in the chat composer — single source for the type and runtime validation. */
 export const ENTER_KEY_BEHAVIORS = ['send', 'newline'] as const
@@ -33,11 +34,18 @@ export interface UserPreferencesPort {
    */
   readonly showTechnical: Signal<boolean>
   setShowTechnical(value: boolean): void
+  /**
+   * Whether the usage strip of the case chat is shown. Until the user chooses: hidden on narrow screens
+   * (MOBILE_SHELL_QUERY), shown on desktop. A stored choice wins.
+   */
+  readonly showUsage: Signal<boolean>
+  setShowUsage(value: boolean): void
 }
 
 const STORAGE_KEY = 'agentos.enter-key-behavior'
 /** Historical key of the technical logs toggle, kept so existing explicit choices survive. */
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
+const SHOW_USAGE_STORAGE_KEY = 'agentos.case-chat.showUsage'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
 
 /**
@@ -51,6 +59,23 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
 
   private readonly _showTechnical = signal<boolean>(this.readStoredShowTechnical())
   readonly showTechnical: Signal<boolean> = this._showTechnical.asReadonly()
+
+  /** The user's explicit choice for the usage strip; null until they make one. */
+  private readonly _storedShowUsage = signal<boolean | null>(this.readStoredShowUsage())
+
+  /** Whether the screen is narrow (MOBILE_SHELL_QUERY); follows the window live. */
+  private readonly narrowMedia =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(MOBILE_SHELL_QUERY)
+      : null
+  private readonly _narrow = signal<boolean>(this.narrowMedia?.matches === true)
+
+  readonly showUsage: Signal<boolean> = computed(() => this._storedShowUsage() ?? !this._narrow())
+
+  constructor() {
+    // Root service: the listener lives as long as the app, no cleanup needed.
+    this.narrowMedia?.addEventListener?.('change', (event) => this._narrow.set(event.matches))
+  }
 
   readonly composerHint = computed(() =>
     this._enterKeyBehavior() === 'newline'
@@ -83,6 +108,26 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     const modifierPressed = event.ctrlKey || event.metaKey
     const sendForBehavior = this._enterKeyBehavior() === 'newline' ? modifierPressed : !event.shiftKey
     return isEnter && sendForBehavior
+  }
+
+  setShowUsage(value: boolean): void {
+    this._storedShowUsage.set(value)
+    try {
+      localStorage.setItem(SHOW_USAGE_STORAGE_KEY, String(value))
+    } catch {
+      // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
+    }
+  }
+
+  /** Only a stored 'true' or 'false' is a choice; anything else (absent, unreadable) leaves the default by width. */
+  private readStoredShowUsage(): boolean | null {
+    try {
+      const stored = localStorage.getItem(SHOW_USAGE_STORAGE_KEY)
+      return stored === 'true' ? true : stored === 'false' ? false : null
+    } catch {
+      // localStorage may be unavailable; no explicit choice.
+      return null
+    }
   }
 
   /** Absent key = shown; only a stored 'false' hides the technical logs. */

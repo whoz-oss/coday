@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../layout/breakpoints' as bp;
 
 :host {
   display: flex;
@@ -45,50 +46,41 @@
   @media (min-width: 600px) {
     padding: 0 20px;
   }
+
+  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
+  @media #{bp.$mobile-shell-query} {
+    height: 52px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+}
+
+// ☰ of the phone bar, with the dot of the unread notifications.
+.case-chat__header-nav-wrap {
+  position: relative;
+  flex: none;
+}
+
+.case-chat__header-nav-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+  pointer-events: none;
+}
+
+.case-chat__header-new {
+  flex: none;
 }
 
 // Star active state — ds-icon-button doesn't have a built-in active variant.
 // We override the color token consumed by variant-default directly on the host tag.
 .case-chat__header-star--active {
   --color-text-secondary: var(--color-accent);
-}
-
-// Inline delete confirmation
-.case-chat__header-confirm {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.case-chat__header-confirm-label {
-  font-size: 11px;
-  color: var(--red-deep);
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.case-chat__header-confirm-yes {
-  @include ds.confirm-btn-danger(30px);
-
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
-}
-
-.case-chat__header-confirm-no {
-  @include ds.icon-button(30px);
-
-  border: 1px solid var(--color-divider);
-  color: var(--color-neutral-600);
-
-  &:hover {
-    color: var(--color-text);
-    border-color: var(--color-neutral-500);
-    background: var(--color-bg-hover);
-  }
 }
 
 // Title + badge wrapper — flex:1 pushes actions to the right
@@ -1756,8 +1748,18 @@
     // iOS Safari zooms the page when a field under 16px takes the focus.
     @include ds.touch-input-font-size;
 
+    // One line by default (rows=1), auto-grown by resizeComposer() up to four lines, then it scrolls.
+    @media (max-width: 600px), (pointer: coarse) {
+      min-height: calc(1.55 * 16px + 17px);
+      max-height: calc(4 * 1.55 * 16px + 17px);
+    }
+
+    // The placeholder stays on one line; the ellipsis is a last resort.
     &::placeholder {
       color: var(--color-neutral-700);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     &:disabled {
       opacity: 0.5;

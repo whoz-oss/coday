@@ -14,6 +14,7 @@ import { CaseShellComponent } from './case-shell.component'
 import { CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { UserStateService } from '../../services/user-state.service'
+import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { THEME_PORT } from '../../services/theme.service'
 
 /** Stands in for the chat in the rendered tests: it only counts how many instances the shell built and destroyed. */
@@ -21,17 +22,23 @@ import { THEME_PORT } from '../../services/theme.service'
 class StubCaseChatComponent implements OnDestroy {
   static constructed = 0
   static destroyed = 0
+  static last: StubCaseChatComponent | null = null
   readonly showToolCallsOverride = input(true)
   readonly canContinue = input(false)
+  readonly compactNav = input(false)
+  readonly navUnread = input(false)
   readonly shareOffer = input<{ namespaceName: string } | null>(null)
   readonly starToggled = output<unknown>()
   readonly deleteRequested = output<string>()
   readonly continueRequested = output<string>()
   readonly shareOfferClosed = output<void>()
   readonly updateRequested = output<unknown>()
+  readonly navRequested = output<void>()
+  readonly createRequested = output<void>()
 
   constructor() {
     StubCaseChatComponent.constructed++
+    StubCaseChatComponent.last = this
   }
 
   ngOnDestroy(): void {
@@ -63,6 +70,8 @@ describe('CaseShellComponent', () => {
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
   let themeMock: { theme: jest.Mock; setTheme: jest.Mock }
+  /** The unread count of the notification bell, which the shell reads for the dot of the case bar. */
+  let unreadCount: ReturnType<typeof signal<number>>
 
   function makeComponent(
     queryParams: Record<string, string> = {},
@@ -129,9 +138,11 @@ describe('CaseShellComponent', () => {
       theme: jest.fn().mockReturnValue('light'),
       setTheme: jest.fn(),
     }
+    unreadCount = signal(0)
 
     TestBed.configureTestingModule({
       providers: [
+        { provide: NotificationInboxStateService, useValue: { unreadCount, start: jest.fn() } },
         {
           provide: CaseWorkspaceService,
           useValue: { byRoot: signal({}), watchNamespace: () => EMPTY },
@@ -614,14 +625,18 @@ describe('CaseShellComponent', () => {
     function render(): {
       fixture: ComponentFixture<CaseShellComponent>
       open: (params: Record<string, string>) => void
+      navigate: jest.Mock
     } {
       StubCaseChatComponent.constructed = 0
       StubCaseChatComponent.destroyed = 0
+      StubCaseChatComponent.last = null
       const params$ = new Subject<Record<string, string>>()
+      const routerNavigate = jest.fn()
       TestBed.configureTestingModule({
         providers: [
+          { provide: NotificationInboxStateService, useValue: { unreadCount, start: jest.fn() } },
           { provide: CaseWorkspaceService, useValue: { byRoot: signal({}), watchNamespace: () => EMPTY } },
-          { provide: Router, useValue: { navigate: jest.fn(), events: EMPTY } },
+          { provide: Router, useValue: { navigate: routerNavigate, events: EMPTY } },
           { provide: ActivatedRoute, useValue: { queryParams: params$.asObservable(), snapshot: { params: {} } } },
           {
             provide: CaseStateService,
@@ -661,6 +676,7 @@ describe('CaseShellComponent', () => {
       const fixture = TestBed.createComponent(CaseShellComponent)
       return {
         fixture,
+        navigate: routerNavigate,
         open: (params) => {
           params$.next(params)
           fixture.detectChanges()
@@ -694,6 +710,81 @@ describe('CaseShellComponent', () => {
 
       open({ ns: 'ns-a', case: 'c-1' })
       expect(StubCaseChatComponent.constructed).toBe(1)
+
+      fixture.destroy()
+    })
+
+    it('shows the mobile top bar on the home only: with a case open the case bar of the chat replaces it', () => {
+      const { fixture, open } = render()
+      const topbar = () => (fixture.nativeElement as HTMLElement).querySelector('agentos-shell-topbar-mobile')
+
+      open({ ns: 'ns-a' })
+      expect(topbar()).not.toBeNull()
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(topbar()).toBeNull()
+
+      open({ ns: 'ns-a' })
+      expect(topbar()).not.toBeNull()
+
+      fixture.destroy()
+    })
+
+    it('lets the case bar carry the navigation: ☰ toggles the drawer, (+) opens the composer and closes it', () => {
+      const { fixture, open, navigate } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const chat = StubCaseChatComponent.last!
+      const component = fixture.componentInstance
+
+      expect(chat.compactNav()).toBe(true)
+
+      chat.navRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(true)
+      chat.navRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(false)
+
+      chat.navRequested.emit()
+      chat.createRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(false)
+      expect(navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-a' } })
+
+      fixture.destroy()
+    })
+
+    it('gives the chat the dot of the unread notifications, from the state of the bell', () => {
+      const { fixture, open } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const chat = StubCaseChatComponent.last!
+      expect(chat.navUnread()).toBe(false)
+
+      unreadCount.set(2)
+      fixture.detectChanges()
+      expect(chat.navUnread()).toBe(true)
+
+      unreadCount.set(0)
+      fixture.detectChanges()
+      expect(chat.navUnread()).toBe(false)
+
+      fixture.destroy()
+    })
+
+    it('closes the drawer when the open case changes, and the namespace menu when the drawer is toggled', () => {
+      const { fixture, open } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const component = fixture.componentInstance
+
+      component['mobileDrawerOpen'].set(true)
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(component['mobileDrawerOpen']()).toBe(false)
+
+      // The same case again (a refresh of the params) leaves the drawer alone.
+      component['mobileDrawerOpen'].set(true)
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(component['mobileDrawerOpen']()).toBe(true)
+
+      component['nsMenuOpen'].set(true)
+      component['toggleMobileDrawer']()
+      expect(component['nsMenuOpen']()).toBe(false)
 
       fixture.destroy()
     })
