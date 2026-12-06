@@ -1276,6 +1276,24 @@ paths:
       summary: Stream notifiable events across all of my active cases via SSE
       tags:
       - sse
+  /api/cases/shared-with-me:
+    get:
+      description: "Lists the cases someone else shared with the caller, across namespaces,\
+        \ as a guest or as a namespace member. Never lists the cases the caller created,\
+        \ and never another user's cases."
+      operationId: listSharedWithMeCase
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Cases shared with me
+      tags:
+      - case-controller
   /api/cases/unread-count:
     get:
       description: GET /api/cases/unread-count?namespaceId= — number of unread cases
@@ -5837,6 +5855,11 @@ components:
           format: date-time
         favorite:
           type: boolean
+        guest:
+          type: boolean
+          description: "Whether the caller is a guest of the case: no role on its\
+            \ namespace. Populated by GET /api/cases/shared-with-me only. Read-only:\
+            \ ignored on create and update."
         id:
           type: string
           format: uuid
@@ -5863,6 +5886,11 @@ components:
         namespaceId:
           type: string
           format: uuid
+        namespaceName:
+          type: string
+          description: "Name of the namespace of the case, only when the caller can\
+            \ read that namespace (null for a guest). Populated by GET /api/cases/shared-with-me\
+            \ only. Read-only: ignored on create and update."
         parentCaseId:
           type: string
           format: uuid
@@ -5897,6 +5925,11 @@ components:
         scheduledPromptId:
           type: string
           format: uuid
+        sharedBy:
+          type: string
+          description: "Display name of the person who shared the case with the caller.\
+            \ Populated by GET /api/cases/shared-with-me only. Read-only: ignored\
+            \ on create and update."
         status:
           type: string
           enum:
