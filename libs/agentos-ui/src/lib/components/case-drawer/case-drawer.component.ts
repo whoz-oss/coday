@@ -578,17 +578,28 @@ function liftFavoriteSubtrees(node: CaseTreeItem, favorites: CaseTreeItem[]): Ca
 }
 
 /**
+ * Whether a case (its displayed name, id or summary) contains the query, case-insensitively. [lowerCaseQuery] is
+ * already lower-cased by the caller. Shared by the drawer search and the namespace sections filter, so both agree.
+ */
+export function caseMatchesQuery(
+  item: { name: string; id: string; summary?: string | null },
+  lowerCaseQuery: string
+): boolean {
+  return (
+    item.name.toLowerCase().includes(lowerCaseQuery) ||
+    item.id.toLowerCase().includes(lowerCaseQuery) ||
+    (item.summary?.toLowerCase().includes(lowerCaseQuery) ?? false)
+  )
+}
+
+/**
  * Recursively collect all tree nodes (at any depth) whose name, id or summary
  * contains the given query string (case-insensitive).
  * Returns a flat list — hierarchy is not preserved in search results.
  */
 function collectMatching(nodes: CaseTreeItem[], query: string): CaseTreeItem[] {
   return nodes.reduce<CaseTreeItem[]>((acc, node) => {
-    const matches =
-      node.name.toLowerCase().includes(query) ||
-      node.id.toLowerCase().includes(query) ||
-      (node.summary?.toLowerCase().includes(query) ?? false)
-    if (matches) acc.push(node)
+    if (caseMatchesQuery(node, query)) acc.push(node)
     if (node.children.length) acc.push(...collectMatching(node.children, query))
     return acc
   }, [])

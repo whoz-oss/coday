@@ -27,10 +27,10 @@ describe('UserProfileComponent (prompt cache)', () => {
   let prefsStub: {
     enterKeyBehavior: ReturnType<typeof signal<'send' | 'newline'>>
     showTechnical: ReturnType<typeof signal<boolean>>
-    namespaceRail: ReturnType<typeof signal<boolean>>
+    allNamespacesInSidebar: ReturnType<typeof signal<boolean>>
     setEnterKeyBehavior: jest.Mock
     setShowTechnical: jest.Mock
-    setNamespaceRail: jest.Mock
+    setAllNamespacesInSidebar: jest.Mock
   }
   let fixture: ComponentFixture<UserProfileComponent>
   let component: UserProfileComponent
@@ -61,10 +61,10 @@ describe('UserProfileComponent (prompt cache)', () => {
     prefsStub = {
       enterKeyBehavior: signal<'send' | 'newline'>('send'),
       showTechnical: signal(true),
-      namespaceRail: signal(false),
+      allNamespacesInSidebar: signal(false),
       setEnterKeyBehavior: jest.fn(),
       setShowTechnical: jest.fn(),
-      setNamespaceRail: jest.fn(),
+      setAllNamespacesInSidebar: jest.fn(),
     }
 
     TestBed.configureTestingModule({
@@ -158,10 +158,9 @@ describe('UserProfileComponent (prompt cache)', () => {
 
     it('stores the choice through the preferences port', () => {
       render()
+      ;(component as unknown as { setAllNamespacesInSidebar: (value: boolean) => void }).setAllNamespacesInSidebar(true)
 
-      ;(component as unknown as { setNamespaceRail: (value: boolean) => void }).setNamespaceRail(true)
-
-      expect(prefsStub.setNamespaceRail).toHaveBeenCalledWith(true)
+      expect(prefsStub.setAllNamespacesInSidebar).toHaveBeenCalledWith(true)
     })
   })
 })

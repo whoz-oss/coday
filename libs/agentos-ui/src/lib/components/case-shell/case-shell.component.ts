@@ -9,6 +9,7 @@ import {
   ElementRef,
   inject,
   signal,
+  untracked,
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
@@ -33,7 +34,10 @@ import { CaseListMode, CaseStateService } from '../../services/case-state.servic
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
-import { NamespaceRailComponent } from './namespace-rail/namespace-rail.component'
+import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
+import { buildNamespaceGroups } from './namespace-sections/namespace-order'
+import { caseListingFor, forcedListModeFor, isSectionExpanded } from './namespace-sections/namespace-sections'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
 import { ShellTopbarMobileComponent } from './shell-topbar-mobile/shell-topbar-mobile.component'
 import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/shell-case-switcher-mobile.component'
@@ -61,11 +65,12 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseChatComponent,
     CaseHomeComponent,
     ContinueCaseDialogComponent,
-    NamespaceRailComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
   ],
+  // One instance per shell: it holds the case lists of the sidebar sections, and follows the shell's lifetime.
+  providers: [NamespaceSectionsStateService],
   templateUrl: './case-shell.component.html',
   styleUrl: './case-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,6 +87,7 @@ export class CaseShellComponent {
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
   private readonly shellContext = inject(ShellContextService)
+  private readonly sectionsState = inject(NamespaceSectionsStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -151,8 +157,13 @@ export class CaseShellComponent {
   /** Whether to show the namespace picker (admin or multiple namespaces) */
   protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 1)
 
-  /** The Slack-like rail of every namespace: the user opted in, and there is a choice to make (same rule as the picker). */
-  protected readonly showNamespaceRail = computed(() => this.preferences.namespaceRail() && this.showNsPicker())
+  /**
+   * "All at once": the user opted in, and there is a choice to make (same rule as the picker). The sidebar then has no
+   * namespace picker: every namespace is a section listing its cases.
+   */
+  protected readonly allNamespacesMode = computed(
+    () => this.preferences.allNamespacesInSidebar() && this.showNsPicker()
+  )
 
   // ---------------------------------------------------------------------------
   // Query param streams
@@ -205,11 +216,9 @@ export class CaseShellComponent {
    * `adminCaseListingEffective`; anybody else, and an admin of a server that does not send it, sees their own cases.
    * It only changes what the list shows: the server decides who may read what.
    */
-  protected readonly adminCaseListing = computed<AdminCaseListing>(() => {
-    const namespace = this.namespaces().find((item) => item.id === this.namespaceId())
-    const isNamespaceAdmin = namespace?.role === 'ADMIN' || namespace?.role === 'SUPER-ADMIN'
-    return isNamespaceAdmin ? (namespace?.adminCaseListingEffective ?? AdminCaseListing.OWN) : AdminCaseListing.OWN
-  })
+  protected readonly adminCaseListing = computed<AdminCaseListing>(() =>
+    caseListingFor(this.namespaces().find((item) => item.id === this.namespaceId()))
+  )
 
   /** Whether the list offers the compact Mine / All switch: an administrator of a namespace set to SWITCH. */
   protected readonly canSwitchListMode = computed(() => this.adminCaseListing() === AdminCaseListing.SWITCH)
@@ -218,16 +227,7 @@ export class CaseShellComponent {
    * The list the setting imposes, or null when the caller chooses (SWITCH): OWN is always `mine`, ALL is always
    * `all`. A change of namespace, or of the setting, recomputes it.
    */
-  private readonly forcedListMode = computed<CaseListMode | null>(() => {
-    switch (this.adminCaseListing()) {
-      case AdminCaseListing.ALL:
-        return 'all'
-      case AdminCaseListing.SWITCH:
-        return null
-      default:
-        return 'mine'
-    }
-  })
+  private readonly forcedListMode = computed<CaseListMode | null>(() => forcedListModeFor(this.adminCaseListing()))
 
   /** The list in force: the imposed one, else the caller's choice. */
   protected readonly effectiveListMode = computed<CaseListMode>(
@@ -249,6 +249,59 @@ export class CaseShellComponent {
 
   /** The case the "Continue in…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
+
+  // ---------------------------------------------------------------------------
+  // Namespace sections ("All at once")
+  // ---------------------------------------------------------------------------
+
+  /** Whether the caller may open the settings of a namespace: a platform admin, or an admin of that namespace. */
+  private canConfigure(namespace: { role?: string }): boolean {
+    return this.isAdmin() || namespace.role === 'ADMIN' || namespace.role === 'SUPER-ADMIN'
+  }
+
+  /**
+   * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
+   * Kept apart from [sections] so that the loading of a list does not recompute what decides which lists to hold.
+   */
+  private readonly sectionPlan = computed(() => {
+    if (!this.allNamespacesMode()) return []
+    const activeId = this.namespaceId()
+    const overrides = this.sectionsState.overrides()
+    return buildNamespaceGroups(this.namespaces()).flatMap((group, groupIndex) =>
+      group.map((namespace, index) => ({
+        namespace,
+        separatorBefore: groupIndex > 0 && index === 0,
+        active: namespace.id === activeId,
+        expanded: isSectionExpanded(namespace, activeId, overrides),
+      }))
+    )
+  })
+
+  /**
+   * What the sidebar draws in "All at once" mode. The active section reads the lists of CaseStateService, which the
+   * open chat keeps live; the others read NamespaceSectionsStateService, and only once expanded.
+   */
+  protected readonly sections = computed<NamespaceSectionView[]>(() =>
+    this.sectionPlan().map(({ namespace, separatorBefore, active, expanded }) => {
+      const listing = caseListingFor(namespace)
+      return {
+        namespace,
+        separatorBefore,
+        active,
+        expanded,
+        cases: active ? this.cases() : expanded ? this.sectionsState.casesOf(namespace.id) : null,
+        workspaces: active ? this.workspaceService.byRoot() : {},
+        canConfigure: this.canConfigure(namespace),
+        canSwitchListMode: listing === AdminCaseListing.SWITCH,
+        listMode: active
+          ? this.effectiveListMode()
+          : (forcedListModeFor(listing) ?? this.sectionsState.listModeOf(namespace.id)),
+      }
+    })
+  )
+
+  /** Namespaces whose list the sections service keeps fresh. */
+  private readonly heldSections = new Set<string>()
 
   constructor() {
     this.namespaceController
@@ -341,6 +394,28 @@ export class CaseShellComponent {
     effect(() => {
       this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
+
+    // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is
+    // CaseStateService's). Leaving the mode, or collapsing a section, releases it.
+    effect(() => {
+      const wanted = new Map<string, CaseListMode | null>()
+      for (const section of this.sectionPlan()) {
+        if (section.expanded && !section.active) {
+          wanted.set(section.namespace.id, forcedListModeFor(caseListingFor(section.namespace)))
+        }
+      }
+      untracked(() => {
+        for (const namespaceId of [...this.heldSections]) {
+          if (wanted.has(namespaceId)) continue
+          this.sectionsState.release(namespaceId)
+          this.heldSections.delete(namespaceId)
+        }
+        for (const [namespaceId, forced] of wanted) {
+          this.sectionsState.hold(namespaceId, forced)
+          this.heldSections.add(namespaceId)
+        }
+      })
+    })
   }
 
   // ---------------------------------------------------------------------------
@@ -389,6 +464,98 @@ export class CaseShellComponent {
   protected closeNsMenu(event: Event): void {
     event.stopPropagation()
     this.nsMenuOpen.set(false)
+  }
+
+  /**
+   * A click in a namespace section. Anything about the active namespace goes through the handlers the single list
+   * already uses; anything about another namespace either navigates there (the namespace of the URL is the one that
+   * becomes active) or goes through the sections service, which holds that namespace's list.
+   */
+  protected onSectionAction(action: NamespaceSectionAction): void {
+    const namespaceId = action.namespaceId
+    const isActive = namespaceId === this.namespaceId()
+    const namespace = this.namespaces().find((item) => item.id === namespaceId)
+    const failed = (what: string) => ({
+      error: (err: unknown) => {
+        console.error(`[CaseShell] Failed to ${what} in namespace ${namespaceId}:`, err)
+        alert(`Could not ${what}. Please try again.`)
+      },
+    })
+
+    switch (action.kind) {
+      case 'toggle':
+        // The namespace the user works in stays open.
+        if (isActive || !namespace) return
+        this.sectionsState.setExpanded(
+          namespaceId,
+          !isSectionExpanded(namespace, this.namespaceId(), this.sectionsState.overrides())
+        )
+        return
+      case 'create':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId } })
+        return
+      case 'star-namespace':
+        this.onNamespaceStarToggled({ id: namespaceId, starred: action.starred })
+        return
+      case 'configure':
+        void this.router.navigate(['/agentos', namespaceId, 'edit'])
+        return
+      case 'list-mode':
+        if (isActive) this.onListModeChanged(action.mode)
+        else if (namespace && caseListingFor(namespace) === AdminCaseListing.SWITCH) {
+          this.sectionsState.setListMode(namespaceId, action.mode)
+        }
+        return
+      case 'select-case':
+        if (isActive) this.onCaseSelected(action.caseId)
+        else this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId, case: action.caseId } })
+        return
+      case 'create-sub-case':
+        if (isActive) this.onSubCaseCreateRequested(action.parentCaseId)
+        else {
+          this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: namespaceId, parentCase: action.parentCaseId },
+          })
+        }
+        return
+      case 'star-case':
+        if (isActive) this.onStarToggled({ id: action.caseId, starred: action.starred })
+        else {
+          this.sectionsState
+            .setStarred(namespaceId, action.caseId, action.starred)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('update the favorite'))
+        }
+        return
+      case 'rename-case':
+        if (isActive) this.onRenameRequested({ id: action.caseId, title: action.title })
+        else {
+          this.sectionsState
+            .rename(namespaceId, action.caseId, action.title)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('rename the case'))
+        }
+        return
+      case 'delete-case':
+        // The open case is always in the active namespace, so deleting elsewhere never takes it away.
+        if (isActive) this.onDeleteRequested(action.caseId)
+        else {
+          this.sectionsState
+            .delete(namespaceId, action.caseId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: (err) => console.error(`[CaseShell] Failed to delete case ${action.caseId}:`, err) })
+        }
+        return
+      case 'kill-case':
+        if (isActive) this.onKillRequested(action.caseId)
+        else {
+          this.sectionsState
+            .kill(namespaceId, action.caseId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('stop the case'))
+        }
+        return
+    }
   }
 
   // ---------------------------------------------------------------------------

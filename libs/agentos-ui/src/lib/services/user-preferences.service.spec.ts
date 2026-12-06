@@ -78,40 +78,40 @@ describe('AgentosUserPreferencesService', () => {
     })
   })
 
-  describe('namespaceRail', () => {
-    const NAMESPACE_RAIL_KEY = 'agentos.sidebar.namespaceRail'
+  describe('allNamespacesInSidebar', () => {
+    const ALL_NAMESPACES_KEY = 'agentos.sidebar.allNamespaces'
 
     it('is off when nothing is stored', () => {
-      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
     })
 
     it('is on when "true" is stored', () => {
-      localStorage.setItem(NAMESPACE_RAIL_KEY, 'true')
-      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(true)
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'true')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(true)
     })
 
     it('is off for any other stored value', () => {
-      localStorage.setItem(NAMESPACE_RAIL_KEY, 'false')
-      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
-      localStorage.setItem(NAMESPACE_RAIL_KEY, 'yes')
-      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(false)
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'false')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'yes')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
     })
 
     it('persists and reflects the choice on the signal', () => {
       const service = new AgentosUserPreferencesService()
 
-      service.setNamespaceRail(true)
-      expect(service.namespaceRail()).toBe(true)
-      expect(localStorage.getItem(NAMESPACE_RAIL_KEY)).toBe('true')
+      service.setAllNamespacesInSidebar(true)
+      expect(service.allNamespacesInSidebar()).toBe(true)
+      expect(localStorage.getItem(ALL_NAMESPACES_KEY)).toBe('true')
 
-      service.setNamespaceRail(false)
-      expect(service.namespaceRail()).toBe(false)
-      expect(localStorage.getItem(NAMESPACE_RAIL_KEY)).toBe('false')
+      service.setAllNamespacesInSidebar(false)
+      expect(service.allNamespacesInSidebar()).toBe(false)
+      expect(localStorage.getItem(ALL_NAMESPACES_KEY)).toBe('false')
     })
 
     it('is read back by a new instance after being turned on', () => {
-      new AgentosUserPreferencesService().setNamespaceRail(true)
-      expect(new AgentosUserPreferencesService().namespaceRail()).toBe(true)
+      new AgentosUserPreferencesService().setAllNamespacesInSidebar(true)
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(true)
     })
   })
 

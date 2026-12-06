@@ -2,11 +2,11 @@ import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { compareNamespaceNames } from '../namespace-menu/namespace-menu'
 
 /**
- * The groups of the namespace rail, in display order, empty groups left out: the personal namespace, then the
+ * The groups of namespaces shown at once, in display order, empty groups left out: the personal namespace, then the
  * starred ones, then the others. Starred and others are alphabetical. Unlike the namespace menu, nothing is filtered:
  * every namespace appears exactly once.
  */
-export function buildNamespaceRail(namespaces: readonly NamespaceListItem[]): NamespaceListItem[][] {
+export function buildNamespaceGroups(namespaces: readonly NamespaceListItem[]): NamespaceListItem[][] {
   const personal = namespaces.find((ns) => ns.personal === true) ?? null
   const rest = namespaces.filter((ns) => ns !== personal)
   const starred = rest.filter((ns) => ns.favorite === true).sort(compareNamespaceNames)
@@ -22,6 +22,6 @@ export function namespaceInitials(name: string | null | undefined): string {
   const trimmed = (name ?? '').trim()
   if (!trimmed) return '?'
   const words = trimmed.split(/[\s\-_.]+/).filter((word) => word.length > 0)
-  const initials = words.length >= 2 ? words[0]!!.charAt(0) + words[1]!!.charAt(0) : trimmed.slice(0, 2)
+  const initials = words.length >= 2 ? words[0]!.charAt(0) + words[1]!.charAt(0) : trimmed.slice(0, 2)
   return initials.toUpperCase()
 }

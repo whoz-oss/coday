@@ -16,6 +16,12 @@ import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOptio
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import { NamespaceBadgesComponent } from '../namespace-badges/namespace-badges.component'
+import {
+  NamespaceSectionAction,
+  NamespaceSectionsComponent,
+  NamespaceSectionView,
+} from '../namespace-sections/namespace-sections.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
@@ -27,7 +33,8 @@ let nextSearchInputId = 0
  * Presentational component responsible for:
  * - Logo + home navigation
  * - User context menu (delegates to ShellUserMenuComponent)
- * - Namespace picker
+ * - Namespace picker, or, in "All at once" mode, every namespace as a section listing its cases (expanded) or as a
+ *   badge (compact)
  * - Case list (delegates to CaseDrawerComponent)
  *
  * All state and navigation logic stays in CaseShellComponent.
@@ -46,6 +53,8 @@ let nextSearchInputId = 0
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NamespaceBadgesComponent,
+    NamespaceSectionsComponent,
     NotificationBellComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
@@ -183,6 +192,13 @@ export class ShellSidebarComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /**
+   * "All at once" mode: no namespace picker, every namespace is a section of the case list (a badge when compact).
+   * Off: today's picker and single case list.
+   */
+  readonly allNamespaces = input(false)
+  /** The sections of the "All at once" mode, already ordered and built by the shell. */
+  readonly sections = input<NamespaceSectionView[]>([])
 
   // Cases
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -193,6 +209,13 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+
+  /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */
+  protected readonly newCaseTitle = computed(() => {
+    if (this.newCaseDisabled()) return 'Already on a new case'
+    const name = this.selectedNamespace()?.name
+    return this.allNamespaces() && name ? `New case in ${name}` : 'New case'
+  })
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -216,6 +239,8 @@ export class ShellSidebarComponent {
   readonly homeClicked = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  /** Every click of a namespace section of the "All at once" mode. */
+  readonly sectionAction = output<NamespaceSectionAction>()
   readonly nsMenuToggled = output<void>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

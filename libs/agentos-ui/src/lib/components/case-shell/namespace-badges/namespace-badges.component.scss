@@ -1,34 +1,35 @@
 @use 'libs/design-system/src/styles' as ds;
 
 :host {
-  display: contents;
+  display: block;
+  width: 100%;
+  // A long list scrolls on its own and leaves room for the case glyphs below it.
+  max-height: 40%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex: none;
 
-  @media (max-width: 900px) {
-    display: none !important;
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--color-divider);
   }
 }
 
-// The width is mirrored by the offset of the expand button in case-shell.component.scss.
-.namespace-rail {
+.namespace-badges {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  width: 56px;
-  flex: none;
-  height: 100%;
-  padding: 14px 0;
-  box-sizing: border-box;
-  overflow-y: auto;
-  overflow-x: hidden;
-  border-right: 1px solid var(--color-divider);
-  background: var(--color-surface);
+  gap: 7px;
+  padding: 2px 0;
 
   &__item {
     @include ds.button-reset;
 
-    width: 36px;
-    height: 36px;
+    width: 30px;
+    height: 30px;
     flex: none;
     display: grid;
     place-items: center;
@@ -38,7 +39,7 @@
     color: var(--color-accent-100);
     font-family: var(--font-heading);
     font-weight: 600;
-    font-size: 13px;
+    font-size: 12px;
     cursor: pointer;
     transition:
       border-color 140ms,

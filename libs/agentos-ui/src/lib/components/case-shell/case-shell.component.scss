@@ -88,12 +88,6 @@
     color: var(--color-text);
   }
 
-  // Next to the namespace rail instead of on top of it: 56px is the width set in
-  // namespace-rail/namespace-rail.component.scss.
-  &--with-rail {
-    left: calc(56px + 14px);
-  }
-
   // Hidden on mobile — the mobile topbar handles navigation there
   @media (max-width: 900px) {
     display: none;

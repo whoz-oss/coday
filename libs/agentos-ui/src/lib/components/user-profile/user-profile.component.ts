@@ -109,9 +109,9 @@ export class UserProfileComponent implements OnInit {
     { value: 'newline', label: 'New line' },
   ]
 
-  /** Namespace rail of the desktop sidebar (every namespace at once), reflected in the Sidebar section. */
-  protected readonly namespaceRail = this.preferencesPort.namespaceRail
-  protected readonly namespaceRailOptions: ReadonlyArray<{ value: boolean; label: string }> = [
+  /** Every namespace at once in the desktop sidebar, reflected in the Sidebar section. */
+  protected readonly allNamespacesInSidebar = this.preferencesPort.allNamespacesInSidebar
+  protected readonly allNamespacesOptions: ReadonlyArray<{ value: boolean; label: string }> = [
     { value: false, label: 'Menu' },
     { value: true, label: 'All at once' },
   ]
@@ -276,8 +276,8 @@ export class UserProfileComponent implements OnInit {
     this.preferencesPort.setShowTechnical(value)
   }
 
-  protected setNamespaceRail(value: boolean): void {
-    this.preferencesPort.setNamespaceRail(value)
+  protected setAllNamespacesInSidebar(value: boolean): void {
+    this.preferencesPort.setAllNamespacesInSidebar(value)
   }
 
   protected save(): void {

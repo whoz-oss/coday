@@ -14,54 +14,57 @@
         <button type="button" class="shell-sidebar__logo" title="Home" (click)="homeClicked.emit()">
           <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img" />
         </button>
+        <!-- "All at once": every namespace is a section below, so there is no picker; the wrap stays as a spacer. -->
         <div class="shell-sidebar__ns-wrap">
-          <div class="shell-sidebar__ns-picker">
-            <button
-              class="shell-sidebar__ns-trigger"
-              [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
-              (click)="nsMenuToggled.emit()"
-            >
-              <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
-              <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-                class="shell-sidebar__ns-chevron-icon"
+          @if (!allNamespaces()) {
+            <div class="shell-sidebar__ns-picker">
+              <button
+                class="shell-sidebar__ns-trigger"
+                [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
+                (click)="nsMenuToggled.emit()"
               >
-                <path
-                  d="M6 9l6 6 6-6"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
+                <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
+                <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                  class="shell-sidebar__ns-chevron-icon"
+                >
+                  <path
+                    d="M6 9l6 6 6-6"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
 
-            @if (nsMenuOpen()) {
-              <div
-                class="shell-sidebar__ns-backdrop"
-                role="presentation"
-                (click)="nsMenuClosed.emit($event)"
-                (keyup.escape)="nsMenuClosed.emit($event)"
-              ></div>
-              <div class="shell-sidebar__ns-menu">
-                <agentos-namespace-menu
-                  [namespaces]="namespaces()"
-                  [selectedId]="selectedNamespace()?.id ?? null"
-                  [selectedName]="selectedNamespace()?.name ?? null"
-                  [canConfigure]="canConfigureNamespace()"
-                  (namespaceSelected)="namespaceSelected.emit($event)"
-                  (starToggled)="namespaceStarToggled.emit($event)"
-                  (configureRequested)="configureNamespaceRequested.emit()"
-                  (closeRequested)="nsMenuToggled.emit()"
-                />
-              </div>
-            }
-          </div>
+              @if (nsMenuOpen()) {
+                <div
+                  class="shell-sidebar__ns-backdrop"
+                  role="presentation"
+                  (click)="nsMenuClosed.emit($event)"
+                  (keyup.escape)="nsMenuClosed.emit($event)"
+                ></div>
+                <div class="shell-sidebar__ns-menu">
+                  <agentos-namespace-menu
+                    [namespaces]="namespaces()"
+                    [selectedId]="selectedNamespace()?.id ?? null"
+                    [selectedName]="selectedNamespace()?.name ?? null"
+                    [canConfigure]="canConfigureNamespace()"
+                    (namespaceSelected)="namespaceSelected.emit($event)"
+                    (starToggled)="namespaceStarToggled.emit($event)"
+                    (configureRequested)="configureNamespaceRequested.emit()"
+                    (closeRequested)="nsMenuToggled.emit()"
+                  />
+                </div>
+              }
+            </div>
+          }
         </div>
         <button
           type="button"
@@ -86,7 +89,7 @@
         <button
           type="button"
           class="btn btn-primary shell-sidebar__new-case-btn"
-          [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+          [title]="newCaseTitle()"
           [disabled]="newCaseDisabled()"
           dsBlueprint
           (click)="createRequested.emit()"
@@ -129,7 +132,7 @@
     </div>
 
     <!-- Case list -->
-    @if (canSwitchListMode()) {
+    @if (canSwitchListMode() && !allNamespaces()) {
       <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
         <ds-segmented
           [label]="listModeHint"
@@ -140,20 +143,29 @@
       </div>
     }
     <div class="shell-sidebar__cases-scroll">
-      <agentos-case-drawer
-        [cases]="cases()"
-        [workspaces]="workspaces()"
-        [activeCaseId]="activeCaseId()"
-        [compact]="false"
-        [filterQuery]="caseFilter()"
-        (caseSelected)="caseSelected.emit($event)"
-        (createRequested)="createRequested.emit()"
-        (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
-        (deleteRequested)="deleteRequested.emit($event)"
-        (killRequested)="killRequested.emit($event)"
-        (starToggled)="starToggled.emit($event)"
-        (renameRequested)="renameRequested.emit($event)"
-      />
+      @if (allNamespaces()) {
+        <agentos-namespace-sections
+          [sections]="sections()"
+          [activeCaseId]="activeCaseId()"
+          [filterQuery]="caseFilter()"
+          (action)="sectionAction.emit($event)"
+        />
+      } @else {
+        <agentos-case-drawer
+          [cases]="cases()"
+          [workspaces]="workspaces()"
+          [activeCaseId]="activeCaseId()"
+          [compact]="false"
+          [filterQuery]="caseFilter()"
+          (caseSelected)="caseSelected.emit($event)"
+          (createRequested)="createRequested.emit()"
+          (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
+          (deleteRequested)="deleteRequested.emit($event)"
+          (killRequested)="killRequested.emit($event)"
+          (starToggled)="starToggled.emit($event)"
+          (renameRequested)="renameRequested.emit($event)"
+        />
+      }
     </div>
 
     <!-- Bottom bar: user button + collapse -->
@@ -223,8 +235,14 @@
       <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img shell-sidebar__logo-img--compact" />
     </button>
 
-    <!-- Namespace button (compact) -->
-    @if (showNsPicker()) {
+    <!-- Namespace button (compact), or every namespace as a badge in "All at once" -->
+    @if (allNamespaces()) {
+      <agentos-namespace-badges
+        [namespaces]="namespaces()"
+        [selectedId]="selectedNamespace()?.id ?? null"
+        (namespaceSelected)="namespaceSelected.emit($event)"
+      />
+    } @else if (showNsPicker()) {
       <button
         type="button"
         class="shell-sidebar__compact-ns-btn"
@@ -266,7 +284,7 @@
     <button
       type="button"
       class="btn btn-primary btn-icon"
-      [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+      [title]="newCaseTitle()"
       [disabled]="newCaseDisabled()"
       dsBlueprint
       (click)="createRequested.emit()"

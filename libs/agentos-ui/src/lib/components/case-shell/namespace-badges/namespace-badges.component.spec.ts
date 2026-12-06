@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { NamespaceRailComponent } from './namespace-rail.component'
+import { NamespaceBadgesComponent } from './namespace-badges.component'
 
 const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): NamespaceListItem => ({
   id,
@@ -11,11 +11,11 @@ const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): N
   ...extra,
 })
 
-describe('NamespaceRailComponent', () => {
-  let fixture: ComponentFixture<NamespaceRailComponent>
+describe('NamespaceBadgesComponent', () => {
+  let fixture: ComponentFixture<NamespaceBadgesComponent>
 
   function render(namespaces: NamespaceListItem[], selectedId: string | null = null): HTMLElement {
-    fixture = TestBed.createComponent(NamespaceRailComponent)
+    fixture = TestBed.createComponent(NamespaceBadgesComponent)
     fixture.componentRef.setInput('namespaces', namespaces)
     fixture.componentRef.setInput('selectedId', selectedId)
     fixture.detectChanges()
@@ -23,27 +23,25 @@ describe('NamespaceRailComponent', () => {
   }
 
   const buttons = (el: HTMLElement): HTMLButtonElement[] =>
-    Array.from(el.querySelectorAll<HTMLButtonElement>('.namespace-rail__item'))
+    Array.from(el.querySelectorAll<HTMLButtonElement>('.namespace-badges__item'))
 
   afterEach(() => TestBed.resetTestingModule())
 
   it('renders one button per namespace: personal, then starred, then others, with separators between groups', () => {
-    const el = render([
-      ns('o', 'Other'),
-      ns('s', 'Starred', { favorite: true }),
-      ns('me', 'Me', { personal: true }),
-    ])
+    const el = render([ns('o', 'Other'), ns('s', 'Starred', { favorite: true }), ns('me', 'Me', { personal: true })])
 
     expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Me', 'Starred', 'Other'])
-    expect(el.querySelectorAll('.namespace-rail__sep')).toHaveLength(2)
-    expect(el.querySelector('.namespace-rail__item + .namespace-rail__sep + .namespace-rail__item')).not.toBeNull()
+    expect(el.querySelectorAll('.namespace-badges__sep')).toHaveLength(2)
+    expect(
+      el.querySelector('.namespace-badges__item + .namespace-badges__sep + .namespace-badges__item')
+    ).not.toBeNull()
   })
 
   it('renders no separator for a single group', () => {
     const el = render([ns('a', 'Alpha'), ns('b', 'Bravo')])
 
     expect(buttons(el)).toHaveLength(2)
-    expect(el.querySelector('.namespace-rail__sep')).toBeNull()
+    expect(el.querySelector('.namespace-badges__sep')).toBeNull()
   })
 
   it('shows the initials in the badge', () => {
@@ -56,16 +54,16 @@ describe('NamespaceRailComponent', () => {
     const el = render([ns('a', 'Alpha'), ns('b', 'Bravo')], 'b')
     const [alpha, bravo] = buttons(el)
 
-    expect(bravo.classList).toContain('namespace-rail__item--active')
+    expect(bravo.classList).toContain('namespace-badges__item--active')
     expect(bravo.getAttribute('aria-current')).toBe('true')
-    expect(alpha.classList).not.toContain('namespace-rail__item--active')
+    expect(alpha.classList).not.toContain('namespace-badges__item--active')
     expect(alpha.hasAttribute('aria-current')).toBe(false)
   })
 
   it('marks nothing when no namespace is open', () => {
     const el = render([ns('a', 'Alpha')])
 
-    expect(el.querySelector('.namespace-rail__item--active')).toBeNull()
+    expect(el.querySelector('.namespace-badges__item--active')).toBeNull()
     expect(el.querySelector('[aria-current]')).toBeNull()
   })
 

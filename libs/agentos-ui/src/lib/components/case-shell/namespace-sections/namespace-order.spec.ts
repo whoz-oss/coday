@@ -1,5 +1,5 @@
 import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { buildNamespaceRail, namespaceInitials } from './namespace-rail'
+import { buildNamespaceGroups, namespaceInitials } from './namespace-order'
 
 const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): NamespaceListItem => ({
   id,
@@ -12,9 +12,9 @@ const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): N
 
 const ids = (groups: NamespaceListItem[][]): string[][] => groups.map((group) => group.map((item) => item.id))
 
-describe('buildNamespaceRail', () => {
+describe('buildNamespaceGroups', () => {
   it('puts the personal namespace first, then the starred ones, then the others', () => {
-    const groups = buildNamespaceRail([
+    const groups = buildNamespaceGroups([
       ns('o', 'Other'),
       ns('s', 'Starred', { favorite: true }),
       ns('me', 'Me', { personal: true }),
@@ -24,7 +24,7 @@ describe('buildNamespaceRail', () => {
   })
 
   it('sorts the starred and the others alphabetically, with numbers in numeric order', () => {
-    const groups = buildNamespaceRail([
+    const groups = buildNamespaceGroups([
       ns('s2', 'Star 10', { favorite: true }),
       ns('s1', 'star 2', { favorite: true }),
       ns('o3', 'ns 10'),
@@ -39,19 +39,19 @@ describe('buildNamespaceRail', () => {
   })
 
   it('drops the empty groups', () => {
-    expect(ids(buildNamespaceRail([ns('a', 'Alpha'), ns('b', 'Bravo')]))).toEqual([['a', 'b']])
-    expect(ids(buildNamespaceRail([ns('me', 'Me', { personal: true })]))).toEqual([['me']])
-    expect(buildNamespaceRail([])).toEqual([])
+    expect(ids(buildNamespaceGroups([ns('a', 'Alpha'), ns('b', 'Bravo')]))).toEqual([['a', 'b']])
+    expect(ids(buildNamespaceGroups([ns('me', 'Me', { personal: true })]))).toEqual([['me']])
+    expect(buildNamespaceGroups([])).toEqual([])
   })
 
   it('keeps a personal namespace out of the starred group even when it is starred', () => {
-    const groups = buildNamespaceRail([ns('me', 'Me', { personal: true, favorite: true }), ns('a', 'Alpha')])
+    const groups = buildNamespaceGroups([ns('me', 'Me', { personal: true, favorite: true }), ns('a', 'Alpha')])
 
     expect(ids(groups)).toEqual([['me'], ['a']])
   })
 
   it('handles a list with no personal namespace', () => {
-    const groups = buildNamespaceRail([ns('b', 'Bravo'), ns('a', 'Alpha', { favorite: true })])
+    const groups = buildNamespaceGroups([ns('b', 'Bravo'), ns('a', 'Alpha', { favorite: true })])
 
     expect(ids(groups)).toEqual([['a'], ['b']])
   })
@@ -65,7 +65,7 @@ describe('buildNamespaceRail', () => {
       ns('c', 'Charlie', { favorite: true }),
     ]
 
-    const flat = buildNamespaceRail(input)
+    const flat = buildNamespaceGroups(input)
       .flat()
       .map((item) => item.id)
 
@@ -75,7 +75,7 @@ describe('buildNamespaceRail', () => {
   it('does not mutate its input', () => {
     const input = [ns('b', 'Bravo'), ns('a', 'Alpha')]
 
-    buildNamespaceRail(input)
+    buildNamespaceGroups(input)
 
     expect(input.map((item) => item.id)).toEqual(['b', 'a'])
   })

@@ -320,6 +320,131 @@ describe('ShellSidebarComponent', () => {
     })
   })
 
+  describe('All at once', () => {
+    const namespaces = [
+      { id: 'ns-1', name: 'whoz-sprint', favorite: true, personal: false },
+      { id: 'ns-2', name: 'whoz-core', favorite: false, personal: false },
+    ] as NamespaceListItem[]
+
+    const query = <T extends HTMLElement>(ref: ComponentRef<ShellSidebarComponent>, selector: string): T | null =>
+      host(ref).querySelector<T>(selector)
+
+    function makeRef(allNamespaces: boolean): ComponentRef<ShellSidebarComponent> {
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('allNamespaces', allNamespaces)
+      ref.setInput(
+        'sections',
+        namespaces.map((namespace, index) => ({
+          namespace,
+          separatorBefore: index > 0,
+          expanded: true,
+          active: index === 0,
+          cases: [],
+          workspaces: {},
+          canConfigure: false,
+          canSwitchListMode: false,
+          listMode: 'mine',
+        }))
+      )
+      ref.changeDetectorRef.detectChanges()
+      return ref
+    }
+
+    it('renders no namespace picker, and one section per namespace', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, '.shell-sidebar__ns-trigger')).toBeNull()
+      expect(query(ref, 'agentos-namespace-menu')).toBeNull()
+      expect(host(ref).querySelectorAll('.namespace-section')).toHaveLength(2)
+    })
+
+    it("keeps today's picker and single case list when the mode is off", () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, '.shell-sidebar__ns-trigger')).not.toBeNull()
+      expect(query(ref, 'agentos-namespace-sections')).toBeNull()
+      expect(query(ref, 'agentos-case-drawer')).not.toBeNull()
+    })
+
+    it('says in the New case title which namespace the case is created in', () => {
+      expect(newCaseButton(makeRef(true)).title).toBe('New case in whoz-sprint')
+      TestBed.resetTestingModule()
+      expect(newCaseButton(makeRef(false)).title).toBe('New case')
+    })
+
+    it('keeps the explanation of a disabled New case button', () => {
+      const ref = makeRef(true)
+      ref.setInput('newCaseDisabled', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(newCaseButton(ref).title).toBe('Already on a new case')
+    })
+
+    it('forwards the actions of a section', () => {
+      const ref = makeRef(true)
+      const actions: unknown[] = []
+      ref.instance.sectionAction.subscribe((action) => actions.push(action))
+
+      query<HTMLButtonElement>(ref, '.namespace-section__toggle')!.click()
+
+      expect(actions).toEqual([{ kind: 'toggle', namespaceId: 'ns-1' }])
+    })
+
+    it('hands the filter of the sidebar to the sections', () => {
+      const ref = makeRef(true)
+      ref.instance['caseFilter'].set('core')
+      ref.changeDetectorRef.detectChanges()
+
+      const names = Array.from(host(ref).querySelectorAll('.namespace-section__name')).map((name) =>
+        name.textContent?.trim()
+      )
+      expect(names).toEqual(['whoz-core'])
+    })
+
+    it('shows no top-level Mine / All switch: it lives in the sections', () => {
+      const ref = makeRef(true)
+      ref.setInput('canSwitchListMode', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__list-mode')).toBeNull()
+    })
+
+    it('shows a badge per namespace instead of the namespace button once compact', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__compact-ns-btn')).toBeNull()
+      const badges = host(ref).querySelectorAll('.namespace-badges__item')
+      expect(badges).toHaveLength(2)
+      expect(query(ref, '.namespace-badges__item--active')?.getAttribute('aria-label')).toBe('whoz-sprint')
+    })
+
+    it('switches namespace from a badge once compact', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      const selected: NamespaceListItem[] = []
+      ref.instance.namespaceSelected.subscribe((item) => selected.push(item))
+
+      host(ref).querySelectorAll<HTMLButtonElement>('.namespace-badges__item')[1].click()
+
+      expect(selected.map((item) => item.id)).toEqual(['ns-2'])
+    })
+
+    it('keeps the single namespace button once compact when the mode is off', () => {
+      const ref = makeRef(false)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__compact-ns-btn')).not.toBeNull()
+      expect(query(ref, 'agentos-namespace-badges')).toBeNull()
+    })
+  })
+
   describe('New case button, compact rail', () => {
     it.each([
       { disabled: true, title: 'Already on a new case' },
