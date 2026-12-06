@@ -21,8 +21,16 @@
               [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
               (click)="nsMenuToggled.emit()"
             >
-              <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
-              <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
+              <span class="shell-sidebar__ns-mark">
+                @if (sharedView()) {
+                  <span class="material-icons shell-sidebar__ns-shared-icon" aria-hidden="true">folder_shared</span>
+                } @else {
+                  {{ nsInitial(selectedNamespace()?.name) }}
+                }
+              </span>
+              <span class="shell-sidebar__ns-name">{{
+                sharedView() ? sharedLabel : (selectedNamespace()?.name ?? 'Select namespace')
+              }}</span>
               <svg
                 width="12"
                 height="12"
@@ -54,7 +62,9 @@
                   [selectedId]="selectedNamespace()?.id ?? null"
                   [selectedName]="selectedNamespace()?.name ?? null"
                   [canConfigure]="canConfigureNamespace()"
+                  [sharedActive]="sharedView()"
                   (namespaceSelected)="namespaceSelected.emit($event)"
+                  (sharedSelected)="sharedSelected.emit()"
                   (starToggled)="namespaceStarToggled.emit($event)"
                   (configureRequested)="configureNamespaceRequested.emit()"
                   (closeRequested)="nsMenuToggled.emit()"
@@ -86,7 +96,13 @@
         <button
           type="button"
           class="btn btn-primary shell-sidebar__new-case-btn"
-          [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+          [title]="
+            newCaseDisabled()
+              ? sharedView()
+                ? 'Not available in Shared with me'
+                : 'Already on a new case'
+              : 'New case'
+          "
           [disabled]="newCaseDisabled()"
           dsBlueprint
           (click)="createRequested.emit()"
@@ -146,6 +162,7 @@
         [activeCaseId]="activeCaseId()"
         [compact]="false"
         [filterQuery]="caseFilter()"
+        [canCreate]="canCreate()"
         (caseSelected)="caseSelected.emit($event)"
         (createRequested)="createRequested.emit()"
         (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
@@ -228,11 +245,15 @@
       <button
         type="button"
         class="shell-sidebar__compact-ns-btn"
-        [title]="selectedNamespace()?.name ?? 'Select namespace'"
+        [title]="sharedView() ? sharedLabel : (selectedNamespace()?.name ?? 'Select namespace')"
         [class.shell-sidebar__compact-ns-btn--open]="compactNsMenuOpen()"
         (click)="onCompactNsBtnClick($event)"
       >
-        {{ nsInitial(selectedNamespace()?.name) }}
+        @if (sharedView()) {
+          <span class="material-icons shell-sidebar__ns-shared-icon" aria-hidden="true">folder_shared</span>
+        } @else {
+          {{ nsInitial(selectedNamespace()?.name) }}
+        }
       </button>
 
       <!-- Namespace menu en position fixed -->
@@ -253,7 +274,9 @@
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
             [canConfigure]="canConfigureNamespace()"
+            [sharedActive]="sharedView()"
             (namespaceSelected)="onCompactNsSelected($event)"
+            (sharedSelected)="onCompactSharedSelected()"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
             (closeRequested)="closeCompactNsMenu()"
@@ -266,7 +289,9 @@
     <button
       type="button"
       class="btn btn-primary btn-icon"
-      [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+      [title]="
+        newCaseDisabled() ? (sharedView() ? 'Not available in Shared with me' : 'Already on a new case') : 'New case'
+      "
       [disabled]="newCaseDisabled()"
       dsBlueprint
       (click)="createRequested.emit()"
@@ -341,6 +366,7 @@
         [activeCaseId]="activeCaseId()"
         [compact]="true"
         [filterQuery]="caseFilter()"
+        [canCreate]="canCreate()"
         (caseSelected)="caseSelected.emit($event)"
         (createRequested)="createRequested.emit()"
         (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"

@@ -39,6 +39,8 @@ export class ShellCaseSwitcherMobileComponent {
   /** Whether the compact Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   readonly canSwitchListMode = input(false)
   readonly listMode = input<CaseListMode>('mine')
+  /** Whether the drawer lets the user start a sub-case (not in "Shared with me"). */
+  readonly canCreate = input(true)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT

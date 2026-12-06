@@ -303,7 +303,7 @@ describe('ShellSidebarComponent', () => {
       const ref = makeRef(true)
       const counts = spyOutputs(ref)
 
-      query<HTMLButtonElement>(ref, '.namespace-menu__item')!.click()
+      query<HTMLButtonElement>(ref, '.namespace-menu__item:not(.namespace-menu__item--shared)')!.click()
 
       expect(counts).toEqual({ closed: 0, toggled: 0, selected: 1 })
     })
@@ -317,6 +317,105 @@ describe('ShellSidebarComponent', () => {
       )
 
       expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+    })
+  })
+
+  describe('Shared with me', () => {
+    const namespaces = [
+      { id: 'ns-1', name: 'whoz-sprint', favorite: true },
+      { id: 'ns-2', name: 'whoz-core', favorite: true },
+    ] as NamespaceListItem[]
+
+    const query = <T extends HTMLElement>(ref: ComponentRef<ShellSidebarComponent>, selector: string): T | null =>
+      host(ref).querySelector<T>(selector)
+
+    /** Renders the sidebar with the picker shown, in the shared view or not, expanded or compact, the menu open. */
+    function makeRef(options: { sharedView: boolean; compact: boolean; menuOpen?: boolean }) {
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', options.sharedView ? null : namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('nsMenuOpen', options.menuOpen ?? false)
+      ref.setInput('sharedView', options.sharedView)
+      if (options.compact) ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      return ref
+    }
+
+    it('shows the label of the view, not a namespace, on the trigger of the expanded picker', () => {
+      const ref = makeRef({ sharedView: true, compact: false })
+
+      expect(query(ref, '.shell-sidebar__ns-name')?.textContent?.trim()).toBe('Shared with me')
+      expect(query(ref, '.shell-sidebar__ns-mark .material-icons')?.textContent?.trim()).toBe('folder_shared')
+    })
+
+    it('keeps showing the namespace outside the shared view', () => {
+      const ref = makeRef({ sharedView: false, compact: false })
+
+      expect(query(ref, '.shell-sidebar__ns-name')?.textContent?.trim()).toBe('whoz-sprint')
+      expect(query(ref, '.shell-sidebar__ns-mark .material-icons')).toBeNull()
+    })
+
+    it('relays the choice of the entry from the expanded menu', () => {
+      const ref = makeRef({ sharedView: false, compact: false, menuOpen: true })
+      let shared = 0
+      ref.instance.sharedSelected.subscribe(() => shared++)
+
+      query<HTMLButtonElement>(ref, '.namespace-menu__item--shared')!.click()
+
+      expect(shared).toBe(1)
+    })
+
+    it('marks the entry active, and no namespace, in the shared view', () => {
+      const ref = makeRef({ sharedView: true, compact: false, menuOpen: true })
+
+      const active = host(ref).querySelectorAll('.namespace-menu__item--active')
+      expect(active).toHaveLength(1)
+      expect(active[0]!.textContent).toContain('Shared with me')
+    })
+
+    it('shows the label of the view on the button of the compact rail', () => {
+      const ref = makeRef({ sharedView: true, compact: true })
+
+      const button = query<HTMLButtonElement>(ref, '.shell-sidebar__compact-ns-btn')!
+      expect(button.title).toBe('Shared with me')
+      expect(button.querySelector('.material-icons')?.textContent?.trim()).toBe('folder_shared')
+    })
+
+    it('relays the choice from the compact menu, and closes it', () => {
+      const ref = makeRef({ sharedView: false, compact: true })
+      let shared = 0
+      ref.instance.sharedSelected.subscribe(() => shared++)
+      query<HTMLButtonElement>(ref, '.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      query<HTMLButtonElement>(ref, '.namespace-menu__item--shared')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(shared).toBe(1)
+      expect(query(ref, 'agentos-namespace-menu')).toBeNull()
+    })
+
+    it('says why the New case buttons are disabled, expanded and compact', () => {
+      const ref = makeRef({ sharedView: true, compact: false })
+      ref.setInput('newCaseDisabled', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(newCaseButton(ref).title).toBe('Not available in Shared with me')
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(newCaseButton(ref).title).toBe('Not available in Shared with me')
+    })
+
+    it('gives the drawer no right to create in the shared view', () => {
+      const ref = makeRef({ sharedView: true, compact: false })
+      expect(ref.instance.canCreate()).toBe(true)
+
+      ref.setInput('canCreate', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, 'agentos-case-drawer')).not.toBeNull()
+      expect(ref.instance.canCreate()).toBe(false)
     })
   })
 

@@ -93,6 +93,7 @@ class StubDrawerComponent {
 @Component({ selector: 'agentos-exchange-shell', template: '' })
 class StubExchangeShellComponent {
   readonly active = input(false)
+  readonly contextNamespaceId = input<string | null>(null)
   readonly selectable = input(false)
   readonly referenced = input<unknown[]>([])
   readonly openRequest = input<unknown>(null)
@@ -2389,6 +2390,134 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(aiModels.listAvailable).toHaveBeenCalledWith('ns-2')
         expect(ref.injector.get(ComposerAutocompleteService)['namespaceId']).toBe('ns-2')
         expect(memberState.listMembers).toHaveBeenCalledWith('c-3')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  describe('namespace of the case, when the address carries another one ("Shared with me")', () => {
+    let original: typeof EventSource
+    let params: Subject<Record<string, string>>
+
+    beforeEach(() => {
+      original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      params = new Subject<Record<string, string>>()
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = original
+      jest.restoreAllMocks()
+    })
+
+    /** Opens the chat on `?ns=shared`, given the namespace of the case by the shell. */
+    function openShared(caseNamespaceId: string | null): ComponentRef<CaseChatComponent> {
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: 'c-1', ns: 'shared' } }, queryParams: params },
+      })
+      const ref = makeComponent()
+      if (caseNamespaceId) ref.setInput('caseNamespaceId', caseNamespaceId)
+      ref.instance.ngOnInit()
+      return ref
+    }
+
+    it('asks for the models, the prompts and the agents of the namespace of the case, never of `shared`', () => {
+      const ref = openShared('ns-x')
+      try {
+        expect(aiModels.listAvailable).toHaveBeenCalledWith('ns-x')
+        expect(aiModels.listAvailable).not.toHaveBeenCalledWith('shared')
+        expect(ref.injector.get(ComposerAutocompleteService)['namespaceId']).toBe('ns-x')
+        expect(ref.instance['namespaceId']).toBe('ns-x')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('follows a switch of case inside the shared view, which keeps `shared` in the address', () => {
+      const ref = openShared('ns-x')
+      try {
+        memberState.listMembers.mockClear()
+
+        params.next({ ns: 'shared', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-2')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events')
+        expect(memberState.listMembers).toHaveBeenCalledWith('c-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('still ignores a case of another namespace than the one of the address', () => {
+      const ref = openShared('ns-x')
+      try {
+        const streams = (globalThis.EventSource as unknown as jest.Mock).mock.calls.length
+
+        params.next({ ns: 'ns-other', case: 'c-2' })
+
+        expect(ref.instance['caseId']).toBe('c-1')
+        expect(globalThis.EventSource).toHaveBeenCalledTimes(streams)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('uses the namespace of the address when the shell gives none, as it always did', () => {
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: 'c-1', ns: 'ns-2' } }, queryParams: params },
+      })
+      const ref = makeComponent()
+      try {
+        ref.instance.ngOnInit()
+
+        expect(ref.instance['namespaceId']).toBe('ns-2')
+        expect(aiModels.listAvailable).toHaveBeenCalledWith('ns-2')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('gives the files drawer the namespace of the case', () => {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      TestBed.overrideProvider(ActivatedRoute, {
+        useValue: { snapshot: { queryParams: { case: 'c-1', ns: 'shared' } }, queryParams: params },
+      })
+      const ref = makeComponent()
+      ref.setInput('caseNamespaceId', 'ns-x')
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      try {
+        const shell = (ref.location.nativeElement as HTMLElement).querySelector('agentos-exchange-shell')
+
+        expect(shell).not.toBeNull()
+        expect(ref.instance['namespaceId']).toBe('ns-x')
       } finally {
         ref.destroy()
       }

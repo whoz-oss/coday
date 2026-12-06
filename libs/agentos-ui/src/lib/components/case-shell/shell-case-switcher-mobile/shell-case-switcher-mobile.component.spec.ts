@@ -147,6 +147,17 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     })
   })
 
+  it('offers a sub-case action unless the shell takes the right to create away ("Shared with me")', () => {
+    const fixture = mount([{ ...makeCase('a'), role: 'ADMIN' } as unknown as Case])
+    expect(root(fixture).querySelector('button[title="Create sub-case"]')).not.toBeNull()
+
+    fixture.componentRef.setInput('canCreate', false)
+    fixture.detectChanges()
+
+    expect(drawerOf(fixture).canCreate()).toBe(false)
+    expect(root(fixture).querySelector('button[title="Create sub-case"]')).toBeNull()
+  })
+
   it('re-emits every action of the shared drawer on its own outputs', () => {
     const fixture = mount([makeCase('a')])
     const component = fixture.componentInstance

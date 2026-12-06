@@ -9,16 +9,24 @@ import {
   ElementRef,
   inject,
   signal,
+  untracked,
 } from '@angular/core'
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
+import {
+  AdminCaseListing,
+  Case,
+  CaseControllerService,
+  NamespaceControllerService,
+  NamespaceListItem,
+} from '@whoz-oss/agentos-api-client'
+import { catchError, debounceTime, filter, fromEvent, map, merge, of, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames } from './namespace-menu/namespace-menu'
+import { isSharedWithMe, SHARED_WITH_ME_NS } from './shared-with-me'
 import {
   isThemeVariant,
   prefersDarkScheme,
@@ -51,6 +59,9 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
  *   ?case=<caseId>      → active case (renders CaseChatComponent when present)
  *
  * When no ?ns is present, auto-selects the first available namespace.
+ *
+ * `?ns=shared` is not a namespace but the "Shared with me" view: the cases other people shared with the user, across
+ * namespaces. The chat then takes the namespace of the case, never the one of the URL (see [chatNamespaceId]).
  */
 @Component({
   selector: 'agentos-case-shell',
@@ -71,6 +82,7 @@ export class CaseShellComponent {
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly namespaceController = inject(NamespaceControllerService)
+  private readonly caseController = inject(CaseControllerService)
   private readonly themePort = inject(THEME_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
@@ -144,8 +156,11 @@ export class CaseShellComponent {
   /** Global toggle for tool calls — visible by default and persisted in localStorage. */
   protected readonly showToolCalls = signal(localStorage.getItem(CaseShellComponent.SHOW_TOOL_CALLS_KEY) !== 'false')
 
-  /** Whether to show the namespace picker (admin or multiple namespaces) */
-  protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 1)
+  /**
+   * Whether to show the namespace picker. "Shared with me" is always an entry of it, next to the namespaces, so the
+   * picker is worth showing as soon as there is a namespace: a guest of a namespace-less list is the only exception.
+   */
+  protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 0)
 
   // ---------------------------------------------------------------------------
   // Query param streams
@@ -155,6 +170,9 @@ export class CaseShellComponent {
 
   private readonly _namespaceIdRaw = toSignal(this.namespaceId$)
   protected readonly namespaceId = computed(() => this._namespaceIdRaw() ?? null)
+
+  /** Whether the "Shared with me" view is open (`?ns=shared`): not a namespace, its list is the caller's shared cases. */
+  protected readonly isSharedView = computed(() => isSharedWithMe(this.namespaceId()))
 
   private readonly _activeCaseIdRaw = toSignal(this.route.queryParams.pipe(map((p) => (p['case'] as string) ?? null)))
   protected readonly activeCaseId = computed(() => this._activeCaseIdRaw() ?? null)
@@ -182,6 +200,9 @@ export class CaseShellComponent {
    * Degrade to an empty list instead (the home composer still renders).
    */
   protected readonly namespaces = signal<NamespaceListItem[]>([])
+
+  /** True once the namespace list answered, successfully or not: before that, an unknown `?ns` may just be unlisted yet. */
+  private readonly namespacesLoaded = signal(false)
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
@@ -233,7 +254,9 @@ export class CaseShellComponent {
   })
 
   /** The namespaces the open case can be continued in: personal first, the namespace of the case left out. */
-  protected readonly continueTargets = computed(() => continueTargets(this.namespaces(), this.namespaceId()))
+  protected readonly continueTargets = computed(() =>
+    continueTargets(this.namespaces(), this.chatNamespaceId() ?? this.namespaceId())
+  )
 
   /** "Continue in…" is offered to who can write the case, when there is another namespace to go to. */
   protected readonly canContinueActiveCase = computed(
@@ -242,6 +265,70 @@ export class CaseShellComponent {
 
   /** The case the "Continue in…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
+
+  // ---------------------------------------------------------------------------
+  // Cases opened without namespace access (deep links, "Shared with me")
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The case read through `GET /api/cases/{id}` to learn its namespace, or `case: null` when that answered an error
+   * (not found, or hidden). Kept with its id: it only counts for the case on display.
+   */
+  private readonly resolved = signal<{ caseId: string; case: Case | null } | null>(null)
+  private readonly resolvedActive = computed(() => {
+    const resolved = this.resolved()
+    return resolved && resolved.caseId === this.activeCaseId() ? resolved : null
+  })
+
+  /** The (namespace, case) pair a deep link was resolved for, and the case the shared view resolved: once each. */
+  private deepLinkKey: string | null = null
+  private sharedResolutionKey: string | null = null
+
+  /**
+   * A link to a case of a namespace that is not in the list of the user (a guest's case, typically): which namespace
+   * the case is in, and so where to open it, is for the server to say.
+   */
+  private readonly deepLinkPending = computed(() => {
+    const nsId = this.namespaceId()
+    return (
+      this.namespacesLoaded() &&
+      this.namespaces().length > 0 &&
+      !!nsId &&
+      !!this.activeCaseId() &&
+      !isSharedWithMe(nsId) &&
+      !this.namespaces().some((ns) => ns.id === nsId)
+    )
+  })
+
+  /**
+   * The namespace the chat works in: the one of the open case, never the pseudo-namespace of the URL.
+   * - "Shared with me": the namespace of the case, from the list or from its own request; null until known.
+   * - Before the namespace list has answered: null, since the namespace of the URL may be one the user cannot see.
+   * - A deep link to an unlisted namespace: null until the case says where it is, then the namespace it says; if the
+   *   case cannot be read, the namespace of the URL as ever (the chat shows its usual notice).
+   * - Otherwise the namespace of the URL.
+   */
+  protected readonly chatNamespaceId = computed<string | null>(() => {
+    if (this.isSharedView()) {
+      const listed = this.cases().find((item) => item.id === this.activeCaseId())
+      return listed?.namespaceId ?? this.resolvedActive()?.case?.namespaceId ?? null
+    }
+    if (!this.namespacesLoaded()) return null
+    if (this.deepLinkPending()) {
+      const resolved = this.resolvedActive()
+      return resolved === null ? null : (resolved.case?.namespaceId ?? this.namespaceId())
+    }
+    return this.namespaceId()
+  })
+
+  /** In "Shared with me": the open case is neither listed nor readable, e.g. the share was revoked. */
+  protected readonly sharedCaseGone = computed(
+    () =>
+      this.isSharedView() &&
+      !!this.activeCaseId() &&
+      this.chatNamespaceId() === null &&
+      this.resolvedActive()?.case === null
+  )
 
   constructor() {
     this.namespaceController
@@ -253,7 +340,10 @@ export class CaseShellComponent {
         }),
         takeUntilDestroyed(this.destroyRef)
       )
-      .subscribe((list) => this.namespaces.set(list))
+      .subscribe((list) => {
+        this.namespaces.set(list)
+        this.namespacesLoaded.set(true)
+      })
 
     effect((cleanup) => {
       const namespaceId = this.selectedNamespace()?.id
@@ -277,6 +367,11 @@ export class CaseShellComponent {
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
+      // "Shared with me" is no namespace: none is selected, and nothing is redirected nor sent to the server.
+      if (isSharedWithMe(nsId)) {
+        this.selectedNamespace.set(null)
+        return
+      }
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
       const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
@@ -304,8 +399,20 @@ export class CaseShellComponent {
     effect((cleanup) => {
       const nsId = this.namespaceId()
       if (!nsId) return
+      // A link to a case of a namespace the user cannot see: its list would be refused. The deep link effect below
+      // moves the view to the right place first.
+      if (this.deepLinkPending()) return
 
       this.caseState.loadCases(nsId)
+      // "Shared with me" has no namespace invalidation to follow: it reloads when the stream (re)connects, and when
+      // the window gets the focus back, which is when a share granted or revoked meanwhile is worth seeing.
+      if (isSharedWithMe(nsId)) {
+        const sharedRefresh = merge(this.globalStream.connected$, fromEvent(window, 'focus')).subscribe(() =>
+          this.caseState.refreshCases(nsId)
+        )
+        cleanup(() => sharedRefresh.unsubscribe())
+        return
+      }
       // Reload on this namespace's invalidations, and on every (re)connection of the stream:
       // nothing is replayed on it, so an invalidation published while it was down would be lost
       // and the list would stay stale until a namespace switch or a page reload.
@@ -334,6 +441,52 @@ export class CaseShellComponent {
     effect(() => {
       this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
+
+    // A link to a case of a namespace the user cannot see: ask the case where it is. In a namespace of the list, go
+    // there; otherwise the case was shared with the user, who finds it in "Shared with me". Once per link.
+    effect(() => {
+      if (!this.deepLinkPending()) return
+      const nsId = this.namespaceId()!
+      const caseId = this.activeCaseId()!
+      untracked(() => {
+        const key = `${nsId}|${caseId}`
+        if (this.deepLinkKey === key) return
+        this.deepLinkKey = key
+        this.resolved.set(null)
+        this.fetchCase(caseId, (found) => {
+          const listed = this.namespaces().some((ns) => ns.id === found.namespaceId)
+          void this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: listed ? found.namespaceId : SHARED_WITH_ME_NS, case: found.id },
+            replaceUrl: true,
+          })
+        })
+      })
+    })
+
+    // "Shared with me" on a case that is not (yet) in the list, a link typically: read it for its namespace, once.
+    effect(() => {
+      const caseId = this.activeCaseId()
+      if (!this.isSharedView() || !caseId) return
+      untracked(() => {
+        if (this.sharedResolutionKey === caseId || this.cases().some((item) => item.id === caseId)) return
+        this.sharedResolutionKey = caseId
+        this.fetchCase(caseId)
+      })
+    })
+  }
+
+  /** Reads a case, to learn its namespace; [onFound] runs once it is known. An error is remembered as "not readable". */
+  private fetchCase(caseId: string, onFound?: (found: Case) => void): void {
+    this.caseController
+      .getByIdCase(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (found) => {
+          this.resolved.set({ caseId, case: found })
+          onFound?.(found)
+        },
+        error: () => this.resolved.set({ caseId, case: null }),
+      })
   }
 
   // ---------------------------------------------------------------------------
@@ -344,6 +497,12 @@ export class CaseShellComponent {
     this.selectedNamespace.set(ns)
     this.nsMenuOpen.set(false)
     this.router.navigate(['/agentos/home'], { queryParams: { ns: ns.id } })
+  }
+
+  /** The "Shared with me" entry of the picker: the view of the cases other people shared with the user. */
+  protected onSharedSelected(): void {
+    this.nsMenuOpen.set(false)
+    this.router.navigate(['/agentos/home'], { queryParams: { ns: SHARED_WITH_ME_NS } })
   }
 
   protected onConfigureNamespace(): void {
@@ -401,12 +560,15 @@ export class CaseShellComponent {
   }
 
   protected onCreateRequested(): void {
+    // "Shared with me" is not a namespace: there is nowhere to create a case.
+    if (this.isSharedView()) return
     this.router.navigate(['/agentos/home'], {
       queryParams: { ns: this.namespaceId() },
     })
   }
 
   protected onSubCaseCreateRequested(parentCaseId: string): void {
+    if (this.isSharedView()) return
     this.mobileDrawerOpen.set(false)
     this.router.navigate(['/agentos/home'], {
       queryParams: { ns: this.namespaceId(), parentCase: parentCaseId },

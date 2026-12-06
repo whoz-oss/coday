@@ -9,6 +9,7 @@ describe('CaseStateService', () => {
   let controllerMock: {
     listMineByParentCase: jest.Mock
     listByParentCase: jest.Mock
+    listSharedWithMeCase: jest.Mock
     deleteCase: jest.Mock
     starCase: jest.Mock
     unstarCase: jest.Mock
@@ -23,6 +24,7 @@ describe('CaseStateService', () => {
     controllerMock = {
       listMineByParentCase: listMineMock ?? jest.fn().mockReturnValue(of([])),
       listByParentCase: jest.fn().mockReturnValue(of([])),
+      listSharedWithMeCase: jest.fn().mockReturnValue(of([])),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       starCase: jest.fn().mockReturnValue(of(undefined)),
       unstarCase: jest.fn().mockReturnValue(of(undefined)),
@@ -276,6 +278,84 @@ describe('CaseStateService', () => {
       svc.deleteCase('a').subscribe()
 
       expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('Shared with me', () => {
+    it('lists the cases shared with the caller, not a namespace', () => {
+      const svc = makeService()
+      controllerMock.listSharedWithMeCase.mockReturnValue(of([caseWith('shared-1')]))
+
+      svc.loadCases('shared')
+
+      expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(1)
+      expect(controllerMock.listMineByParentCase).not.toHaveBeenCalled()
+      expect(controllerMock.listByParentCase).not.toHaveBeenCalled()
+      expect(svc.cases().map((c) => c.id)).toEqual(['shared-1'])
+    })
+
+    it('is always the own list, even when the all mode is in force', () => {
+      const svc = makeService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+
+      svc.loadCases('shared')
+
+      expect(svc.listMode()).toBe('mine')
+      expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(1)
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+    })
+
+    it('clears the list of the namespace left, and the shared one on the way back', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('ns-case')])))
+      controllerMock.listSharedWithMeCase.mockReturnValue(of([caseWith('shared-1')]))
+      svc.loadCases('ns-1')
+
+      svc.loadCases('shared')
+      expect(svc.cases().map((c) => c.id)).toEqual(['shared-1'])
+
+      svc.loadCases('ns-1')
+      expect(svc.cases().map((c) => c.id)).toEqual(['ns-case'])
+    })
+
+    it('refreshes through the shared listing, coalescing a burst into one trailing request', () => {
+      const first = new Subject<Case[]>()
+      const second = new Subject<Case[]>()
+      const svc = makeService()
+      controllerMock.listSharedWithMeCase.mockReturnValueOnce(first).mockReturnValueOnce(second)
+      svc.loadCases('shared')
+
+      svc.refreshCases('shared')
+      svc.refreshCases('shared')
+      expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(1)
+
+      first.next([caseWith('old')])
+      first.complete()
+      expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(2)
+      second.next([caseWith('fresh')])
+      second.complete()
+      expect(svc.cases().map((c) => c.id)).toEqual(['fresh'])
+    })
+
+    it('drops a case whose share was revoked at the next refresh', () => {
+      const svc = makeService()
+      controllerMock.listSharedWithMeCase
+        .mockReturnValueOnce(of([caseWith('a'), caseWith('b')]))
+        .mockReturnValueOnce(of([caseWith('a')]))
+      svc.loadCases('shared')
+
+      svc.refreshCases('shared')
+
+      expect(svc.cases().map((c) => c.id)).toEqual(['a'])
+    })
+
+    it('reloads the shared list after a delete', () => {
+      const svc = makeService()
+      svc.loadCases('shared')
+
+      svc.deleteCase('a').subscribe()
+
+      expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(2)
     })
   })
 

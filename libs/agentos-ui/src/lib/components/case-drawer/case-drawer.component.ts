@@ -65,6 +65,11 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /**
+   * Whether the user may start a case or a sub-case from here. False in "Shared with me", which is not a namespace:
+   * no sub-case action is offered, and the empty state does not point to the + button.
+   */
+  readonly canCreate = input<boolean>(true)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -92,7 +97,7 @@ export class CaseDrawerComponent {
   protected readonly rootItems = computed(() => {
     const cases = this.cases()
     const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases), modifiedAt)
+    return promoteFavoritesAndGroup(buildTree(cases, this.canCreate()), modifiedAt)
   })
 
   /**
@@ -468,7 +473,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[]): CaseTreeItem[] {
+function buildTree(cases: Case[], canCreate = true): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -478,7 +483,7 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
     ...CaseItemComponent.toListItem(c),
     description: c.id ?? '',
     status: c.status ?? 'IDLE',
-    canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
+    canCreateSubCase: canCreate && !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
     hasRunningDescendant: false,
   })

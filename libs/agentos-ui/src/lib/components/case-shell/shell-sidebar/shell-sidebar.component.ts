@@ -17,6 +17,7 @@ import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { SHARED_WITH_ME_LABEL } from '../shared-with-me'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
 let nextSearchInputId = 0
@@ -140,6 +141,11 @@ export class ShellSidebarComponent {
     this.namespaceSelected.emit(ns)
   }
 
+  protected onCompactSharedSelected(): void {
+    this.compactNsMenuOpen.set(false)
+    this.sharedSelected.emit()
+  }
+
   protected onCompactConfigureNamespace(): void {
     this.compactNsMenuOpen.set(false)
     this.configureNamespaceRequested.emit()
@@ -183,6 +189,9 @@ export class ShellSidebarComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /** Whether the "Shared with me" view is the open one: the picker then shows it instead of a namespace. */
+  readonly sharedView = input(false)
+  protected readonly sharedLabel = SHARED_WITH_ME_LABEL
 
   // Cases
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -193,6 +202,8 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the drawer lets the user start a case or a sub-case (not in "Shared with me"). */
+  readonly canCreate = input(true)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -216,6 +227,7 @@ export class ShellSidebarComponent {
   readonly homeClicked = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  readonly sharedSelected = output<void>()
   readonly nsMenuToggled = output<void>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

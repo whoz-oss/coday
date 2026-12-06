@@ -264,10 +264,10 @@ export class CaseMembersComponent {
   protected readonly guestWarning = computed(
     () =>
       `${this.pendingGuest()?.description || this.pendingGuest()?.name || ''} is not a member of this namespace. As a ` +
-      'guest, they will be able to read the whole conversation of this case and its case files, and to post messages ' +
-      'to the people of the case. They will not see the namespace files and cannot address an agent. Be aware that ' +
-      'anything the agents took from the namespace files and wrote into this conversation or into the case files, ' +
-      'before you share it or after, will be visible to them.'
+      'guest, they will be able to read the whole conversation of this case, tool outputs included, and its case ' +
+      'files, and to post messages to the people of the case. They will not see the namespace files and cannot ' +
+      'address an agent. Be aware that anything the agents took from the namespace files and wrote into this ' +
+      'conversation, its tool outputs or the case files, before you share it or after, will be visible to them.'
   )
 
   protected onGuestPicked(item: AutocompleteItem): void {
@@ -426,7 +426,9 @@ export class CaseMembersComponent {
 
   private describeAgentError(err: HttpErrorResponse): string {
     if (err.status === 400) {
-      return err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      return (
+        err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      )
     }
     if (err.status === 403) {
       return 'Only a case admin can invite agents into this case.'

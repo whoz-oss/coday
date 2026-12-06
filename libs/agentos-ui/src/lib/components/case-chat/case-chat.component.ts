@@ -360,7 +360,20 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   // all SSE callbacks and HTTP calls always reference the current case without going
   // through a signal read inside a zone.runOutsideAngular context.
   protected caseId = this.route.snapshot.queryParams['case'] as string
-  protected readonly namespaceId = this.route.snapshot.queryParams['ns'] as string
+
+  /** The `?ns` of the URL: a namespace id, or the "Shared with me" pseudo-namespace, which no request may carry. */
+  private readonly routeNamespaceId = this.route.snapshot.queryParams['ns'] as string
+
+  /**
+   * The real namespace of the case, when the URL does not carry it ("Shared with me", or a link whose `?ns` is not one
+   * the user can see). Null: the namespace of the URL is the one of the case, as it always was.
+   */
+  readonly caseNamespaceId = input<string | null>(null)
+
+  /** The namespace every request of the chat is made in: the one of the case, never the pseudo-namespace of the URL. */
+  protected get namespaceId(): string {
+    return this.caseNamespaceId() ?? this.routeNamespaceId
+  }
 
   /**
    * Reactive case ID — updated in sync with the queryParams subscription so that
@@ -1082,7 +1095,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         if (left.length !== current.length) this.annotations.set(left)
       })
     })
-    this.autocomplete.init(this.namespaceId)
+    // The composer context is set in ngOnInit, where the namespace of the case (an input) is known.
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
     this.autocomplete.enableModelCommand(
       () => this.canChangeEffort(),
@@ -1682,6 +1695,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.autocomplete.init(this.namespaceId)
     this.voiceCapability.load()
     this.aiModels
       .listAvailable(this.namespaceId)
@@ -1695,9 +1709,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const newCaseId = params['case'] as string
       // Another namespace: the shell re-creates the chat for it (this instance reads its namespace once), so this
-      // one must never open a stream nor load members of a case it has the wrong namespace for.
+      // one must never open a stream nor load members of a case it has the wrong namespace for. Compared with the
+      // namespace of the URL, not of the case: in "Shared with me" the URL stays on `shared` across cases.
       const paramNamespace = params['ns'] as string | undefined
-      if (paramNamespace && paramNamespace !== this.namespaceId) return
+      if (paramNamespace && paramNamespace !== this.routeNamespaceId) return
       if (newCaseId && newCaseId !== this.caseId) {
         // The last keystrokes belong to the case they were typed in, even if the draft effect has not flushed yet.
         this.drafts.save(this.caseId, this.inputValue())

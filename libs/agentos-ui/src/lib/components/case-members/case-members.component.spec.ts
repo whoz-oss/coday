@@ -230,9 +230,9 @@ describe('CaseMembersComponent', () => {
       const { fixture, closed } = renderWithCloseSpy()
       const remove = (name: string) =>
         (
-          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member')).find((row) =>
-            row.textContent?.includes(name)
-          )!.querySelector('.case-members__member-remove') as HTMLButtonElement
+          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+            .find((row) => row.textContent?.includes(name))!
+            .querySelector('.case-members__member-remove') as HTMLButtonElement
         ).click()
 
       remove('QA-Architect')
@@ -489,6 +489,7 @@ describe('CaseMembersComponent', () => {
       expect(confirmation.confirmLabel()).toBe('Share with guest')
       expect(confirmation.message()).toContain('jane@acme.com is not a member of this namespace')
       expect(confirmation.message()).toContain('namespace files')
+      expect(confirmation.message()).toContain('tool outputs')
       expect(confirmation.message()).toContain('before you share it or after')
       expect(caseMembership.inviteGuestCaseMembership).not.toHaveBeenCalled()
     })

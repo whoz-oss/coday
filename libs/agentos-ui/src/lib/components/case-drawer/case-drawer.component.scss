@@ -145,6 +145,14 @@
   text-overflow: ellipsis;
 }
 
+.case-drawer-compact__tooltip-shared-by {
+  font-size: 12px;
+  color: var(--color-neutral-500);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .case-drawer-compact__tooltip-status {
   font-size: 9px;
   font-family: var(--font-heading);
@@ -279,6 +287,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     margin-top: 2px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--color-neutral-500);
+    text-align: left;
+  }
+
+  // Who shared the case, under its title ("Shared with me" only)
+  &__shared-by {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 1px;
     font-size: 12px;
     font-weight: 400;
     color: var(--color-neutral-500);

@@ -7,6 +7,7 @@ import {
   ReasoningEffort,
 } from '@whoz-oss/agentos-api-client'
 import { CaseContinuationApiService } from './case-continuation-api.service'
+import { SHARED_WITH_ME_NS } from '../components/case-shell/shared-with-me'
 import {
   catchError,
   concatMap,
@@ -80,7 +81,9 @@ export class CaseStateService {
    * Load (or reload) the cases of a namespace.
    *
    * Uses the `/mine` listing (direct ADMIN/MEMBER edge only) by default, so every listed case is
-   * starrable and carries a `role`; in `all` mode it uses the unfiltered listing, see [setListMode]. On a same-namespace reload the previous list stays
+   * starrable and carries a `role`; in `all` mode it uses the unfiltered listing, see [setListMode].
+   * The pseudo-namespace {@link SHARED_WITH_ME_NS} lists the cases shared with the caller across namespaces.
+   * On a same-namespace reload the previous list stays
    * visible until the new data arrives (no flicker); on a namespace switch the list is
    * cleared first, so a failed load can't leave the previous namespace's cases showing.
    */
@@ -133,10 +136,13 @@ export class CaseStateService {
   private startLoad(namespaceId: string): void {
     this.loadInFlight = true
     // The mode is read here, at each (re)start, so a live refresh always follows the mode in force.
+    // "Shared with me" is not a namespace: it is always the caller's own list, whatever the mode.
     const source$ =
-      this._listMode() === 'all'
-        ? this.caseController.listByParentCase(namespaceId)
-        : this.caseController.listMineByParentCase(namespaceId)
+      namespaceId === SHARED_WITH_ME_NS
+        ? this.caseController.listSharedWithMeCase()
+        : this._listMode() === 'all'
+          ? this.caseController.listByParentCase(namespaceId)
+          : this.caseController.listMineByParentCase(namespaceId)
     source$
       .pipe(
         takeUntil(this.cancelLoad$),
