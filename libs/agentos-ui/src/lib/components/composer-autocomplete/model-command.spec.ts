@@ -7,6 +7,7 @@ import {
   modelLabel,
   parseModelCommand,
   sameModel,
+  searchModelChoices,
 } from './model-command'
 
 const CHOICES = modelChoices([
@@ -64,6 +65,38 @@ describe('model command', () => {
       expect(filterModelChoices(CHOICES, 'S').map((c) => c.label)).toEqual(['SMALL'])
       expect(filterModelChoices(CHOICES, '')).toEqual(CHOICES)
       expect(filterModelChoices(CHOICES, 'zz')).toEqual([])
+    })
+  })
+
+  describe('searchModelChoices()', () => {
+    it('returns the choices unchanged for a blank query', () => {
+      expect(searchModelChoices(CHOICES, '')).toBe(CHOICES)
+      expect(searchModelChoices(CHOICES, '   ')).toBe(CHOICES)
+    })
+
+    it('matches inside the label, case-insensitively', () => {
+      expect(searchModelChoices(CHOICES, 'MAL').map((c) => c.label)).toEqual(['SMALL'])
+      expect(searchModelChoices(CHOICES, 'gpt').map((c) => c.label)).toEqual(['gpt-4o'])
+    })
+
+    it('matches the API model name behind an alias', () => {
+      expect(searchModelChoices(CHOICES, 'op').map((c) => c.label)).toEqual(['BIG'])
+      expect(searchModelChoices(CHOICES, 'HAIKU').map((c) => c.label)).toEqual(['SMALL'])
+    })
+
+    it('puts the labels that start with the text first, keeping the order inside each group', () => {
+      const choices = modelChoices([
+        { value: 'x-pro', label: 'x-pro' },
+        { value: 'pro-a', label: 'pro-a' },
+        { value: 'y-pro', label: 'y-pro' },
+        { value: 'pro-b', label: 'pro-b' },
+      ])
+
+      expect(searchModelChoices(choices, 'pro').map((c) => c.label)).toEqual(['pro-a', 'pro-b', 'x-pro', 'y-pro'])
+    })
+
+    it('finds nothing for an unknown text', () => {
+      expect(searchModelChoices(CHOICES, 'zzz')).toEqual([])
     })
   })
 

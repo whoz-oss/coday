@@ -3,7 +3,7 @@ import { CaseRunCostStateService } from '../../services/case-run-cost-state.serv
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
-import { firstValueFrom, from, Subscription, switchMap } from 'rxjs'
+import { firstValueFrom, from, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -35,6 +35,8 @@ import {
   AgentFinishedEvent,
   AgentRunningEvent,
   AgentSelectedEvent,
+  AiModel,
+  AiProvider,
   Annotation,
   AnswerEvent,
   Audio as AudioContent,
@@ -92,7 +94,7 @@ import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
-import { chatModelOptions } from '../../services/chat-model.utils'
+import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 import { parseBtwCommand } from '../composer-autocomplete/btw-command'
 import { SideQuestionStateService } from '../../services/side-question-state.service'
@@ -924,8 +926,17 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The chat models the case can be switched to, loaded once for the namespace (empty until then, or on failure). */
   private readonly availableModels = signal<ModelOption[]>([])
 
-  /** The /model picker entries: the way back to the agents' own models, then the models of the namespace. */
-  private readonly modelChoiceList = computed(() => modelChoices(this.availableModels()))
+  /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
+  private readonly availableAiModels = signal<AiModel[]>([])
+  private readonly modelProviders = signal<AiProvider[]>([])
+
+  /**
+   * The /model picker entries: the way back to the agents' own models, then the models of the namespace, flagged when
+   * their provider takes no reasoning effort.
+   */
+  private readonly modelChoiceList = computed(() =>
+    withEffortSupport(modelChoices(this.availableModels()), this.availableAiModels(), this.modelProviders())
+  )
 
   /** Which panel is active in the right drawer: files exchange or case members. */
   protected readonly drawerPanel = signal<'files' | 'members'>('files')
@@ -1685,8 +1696,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.voiceCapability.load()
     this.aiModels
       .listAvailable(this.namespaceId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((models) => this.availableModels.set(chatModelOptions(models)))
+      .pipe(
+        tap((models) => {
+          this.availableAiModels.set(models)
+          this.availableModels.set(chatModelOptions(models))
+        }),
+        // The providers only tell whether the effort applies: the list is usable before they are known.
+        switchMap((models) => this.aiModels.listProvidersOf(models)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((providers) => this.modelProviders.set(providers))
     this.connectSse()
     this.loadMembers()
     this.loadInvitedAgents()

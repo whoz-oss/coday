@@ -178,7 +178,7 @@ describe('CaseChatComponent — submit with attachments', () => {
   /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
   let gitChanges: { count: WritableSignal<number | null>; bind: jest.Mock }
   let showTechnical: ReturnType<typeof signal<boolean>>
-  let aiModels: { listAvailable: jest.Mock }
+  let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -207,6 +207,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     gitChanges = { count: signal<number | null>(null), bind: jest.fn() }
     showTechnical = signal(true)
     aiModels = {
+      listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
         of([
           { aiProviderId: 'p', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 },

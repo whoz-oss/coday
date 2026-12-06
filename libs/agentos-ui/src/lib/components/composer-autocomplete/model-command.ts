@@ -7,6 +7,11 @@ export interface ModelChoice {
   /** What the user types after /model. */
   label: string
   description: string
+  /**
+   * False only when the model is known to resolve to a provider that takes no reasoning effort (Anthropic, Gemini);
+   * undefined when that is unknown, which reads as supported.
+   */
+  effortSupported?: boolean
 }
 
 const COMMAND = 'model'
@@ -55,6 +60,24 @@ export function modelCommandArg(value: string): string | null {
 export function filterModelChoices(choices: ModelChoice[], prefix: string): ModelChoice[] {
   const wanted = prefix.toLowerCase()
   return choices.filter((choice) => choice.label.toLowerCase().startsWith(wanted))
+}
+
+/**
+ * The [choices] whose label or description contains [query], case-insensitively (the description of an alias is the
+ * API model name behind it). The ones whose label starts with it come first; the order of [choices] is kept inside
+ * each bucket. A blank query returns [choices] unchanged.
+ */
+export function searchModelChoices(choices: ModelChoice[], query: string): ModelChoice[] {
+  const wanted = query.trim().toLowerCase()
+  if (!wanted) return choices
+  const prefixed: ModelChoice[] = []
+  const contained: ModelChoice[] = []
+  for (const choice of choices) {
+    const label = choice.label.toLowerCase()
+    if (label.startsWith(wanted)) prefixed.push(choice)
+    else if (label.includes(wanted) || choice.description.toLowerCase().includes(wanted)) contained.push(choice)
+  }
+  return [...prefixed, ...contained]
 }
 
 /**
