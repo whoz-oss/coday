@@ -14,6 +14,7 @@ import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.usage.UsageAggregate
+import io.whozoss.agentos.usage.UsageAnalyticsFilter
 import io.whozoss.agentos.usage.UsageOutcome
 import io.whozoss.agentos.usage.UsageRecord
 import io.whozoss.agentos.usage.UsageRecordRepository
@@ -21,6 +22,7 @@ import io.whozoss.agentos.usage.UsageSource
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -271,6 +273,102 @@ abstract class AbstractUsageRecordPersistenceSpec : StringSpec() {
 
             val results = repo.aggregateByModel(ns.id, ts.minusSeconds(1), ts.plusSeconds(1))
             results.map { it.key } shouldBe listOf("claude-3", "gpt-4", "unknown")
+        }
+
+        // =====================================================================
+        // findFacts — the usage cube behind the analytics dashboards
+        // =====================================================================
+
+        "findFacts merges records of the same UTC day and splits records of two UTC days" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val user = UUID.randomUUID()
+            val dayOne = Instant.parse("2026-03-10T00:00:01Z")
+            repo.save(record(case.id, ns.id, userId = user, totalTokens = 100L, cost = 0.25, timestamp = dayOne))
+            repo.save(record(case.id, ns.id, userId = user, totalTokens = 200L, cost = 0.50, timestamp = Instant.parse("2026-03-10T23:59:59Z")))
+            repo.save(record(case.id, ns.id, userId = user, totalTokens = 50L, cost = 0.125, timestamp = Instant.parse("2026-03-11T00:00:01Z")))
+
+            val facts = repo.findFacts(UsageAnalyticsFilter(Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-31T23:59:59Z")))
+
+            facts shouldHaveSize 2
+            val first = facts.first { it.day == LocalDate.parse("2026-03-10") }
+            first.aggregate.recordCount shouldBe 2L
+            first.aggregate.totalTokens shouldBe 300L
+            first.aggregate.cost shouldBe (0.75 plusOrMinus 1e-9)
+            first.namespaceId shouldBe ns.id
+            first.userId shouldBe user
+            facts.first { it.day == LocalDate.parse("2026-03-11") }.aggregate.totalTokens shouldBe 50L
+        }
+
+        "findFacts bounds are inclusive" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val from = Instant.parse("2026-03-10T00:00:00Z")
+            val to = Instant.parse("2026-03-12T00:00:00Z")
+            repo.save(record(case.id, ns.id, totalTokens = 1L, timestamp = from.minusSeconds(1)))
+            repo.save(record(case.id, ns.id, totalTokens = 10L, timestamp = from))
+            repo.save(record(case.id, ns.id, totalTokens = 100L, timestamp = to))
+            repo.save(record(case.id, ns.id, totalTokens = 1000L, timestamp = to.plusSeconds(1)))
+
+            val facts = repo.findFacts(UsageAnalyticsFilter(from, to))
+
+            facts.sumOf { it.aggregate.totalTokens } shouldBe 110L
+        }
+
+        "findFacts narrows by namespace, user, agent and model, with unknown for a null model" {
+            val nsA = namespaceRepo.save(namespace())
+            val nsB = namespaceRepo.save(namespace())
+            val caseA = caseRepo.save(case(nsA.id))
+            val caseB = caseRepo.save(case(nsB.id))
+            val alice = UUID.randomUUID()
+            val bob = UUID.randomUUID()
+            val ts = Instant.parse("2026-03-10T10:00:00Z")
+            repo.save(record(caseA.id, nsA.id, userId = alice, agentName = "alpha", apiModelName = "gpt-4", totalTokens = 1L, timestamp = ts))
+            repo.save(record(caseA.id, nsA.id, userId = bob, agentName = "beta", apiModelName = null, totalTokens = 10L, timestamp = ts))
+            repo.save(record(caseB.id, nsB.id, userId = alice, agentName = "alpha", apiModelName = "claude-3", totalTokens = 100L, timestamp = ts))
+            val window = UsageAnalyticsFilter(ts.minusSeconds(60), ts.plusSeconds(60))
+
+            repo.findFacts(window).sumOf { it.aggregate.totalTokens } shouldBe 111L
+            repo.findFacts(window.copy(namespaceId = nsA.id)).sumOf { it.aggregate.totalTokens } shouldBe 11L
+            repo.findFacts(window.copy(userId = alice)).sumOf { it.aggregate.totalTokens } shouldBe 101L
+            repo.findFacts(window.copy(agentName = "beta")).sumOf { it.aggregate.totalTokens } shouldBe 10L
+            repo.findFacts(window.copy(modelName = "claude-3")).sumOf { it.aggregate.totalTokens } shouldBe 100L
+            val unknown = repo.findFacts(window.copy(modelName = "unknown"))
+            unknown shouldHaveSize 1
+            unknown.first().modelName shouldBe "unknown"
+            unknown.first().aggregate.totalTokens shouldBe 10L
+        }
+
+        "findFacts excludes soft-deleted records" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val ts = Instant.parse("2026-03-10T10:00:00Z")
+            repo.save(record(case.id, ns.id, totalTokens = 100L, timestamp = ts))
+            val removed = repo.save(record(case.id, ns.id, totalTokens = 999L, timestamp = ts))
+            repo.save(removed.copy(metadata = removed.metadata.markAsRemoved()))
+
+            val facts = repo.findFacts(UsageAnalyticsFilter(ts.minusSeconds(60), ts.plusSeconds(60)))
+
+            facts.sumOf { it.aggregate.totalTokens } shouldBe 100L
+        }
+
+        "findFacts keeps the known cost and counts an unknown cost, and maps a missing user to null" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val ts = Instant.parse("2026-03-10T10:00:00Z")
+            repo.save(record(case.id, ns.id, userId = null, totalTokens = 100L, cost = 0.25, timestamp = ts))
+            repo.save(record(case.id, ns.id, userId = null, totalTokens = 200L, cost = null, timestamp = ts))
+
+            val facts = repo.findFacts(UsageAnalyticsFilter(ts.minusSeconds(60), ts.plusSeconds(60)))
+
+            facts shouldHaveSize 1
+            facts.first().userId shouldBe null
+            facts.first().aggregate.cost shouldBe 0.25
+            facts.first().aggregate.unknownCostCount shouldBe 1L
+        }
+
+        "findFacts returns an empty list when nothing matches" {
+            repo.findFacts(UsageAnalyticsFilter(Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-02T00:00:00Z"))).shouldBeEmpty()
         }
 
         // =====================================================================

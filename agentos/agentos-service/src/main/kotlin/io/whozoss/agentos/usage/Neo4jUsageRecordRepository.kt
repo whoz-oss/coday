@@ -4,6 +4,7 @@ import io.whozoss.agentos.persistence.Neo4jChildLinkService
 import mu.KLogging
 import org.springframework.data.repository.findByIdOrNull
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -89,6 +90,26 @@ open class Neo4jUsageRecordRepository(
             keyField = "modelName",
         )
 
+    override fun findFacts(filter: UsageAnalyticsFilter): List<UsageFact> =
+        usageRecordNodeNeo4jRepository
+            .aggregateFacts(
+                from = filter.from,
+                to = filter.to,
+                namespaceId = filter.namespaceId?.toString(),
+                userId = filter.userId?.toString(),
+                agentName = filter.agentName,
+                modelName = filter.modelName,
+            ).map { row ->
+                UsageFact(
+                    day = LocalDate.parse(row["day"] as String),
+                    namespaceId = UUID.fromString(row["namespaceId"] as String),
+                    userId = (row["userId"] as String?)?.let { UUID.fromString(it) },
+                    agentName = row["agentName"] as String,
+                    modelName = row["modelName"] as String,
+                    aggregate = rowToAggregate(row),
+                )
+            }
+
     override fun sumCostByCaseTreeSince(
         rootCaseId: UUID,
         since: Instant,
@@ -142,23 +163,20 @@ open class Neo4jUsageRecordRepository(
         rows: List<Map<String, Any>>,
         keyField: String,
     ): List<UsageAggregateByKey> =
-        rows.map { row ->
-            val nullCostCount = (row["nullCostCount"] as Number).toLong()
-            val partialCostSum = (row["partialCostSum"] as Number).toDouble()
-            UsageAggregateByKey(
-                key = row[keyField] as String,
-                aggregate = UsageAggregate(
-                    recordCount = (row["recordCount"] as Number).toLong(),
-                    inputTokens = (row["inputTokens"] as Number).toLong(),
-                    outputTokens = (row["outputTokens"] as Number).toLong(),
-                    cacheReadTokens = (row["cacheReadTokens"] as Number).toLong(),
-                    cacheWriteTokens = (row["cacheWriteTokens"] as Number).toLong(),
-                    totalTokens = (row["totalTokens"] as Number).toLong(),
-                    cost = partialCostSum,
-                    unknownCostCount = nullCostCount,
-                ),
-            )
-        }
+        rows.map { row -> UsageAggregateByKey(key = row[keyField] as String, aggregate = rowToAggregate(row)) }
+
+    /** Read the eight aggregate columns of a Cypher row into a [UsageAggregate]. */
+    private fun rowToAggregate(row: Map<String, Any?>): UsageAggregate =
+        UsageAggregate(
+            recordCount = (row["recordCount"] as Number).toLong(),
+            inputTokens = (row["inputTokens"] as Number).toLong(),
+            outputTokens = (row["outputTokens"] as Number).toLong(),
+            cacheReadTokens = (row["cacheReadTokens"] as Number).toLong(),
+            cacheWriteTokens = (row["cacheWriteTokens"] as Number).toLong(),
+            totalTokens = (row["totalTokens"] as Number).toLong(),
+            cost = (row["partialCostSum"] as Number).toDouble(),
+            unknownCostCount = (row["nullCostCount"] as Number).toLong(),
+        )
 
     companion object : KLogging()
 }

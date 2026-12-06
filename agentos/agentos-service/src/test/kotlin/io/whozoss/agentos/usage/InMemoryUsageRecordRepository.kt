@@ -1,6 +1,8 @@
 package io.whozoss.agentos.usage
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -91,6 +93,35 @@ class InMemoryUsageRecordRepository : UsageRecordRepository {
             .groupBy { it.apiModelName ?: "unknown" }
             .map { (model, records) -> UsageAggregateByKey(key = model, aggregate = aggregate(records)) }
             .sortedByDescending { it.aggregate.totalTokens }
+
+    override fun findFacts(filter: UsageAnalyticsFilter): List<UsageFact> =
+        store.values
+            .filter {
+                !it.metadata.removed &&
+                    !it.timestamp.isBefore(filter.from) &&
+                    !it.timestamp.isAfter(filter.to) &&
+                    (filter.namespaceId == null || it.namespaceId == filter.namespaceId) &&
+                    (filter.userId == null || it.userId == filter.userId) &&
+                    (filter.agentName == null || it.agentName == filter.agentName) &&
+                    (filter.modelName == null || (it.apiModelName ?: "unknown") == filter.modelName)
+            }.groupBy {
+                listOf(
+                    LocalDate.ofInstant(it.timestamp, ZoneOffset.UTC),
+                    it.namespaceId,
+                    it.userId,
+                    it.agentName,
+                    it.apiModelName ?: "unknown",
+                )
+            }.map { (key, records) ->
+                UsageFact(
+                    day = key[0] as LocalDate,
+                    namespaceId = key[1] as UUID,
+                    userId = key[2] as UUID?,
+                    agentName = key[3] as String,
+                    modelName = key[4] as String,
+                    aggregate = aggregate(records),
+                )
+            }
 
     override fun sumCostByCaseTreeSince(
         rootCaseId: UUID,

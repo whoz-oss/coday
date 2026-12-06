@@ -44,6 +44,9 @@ interface UsageRecordService {
         to: Instant,
     ): List<UsageAggregateByKey>
 
+    /** Usage cube cells (UTC day x namespace x user x agent x model) matching [filter]. */
+    fun findFacts(filter: UsageAnalyticsFilter): List<UsageFact>
+
     /**
      * Sum the cost of all active records in the case tree rooted at [rootCaseId],
      * restricted to records with [UsageRecord.timestamp] >= [since].
