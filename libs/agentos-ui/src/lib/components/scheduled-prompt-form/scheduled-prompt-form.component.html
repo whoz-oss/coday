@@ -111,16 +111,43 @@
           </ds-form-field>
         }
 
+        @if (showInterval()) {
+          <ds-form-field
+            label="Every"
+            controlId="sp-interval"
+            required
+            hint="A short interval creates one conversation per target user at every run."
+            [error]="form.hasError('intervalOutOfRange') ? 'Must be between 1 and ' + intervalMax() + '.' : null"
+          >
+            <div class="ds-inline">
+              <input
+                dsControl
+                class="ds-control--narrow"
+                id="sp-interval"
+                type="number"
+                min="1"
+                [attr.max]="intervalMax()"
+                [formControl]="intervalControl"
+              />
+              <span class="ds-meta">{{ intervalUnitWord() }}</span>
+            </div>
+          </ds-form-field>
+        }
+
         <ds-form-field
           label="Time (UTC)"
           controlId="sp-time"
           required
+          [hint]="timeHint()"
           [error]="timeUtcControl.invalid && timeUtcControl.touched ? 'Valid time is required (HH:mm).' : null"
         >
           <div class="ds-inline">
             <input dsControl id="sp-time" type="time" [formControl]="timeUtcControl" />
             <span class="ds-meta">UTC</span>
           </div>
+          @if (localTimeHint(); as localHint) {
+            <p class="ds-hint" data-testid="local-time-hint">{{ localHint }}</p>
+          }
         </ds-form-field>
       </ds-fieldset>
 

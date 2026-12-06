@@ -9,6 +9,11 @@
     }
   </ds-section-header>
 
+  <p class="ds-hint" data-testid="skill-scope-hint">
+    A skill is instructions only: an agent reads it on demand, and it brings no integration, tool or credential. The
+    agents that select it must hold the integrations its method uses.
+  </p>
+
   @if (isLoading()) {
     <p class="ds-hint">Loading&hellip;</p>
   } @else {

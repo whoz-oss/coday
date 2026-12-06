@@ -49,9 +49,9 @@ complete decision regions (or rejection), and rejects distinct overlapping regio
 inconsistent budgets and branch initialization in replay. Default budget is two NEW
 correction cycles after initial execution, bounded to 1–10. Counts are persisted per
 region so failures at different steps cannot reset a shared budget. At exhaustion a
-read-only correction_exhausted interaction exposes the need for human intervention;
-this patch does not implement in-place human budget reset. Further work requires an
-explicitly authorized successor workflow. Legacy retry does not reopen an outcome run.
+correction_exhausted interaction offers a human decision: extend by one cycle with optional
+guidance, recheck CI when applicable, or stop the run. There is no automatic reset.
+Legacy retry does not reopen an outcome run.
 
 `OutcomeTransitionService` stores `stepExecutions`, `correction`, decision deduplication,
 context and region counters in the existing instance/projection aggregate. Current

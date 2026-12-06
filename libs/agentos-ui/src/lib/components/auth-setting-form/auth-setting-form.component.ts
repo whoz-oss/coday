@@ -482,10 +482,14 @@ export class AuthSettingFormComponent implements OnInit {
   /**
    * Reads a credential control value, applying the masking rule:
    * in edit mode, if the value is unchanged from the initial sentinel, return `undefined`
-   * so the backend keeps the persisted credential (NFR-SEC-1).
+   * so the backend keeps the persisted credential (NFR-SEC-1). A changed value is sent as is, including
+   * an emptied field (`''`), which clears the credential on the backend. In create mode an empty field is
+   * not sent.
    */
   private credentialValue(key: string, value: string): string | undefined {
-    if (this.isEditMode() && value === this.initialCredentials[key]) return undefined
+    if (this.isEditMode()) {
+      return value === this.initialCredentials[key] ? undefined : value
+    }
     return value || undefined
   }
 

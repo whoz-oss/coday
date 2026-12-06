@@ -91,7 +91,7 @@ coroutines, Jackson and the SDK come from the service.
 name: KTLINT
 integrationType: KTLINT
 parameters:
-  projectDirectory: "{{NAMESPACE_CONFIG_PATH}}"   # absolute; {{CASE_EXCHANGE}} also accepted
+  projectDirectory: "{{NAMESPACE_CONFIG_PATH}}"   # absolute; follows the case's Git worktree when it has one. {{CASE_EXCHANGE}} (the case's own files) also accepted
 ```
 
 - `ktlint_check` reports the violations of the given `.kt` / `.kts` files (`file:line:column message (rule-id)`,
@@ -118,12 +118,15 @@ Directory resolution order for each type:
 
 For agents, the `id` is derived from the YAML filename (lowercase, kebab-case, no extension). Supported fields include name, description, capabilities, contexts, tags, priority, status, and AI provider/model hints.
 
-## `{{NAMESPACE_CONFIG_PATH}}` Token in Filesystem IntegrationConfig
+## `{{NAMESPACE_CONFIG_PATH}}` Token in IntegrationConfig
 
 A committed `IntegrationConfig` YAML under `<configPath>/integrations/` cannot hardcode an
 absolute path — every developer clones the project's repo at a different location. The
-`{{NAMESPACE_CONFIG_PATH}}` token, substituted only inside the `parameters` field at parse
-time, solves this by resolving to the owning namespace's `configPath`.
+`{{NAMESPACE_CONFIG_PATH}}` token, substituted only inside the `parameters` field on every agent
+run (`NamespaceConfigPathRunIntegration`), solves this by resolving to the owning namespace's
+`configPath`. What it stands for is decided by a `NamespaceConfigPathResolver`, whose default
+answers the namespace's `configPath`; a namespace without one has nothing to point the token at,
+and the integrations carrying it are left out of the run (a warning on a real run).
 
 ```yaml
 name: BASH_repo
@@ -142,10 +145,10 @@ command string. **No path normalization is applied**: the result of substituting
 `{{NAMESPACE_CONFIG_PATH}}/../scripts` is the literal string `<configPath>/../scripts` — `..`
 segments are left for the consumer (`Path.of`, `File`, `canonicalPath`) to resolve.
 
-Scope: only `IntegrationConfig.parameters` loaded from the filesystem is substituted. `name`,
-`integrationType`, and `description` are never touched, and configs created through the API or
-persisted in Neo4j are entirely unaffected — a literal token saved through the API is stored
-and will simply fail at runtime, which is accepted power-user behaviour.
+Scope: only `IntegrationConfig.parameters` is substituted, for configs of every origin
+(filesystem, persisted through the API, platform). `name`, `integrationType`, and `description`
+are never touched. The filesystem cache keeps the raw token: the substitution is not done when the
+YAML file is loaded. A run whose integrations carry no token never calls the resolver.
 
 Typical consumers: the **BASH** plugin (`workingDirectory`, tool `command`), **MCP_STDIO**
 (`cwd`, and paths embedded in `args`), and **FILE_ACCESS** (`rootPath`).

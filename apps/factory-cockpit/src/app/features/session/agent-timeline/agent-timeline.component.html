@@ -112,6 +112,9 @@
                 @if (b.failureCode) {
                   <span class="block-meta-item block-meta-item--failure sf-mono">{{ b.failureCode }}</span>
                 }
+                @if (b.subCase) {
+                  <span class="block-meta-item sf-mono" [attr.title]="b.caseId">sub-case</span>
+                }
                 @if (b.cycleNumber !== undefined) {
                   <span class="block-meta-item block-meta-item--cycle sf-mono">cycle {{ b.cycleNumber }}</span>
                 }

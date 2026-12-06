@@ -7,8 +7,9 @@ import java.time.Instant
 /**
  * Spring Data Neo4j repository for [NotificationNode].
  *
- * Every read that serves a user is keyed on `recipientUserId`, ignores what expired, and lists only the notifications
- * whose in-app delivery was accepted: a notification kept for idempotency alone (in-app turned off) is never shown.
+ * Every read that serves a user is keyed on `recipientUserId`, ignores what expired or what the user deleted, and lists
+ * only the notifications whose in-app delivery was accepted: a notification kept for idempotency alone (in-app turned
+ * off, or deleted by the user) is never shown.
  */
 interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, String> {
     @Query(
@@ -22,11 +23,12 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         idempotencyKey: String,
     ): NotificationNode?
 
-    /** The user's notification with that id when it is unexpired and its in-app delivery was accepted. */
+    /** The user's notification with that id when it is unexpired, not deleted and its in-app delivery was accepted. */
     @Query(
         $$"""
         MATCH (n:Notification {id: $id, recipientUserId: $userId})
         WHERE n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
           }
@@ -58,6 +60,7 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         MATCH (n:Notification)
         WHERE n.recipientUserId = $userId
           AND n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
           }
@@ -78,6 +81,7 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         MATCH (n:Notification)
         WHERE n.recipientUserId = $userId
           AND n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
           }
@@ -94,6 +98,7 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         MATCH (n:Notification)
         WHERE n.recipientUserId = $userId
           AND n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND n.readAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
@@ -111,6 +116,7 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         $$"""
         MATCH (n:Notification {id: $id, recipientUserId: $userId})
         WHERE n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
           }
@@ -130,6 +136,7 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         MATCH (n:Notification)
         WHERE n.recipientUserId = $userId
           AND n.expiresAt > $now
+          AND n.deletedAt IS NULL
           AND n.readAt IS NULL
           AND EXISTS {
               MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
@@ -142,6 +149,30 @@ interface NotificationNodeNeo4jRepository : Neo4jRepository<NotificationNode, St
         userId: String,
         now: Instant,
     ): Int
+
+    /**
+     * Soft deletes the user's notifications among [ids] that are visible in the inbox, and returns the ids deleted.
+     * The node stays until it expires, so that the idempotency key still finds it.
+     */
+    @Query(
+        $$"""
+        MATCH (n:Notification)
+        WHERE n.recipientUserId = $userId
+          AND n.id IN $ids
+          AND n.expiresAt > $now
+          AND n.deletedAt IS NULL
+          AND EXISTS {
+              MATCH (:NotificationDelivery {channelId: 'in-app', status: 'ACCEPTED'})-[:FOR_NOTIFICATION]->(n)
+          }
+        SET n.deletedAt = $now
+        RETURN n.id
+        """,
+    )
+    fun softDelete(
+        userId: String,
+        ids: List<String>,
+        now: Instant,
+    ): List<String>
 
     /** Deletes up to [batch] expired notifications and their deliveries; returns how many notifications went. */
     @Query(

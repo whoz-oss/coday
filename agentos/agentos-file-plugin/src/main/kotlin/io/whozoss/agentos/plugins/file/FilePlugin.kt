@@ -14,6 +14,8 @@ import org.pf4j.PluginWrapper
  * - EditFiles (FILES__editFiles)
  * - RemoveFile (FILES__remove)
  * - MoveFile (FILES__moveFile)
+ * - CopyFile (FILES__copyFile)
+ * - EmbedImages (FILES__embedImages)
  *
  * Security features:
  * - Boundary path resolution with segment-by-segment traversal

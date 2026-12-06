@@ -54,5 +54,14 @@ class InMemoryCaseEventList(
             removed
         }
 
+    override fun removeAll(eventIds: Collection<UUID>): Int =
+        lock.write {
+            val ids = eventIds.toSet()
+            val removed = events.size
+            events.removeAll { it.id in ids }
+            ids.forEach { eventsById.remove(it) }
+            removed - events.size
+        }
+
     companion object : KLogging()
 }

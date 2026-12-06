@@ -756,6 +756,13 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       expect(text).toContain('deploy')
       expect(text).toContain('Every skill in the catalogue')
     })
+
+    it('tells that a skill adds no integration or tool to the agent', () => {
+      fixture.detectChanges()
+
+      const text = ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ')
+      expect(text).toContain('A skill adds no integration or tool')
+    })
   })
 
   /**

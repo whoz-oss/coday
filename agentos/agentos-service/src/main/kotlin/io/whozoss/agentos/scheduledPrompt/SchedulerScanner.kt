@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 2. Query [ScheduledPromptRepository.findDue] for all prompts whose `nextRunAt <= now`.
  * 3. For each prompt, call [claim] — which inserts a CLAIMED or SKIPPED Run and then
  *    calls [ScheduledPromptExecutor.materialize] to create PENDING UserRuns.
- * 4. Always advance `nextRunAt` via [ScheduledPromptRepository.advanceNextRunAt].
+ * 4. Always advance `nextRunAt` via [ScheduledPromptRepository.advanceNextRunAt], to the first slot
+ *    after the later of the claimed slot and now (missed slots are skipped, not replayed).
  *
  * **[tickWatchdog]** (every `agentos.prompt.scheduler.tick-interval-ms`):
  * Checks [ScheduledPromptExecutor.isRunning] and calls [ScheduledPromptExecutor.restart]
@@ -343,7 +344,14 @@ class SchedulerScanner(
         }
 
         // Always advance nextRunAt — auto-repairing even on duplicate or skip.
-        val nextSlot = nextRunCalculatorService.nextAfter(recurrence = scheduledPrompt.recurrence, planning = scheduledPrompt.planning, after = slot)
+        // The next slot is computed from the later of the claimed slot and now: without it, a frequent
+        // schedule (e.g. every minute) that was down for a day would replay its 1 440 missed slots,
+        // one per tick. Missed slots are skipped; the claimed slot itself is still run once.
+        val nextSlot = nextRunCalculatorService.nextAfter(
+            recurrence = scheduledPrompt.recurrence,
+            planning = scheduledPrompt.planning,
+            after = maxOf(slot, Instant.now(clock)),
+        )
         val advanced = scheduledPromptRepository.advanceNextRunAt(scheduledPrompt.id, slot, nextSlot)
         if (advanced) {
             logger.debug { "[SchedulerScanner] Advanced sp=${scheduledPrompt.id} nextRunAt=$nextSlot" }

@@ -226,7 +226,9 @@ agentos:
     # A declared token whose value is empty (the environment variable is not set) removes the integrations that
     # carry it from the run, with a warning, rather than handing the plugin a literal {{NAME}}. An undeclared
     # {{SOMETHING}} is plain text and left untouched. CASE_EXCHANGE, NAMESPACE_EXCHANGE and NAMESPACE_CONFIG_PATH
-    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories).
+    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories, the
+    # last one is the configuration directory of the namespace; each of them is resolved on every run by its own
+    # customizer).
     #
     # Another entry can be added without editing this file, with the environment variable
     # AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_<NAME> (relaxed binding), e.g. AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_NAMESPACE_PATH=/data/ns,
@@ -282,7 +284,8 @@ agentos:
     # only has to name 'CASE' in its integrations to receive ReadCase, FreeCaseStarter (cases for the
     # current user) and FreeCaseStarterForUser (cases for a user it names, ADMIN of the namespace only),
     # and ShareCase (gives users of the namespace access to a case), ClearContext and CompactContext (stop
-    # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary).
+    # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
+    # CurrentCase (gives the ids of the current case and of its namespace).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the

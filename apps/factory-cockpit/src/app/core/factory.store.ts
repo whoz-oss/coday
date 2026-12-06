@@ -39,6 +39,7 @@ import {
 import {
   AgentQuestion,
   CostSummary,
+  CorrectionDecision,
   FactoryRun,
   GetActionsResponse,
   ParentRunDetail,
@@ -134,6 +135,10 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  private readonly subCaseRetryKeys = new Map<string, { payload: string; key: string }>()
+  readonly decidingCorrectionInteractionId = signal<string | null>(null)
+  readonly correctionDecisionFeedback = signal<StepFeedback | null>(null)
+  private readonly correctionDecisionKeys = new Map<string, { payload: string; key: string }>()
   /** Steps whose agent continuation is in flight: the guard is per step, so another step is never blocked. */
   readonly continuingAgentStepIds = signal<ReadonlySet<string>>(new Set())
   readonly continueAgentFeedback = signal<StepFeedback | null>(null)
@@ -1117,6 +1122,71 @@ export class FactoryStore implements OnDestroy {
   }
 
   /**
+   * Decide an exhausted correction budget (continue, stop or recheck CI), for an explicitly authorized action. The
+   * guidance is optional, sent only with Continue and bounded to 4000 characters. A stable idempotency key is kept
+   * for the same decision payload so a transport-ambiguous resend replays the original command.
+   */
+  decideCorrection(
+    workflowId: string,
+    intent: {
+      interactionId: string
+      stepId: string
+      expectedRevision: number
+      decision: CorrectionDecision
+      guidance?: string
+    },
+    namespaceId?: string
+  ): void {
+    if (this.decidingCorrectionInteractionId()) return
+    const ns = namespaceId?.trim() || this.namespaceFor(workflowId)
+    if (!ns) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      return
+    }
+    const guidance = (intent.guidance ?? '').trim()
+    if (guidance.length > 4000) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      return
+    }
+
+    const body = {
+      namespaceId: ns,
+      interactionId: intent.interactionId,
+      expectedRevision: intent.expectedRevision,
+      decision: intent.decision,
+      ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}),
+    }
+    const fingerprint = JSON.stringify(body)
+    const target = `${workflowId}:${intent.interactionId}`
+    const previous = this.correctionDecisionKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.correctionDecisionKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.decidingCorrectionInteractionId.set(intent.interactionId)
+    this.correctionDecisionFeedback.set(null)
+
+    this.api.decideCorrection(workflowId, body, idempotencyKey).subscribe({
+      next: () => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionFeedback.set(stepCommandFeedback(intent.stepId, error, 'decision'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
+  }
+
+  /**
    * Retry a FAILED agent step as a new attempt of the same run and case, for an explicitly authorized
    * `retry` action. The operator text is optional (0 to 4000 characters). A stable idempotency key is kept
    * for the same workflow/step/revision/context payload so a transport-ambiguous resend replays the original
@@ -1163,6 +1233,40 @@ export class FactoryStore implements OnDestroy {
           if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  /** Relaunch an eligible context-overflow step in a new sub-case. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
+    namespaceId?: string
+  ): void {
+    if (this.retryingStepId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const request = { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext }
+    const fingerprint = JSON.stringify(request)
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.subCaseRetryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateSubCaseRetryKey()
+    this.subCaseRetryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
+    this.api.retryFailedStepInSubCase(workflowId, payload.stepId, request, idempotencyKey).subscribe({
+      next: () => {
+        this.retryingStepId.set(null)
+        this.subCaseRetryKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.retryingStepId.set(null)
+        this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'sub-case retry'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
   }
 
   /**
@@ -1561,6 +1665,12 @@ function generateRetryKey(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
   if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
   return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateSubCaseRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  const suffix = cryptoRef?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `sub-case-retry-${suffix}`
 }
 
 function generateContinueAgentKey(): string {

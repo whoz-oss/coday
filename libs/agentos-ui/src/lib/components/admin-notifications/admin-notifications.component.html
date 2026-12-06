@@ -18,9 +18,6 @@
           <div class="ds-stack ds-stack--sm" [attr.data-channel]="channel.id">
             <div>
               <strong>{{ channel.title }}</strong>
-              <ds-tag [variant]="channel.status === 'AVAILABLE' ? 'accent' : 'neutral'">{{
-                statusLabel(channel)
-              }}</ds-tag>
             </div>
             <p class="ds-hint">{{ channel.description }}</p>
 
@@ -126,18 +123,16 @@
                     @for (column of typeColumns(); track column.id) {
                       <td role="cell" [attr.data-label]="column.title">
                         @if (cell(type, column.id); as cell) {
-                          <select
-                            dsControl
-                            [value]="choiceOf(cell)"
-                            [attr.aria-label]="'Default of ' + type.title + ' for ' + column.title"
-                            (change)="onDefaultChange(type, column.id, $event)"
-                          >
-                            <option value="inherit" [selected]="choiceOf(cell) === 'inherit'">
-                              {{ inheritLabel(cell) }}
-                            </option>
-                            <option value="on" [selected]="choiceOf(cell) === 'on'">On</option>
-                            <option value="off" [selected]="choiceOf(cell) === 'off'">Off</option>
-                          </select>
+                          <label dsCheck>
+                            <input
+                              type="checkbox"
+                              role="switch"
+                              [checked]="cell.effectiveDefault"
+                              [attr.aria-label]="'Default of ' + type.title + ' for ' + column.title"
+                              (change)="onDefaultChange(type, column.id, $event)"
+                            />
+                            {{ cell.effectiveDefault ? 'On' : 'Off' }}
+                          </label>
                           @if (!cell.available) {
                             <span class="ds-hint settings-table__stacked">(channel unavailable)</span>
                           }

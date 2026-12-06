@@ -73,6 +73,15 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     fun findActiveDescendants(caseId: UUID): List<Case>
 
     /**
+     * Find all non-removed descendants of [caseId] via the [:PARENT_OF] chain, whatever their status,
+     * up to 10 levels deep, ordered leaves-first, each descendant returned once.
+     *
+     * Unlike [findActiveDescendants], terminal descendants (KILLED, ERROR) are included.
+     * Used by [io.whozoss.agentos.caseFlow.CaseService.delete] to cascade a deletion to the whole subtree.
+     */
+    fun findDescendants(caseId: UUID): List<Case>
+
+    /**
      * Create the [:PARENT_OF] graph relationship from [parentCaseId] to [childCaseId].
      *
      * Called after persisting a sub-case so the ancestor-depth query can traverse the chain.

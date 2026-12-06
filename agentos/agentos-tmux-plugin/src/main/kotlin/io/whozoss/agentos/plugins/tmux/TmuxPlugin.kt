@@ -63,7 +63,7 @@ class TmuxToolProvider : ToolPlugin {
                         "workingDirectory": {
                             "type": "string",
                             "title": "Working Directory",
-                            "description": "Absolute path used as the working directory when creating new tmux sessions. Defaults to the user home directory if omitted. Write {{CASE_EXCHANGE}} to use the current case's own directory, or {{NAMESPACE_EXCHANGE}} for the namespace shared one, which asks the user running the agent for Namespace WRITE. In a Git workspace the worktree is {{CASE_EXCHANGE}}/repo. A token this run cannot resolve removes this integration from the run."
+                            "description": "Absolute path used as the working directory when creating new tmux sessions. Defaults to the user home directory if omitted. Write {{NAMESPACE_CONFIG_PATH}} to use the namespace config path, or the same location inside the case's Git worktree when the case has one: this is the token to use for sessions that must run in the code. Write {{CASE_EXCHANGE}} for the current case's own files directory, or {{NAMESPACE_EXCHANGE}} for the namespace shared one, which asks the user running the agent for Namespace WRITE. A token this run cannot resolve removes this integration from the run."
                         }
                     },
                     "additionalProperties": false

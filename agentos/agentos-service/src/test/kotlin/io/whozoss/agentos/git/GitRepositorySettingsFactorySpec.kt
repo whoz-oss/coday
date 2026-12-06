@@ -144,6 +144,53 @@ class GitRepositorySettingsFactorySpec :
             shouldThrow<BadRequestException> { factory.fromConfig(bare) }
         }
 
+        "the Git root and worktrees paths are read trimmed, as entered, with the token left unresolved" {
+            val parameters =
+                validParameters().also {
+                    it[GitRepositoryIntegration.PARAM_GIT_ROOT_PATH] = "  {{NAMESPACE_CONFIG_PATH}}/..  "
+                    it[GitRepositoryIntegration.PARAM_WORKTREES_PATH] = " /srv/trees "
+                }
+
+            val settings = factory.fromConfig(config(parameters))
+
+            settings.gitRootPath shouldBe "{{NAMESPACE_CONFIG_PATH}}/.."
+            settings.worktreesPath shouldBe "/srv/trees"
+        }
+
+        "the Git root and worktrees paths are optional, and blank means absent" {
+            factory.fromConfig(config(validParameters())).let {
+                it.gitRootPath shouldBe null
+                it.worktreesPath shouldBe null
+            }
+            val blank =
+                validParameters().also {
+                    it[GitRepositoryIntegration.PARAM_GIT_ROOT_PATH] = "   "
+                    it[GitRepositoryIntegration.PARAM_WORKTREES_PATH] = null
+                }
+            factory.fromConfig(config(blank)).let {
+                it.gitRootPath shouldBe null
+                it.worktreesPath shouldBe null
+            }
+        }
+
+        "a row saved before the paths existed reads without them, and is not refused for it" {
+            val legacy = validParameters().also { it[GitRepositoryIntegration.PARAM_AUTO_WORKTREE] = true }
+
+            val settings = factory.fromConfig(config(legacy), validateRemote = false)
+
+            settings.autoWorktreeForRootCases shouldBe true
+            settings.gitRootPath shouldBe null
+        }
+
+        "a path expression over the limit or with control characters is refused, for either field" {
+            listOf(GitRepositoryIntegration.PARAM_GIT_ROOT_PATH, GitRepositoryIntegration.PARAM_WORKTREES_PATH).forEach { field ->
+                listOf("/" + "x".repeat(GitRepositorySettingsFactory.MAX_PATH_EXPRESSION_LENGTH), "/srv/a\nb").forEach { value ->
+                    val error = shouldThrow<BadRequestException> { factory.fromConfig(config(validParameters().also { it[field] = value })) }
+                    error.message!! shouldContain field
+                }
+            }
+        }
+
         "an oversized setup command is refused" {
             val parameters =
                 validParameters().also {
