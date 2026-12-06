@@ -114,6 +114,39 @@ describe('ShellCaseSwitcherMobileComponent', () => {
     expect(selected).toEqual(['a'])
   })
 
+  describe('user menu', () => {
+    function menuItem(
+      fixture: ComponentFixture<ShellCaseSwitcherMobileComponent>,
+      label: string
+    ): HTMLButtonElement | undefined {
+      root(fixture).querySelector<HTMLButtonElement>('.mobile-drawer__user-btn')!.click()
+      fixture.detectChanges()
+      return Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('.mobile-drawer__user-menu-item')).find(
+        (item) => item.textContent?.includes(label)
+      )
+    }
+
+    it('opens the user settings page from "User settings"', () => {
+      const fixture = mount([makeCase('a')])
+      const paths: string[] = []
+      fixture.componentInstance.navigateTo.subscribe((path) => paths.push(path))
+
+      menuItem(fixture, 'User settings')!.click()
+
+      expect(paths).toEqual(['/agentos/user'])
+    })
+
+    it('opens the notification preferences from "Notification preferences"', () => {
+      const fixture = mount([makeCase('a')])
+      const paths: string[] = []
+      fixture.componentInstance.navigateTo.subscribe((path) => paths.push(path))
+
+      menuItem(fixture, 'Notification preferences')!.click()
+
+      expect(paths).toEqual(['/agentos/notifications'])
+    })
+  })
+
   it('re-emits every action of the shared drawer on its own outputs', () => {
     const fixture = mount([makeCase('a')])
     const component = fixture.componentInstance

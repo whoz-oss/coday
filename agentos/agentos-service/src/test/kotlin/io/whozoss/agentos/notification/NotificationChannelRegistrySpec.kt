@@ -69,7 +69,7 @@ class NotificationChannelRegistrySpec :
             registry.initialize()
 
             registry.all().map { it.descriptor.id.value } shouldContainExactly listOf("in-app", "plugin-channel")
-            registry.find(NotificationIds.IN_APP)?.descriptor?.title shouldBe "In the app"
+            registry.find(NotificationIds.IN_APP)?.descriptor?.title shouldBe "In-app"
             registry.find(NotificationChannelId("nope")) shouldBe null
         }
 
