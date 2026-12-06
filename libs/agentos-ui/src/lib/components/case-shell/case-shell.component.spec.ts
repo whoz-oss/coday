@@ -23,9 +23,11 @@ class StubCaseChatComponent implements OnDestroy {
   static destroyed = 0
   readonly showToolCallsOverride = input(true)
   readonly canContinue = input(false)
+  readonly shareOffer = input<{ namespaceName: string } | null>(null)
   readonly starToggled = output<unknown>()
   readonly deleteRequested = output<string>()
   readonly continueRequested = output<string>()
+  readonly shareOfferClosed = output<void>()
   readonly updateRequested = output<unknown>()
 
   constructor() {
@@ -503,6 +505,101 @@ describe('CaseShellComponent', () => {
       expect(component['continueSourceId']()).toBeNull()
       expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
         queryParams: { ns: 'ns-me', case: 'new-1' },
+      })
+    })
+
+    /**
+     * The offer to share the new case (#1902): in memory in the shell, given to the chat only while the case it was made
+     * for is on display, and spent when the user declines it, takes it, or leaves the case.
+     */
+    describe('offer to share the new case', () => {
+      const withAlpha = [...two, { id: 'ns-a', name: 'Alpha', role: R.MEMBER }]
+      const created = { id: 'new-1', namespaceId: 'ns-a' } as unknown as Case
+
+      /** Moves the route, the way the navigation of the shell does once it lands. */
+      function goTo(params: Record<string, string>): void {
+        queryParams$.next(params)
+        TestBed.flushEffects()
+      }
+
+      it('names the target namespace once the new case is on display', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        expect(component['activeShareOffer']()).toEqual({ namespaceName: 'Alpha' })
+      })
+
+      it('makes no offer on the source case while the navigation has not landed', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued'](created)
+        TestBed.flushEffects()
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the user leaves the case, and does not come back with it', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        goTo({ ns: 'ns-a', case: 'other' })
+        expect(component['activeShareOffer']()).toBeNull()
+
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the user goes back to the home of the namespace', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        goTo({ ns: 'ns-a' })
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the chat says it was taken or declined', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).not.toBeNull()
+
+        component['onShareOfferClosed']()
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is never made when the page opens on the case, as after a reload or a later visit', () => {
+        const component = makeComponent({ ns: 'ns-a', case: 'new-1' }, [], { namespaces: withAlpha })
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is never made for a case that was selected or created, only for one that was continued', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: withAlpha })
+
+        component['onCaseSelected']('c-9')
+        goTo({ ns: 'ns-a', case: 'c-9' })
+        expect(component['activeShareOffer']()).toBeNull()
+
+        component['onCreateRequested']()
+        goTo({ ns: 'ns-a' })
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is not made when the name of the target namespace is unknown: no banner is better than a wrong one', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued']({ id: 'new-2', namespaceId: 'ns-gone' } as unknown as Case)
+        goTo({ ns: 'ns-gone', case: 'new-2' })
+
+        expect(component['activeShareOffer']()).toBeNull()
       })
     })
   })

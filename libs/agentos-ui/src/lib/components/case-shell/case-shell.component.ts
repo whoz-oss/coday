@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, skip } from 'rxjs'
+import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -243,6 +243,22 @@ export class CaseShellComponent {
   /** The case the "Continue in…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
 
+  /**
+   * The offer to share the case that "Continue in…" just created, with the name of the namespace it lives in. Held in
+   * memory by the shell, which performs the navigation and lives exactly as long as the page: a reload, a later visit or
+   * another user never see it (router state would survive a reload, a query parameter would need a clean-up navigation).
+   */
+  private readonly shareOffer = signal<{ caseId: string; namespaceName: string } | null>(null)
+
+  /**
+   * What the chat is given: the offer, only while the case it was made for is the one on display. Until the navigation
+   * lands the active case is still the source, so the banner cannot flash there.
+   */
+  protected readonly activeShareOffer = computed(() => {
+    const offer = this.shareOffer()
+    return offer && offer.caseId === this.activeCaseId() ? { namespaceName: offer.namespaceName } : null
+  })
+
   constructor() {
     this.namespaceController
       .listAllNamespace()
@@ -254,6 +270,15 @@ export class CaseShellComponent {
         takeUntilDestroyed(this.destroyRef)
       )
       .subscribe((list) => this.namespaces.set(list))
+
+    // Leaving the offered case spends the offer, so that coming back to it (Back included) shows nothing. Only a
+    // departure FROM that case counts: the navigation that arrives on it, from the source case, keeps the offer.
+    toObservable(this.activeCaseId)
+      .pipe(pairwise(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(([previous, current]) => {
+        const offer = this.shareOffer()
+        if (offer && previous === offer.caseId && current !== offer.caseId) this.shareOffer.set(null)
+      })
 
     effect((cleanup) => {
       const namespaceId = this.selectedNamespace()?.id
@@ -453,7 +478,15 @@ export class CaseShellComponent {
    */
   protected onCaseContinued(created: Case): void {
     this.continueSourceId.set(null)
+    // The banner must name the namespace: with no name to give, no offer is better than a wrong one.
+    const namespaceName = this.namespaces().find((namespace) => namespace.id === created.namespaceId)?.name
+    if (created.id && namespaceName) this.shareOffer.set({ caseId: created.id, namespaceName })
     void this.router.navigate(['/agentos/home'], { queryParams: { ns: created.namespaceId, case: created.id } })
+  }
+
+  /** The offer was taken (the share panel opened) or declined: it is not made again. */
+  protected onShareOfferClosed(): void {
+    this.shareOffer.set(null)
   }
 
   /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */

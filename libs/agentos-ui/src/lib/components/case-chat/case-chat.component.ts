@@ -120,6 +120,7 @@ import { parseProposal } from '../exchange-content-viewer/exchange-proposal'
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseMembersComponent } from '../case-members/case-members.component'
+import { ShareOfferBannerComponent } from '../share-offer-banner/share-offer-banner.component'
 import {
   deleteMessageErrorMessage,
   effectiveConversation,
@@ -252,6 +253,7 @@ function hasActiveSelection(): boolean {
     MessageEditorComponent,
     NgTemplateOutlet,
     QuestionPanelComponent,
+    ShareOfferBannerComponent,
     TokenCountPipe,
     ComposerAttachmentsComponent,
     PromptAutocompleteComponent,
@@ -975,6 +977,26 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /** The user asked to continue this case in another namespace; the shell opens the dialog. Carries the case id. */
   readonly continueRequested = output<string>()
+
+  /**
+   * The offer to share the case, made right after "Continue in…": the shell passes it only while the case on display is
+   * the one it was made for, and null otherwise. Never persisted: it lives in the shell, so a reload makes no offer.
+   */
+  readonly shareOffer = input<{ namespaceName: string } | null>(null)
+
+  /** The offer was taken or declined: the shell forgets it. */
+  readonly shareOfferClosed = output<void>()
+
+  /** "Share...": the share panel opens on the case, and the offer is spent (the panel takes over from the banner). */
+  protected onShareOfferAccepted(): void {
+    this.openMembersPanel()
+    this.shareOfferClosed.emit()
+  }
+
+  /** "Not now": the offer is spent, nothing else changes. */
+  protected onShareOfferDismissed(): void {
+    this.shareOfferClosed.emit()
+  }
 
   // ---------------------------------------------------------------------------
   // Inline header edit (title + runCostThreshold)
