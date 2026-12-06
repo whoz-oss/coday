@@ -33,11 +33,19 @@ export interface UserPreferencesPort {
    */
   readonly showTechnical: Signal<boolean>
   setShowTechnical(value: boolean): void
+  /**
+   * Whether the desktop sidebar shows every namespace at once, as collapsible sections each listing its cases
+   * (Slack-like), instead of the namespace menu and the cases of one namespace. Off by default: only an explicit
+   * opt-in shows it.
+   */
+  readonly allNamespacesInSidebar: Signal<boolean>
+  setAllNamespacesInSidebar(value: boolean): void
 }
 
 const STORAGE_KEY = 'agentos.enter-key-behavior'
 /** Historical key of the technical logs toggle, kept so existing explicit choices survive. */
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
+const ALL_NAMESPACES_STORAGE_KEY = 'agentos.sidebar.allNamespaces'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
 
 /**
@@ -51,6 +59,9 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
 
   private readonly _showTechnical = signal<boolean>(this.readStoredShowTechnical())
   readonly showTechnical: Signal<boolean> = this._showTechnical.asReadonly()
+
+  private readonly _allNamespacesInSidebar = signal<boolean>(this.readStoredAllNamespaces())
+  readonly allNamespacesInSidebar: Signal<boolean> = this._allNamespacesInSidebar.asReadonly()
 
   readonly composerHint = computed(() =>
     this._enterKeyBehavior() === 'newline'
@@ -76,6 +87,15 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     }
   }
 
+  setAllNamespacesInSidebar(value: boolean): void {
+    this._allNamespacesInSidebar.set(value)
+    try {
+      localStorage.setItem(ALL_NAMESPACES_STORAGE_KEY, String(value))
+    } catch {
+      // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
+    }
+  }
+
   shouldSend(event: KeyboardEvent): boolean {
     // Only a real ENTER press sends (ignore IME composition). In send mode any non-Shift ENTER sends
     // (Shift+ENTER inserts a newline); in newline mode only a Ctrl/Cmd modifier sends.
@@ -92,6 +112,16 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable; fall back to the default (shown).
       return true
+    }
+  }
+
+  /** Absent key = off; only a stored 'true' shows every namespace in the sidebar. */
+  private readStoredAllNamespaces(): boolean {
+    try {
+      return localStorage.getItem(ALL_NAMESPACES_STORAGE_KEY) === 'true'
+    } catch {
+      // localStorage may be unavailable; fall back to the default (off).
+      return false
     }
   }
 

@@ -78,6 +78,43 @@ describe('AgentosUserPreferencesService', () => {
     })
   })
 
+  describe('allNamespacesInSidebar', () => {
+    const ALL_NAMESPACES_KEY = 'agentos.sidebar.allNamespaces'
+
+    it('is off when nothing is stored', () => {
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
+    })
+
+    it('is on when "true" is stored', () => {
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'true')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(true)
+    })
+
+    it('is off for any other stored value', () => {
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'false')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
+      localStorage.setItem(ALL_NAMESPACES_KEY, 'yes')
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(false)
+    })
+
+    it('persists and reflects the choice on the signal', () => {
+      const service = new AgentosUserPreferencesService()
+
+      service.setAllNamespacesInSidebar(true)
+      expect(service.allNamespacesInSidebar()).toBe(true)
+      expect(localStorage.getItem(ALL_NAMESPACES_KEY)).toBe('true')
+
+      service.setAllNamespacesInSidebar(false)
+      expect(service.allNamespacesInSidebar()).toBe(false)
+      expect(localStorage.getItem(ALL_NAMESPACES_KEY)).toBe('false')
+    })
+
+    it('is read back by a new instance after being turned on', () => {
+      new AgentosUserPreferencesService().setAllNamespacesInSidebar(true)
+      expect(new AgentosUserPreferencesService().allNamespacesInSidebar()).toBe(true)
+    })
+  })
+
   describe('shouldSend — only a real ENTER press', () => {
     it('never sends for a non-Enter key', () => {
       expect(new AgentosUserPreferencesService().shouldSend(keydown({ key: 'a' }))).toBe(false)

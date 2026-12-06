@@ -1,4 +1,4 @@
-<div class="case-shell">
+<div class="case-shell" [class.case-shell--user-avatar]="allNamespacesMode()">
   <!-- ═══ MOBILE TOP BAR ═══
        hamburger | {C} | NS picker | spacer | + New case
   -->
@@ -32,6 +32,7 @@
     [showToolCalls]="showToolCalls()"
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
+    [unreadCaseIds]="unreadCaseIds()"
     (closed)="mobileDrawerOpen.set(false)"
     (listModeChanged)="onListModeChanged($event)"
     (caseSelected)="onMobileCaseSelect($event)"
@@ -52,6 +53,13 @@
     [selectedNamespace]="selectedNamespace()"
     [namespaces]="namespaces()"
     [showNsPicker]="showNsPicker()"
+    [allNamespaces]="allNamespacesMode()"
+    [sections]="sections()"
+    [unreadCaseIds]="unreadCaseIds()"
+    [unreadNamespaceIds]="unreadNamespaceIds()"
+    [searching]="searchLoading()"
+    [(caseFilter)]="sidebarFilter"
+    [(isCompact)]="sidebarCompact"
     [nsMenuOpen]="nsMenuOpen()"
     [canConfigureNamespace]="canConfigureNamespace()"
     [cases]="cases()"
@@ -72,6 +80,7 @@
     (collapseRequested)="collapseSidebar()"
     (listModeChanged)="onListModeChanged($event)"
     (homeClicked)="navigateHome()"
+    (sectionAction)="onSectionAction($event)"
     (namespaceSelected)="onNamespaceSelected($event)"
     (namespaceStarToggled)="onNamespaceStarToggled($event)"
     (nsMenuToggled)="toggleNsMenu()"
@@ -91,6 +100,37 @@
     (themeVariantChanged)="onMenuThemeVariantChanged($event)"
     (toolCallsToggled)="onMenuToggleToolCalls()"
   />
+
+  <!-- ═══ USER MENU, top right of the screen ("All at once" only: the sidebar has no bottom bar there) ═══ -->
+  @if (allNamespacesMode()) {
+    <div class="case-shell__user">
+      <button
+        type="button"
+        class="case-shell__user-btn"
+        [title]="userName() || 'User menu'"
+        aria-label="User menu"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="menuOpen()"
+        (click)="toggleMenu($event)"
+      >
+        <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />
+      </button>
+      <agentos-shell-user-menu
+        [open]="menuOpen()"
+        [isAdmin]="isAdmin()"
+        [isDark]="isDark()"
+        [canToggleMode]="canToggleMode()"
+        [themeVariant]="themeVariant()"
+        [showToolCalls]="showToolCalls()"
+        variant="topbar"
+        (navigateTo)="onMenuNavigate($event)"
+        (themeToggled)="onMenuToggleTheme()"
+        (themeVariantChanged)="onMenuThemeVariantChanged($event)"
+        (toolCallsToggled)="onMenuToggleToolCalls()"
+        (closed)="closeMenu($event)"
+      />
+    </div>
+  }
 
   <!-- Resize handle (hidden when sidebar is collapsed) -->
   @if (sidebarOpen()) {

@@ -831,6 +831,91 @@ describe('CaseDrawerComponent', () => {
     })
   })
 
+  describe('unread', () => {
+    const mk = (id: string, parentCaseId?: string): Case =>
+      ({ id, namespaceId: 'ns', title: id, status: 'IDLE', parentCaseId }) as unknown as Case
+    const nameOf = (ref: ComponentRef<CaseDrawerComponent>, id: string): HTMLElement =>
+      Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__name')).find(
+        (name) => name.textContent?.trim() === id
+      )!
+
+    it('shows the title of an unread case in bold, and only that one, with a text for assistive technologies', () => {
+      const ref = makeComponentRef([mk('a'), mk('b')])
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+
+      expect(nameOf(ref, 'a').classList).toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'b').classList).not.toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'a').closest('.case-tree-node__select')?.textContent).toContain('(unread)')
+      expect(nameOf(ref, 'b').closest('.case-tree-node__select')?.textContent).not.toContain('(unread)')
+    })
+
+    it('shows nothing in bold by default', () => {
+      const ref = makeComponentRef([mk('a')])
+      render(ref)
+
+      expect(host(ref).querySelector('.case-tree-node__name--unread')).toBeNull()
+    })
+
+    it('follows the ids live: a case read is not bold any more', () => {
+      const ref = makeComponentRef([mk('a')])
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+      expect(nameOf(ref, 'a').classList).toContain('case-tree-node__name--unread')
+
+      ref.setInput('unreadCaseIds', new Set<string>())
+      render(ref)
+
+      expect(nameOf(ref, 'a').classList).not.toContain('case-tree-node__name--unread')
+    })
+
+    it('flags every ancestor of an unread sub-case, at any depth, and nothing else', () => {
+      const ref = makeComponentRef([mk('R'), mk('C', 'R'), mk('G', 'C'), mk('S')])
+      ref.setInput('unreadCaseIds', new Set(['G']))
+      const nodeOf = (items: CaseTreeItem[], id: string): CaseTreeItem | undefined => {
+        for (const entry of items) {
+          if (entry.id === id) return entry
+          const found = nodeOf(entry.children, id)
+          if (found) return found
+        }
+        return undefined
+      }
+      const roots = ref.instance['rootItems']()
+
+      expect(nodeOf(roots, 'R')?.hasUnreadDescendant).toBe(true)
+      expect(nodeOf(roots, 'C')?.hasUnreadDescendant).toBe(true)
+      expect(nodeOf(roots, 'G')?.unread).toBe(true)
+      expect(nodeOf(roots, 'G')?.hasUnreadDescendant).toBe(false)
+      expect(nodeOf(roots, 'S')?.unread).toBe(false)
+      expect(nodeOf(roots, 'S')?.hasUnreadDescendant).toBe(false)
+    })
+
+    it('shows a collapsed parent in bold for an unread sub-case, and not once its branch is open', () => {
+      const ref = makeComponentRef([mk('R'), mk('K', 'R')])
+      ref.setInput('unreadCaseIds', new Set(['K']))
+      render(ref)
+      expect(nameOf(ref, 'R').classList).toContain('case-tree-node__name--unread')
+
+      ref.instance['toggleExpand'](new Event('click'), 'R')
+      render(ref)
+
+      expect(nameOf(ref, 'R').classList).not.toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'K').classList).toContain('case-tree-node__name--unread')
+    })
+
+    it('puts a dot on the badge of an unread case in the compact rail', () => {
+      const ref = makeComponentRef([mk('a'), mk('b')])
+      ref.setInput('compact', true)
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+      const badges = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+      const badgeOf = (id: string) => badges.find((badge) => badge.getAttribute('aria-label')?.startsWith(id + ' '))!
+
+      expect(badgeOf('a').classList).toContain('case-drawer-compact__badge--unread')
+      expect(badgeOf('b').classList).not.toContain('case-drawer-compact__badge--unread')
+    })
+  })
+
   describe('inline rename', () => {
     const CASE_A = { id: 'a', namespaceId: 'ns', title: 'Old name', role: CaseRoleEnum.ADMIN } as unknown as Case
     const editedNode = (name = 'Old name') => adminNode({ id: 'a', name })
