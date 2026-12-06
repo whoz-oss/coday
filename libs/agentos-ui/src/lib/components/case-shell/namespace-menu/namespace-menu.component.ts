@@ -18,7 +18,8 @@ import { buildNamespaceMenu } from './namespace-menu'
  *
  * Presentational: it shows the personal namespace first, a separator, then the starred namespaces (see
  * {@link buildNamespaceMenu}), with a filter that searches all of them and a star toggle on each entry. It owns the
- * filter text only; selection, starring and configuration are emitted for the shell to act on.
+ * filter text only; selection, starring and configuration are emitted for the shell to act on. The configuration
+ * row is offered only when the host asks for it (`showConfigureEntry`): the other hosts show a gear on their trigger.
  */
 @Component({
   selector: 'agentos-namespace-menu',
@@ -32,6 +33,8 @@ export class NamespaceMenuComponent {
   /** Name shown in the "Configure <name>" entry. */
   readonly selectedName = input<string | null>(null)
   readonly canConfigure = input(false)
+  /** Shows the "Configure <name>" row. Only the compact rail, whose trigger has no room for a gear, sets it. */
+  readonly showConfigureEntry = input(false)
 
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly starToggled = output<{ id: string; starred: boolean }>()

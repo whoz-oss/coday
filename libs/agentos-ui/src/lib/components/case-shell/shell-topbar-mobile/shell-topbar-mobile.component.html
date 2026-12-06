@@ -33,6 +33,9 @@
     >
       <span class="shell-topbar-mobile__ns-mark">{{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}</span>
       <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
+      @if (canConfigureNamespace() && selectedNamespace()) {
+        <span class="shell-topbar-mobile__ns-gear-slot" aria-hidden="true"></span>
+      }
       <svg
         width="13"
         height="13"
@@ -49,6 +52,18 @@
       </svg>
     </button>
 
+    @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+      <button
+        class="shell-topbar-mobile__ns-gear"
+        type="button"
+        [attr.aria-label]="'Configure ' + ns.name"
+        [title]="'Configure ' + ns.name"
+        (click)="configureNamespaceRequested.emit()"
+      >
+        <span class="material-icons" aria-hidden="true">settings</span>
+      </button>
+    }
+
     @if (nsMenuOpen()) {
       <div
         class="shell-topbar-mobile__ns-backdrop"
@@ -62,10 +77,8 @@
           [namespaces]="namespaces()"
           [selectedId]="selectedNamespace()?.id ?? null"
           [selectedName]="selectedNamespace()?.name ?? null"
-          [canConfigure]="canConfigureNamespace()"
           (namespaceSelected)="namespaceSelected.emit($event)"
           (starToggled)="namespaceStarToggled.emit($event)"
-          (configureRequested)="configureNamespaceRequested.emit()"
           (closeRequested)="closeMenu()"
         />
       </div>
