@@ -234,6 +234,11 @@ class RelaunchWorkflowRunService(
         val title = when {
             useDisplayTitle && !displayTitle.isNullOrBlank() -> withoutTicketReference(displayTitle, ticket)
             instance["caseTitleExplicit"] == false -> null
+            // A source created before explicit-title tracking shows its stored title, possibly prefixed with the
+            // reference by the former rule: strip it on the source path only. A replay (useDisplayTitle == false)
+            // re-reads the stored title of its own target, which must stay byte-identical to keep the creation hash.
+            useDisplayTitle && !instance.containsKey("caseTitleExplicit") ->
+                (instance["title"] as? String)?.let { withoutTicketReference(it, ticket) }
             else -> instance["title"] as? String
         }
         val text = ((instance["controllerRequest"] as? Map<*, *>)?.get("text") as? String)

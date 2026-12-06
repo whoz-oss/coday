@@ -257,6 +257,55 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             .isEqualTo("Session case-concurrent")
     }
 
+    /**
+     * AC7: for a workflow with a code step, `prepareAgentWorkspace` creates the root case through `ensureReady`; its
+     * title must come from the same rule as the run title and the root binding (not `instance.title`).
+     */
+    @Test
+    fun `prepareAgentWorkspace hands the shared root title to ensureReady for a code step workflow`() {
+        val cases = listOf(
+            // ticket + explicit title, ticket only, nothing (entry step name)
+            Triple(Triple("WZ-35428", "Fix login", true), "WZ-35428 Fix login", "a"),
+            Triple(Triple("WZ-35428", "", false), "WZ-35428", "b"),
+            Triple(Triple(null, "", false), "Step A", "c"),
+        )
+        cases.forEach { (input, expected, label) ->
+            val (ticket, title, explicit) = input
+            val workflowId = isolatedWorkflowId("wf-prepare-$label")
+            startSession(
+                "prepare-$label", workflowId,
+                listOf(
+                    stepJson("A", "agent", "architect", emptyList()),
+                    stepJson("build", "code", "smoke", listOf("A")),
+                ),
+                ticket = ticket, caseTitleExplicit = explicit, instructions = "", title = title,
+            )
+            val provisioning = io.mockk.mockk<io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService>()
+            val captured = io.mockk.slot<String>()
+            io.mockk.every { provisioning.enabled } returns true
+            io.mockk.every {
+                provisioning.ensureReady(any(), any(), any(), any(), capture(captured), any(), any())
+            } returns Unit
+            val withProvisioning = CapabilityExecutionService(
+                CapabilityResolver(),
+                workflowRepository,
+                evidenceRepository,
+                interactionRepository,
+                attemptRepository,
+                durableAgentAttemptService = durableAgentAttemptService,
+                agentOsExecutionAdapter = CaseFamilyAdapter(),
+                transactionManager = transactionManager,
+                standaloneWorkspaceProvisioning = provisioning,
+            )
+
+            withProvisioning.prepareAgentWorkspace(scope, namespace, workflowId, agentStep("A"))
+
+            assertThat(captured.captured).describedAs(label).isEqualTo(expected)
+            val instance = workflowRepository.findInstance(scope, namespace, workflowId)!!.instance
+            assertThat(captured.captured).isEqualTo(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance, "Step A"))
+        }
+    }
+
     @Test
     fun `a run started with a blank title is named after its entry step and the root case follows`() {
         val workflowId = isolatedWorkflowId("wf-blank-title")

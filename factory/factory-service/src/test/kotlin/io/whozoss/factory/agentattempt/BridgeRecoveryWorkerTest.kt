@@ -395,6 +395,37 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `a re-driven attempt without parent and without projected steps keeps the root title rule`() {
+        workflowRepository.insertInstance(
+            scope,
+            WorkflowInstanceRecord(
+                namespaceId = namespace,
+                workflowId = "wf-recovery",
+                revision = 1,
+                status = "active",
+                creationCommandHash = "recovery-no-steps",
+                instance = mapOf(
+                    "workflowId" to "wf-recovery",
+                    "workflowType" to "recovery-test",
+                    "title" to "Legacy root title",
+                ),
+                projection = emptyMap(),
+            ),
+        )
+        attempts.register(scope, attempt("attempt-redrive-no-steps", brief = "recover me"))
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
+
+        val create = adapter.createCalls.single()
+        assertThat(create.title).isEqualTo("Legacy root title")
+        assertThat(create.stepTitleBase).isNull()
+    }
+
+    @Test
     fun `redriven creation carries model from its projected step`() {
         insertAutonomousWorkflow("small")
         attempts.register(scope, attempt("attempt-model"))

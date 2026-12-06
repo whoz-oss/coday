@@ -2178,7 +2178,13 @@ class CapabilityExecutionService(
                 "EXECUTION_GENERATION_FENCED"
             }
         }
-        val entryStepOfWorkflow = requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        // Short-circuit: a sub-case (parent set) never needs the entry-step lookup, which reads the repository and
+        // may throw on an ambiguous definition.
+        val entryStepOfWorkflow = if (reservation.parentCaseId == null) {
+            requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        } else {
+            null
+        }
         val isRootCase = reservation.parentCaseId == null && step.id == entryStepOfWorkflow?.id
         val binding = TrustedCaseBinding(
             caseId = reservation.caseId,

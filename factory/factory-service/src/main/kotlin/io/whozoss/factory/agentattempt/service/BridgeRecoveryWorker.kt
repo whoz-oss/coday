@@ -530,12 +530,15 @@ class BridgeRecoveryWorker(
         val projectionStep = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?.firstOrNull { it["id"] == attempt.stepId }
         // Same kind of case as the service chooses: the root case is the entry agent step run without a parent.
+        // Without projected steps nothing can be checked: keep the previous rule (no parent means root).
         val projectedSteps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?.mapNotNull(WorkflowStepDefinition::fromProjection).orEmpty()
         val entryStepName = entryAgentStepName(projectedSteps)
-        val isRootCase = attempt.parentCaseId == null && projectedSteps.singleOrNull {
-            it.responsibility.kind == ResponsibilityKind.AGENT && it.dependsOn.isEmpty()
-        }?.id == attempt.stepId
+        val isRootCase = attempt.parentCaseId == null && (
+            projectedSteps.isEmpty() || projectedSteps.singleOrNull {
+                it.responsibility.kind == ResponsibilityKind.AGENT && it.dependsOn.isEmpty()
+            }?.id == attempt.stepId
+            )
         val stepLabel = (projectionStep?.get("name") as? String)?.takeIf { it.isNotBlank() } ?: attempt.stepId
         val binding = TrustedCaseBinding(
             caseId = attempt.caseId,
