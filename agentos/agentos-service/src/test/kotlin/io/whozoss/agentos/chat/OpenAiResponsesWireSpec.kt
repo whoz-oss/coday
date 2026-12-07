@@ -73,7 +73,8 @@ class OpenAiResponsesWireSpec :
                     apiType = AiApiType.OpenAI,
                     baseUrl = stub.baseUrl,
                     apiKey = "sk-test",
-                    headers = mapOf("X-Gateway" to "stub"),
+                    // The second one must not replace the key.
+                    headers = mapOf("X-Gateway" to "stub", "Authorization" to "Bearer other"),
                 )
             val model =
                 AiModel(

@@ -46,6 +46,9 @@ Models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra`, `policy/claude-haiku`, `ver
 - `ToolRequestEvent.roundReasoning`: the reasoning of a model response, on its first tool call, next to `roundText`. It is
   stored in Neo4j and never serialized to clients. It is only sent back to the model that produced it.
 - When a provider refuses the reasoning, the request is sent again without it.
+- The encrypted reasoning is asked for (`include`) when the model has a reasoning effort. Requesty returns it anyway.
+- The headers configured on the provider and `X-Session-Id` (the case id) are sent. Chat completions only sends them to
+  vLLM. They cannot replace the API key.
 
 ## Not done
 

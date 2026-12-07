@@ -88,9 +88,10 @@ internal class OpenAiResponsesChatModel(
     private val uri = URI.create(baseUrl.trim().trimEnd('/') + RESPONSES_PATH)
     private val toolExecution = DefaultToolExecutionEligibilityPredicate()
     private val setHeaders: (HttpHeaders) -> Unit = {
-        it.setBearerAuth(apiKey)
-        it.contentType = MediaType.APPLICATION_JSON
         headers.forEach { (name, value) -> it.set(name, value) }
+        // Last, so that a header configured on the provider cannot replace its key.
+        if (apiKey.isNotBlank()) it.setBearerAuth(apiKey)
+        it.contentType = MediaType.APPLICATION_JSON
     }
     private val restClient =
         RestClient
@@ -155,7 +156,7 @@ internal class OpenAiResponsesChatModel(
                     .retrieve()
                     .body(ByteArray::class.java) ?: throw TransientAiException("Empty answer from POST $uri")
             try {
-                ResponsesReader(options.model.orEmpty(), providerCost).read(mapper.readTree(json))
+                reader(options).read(mapper.readTree(json))
             } catch (e: ResponsesFailure) {
                 // The message Spring AI gives to the same failure reported as an HTTP status.
                 val message = "${e.status} - ${e.body}"
@@ -167,7 +168,7 @@ internal class OpenAiResponsesChatModel(
     private fun streamRound(prompt: Prompt): Flux<ChatResponse> =
         Flux.deferContextual { reactorContext ->
             val options = prompt.options as OpenAiChatOptions
-            val reader = ResponsesReader(options.model.orEmpty(), providerCost)
+            val reader = reader(options)
             val context = observationContext(prompt)
             val observation =
                 observation(context)
@@ -234,6 +235,9 @@ internal class OpenAiResponsesChatModel(
             .takeUntil { it == DONE }
             .filter { it != DONE && it.isNotBlank() }
             .map { mapper.readTree(it) }
+
+    private fun reader(options: OpenAiChatOptions) =
+        ResponsesReader(options.model.orEmpty(), providerCost, keepReasoning = { !reasoningRefused })
 
     private fun body(
         prompt: Prompt,

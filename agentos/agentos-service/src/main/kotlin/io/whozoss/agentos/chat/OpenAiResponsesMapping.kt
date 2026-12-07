@@ -82,6 +82,7 @@ internal object ResponsesReasoning : KLogging() {
 
 /** Writes a Spring AI conversation as the body of `POST /v1/responses`. */
 internal object ResponsesRequestMapper {
+    private const val NO_REASONING = "none"
     private val mapper = jacksonObjectMapper()
 
     /**
@@ -113,7 +114,11 @@ internal object ResponsesRequestMapper {
         if (tools.isNotEmpty()) body.putArray("tools").let { array -> tools.forEach { array.add(toTool(it)) } }
         options.temperature?.let { body.put("temperature", it) }
         (options.maxCompletionTokens ?: options.maxTokens)?.let { body.put("max_output_tokens", it) }
-        options.reasoningEffort?.let { body.putObject("reasoning").put("effort", it) }
+        options.reasoningEffort?.let { effort ->
+            body.putObject("reasoning").put("effort", effort)
+            // Without it OpenAI may leave out what ResponsesReasoning sends back. Models that do not reason refuse it.
+            if (effort != NO_REASONING) body.putArray("include").add("reasoning.encrypted_content")
+        }
         if (autoCache) body.putObject("requesty").put("auto_cache", true)
         return body
     }
@@ -218,11 +223,14 @@ internal class ResponsesFailure(
  * Streamed, text comes as deltas. The tool calls come whole in the last chunk, with the usage and the finish reason,
  * because Spring AI's aggregator does not merge partial calls.
  *
+ * The reasoning is left out when [keepReasoning] says so at the end of the answer: the provider refused to have it back.
+ *
  * Holds the state of one answer: use a new instance for each request.
  */
 internal class ResponsesReader(
     private val model: String,
     private val providerCost: ProviderReportedCost?,
+    private val keepReasoning: () -> Boolean = { true },
 ) {
     private val items = TreeMap<Int, JsonNode>()
     private val streamed = StringBuilder()
@@ -304,7 +312,7 @@ internal class ResponsesReader(
                         it.path("arguments").asText(""),
                     )
                 }
-        val reasoning = if (toolCalls.isEmpty()) null else ResponsesReasoning.encode(model, output)
+        val reasoning = if (toolCalls.isNotEmpty() && keepReasoning()) ResponsesReasoning.encode(model, output) else null
         val message =
             AssistantMessage
                 .builder()

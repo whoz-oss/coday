@@ -90,12 +90,19 @@ class OpenAiResponsesMappingUnitSpec :
             body shouldBe
                 json(
                     """{"model":"gpt-test","store":false,"stream":true,"temperature":0.2,"max_output_tokens":300,
-                       "reasoning":{"effort":"high"},"requesty":{"auto_cache":true},
+                       "reasoning":{"effort":"high"},"include":["reasoning.encrypted_content"],"requesty":{"auto_cache":true},
                        "input":[{"role":"user","content":"Hello"}],
                        "tools":[{"type":"function","name":"get_weather","description":"Return the weather of a city",
                          "strict":false,"parameters":{"type":"object","properties":{"city":{"type":"string"}},
                          "required":["city"]}}]}""",
                 )
+        }
+
+        "the encrypted reasoning is not asked for when reasoning is off" {
+            val body = toBody(listOf(UserMessage("Hello")), options = options({ reasoningEffort("none") }))
+
+            body.get("reasoning").get("effort").asText() shouldBe "none"
+            body.has("include") shouldBe false
         }
 
         "the output limit comes from max tokens when there are no max completion tokens, which win otherwise" {
@@ -349,6 +356,17 @@ class OpenAiResponsesMappingUnitSpec :
         }
 
         fun ChatResponse.text(): String = result.output.text.orEmpty()
+
+        "the reasoning is not recorded once the provider refused to have it back, even during the answer" {
+            var refused = false
+            val reader = ResponsesReader(model, null, keepReasoning = { !refused })
+            refused = true
+
+            val last = ResponsesFixtures.events(ResponsesFixtures.sse("claude-reasoning-tool-call")).mapNotNull { reader.accept(it) }.last()
+
+            last.hasToolCalls() shouldBe true
+            last.result.output.metadata.containsKey(ResponsesReasoning.METADATA_KEY) shouldBe false
+        }
 
         recordings.forEach { recorded ->
             "${recorded.fixture}: the text is streamed as it comes" {
