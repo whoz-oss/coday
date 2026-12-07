@@ -37,8 +37,9 @@ import java.util.UUID
 /**
  * Wire-level spec of [RequestyPromptCache] hooked into the real [ChatModelFactory] + [ChatClientProvider] chain:
  * what actually leaves AgentOS for an OpenAI-compatible provider, for blocking calls (RestClient) and for
- * streaming calls (WebClient, the path agent turns use). It is about chat completions: the Responses API, which
- * OpenAI and Requesty get by default, is switched off here and covered by [OpenAiResponsesWireSpec].
+ * streaming calls (WebClient, the path agent turns use). Claude models stay on chat completions with the default
+ * routing; the other models of Requesty go to the Responses API, covered by [OpenAiResponsesWireSpec], unless a case
+ * switches it off.
  *
  * The loopback [ProviderStubServer] stands in for Requesty through the internal [ChatModelFactory] constructor;
  * the "not Requesty" cases keep the production host matching, which never matches 127.0.0.1.
@@ -62,6 +63,7 @@ class RequestyPromptCacheWireSpec :
             usageTracking: Boolean = true,
             modelName: String = claude,
             modelPattern: String = RequestyPromptCacheProperties.DEFAULT_MODEL_PATTERN,
+            responses: OpenAiResponsesProperties = OpenAiResponsesProperties(),
         ): ChatClient {
             val usageConfig = UsageConfigProperties(enabled = usageTracking)
             val factory =
@@ -70,7 +72,7 @@ class RequestyPromptCacheWireSpec :
                     AnthropicProperties(promptCachingEnabled = true),
                     usageConfig,
                     RequestyPromptCacheProperties(modelPattern),
-                    OpenAiResponsesProperties(enabled = false),
+                    responses,
                     isRequestyBaseUrl = { baseUrl -> requesty || RequestyPromptCache.isRequesty(baseUrl) },
                 )
             val providerId = UUID.randomUUID()
@@ -288,7 +290,7 @@ class RequestyPromptCacheWireSpec :
                             PromptCacheTtl.EXTENDED,
                             requesty = true,
                             modelName = policy,
-                            modelPattern = "(?i)claude|^policy/sonnet-with-fallback$",
+                            modelPattern = "(?i)claude|anthropic|^policy/sonnet-with-fallback$",
                         ),
                         streaming,
                     )
@@ -296,11 +298,20 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(sent.body, model = policy)
             }
 
-            "$mode, a non-Claude model on Requesty with 1h: the body is byte-for-byte the one sent before the setting existed" {
+            "$mode, a non-Claude model on Requesty with 1h on chat completions: the body is byte-for-byte the one sent before" {
                 val gpt = "openai/gpt-5"
                 val baseline = send(originalChatClient(gpt), streaming)
                 val otherModel =
-                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt), streaming)
+                    send(
+                        chatClient(
+                            PromptCacheTtl.EXTENDED,
+                            requesty = true,
+                            usageTracking = false,
+                            modelName = gpt,
+                            responses = OpenAiResponsesProperties(enabled = false),
+                        ),
+                        streaming,
+                    )
 
                 otherModel.body shouldBe baseline.body
                 otherModel.framing shouldBe baseline.framing

@@ -5,7 +5,8 @@ Side: **AgentOS backend only**. No UI, OpenAPI or data migration.
 
 ## Expected outcome
 
-Models of OpenAI and Requesty providers are called through `POST /v1/responses` instead of `/v1/chat/completions`.
+Models of OpenAI and Requesty providers are called through `POST /v1/responses` instead of `/v1/chat/completions`,
+except Claude models via Requesty, which stay on chat completions.
 Messages, tools, images, cost, caching, Stop and errors behave as before. In addition, the reasoning of a model is sent
 back to it with the results of its tool calls, in the run and in the next turns.
 
@@ -16,9 +17,16 @@ model go on from its reasoning. #1445 had an adapter for api.openai.com only; it
 
 | Call | API |
 |---|---|
-| OpenAI (`api.openai.com` and its subdomains), Requesty | Responses |
-| Claude via Requesty, for a user who chose the Extended (1 hour) prompt cache | chat completions |
+| OpenAI (`api.openai.com` and its subdomains), whatever the model name | Responses |
+| Requesty, GPT, Gemini and any model that is not Claude | Responses |
+| Requesty, Claude models (the API name contains `claude` or `anthropic`, policies included) | chat completions |
 | Any other OpenAI-compatible host, vLLM | chat completions |
+
+Claude via Requesty stays on chat completions because Anthropic's Messages API suits it better (another branch moves it
+there). The measures below are the reason it does not go to the Responses API meanwhile: Requesty ignores the
+`cache_control` markers there, and its `auto_cache` gives 5 minutes at most, not the 1 hour of the Extended cache. `agentos.requesty.prompt-cache.model-pattern` (default `(?i)claude|anthropic`) decides which
+models are Claude. It is the same pattern that selects the models getting the markers. Extend it for a policy whose
+name does not tell that it is backed by Claude.
 
 `AGENTOS_OPENAI_RESPONSES_ENABLED=false` brings everything back to chat completions.
 `AGENTOS_OPENAI_RESPONSES_EXCLUDED_MODEL_PATTERN` does it for the models it matches.
@@ -30,7 +38,7 @@ Models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra`, `policy/claude-haiku`, `ver
 - The `openai-responses/` prefix of Requesty's docs answers 404. The usual model names work.
 - `cache_control` markers are ignored on `/v1/responses`, whatever their place. `requesty.auto_cache: true` caches as
   well as the markers do on chat completions, from the first request on, but only for 5 minutes: nothing tried gave
-  one hour.
+  one hour. This is why Claude via Requesty is not sent to the Responses API.
 - A truncated answer has the status `incomplete` without `incomplete_details`.
 - `usage.cost` and `input_tokens_details.cache_write_tokens` are in the last event of a stream.
 - Reasoning sent back is verified: altered, or sent to another model family, it is a 400.
@@ -45,7 +53,9 @@ Models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra`, `policy/claude-haiku`, `ver
 - `OpenAiResponsesMapping.kt`: request body, stream events, reasoning. `store` is always false.
 - `ToolRequestEvent.roundReasoning`: the reasoning of a model response, on its first tool call, next to `roundText`. It is
   stored in Neo4j and never serialized to clients. It is only sent back to the model that produced it.
-- When a provider refuses the reasoning, the request is sent again without it.
+- When a provider refuses the reasoning, the request is sent again without it. The refusals of OpenAI (encrypted
+  content) and of Claude (thinking signature) are both recognised: a Requesty policy can fall back to another model
+  family.
 - The encrypted reasoning is asked for (`include`) when the model has a reasoning effort. Requesty returns it anyway.
 - The headers configured on the provider and `X-Session-Id` (the case id) are sent. Chat completions only sends them to
   vLLM. They cannot replace the API key.

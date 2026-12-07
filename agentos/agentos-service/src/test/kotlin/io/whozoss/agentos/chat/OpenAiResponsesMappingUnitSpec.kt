@@ -47,9 +47,8 @@ class OpenAiResponsesMappingUnitSpec :
             tools: List<ToolDefinition> = emptyList(),
             options: OpenAiChatOptions = options(),
             stream: Boolean = false,
-            autoCache: Boolean = false,
             withReasoning: Boolean = true,
-        ): ObjectNode = ResponsesRequestMapper.toBody(messages, options, tools, stream, autoCache, withReasoning)
+        ): ObjectNode = ResponsesRequestMapper.toBody(messages, options, tools, stream, withReasoning)
 
         val weather: ToolDefinition =
             ToolDefinition
@@ -77,20 +76,19 @@ class OpenAiResponsesMappingUnitSpec :
             toBody(listOf(SystemMessage("  "), UserMessage("Hello"))).has("instructions") shouldBe false
         }
 
-        "configured options are sent: stream, temperature, output limit, effort, automatic cache and tools" {
+        "configured options are sent: stream, temperature, output limit, effort and tools" {
             val body =
                 toBody(
                     listOf(UserMessage("Hello")),
                     tools = listOf(weather),
                     options = options({ temperature(0.2).maxCompletionTokens(300).reasoningEffort("high") }),
                     stream = true,
-                    autoCache = true,
                 )
 
             body shouldBe
                 json(
                     """{"model":"gpt-test","store":false,"stream":true,"temperature":0.2,"max_output_tokens":300,
-                       "reasoning":{"effort":"high"},"include":["reasoning.encrypted_content"],"requesty":{"auto_cache":true},
+                       "reasoning":{"effort":"high"},"include":["reasoning.encrypted_content"],
                        "input":[{"role":"user","content":"Hello"}],
                        "tools":[{"type":"function","name":"get_weather","description":"Return the weather of a city",
                          "strict":false,"parameters":{"type":"object","properties":{"city":{"type":"string"}},
@@ -114,7 +112,7 @@ class OpenAiResponsesMappingUnitSpec :
 
         "a request without a model is refused" {
             shouldThrow<IllegalArgumentException> {
-                ResponsesRequestMapper.toBody(listOf(UserMessage("Hello")), OpenAiChatOptions.builder().build(), emptyList(), false, false, true)
+                ResponsesRequestMapper.toBody(listOf(UserMessage("Hello")), OpenAiChatOptions.builder().build(), emptyList(), false, true)
             }
         }
 

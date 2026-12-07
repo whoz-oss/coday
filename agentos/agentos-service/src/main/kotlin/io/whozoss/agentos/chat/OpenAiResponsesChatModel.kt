@@ -79,7 +79,6 @@ internal class OpenAiResponsesChatModel(
     apiKey: String,
     headers: Map<String, String>,
     private val defaultOptions: OpenAiChatOptions,
-    private val autoCache: Boolean = false,
     private val providerCost: ProviderReportedCost? = null,
     private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
     private val retryTemplate: RetryTemplate = RetryUtils.DEFAULT_RETRY_TEMPLATE,
@@ -249,7 +248,6 @@ internal class OpenAiResponsesChatModel(
             options = options,
             tools = toolCallingManager.resolveToolDefinitions(options),
             stream = stream,
-            autoCache = autoCache,
             withReasoning = !reasoningRefused,
         )
 

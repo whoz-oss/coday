@@ -11,6 +11,7 @@ import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
 import io.whozoss.agentos.chat.OpenAiResponsesChatModel
 import io.whozoss.agentos.chat.OpenAiResponsesProperties
+import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.chat.sentTo
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -183,14 +184,43 @@ class ChatModelFactoryUnitSpec : StringSpec({
         apiUsed("https://api.openai.com", AiApiType.vLLM) shouldBe OpenAiChatModel::class
     }
 
-    "Requesty with the one-hour cache keeps chat completions for Claude models only" {
-        val requesty = "https://router.eu.requesty.ai"
-        apiUsed(requesty, modelName = "anthropic/claude-sonnet-4-5", promptCacheTtl = PromptCacheTtl.EXTENDED) shouldBe
-            OpenAiChatModel::class
-        apiUsed(requesty, modelName = "openai/gpt-5", promptCacheTtl = PromptCacheTtl.EXTENDED) shouldBe
-            OpenAiResponsesChatModel::class
-        apiUsed(requesty, modelName = "anthropic/claude-sonnet-4-5", promptCacheTtl = PromptCacheTtl.STANDARD) shouldBe
-            OpenAiResponsesChatModel::class
+    val requesty = "https://router.eu.requesty.ai"
+
+    listOf(
+        "policy/claude-haiku",
+        "anthropic/claude-sonnet-4-5",
+        "policy/anthropic-best",
+        "vertex/claude-haiku-5-5@eu",
+    ).forEach { modelName ->
+        listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
+            "Requesty keeps chat completions for $modelName with the $ttl prompt cache" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiChatModel::class
+            }
+        }
+    }
+
+    listOf("openai/gpt-5", "openai/gpt-6.1-terra", "vertex/gemini-3.8-flash", "policy/fast").forEach { modelName ->
+        listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
+            "Requesty uses the Responses API for $modelName with the $ttl prompt cache" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiResponsesChatModel::class
+            }
+        }
+    }
+
+    "a Claude-backed policy added to the model pattern stays on chat completions via Requesty" {
+        val custom =
+            ChatModelFactory(
+                ObservationRegistry.NOOP,
+                AnthropicProperties(promptCachingEnabled = true),
+                requestyPromptCache = RequestyPromptCacheProperties("(?i)claude|anthropic|^policy/sonnet-with-fallback$"),
+            )
+
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe OpenAiChatModel::class
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe OpenAiResponsesChatModel::class
+    }
+
+    "the Claude pattern plays no role on api.openai.com" {
+        apiUsed("https://api.openai.com", modelName = "anthropic/claude-sonnet-4-5") shouldBe OpenAiResponsesChatModel::class
     }
 
     "disabling the Responses API puts OpenAI and Requesty back on chat completions" {

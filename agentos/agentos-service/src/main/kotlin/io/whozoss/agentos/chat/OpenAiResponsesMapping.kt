@@ -89,15 +89,12 @@ internal object ResponsesRequestMapper {
      * The body for [messages]. Nothing is stored by the provider: AgentOS sends the whole conversation every time.
      *
      * Temperature, effort and output limit are sent only when configured, as reasoning models refuse some values.
-     * [autoCache] asks Requesty to place the cache breakpoints of Claude models itself: on this endpoint it ignores
-     * the `cache_control` markers [RequestyPromptCache] adds to chat completions.
      */
     fun toBody(
         messages: List<Message>,
         options: OpenAiChatOptions,
         tools: List<ToolDefinition>,
         stream: Boolean,
-        autoCache: Boolean,
         withReasoning: Boolean,
     ): ObjectNode {
         val model = requireNotNull(options.model) { "No model configured for a Responses API call" }
@@ -119,7 +116,6 @@ internal object ResponsesRequestMapper {
             // Without it OpenAI may leave out what ResponsesReasoning sends back. Models that do not reason refuse it.
             if (effort != NO_REASONING) body.putArray("include").add("reasoning.encrypted_content")
         }
-        if (autoCache) body.putObject("requesty").put("auto_cache", true)
         return body
     }
 

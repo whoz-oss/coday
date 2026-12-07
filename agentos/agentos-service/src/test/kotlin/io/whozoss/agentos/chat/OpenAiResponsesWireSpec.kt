@@ -48,7 +48,8 @@ class OpenAiResponsesWireSpec :
         beforeTest { stub.reset() }
 
         val gpt = "openai/gpt-6.1-terra"
-        val claude = "bedrock/claude-haiku-5-5"
+        // A Requesty policy whose name does not tell the model family: it can fall back to Claude.
+        val policy = "policy/fallback"
 
         fun client(
             modelName: String,
@@ -224,20 +225,14 @@ class OpenAiResponsesWireSpec :
                 request.path("stream").asBoolean(false) shouldBe streaming
             }
 
-            mapOf(claude to true, gpt to false).forEach { (modelName, autoCache) ->
-                val expectation =
-                    if (autoCache) "a Claude model asks Requesty for automatic caching" else "a GPT model sends no requesty field"
+            "$mode: the body has no cache_control and no requesty field" {
+                stub.streaming = streaming
 
-                "$mode: $expectation, and no cache_control" {
-                    stub.streaming = streaming
+                ask(client(gpt), streaming) shouldBe "Done"
 
-                    ask(client(modelName), streaming) shouldBe "Done"
-
-                    val body = stub.requestBodies(path).single()
-                    body shouldNotContain "cache_control"
-                    val requesty = mapper.readTree(body).get("requesty")
-                    if (autoCache) requesty.get("auto_cache").asBoolean() shouldBe true else (requesty == null) shouldBe true
-                }
+                val body = stub.requestBodies(path).single()
+                body shouldNotContain "cache_control"
+                mapper.readTree(body).has("requesty") shouldBe false
             }
         }
 
@@ -320,7 +315,7 @@ class OpenAiResponsesWireSpec :
 
         listOf(
             Refusal("OpenAI refuses the encrypted content", gpt, "gpt-reasoning-text-tool-call", openAiRefusal, listOf(true, false)),
-            Refusal("Claude refuses the signature", claude, "claude-reasoning-tool-call", claudeRefusal, listOf(false)),
+            Refusal("A fallback to Claude refuses the signature", policy, "claude-reasoning-tool-call", claudeRefusal, listOf(false)),
         ).forEach { refusal ->
             refusal.tracked.forEach { tracked ->
                 listOf(false, true).forEach { streaming ->

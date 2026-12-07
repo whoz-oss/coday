@@ -12,7 +12,6 @@ import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.ChatModelFactory
-import io.whozoss.agentos.chat.OpenAiResponsesProperties
 import io.whozoss.agentos.chat.ProviderStubServer
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.chat.UsageAccumulator
@@ -40,9 +39,9 @@ import java.util.UUID
  *
  * Real chat clients ([ChatModelFactory] + [ChatClientProvider]) talk to the loopback [ProviderStubServer], which plays
  * the model: two tool rounds, an answer, then the answer of the second turn. Each provider path an agent can take is
- * covered: OpenAI-compatible through Requesty, on chat completions (with its cache markers) and on the Responses API
- * (with the reasoning of the model), and Anthropic, each with the tool loop of AgentOS (usage tracking on) and the one
- * of Spring AI (usage tracking off). No API key is involved.
+ * covered: OpenAI-compatible through Requesty, for Claude models on chat completions (with their cache markers) and
+ * for the others on the Responses API (with the reasoning of the model), and Anthropic, each with the tool loop of
+ * AgentOS (usage tracking on) and the one of Spring AI (usage tracking off). No API key is involved.
  */
 class AgentSimpleReplayWireSpec :
     StringSpec({
@@ -201,7 +200,6 @@ class AgentSimpleReplayWireSpec :
         fun chatClient(
             apiType: AiApiType,
             usageTracking: Boolean,
-            openAiResponses: OpenAiResponsesProperties,
             modelName: String? = null,
         ) = run {
             val usageConfig = UsageConfigProperties(enabled = usageTracking)
@@ -211,7 +209,6 @@ class AgentSimpleReplayWireSpec :
                     AnthropicProperties(promptCachingEnabled = true),
                     usageConfig,
                     RequestyPromptCacheProperties(),
-                    openAiResponses,
                     // The stub stands in for Requesty, so the cache markers of RequestyPromptCache are sent.
                     isRequestyBaseUrl = { true },
                 )
@@ -229,7 +226,7 @@ class AgentSimpleReplayWireSpec :
                 AiModel(
                     metadata = EntityMetadata(id = UUID.randomUUID()),
                     aiProviderId = providerId,
-                    // A Claude model name, so that RequestyPromptCache marks the OpenAI-compatible requests.
+                    // A Claude model name: RequestyPromptCache marks its requests and they stay on chat completions.
                     apiModelName =
                         modelName ?: if (apiType == AiApiType.Anthropic) "claude-sonnet-4-5" else "anthropic/claude-sonnet-4-5",
                     maxCompletionTokens = 1024,
@@ -299,7 +296,7 @@ class AgentSimpleReplayWireSpec :
                         AgentSimple(
                             metadata = EntityMetadata(id = UUID.randomUUID()),
                             name = "dev",
-                            chatClient = chatClient(apiType, usageTracking, OpenAiResponsesProperties(enabled = false)),
+                            chatClient = chatClient(apiType, usageTracking),
                             tools = listOf(tool),
                             systemPrompt = "You develop this repository.",
                             llmProvider = "stub",
@@ -344,7 +341,7 @@ class AgentSimpleReplayWireSpec :
         ) = AgentSimple(
             metadata = EntityMetadata(id = id),
             name = "dev",
-            chatClient = chatClient(AiApiType.OpenAI, usageTracking, OpenAiResponsesProperties(), modelName),
+            chatClient = chatClient(AiApiType.OpenAI, usageTracking, modelName),
             tools = listOf(tool),
             systemPrompt = "You develop this repository.",
             llmProvider = "stub",
@@ -444,7 +441,7 @@ class AgentSimpleReplayWireSpec :
                     AgentSimple(
                         metadata = EntityMetadata(id = UUID.randomUUID()),
                         name = "dev",
-                        chatClient = chatClient(apiType, usageTracking = true, OpenAiResponsesProperties(enabled = false)),
+                        chatClient = chatClient(apiType, usageTracking = true),
                         tools = listOf(tool),
                         llmProvider = "stub",
                         llmModel = "m",
