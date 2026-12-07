@@ -78,6 +78,8 @@ describe('CaseSettingsComponent', () => {
 
   const chip = (host: HTMLElement): HTMLButtonElement =>
     host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
+  const chipText = (host: HTMLElement): string =>
+    chip(host).querySelector('.case-settings__chip-value')?.textContent?.trim() ?? ''
   const popover = (host: HTMLElement): HTMLElement | null => host.querySelector('agentos-model-effort-popover')
   const slider = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('[role="slider"]')!
   const search = (host: HTMLElement): HTMLInputElement =>
@@ -121,13 +123,13 @@ describe('CaseSettingsComponent', () => {
       const { host } = render()
 
       expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
-      expect(chip(host).textContent?.trim()).toBe('default · agent default')
+      expect(chipText(host)).toBe('default · agent default')
     })
 
     it('names the effort and the model in use', () => {
       const { host } = render({ model: 'BIG', effort: ReasoningEffort.XHIGH })
 
-      expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
+      expect(chipText(host)).toBe('xhigh · BIG')
     })
 
     it('has an accessible name that contains the text it shows, and announces a dialog', () => {
@@ -135,7 +137,7 @@ describe('CaseSettingsComponent', () => {
 
       expect(chip(host).getAttribute('aria-label')).toBe('Model and reasoning effort: high · BIG')
       // WCAG 2.5.3: the value shown is part of the name.
-      expect(chip(host).getAttribute('aria-label')).toContain(chip(host).textContent!.trim())
+      expect(chip(host).getAttribute('aria-label')).toContain(chipText(host))
       expect(chip(host).getAttribute('aria-haspopup')).toBe('dialog')
       expect(chip(host).hasAttribute('role')).toBe(false)
     })
@@ -449,7 +451,7 @@ describe('CaseSettingsComponent', () => {
       rendered.settle()
 
       expect(rendered.host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('max')
-      expect(chip(rendered.host).textContent?.trim()).toBe('max · agent default')
+      expect(chipText(rendered.host)).toBe('max · agent default')
       flush()
     }))
 
