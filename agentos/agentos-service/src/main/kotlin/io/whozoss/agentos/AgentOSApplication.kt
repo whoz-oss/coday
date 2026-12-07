@@ -6,6 +6,7 @@ import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.chat.AiProviderErrorProperties
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.OpenAiResponsesProperties
+import io.whozoss.agentos.chat.RequestyMessagesProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.codayAgent.CodayAgentProperties
 import io.whozoss.agentos.searcherAgent.SearcherAgentProperties
@@ -42,6 +43,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     AiProviderErrorProperties::class,
     AnthropicProperties::class,
     RequestyPromptCacheProperties::class,
+    RequestyMessagesProperties::class,
     OpenAiResponsesProperties::class,
     CaseConfigProperties::class,
     CasePluginConfigProperties::class,

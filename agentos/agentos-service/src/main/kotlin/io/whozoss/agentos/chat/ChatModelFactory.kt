@@ -55,8 +55,9 @@ data class AnthropicProperties(
 /**
  * Builds the provider-specific [ChatModel] for an [AiApiType].
  *
- * [requestyPromptCache] tells which models are Claude models through Requesty: they get the explicit prompt cache
- * markers and stay on chat completions.
+ * [requestyPromptCache] tells which models are Claude models through Requesty: they are called through the Messages API
+ * with explicit prompt cache markers, or when [requestyMessages] turns that off, through chat completions with the same
+ * markers.
  * [openAiResponses] tells which models of OpenAI and Requesty use the Responses API.
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
@@ -69,6 +70,7 @@ class ChatModelFactory internal constructor(
     private val usageConfig: UsageConfigProperties,
     private val requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
     private val openAiResponses: OpenAiResponsesProperties = OpenAiResponsesProperties(),
+    private val requestyMessages: RequestyMessagesProperties = RequestyMessagesProperties(),
     private val isRequestyBaseUrl: (String) -> Boolean,
 ) {
     @Autowired
@@ -78,12 +80,14 @@ class ChatModelFactory internal constructor(
         usageConfig: UsageConfigProperties = UsageConfigProperties(),
         requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
         openAiResponses: OpenAiResponsesProperties = OpenAiResponsesProperties(),
+        requestyMessages: RequestyMessagesProperties = RequestyMessagesProperties(),
     ) : this(
         observationRegistry,
         anthropicProperties,
         usageConfig,
         requestyPromptCache,
         openAiResponses,
+        requestyMessages,
         RequestyPromptCache::isRequesty,
     )
 
@@ -107,8 +111,9 @@ class ChatModelFactory internal constructor(
         return when (apiType) {
             AiApiType.OpenAI -> {
                 val openAiBaseUrl = baseUrl ?: OPENAI_DEFAULT_BASE_URL
-                if (usesResponsesApi(openAiBaseUrl, modelName)) {
-                    createOpenAiResponsesModel(
+                fun http(wire: WireFormat) =
+                    createHttpModel(
+                        wire = wire,
                         baseUrl = openAiBaseUrl,
                         apiKey = resolvedApiKey,
                         model = modelName,
@@ -118,17 +123,21 @@ class ChatModelFactory internal constructor(
                         reasoningEffort = reasoningEffort,
                         providerCost = providerCost,
                     )
-                } else {
-                    createOpenAiModel(
-                        baseUrl = openAiBaseUrl,
-                        apiKey = resolvedApiKey,
-                        model = modelName,
-                        temp = temperature ?: DEFAULT_TEMPERATURE,
-                        maxCompletionTokens = maxCompletionTokens,
-                        reasoningEffort = reasoningEffort,
-                        promptCacheTtl = promptCacheTtl,
-                        providerCost = providerCost,
-                    )
+                when (apiFor(openAiBaseUrl, modelName)) {
+                    OpenAiWire.MESSAGES -> http(MessagesWireFormat(promptCacheTtl))
+                    OpenAiWire.RESPONSES -> http(ResponsesWireFormat)
+                    OpenAiWire.CHAT_COMPLETIONS -> {
+                        createOpenAiModel(
+                            baseUrl = openAiBaseUrl,
+                            apiKey = resolvedApiKey,
+                            model = modelName,
+                            temp = temperature ?: DEFAULT_TEMPERATURE,
+                            maxCompletionTokens = maxCompletionTokens,
+                            reasoningEffort = reasoningEffort,
+                            promptCacheTtl = promptCacheTtl,
+                            providerCost = providerCost,
+                        )
+                    }
                 }
             }
 
@@ -175,23 +184,32 @@ class ChatModelFactory internal constructor(
         }
     }
 
+    /** The APIs an [AiApiType.OpenAI] provider is called through. */
+    private enum class OpenAiWire { MESSAGES, RESPONSES, CHAT_COMPLETIONS }
+
     /**
-     * Whether a call goes to the Responses API. Only OpenAI and Requesty are known to have it: another OpenAI-compatible
-     * server stays on chat completions. So does a Claude model via Requesty, which suits Anthropic's Messages API
-     * better and has its cache markers on chat completions only.
+     * Which API a call goes to. Claude models via Requesty are called through Anthropic's Messages API, which they
+     * serve best: it takes the cache markers and gives the 1 hour cache. Only OpenAI and Requesty are known to have the
+     * Responses API: another OpenAI-compatible server stays on chat completions, and so does Claude via Requesty when
+     * the Messages API is switched off.
      */
-    private fun usesResponsesApi(
+    private fun apiFor(
         baseUrl: String,
         model: String,
-    ): Boolean {
+    ): OpenAiWire {
         val requesty = isRequestyBaseUrl(baseUrl)
         val claudeViaRequesty = requesty && requestyPromptCache.matchesModel(model)
-        val knowsResponses = requesty || OpenAiResponsesChatModel.isOpenAi(baseUrl)
-        return openAiResponses.covers(model) && knowsResponses && !claudeViaRequesty
+        val knowsResponses = requesty || OpenAiResponsesProperties.isOpenAi(baseUrl)
+        return when {
+            claudeViaRequesty && requestyMessages.enabled -> OpenAiWire.MESSAGES
+            !claudeViaRequesty && knowsResponses && openAiResponses.covers(model) -> OpenAiWire.RESPONSES
+            else -> OpenAiWire.CHAT_COMPLETIONS
+        }
     }
 
     /** Unlike chat completions, the temperature is sent only when configured: reasoning models may refuse it. */
-    private fun createOpenAiResponsesModel(
+    private fun createHttpModel(
+        wire: WireFormat,
         baseUrl: String,
         apiKey: String,
         model: String,
@@ -204,10 +222,11 @@ class ChatModelFactory internal constructor(
         val options = OpenAiChatOptions.builder().model(model)
         temperature?.let { options.temperature(it) }
         maxCompletionTokens?.let { options.maxCompletionTokens(it) }
-        return OpenAiResponsesChatModel(
+        return HttpChatModel(
             baseUrl = baseUrl,
             apiKey = apiKey,
             headers = headers,
+            wire = wire,
             defaultOptions = options.applyReasoningEffort(reasoningEffort).build(),
             providerCost = providerCost,
             observationRegistry = observationRegistry,

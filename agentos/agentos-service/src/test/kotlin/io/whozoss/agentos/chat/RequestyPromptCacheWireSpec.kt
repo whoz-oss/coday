@@ -37,9 +37,9 @@ import java.util.UUID
 /**
  * Wire-level spec of [RequestyPromptCache] hooked into the real [ChatModelFactory] + [ChatClientProvider] chain:
  * what actually leaves AgentOS for an OpenAI-compatible provider, for blocking calls (RestClient) and for
- * streaming calls (WebClient, the path agent turns use). Claude models stay on chat completions with the default
- * routing; the other models of Requesty go to the Responses API, covered by [OpenAiResponsesWireSpec], unless a case
- * switches it off.
+ * streaming calls (WebClient, the path agent turns use). Claude models are on chat completions with the Messages API
+ * switched off, which [AnthropicMessagesWireSpec] covers; the other models of Requesty go to the Responses API, covered
+ * by [OpenAiResponsesWireSpec], unless a case switches it off.
  *
  * The loopback [ProviderStubServer] stands in for Requesty through the internal [ChatModelFactory] constructor;
  * the "not Requesty" cases keep the production host matching, which never matches 127.0.0.1.
@@ -73,6 +73,8 @@ class RequestyPromptCacheWireSpec :
                     usageConfig,
                     RequestyPromptCacheProperties(modelPattern),
                     responses,
+                    // This spec is about the chat completions of Claude models: the Messages API has its own.
+                    RequestyMessagesProperties(enabled = false),
                     isRequestyBaseUrl = { baseUrl -> requesty || RequestyPromptCache.isRequesty(baseUrl) },
                 )
             val providerId = UUID.randomUUID()

@@ -9,9 +9,12 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
-import io.whozoss.agentos.chat.OpenAiResponsesChatModel
+import io.whozoss.agentos.chat.HttpChatModel
+import io.whozoss.agentos.chat.MessagesWireFormat
 import io.whozoss.agentos.chat.OpenAiResponsesProperties
+import io.whozoss.agentos.chat.RequestyMessagesProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
+import io.whozoss.agentos.chat.ResponsesWireFormat
 import io.whozoss.agentos.chat.sentTo
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -19,6 +22,7 @@ import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
+import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -26,6 +30,7 @@ import org.springframework.ai.ollama.api.ThinkOption
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
 import java.util.regex.PatternSyntaxException
+import kotlin.reflect.KClass
 
 class ChatModelFactoryUnitSpec : StringSpec({
 
@@ -157,7 +162,11 @@ class ChatModelFactoryUnitSpec : StringSpec({
         modelName: String = "gpt-5",
         promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
         using: ChatModelFactory = factory,
-    ) = using.createChatModel(apiType, baseUrl, "key", modelName, promptCacheTtl = promptCacheTtl)::class
+    ): KClass<*> {
+        val model = using.createChatModel(apiType, baseUrl, "key", modelName, promptCacheTtl = promptCacheTtl)
+        // The HTTP model speaks several APIs: the API it was given tells which one.
+        return if (model is HttpChatModel) model.wire::class else model::class
+    }
 
     listOf(
         null,
@@ -166,7 +175,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
         "https://router.eu.requesty.ai",
     ).forEach { baseUrl ->
         "OpenAI at ${baseUrl ?: "its default URL"} uses the Responses API" {
-            apiUsed(baseUrl) shouldBe OpenAiResponsesChatModel::class
+            apiUsed(baseUrl) shouldBe ResponsesWireFormat::class
         }
     }
 
@@ -186,28 +195,68 @@ class ChatModelFactoryUnitSpec : StringSpec({
 
     val requesty = "https://router.eu.requesty.ai"
 
-    listOf(
-        "policy/claude-haiku",
-        "anthropic/claude-sonnet-4-5",
-        "policy/anthropic-best",
-        "vertex/claude-haiku-5-5@eu",
-    ).forEach { modelName ->
+    val claudeModels =
+        listOf(
+            "policy/claude-haiku",
+            "anthropic/claude-sonnet-4-5",
+            "policy/anthropic-best",
+            "policy/dev-auto-claude",
+            "vertex/claude-haiku-5-5@eu",
+        )
+    val messagesOff =
+        ChatModelFactory(
+            ObservationRegistry.NOOP,
+            AnthropicProperties(promptCachingEnabled = true),
+            requestyMessages = RequestyMessagesProperties(enabled = false),
+        )
+
+    claudeModels.forEach { modelName ->
         listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
-            "Requesty keeps chat completions for $modelName with the $ttl prompt cache" {
-                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiChatModel::class
+            "Requesty uses the Messages API for $modelName with the $ttl prompt cache" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe MessagesWireFormat::class
             }
+
+            "Requesty goes back to chat completions for $modelName with the $ttl prompt cache when the Messages API is off" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl, using = messagesOff) shouldBe OpenAiChatModel::class
+            }
+        }
+    }
+
+    "the Messages API gets the prompt cache choice of the user" {
+        val model = factory.createChatModel(AiApiType.OpenAI, requesty, "key", "policy/claude-haiku", promptCacheTtl = PromptCacheTtl.EXTENDED)
+
+        val body = (model as HttpChatModel).wire.body(listOf(UserMessage("Hello")), OpenAiChatOptions.builder().model("m").build(), emptyList(), false, true)
+
+        body.at("/messages/0/content/0/cache_control/ttl").asText() shouldBe "1h"
+    }
+
+    mapOf(
+        "https://api.openai.com" to ResponsesWireFormat::class,
+        "https://llm.example.com" to OpenAiChatModel::class,
+    ).forEach { (baseUrl, expected) ->
+        "Claude model names at $baseUrl are unaffected by the Messages API" {
+            claudeModels.forEach { modelName ->
+                apiUsed(baseUrl, modelName = modelName) shouldBe expected
+                apiUsed(baseUrl, modelName = modelName, using = messagesOff) shouldBe expected
+            }
+        }
+    }
+
+    "Anthropic providers keep the Spring AI Anthropic model, whatever the Messages API setting" {
+        listOf(factory, messagesOff).forEach { using ->
+            apiUsed(requesty, AiApiType.Anthropic, modelName = "claude-sonnet-4-5", using = using) shouldBe AnthropicChatModel::class
         }
     }
 
     listOf("openai/gpt-5", "openai/gpt-6.1-terra", "vertex/gemini-3.8-flash", "policy/fast").forEach { modelName ->
         listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
             "Requesty uses the Responses API for $modelName with the $ttl prompt cache" {
-                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiResponsesChatModel::class
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe ResponsesWireFormat::class
             }
         }
     }
 
-    "a Claude-backed policy added to the model pattern stays on chat completions via Requesty" {
+    "a Claude-backed policy added to the model pattern uses the Messages API via Requesty" {
         val custom =
             ChatModelFactory(
                 ObservationRegistry.NOOP,
@@ -215,12 +264,12 @@ class ChatModelFactoryUnitSpec : StringSpec({
                 requestyPromptCache = RequestyPromptCacheProperties("(?i)claude|anthropic|^policy/sonnet-with-fallback$"),
             )
 
-        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe OpenAiChatModel::class
-        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe OpenAiResponsesChatModel::class
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe MessagesWireFormat::class
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe ResponsesWireFormat::class
     }
 
     "the Claude pattern plays no role on api.openai.com" {
-        apiUsed("https://api.openai.com", modelName = "anthropic/claude-sonnet-4-5") shouldBe OpenAiResponsesChatModel::class
+        apiUsed("https://api.openai.com", modelName = "anthropic/claude-sonnet-4-5") shouldBe ResponsesWireFormat::class
     }
 
     "disabling the Responses API puts OpenAI and Requesty back on chat completions" {
@@ -239,8 +288,8 @@ class ChatModelFactoryUnitSpec : StringSpec({
 
         apiUsed(null, modelName = "gpt-3.5-turbo", using = excluding) shouldBe OpenAiChatModel::class
         apiUsed(null, modelName = "legacy/model", using = excluding) shouldBe OpenAiChatModel::class
-        apiUsed(null, modelName = "gpt-5", using = excluding) shouldBe OpenAiResponsesChatModel::class
-        apiUsed(null, modelName = "new/legacy/model", using = excluding) shouldBe OpenAiResponsesChatModel::class
+        apiUsed(null, modelName = "gpt-5", using = excluding) shouldBe ResponsesWireFormat::class
+        apiUsed(null, modelName = "new/legacy/model", using = excluding) shouldBe ResponsesWireFormat::class
     }
 
     "an invalid excluded model pattern fails at construction, not at the first call" {

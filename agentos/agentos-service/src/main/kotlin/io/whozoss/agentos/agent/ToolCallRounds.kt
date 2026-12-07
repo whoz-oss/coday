@@ -1,6 +1,6 @@
 package io.whozoss.agentos.agent
 
-import io.whozoss.agentos.chat.ResponsesReasoning
+import io.whozoss.agentos.chat.RecordedReasoning
 import org.springframework.ai.chat.messages.AssistantMessage
 import java.util.UUID
 import org.springframework.ai.chat.model.ToolContext as SpringToolContext
@@ -58,7 +58,7 @@ internal class ToolCallRounds {
             id = roundId,
             text = response.text?.takeIf { first && it.isNotEmpty() },
             providerCallId = index?.let { calls[it].id() }?.takeIf { it.isNotBlank() },
-            reasoning = (response.metadata[ResponsesReasoning.METADATA_KEY] as? String)?.takeIf { first },
+            reasoning = (response.metadata[RecordedReasoning.METADATA_KEY] as? String)?.takeIf { first },
         )
     }
 

@@ -26,8 +26,6 @@ import org.springframework.ai.openai.OpenAiChatOptions
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.retry.RetryUtils
 import org.springframework.ai.retry.TransientAiException
-import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.boot.context.properties.bind.DefaultValue
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpRequest
@@ -45,49 +43,32 @@ import java.net.URI
 import java.util.function.Supplier
 
 /**
- * Which calls to OpenAI and Requesty use the Responses API (`/v1/responses`) instead of chat completions.
- *
- * [enabled] turns it off for every model. [excludedModelPattern] is a regular expression searched in the API model name
- * (a match anywhere counts): the models it matches stay on chat completions. Blank excludes none.
- */
-@ConfigurationProperties(prefix = "agentos.openai.responses")
-data class OpenAiResponsesProperties(
-    @DefaultValue("true")
-    val enabled: Boolean = true,
-    @DefaultValue("")
-    val excludedModelPattern: String = "",
-) {
-    /** Compiled once; an invalid pattern fails at startup. */
-    private val excluded = excludedModelPattern.takeIf { it.isNotBlank() }?.let(::Regex)
-
-    fun covers(modelName: String): Boolean = enabled && excluded?.containsMatchIn(modelName) != true
-}
-
-/**
- * Spring AI [ChatModel] over the OpenAI Responses API, which Spring AI 1.1 does not have.
+ * Spring AI [ChatModel] over a JSON API that Spring AI 1.1 does not have, described by a [WireFormat]: the OpenAI
+ * Responses API or Anthropic's Messages API.
  *
  * Callers see no difference with [org.springframework.ai.openai.OpenAiChatModel]: [OpenAiChatOptions] as options, tools
  * executed here unless the caller does it ([UsageTrackingChatModel]), the same observation, the same exceptions
  * (blocking calls are retried and fail with Spring AI's exceptions, streams with [WebClientResponseException]).
  *
- * The reasoning that came with tool calls is sent back with their results, see [ResponsesReasoning]. When the provider
+ * The reasoning that came with tool calls is sent back with their results, see [RecordedReasoning]. When the provider
  * refuses it (a routing policy that fell back to another model family), the request is sent again without it, and so
  * are the next ones of this instance, which serves one run.
  */
-internal class OpenAiResponsesChatModel(
+internal class HttpChatModel(
     baseUrl: String,
     apiKey: String,
     headers: Map<String, String>,
+    val wire: WireFormat,
     private val defaultOptions: OpenAiChatOptions,
     private val providerCost: ProviderReportedCost? = null,
     private val observationRegistry: ObservationRegistry = ObservationRegistry.NOOP,
     private val retryTemplate: RetryTemplate = RetryUtils.DEFAULT_RETRY_TEMPLATE,
     private val toolCallingManager: ToolCallingManager = DefaultToolCallingManager.builder().build(),
 ) : ChatModel {
-    private val uri = URI.create(baseUrl.trim().trimEnd('/') + RESPONSES_PATH)
+    private val uri = URI.create(baseUrl.trim().trimEnd('/') + wire.path)
     private val toolExecution = DefaultToolExecutionEligibilityPredicate()
     private val setHeaders: (HttpHeaders) -> Unit = {
-        headers.forEach { (name, value) -> it.set(name, value) }
+        (wire.headers + headers).forEach { (name, value) -> it.set(name, value) }
         // Last, so that a header configured on the provider cannot replace its key.
         if (apiKey.isNotBlank()) it.setBearerAuth(apiKey)
         it.contentType = MediaType.APPLICATION_JSON
@@ -156,7 +137,7 @@ internal class OpenAiResponsesChatModel(
                     .body(ByteArray::class.java) ?: throw TransientAiException("Empty answer from POST $uri")
             try {
                 reader(options).read(mapper.readTree(json))
-            } catch (e: ResponsesFailure) {
+            } catch (e: WireFailure) {
                 // The message Spring AI gives to the same failure reported as an HTTP status.
                 val message = "${e.status} - ${e.body}"
                 throw if (e.status < 500) NonTransientAiException(message) else TransientAiException(message)
@@ -179,7 +160,7 @@ internal class OpenAiResponsesChatModel(
                     Mono.defer {
                         if (reader.finished) Mono.empty() else Mono.error(TransientAiException("The stream from POST $uri was cut"))
                     },
-                ).onErrorMap(ResponsesFailure::class.java) { it.asHttpError() }
+                ).onErrorMap(WireFailure::class.java) { it.asHttpError() }
                 .doOnNext { if (reader.finished) context.setResponse(it) }
                 .doOnError { observation.error(it) }
                 .doFinally { observation.stop() }
@@ -236,14 +217,14 @@ internal class OpenAiResponsesChatModel(
             .map { mapper.readTree(it) }
 
     private fun reader(options: OpenAiChatOptions) =
-        ResponsesReader(options.model.orEmpty(), providerCost, keepReasoning = { !reasoningRefused })
+        wire.reader(options.model.orEmpty(), providerCost, keepReasoning = { !reasoningRefused })
 
     private fun body(
         prompt: Prompt,
         options: OpenAiChatOptions,
         stream: Boolean,
     ): ObjectNode =
-        ResponsesRequestMapper.toBody(
+        wire.body(
             messages = prompt.instructions,
             options = options,
             tools = toolCallingManager.resolveToolDefinitions(options),
@@ -255,7 +236,7 @@ internal class OpenAiResponsesChatModel(
         body: ObjectNode,
         error: String?,
     ): Boolean {
-        val refused = ResponsesRequestMapper.hasReasoning(body) && REASONING_REFUSED.containsMatchIn(error.orEmpty())
+        val refused = wire.hasReasoning(body) && REASONING_REFUSED.containsMatchIn(error.orEmpty())
         if (refused) {
             logger.warn { "POST $uri refused the recorded reasoning for ${body.path("model").asText()}; going on without it" }
             reasoningRefused = true
@@ -280,7 +261,7 @@ internal class OpenAiResponsesChatModel(
     }
 
     /** A failure inside a stream becomes the exception of the same HTTP error, so it is reported and masked like it. */
-    private fun ResponsesFailure.asHttpError(): WebClientResponseException {
+    private fun WireFailure.asHttpError(): WebClientResponseException {
         val code = HttpStatusCode.valueOf(status)
         return WebClientResponseException.create(
             code,
@@ -332,21 +313,13 @@ internal class OpenAiResponsesChatModel(
     }
 
     companion object : KLogging() {
-        private const val RESPONSES_PATH = "/v1/responses"
         private const val PROVIDER = "openai"
         private const val DONE = "[DONE]"
         private const val MAX_EVENT_BYTES = 32 * 1024 * 1024
-        private const val OPENAI_HOST = "api.openai.com"
         private val mapper = jacksonObjectMapper()
         private val OBSERVATION_CONVENTION = DefaultChatModelObservationConvention()
 
         /** OpenAI: "The encrypted content … could not be verified". Claude: "Invalid `signature` in `thinking` block". */
         private val REASONING_REFUSED = Regex("(?i)encrypted[_ ]content|signature.{0,20}thinking")
-
-        /** Whether [baseUrl] is OpenAI itself (`api.openai.com` or a regional subdomain). */
-        fun isOpenAi(baseUrl: String): Boolean {
-            val host = runCatching { URI(baseUrl.trim()).host }.getOrNull()?.trimEnd('.')?.lowercase() ?: return false
-            return host == OPENAI_HOST || host.endsWith(".$OPENAI_HOST")
-        }
     }
 }

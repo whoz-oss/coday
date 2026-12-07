@@ -6,7 +6,7 @@ Side: **AgentOS backend only**. No UI, OpenAPI or data migration.
 ## Expected outcome
 
 Models of OpenAI and Requesty providers are called through `POST /v1/responses` instead of `/v1/chat/completions`,
-except Claude models via Requesty, which stay on chat completions.
+except Claude models via Requesty, which use Anthropic's Messages API (`claude-messages-api.md`).
 Messages, tools, images, cost, caching, Stop and errors behave as before. In addition, the reasoning of a model is sent
 back to it with the results of its tool calls, in the run and in the next turns.
 
@@ -19,16 +19,16 @@ model go on from its reasoning. #1445 had an adapter for api.openai.com only; it
 |---|---|
 | OpenAI (`api.openai.com` and its subdomains), whatever the model name | Responses |
 | Requesty, GPT, Gemini and any model that is not Claude | Responses |
-| Requesty, Claude models (the API name contains `claude` or `anthropic`, policies included) | chat completions |
+| Requesty, Claude models (the API name contains `claude` or `anthropic`, policies included) | Messages |
 | Any other OpenAI-compatible host, vLLM | chat completions |
 
-Claude via Requesty stays on chat completions because Anthropic's Messages API suits it better (another branch moves it
-there). The measures below are the reason it does not go to the Responses API meanwhile: Requesty ignores the
-`cache_control` markers there, and its `auto_cache` gives 5 minutes at most, not the 1 hour of the Extended cache. `agentos.requesty.prompt-cache.model-pattern` (default `(?i)claude|anthropic`) decides which
-models are Claude. It is the same pattern that selects the models getting the markers. Extend it for a policy whose
-name does not tell that it is backed by Claude.
+Claude via Requesty is called through Anthropic's Messages API instead, which suits it better. The measures below are
+the reason it does not go to the Responses API: Requesty ignores the `cache_control` markers there, and its `auto_cache`
+gives 5 minutes at most, not the 1 hour of the Extended cache. `agentos.requesty.prompt-cache.model-pattern` (default
+`(?i)claude|anthropic`) decides which models are Claude. It is the same pattern that selects the models getting the
+markers. Extend it for a policy whose name does not tell that it is backed by Claude.
 
-`AGENTOS_OPENAI_RESPONSES_ENABLED=false` brings everything back to chat completions.
+`AGENTOS_OPENAI_RESPONSES_ENABLED=false` brings everything but Claude via Requesty back to chat completions.
 `AGENTOS_OPENAI_RESPONSES_EXCLUDED_MODEL_PATTERN` does it for the models it matches.
 
 ## What was measured on Requesty EU (2026-12-07)
@@ -48,8 +48,9 @@ Models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra`, `policy/claude-haiku`, `ver
 
 ## Design
 
-- `OpenAiResponsesChatModel`: a Spring AI `ChatModel` on `RestClient` and `WebClient`. Spring AI has one from 2.1,
-  which needs Spring Boot 4.2. The OpenAI Java SDK was left out: 65 MB, and it fails on fields a router leaves out.
+- `HttpChatModel`: a Spring AI `ChatModel` on `RestClient` and `WebClient`, given a `WireFormat` (here
+  `ResponsesWireFormat`). Spring AI has one from 2.1, which needs Spring Boot 4.2. The OpenAI Java SDK was left out:
+  65 MB, and it fails on fields a router leaves out.
 - `OpenAiResponsesMapping.kt`: request body, stream events, reasoning. `store` is always false.
 - `ToolRequestEvent.roundReasoning`: the reasoning of a model response, on its first tool call, next to `roundText`. It is
   stored in Neo4j and never serialized to clients. It is only sent back to the model that produced it.

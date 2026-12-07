@@ -6,7 +6,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
-import io.whozoss.agentos.chat.ResponsesReasoning
+import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.sdk.actor.Actor
@@ -76,7 +76,7 @@ class AgentSimpleReplaySpec :
                         .builder()
                         .content(text)
                         .toolCalls(calls.toList())
-                        .properties(reasoning?.let { mapOf<String, Any>(ResponsesReasoning.METADATA_KEY to it) } ?: emptyMap())
+                        .properties(reasoning?.let { mapOf<String, Any>(RecordedReasoning.METADATA_KEY to it) } ?: emptyMap())
                         .build(),
                 ),
             ),
@@ -200,7 +200,7 @@ class AgentSimpleReplaySpec :
         }
 
         fun reasoningOf(messages: List<Message>) =
-            messages.filterIsInstance<AssistantMessage>().map { it.metadata[ResponsesReasoning.METADATA_KEY] }
+            messages.filterIsInstance<AssistantMessage>().map { it.metadata[RecordedReasoning.METADATA_KEY] }
 
         "the reasoning of each response is recorded on its first call and replayed as in the run" {
             val requests = CopyOnWriteArrayList<Prompt>()

@@ -13,6 +13,7 @@ import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.ChatModelFactory
 import io.whozoss.agentos.chat.ProviderStubServer
+import io.whozoss.agentos.chat.RequestyMessagesProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
@@ -39,9 +40,10 @@ import java.util.UUID
  *
  * Real chat clients ([ChatModelFactory] + [ChatClientProvider]) talk to the loopback [ProviderStubServer], which plays
  * the model: two tool rounds, an answer, then the answer of the second turn. Each provider path an agent can take is
- * covered: OpenAI-compatible through Requesty, for Claude models on chat completions (with their cache markers) and
- * for the others on the Responses API (with the reasoning of the model), and Anthropic, each with the tool loop of
- * AgentOS (usage tracking on) and the one of Spring AI (usage tracking off). No API key is involved.
+ * covered: OpenAI-compatible through Requesty, for Claude models on the Messages API (with their cache markers and
+ * the thinking of the model) or on chat completions when it is switched off, and for the others on the Responses API
+ * (with the reasoning of the model), and Anthropic, each with the tool loop of AgentOS (usage tracking on) and the one
+ * of Spring AI (usage tracking off). No API key is involved.
  */
 class AgentSimpleReplayWireSpec :
     StringSpec({
@@ -197,10 +199,59 @@ class AgentSimpleReplayWireSpec :
             return events.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
         }
 
+        /**
+         * One streamed Messages API answer: optional thinking (with the signature that is sent back), optional text, then
+         * tool uses, in the order the API gives them.
+         */
+        fun messages(
+            text: String,
+            vararg calls: Call,
+            signature: String? = null,
+        ): String {
+            val events =
+                buildList {
+                    add(
+                        "message_start" to
+                            """{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],""" +
+                            """"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}""",
+                    )
+                    var index = 0
+                    fun block(
+                        start: String,
+                        delta: String,
+                    ) {
+                        add("content_block_start" to """{"type":"content_block_start","index":$index,"content_block":$start}""")
+                        add("content_block_delta" to """{"type":"content_block_delta","index":$index,"delta":$delta}""")
+                        add("content_block_stop" to """{"type":"content_block_stop","index":$index}""")
+                        index++
+                    }
+                    signature?.let {
+                        block("""{"type":"thinking","thinking":""}""", """{"type":"signature_delta","signature":"$it"}""")
+                    }
+                    if (text.isNotEmpty()) {
+                        block("""{"type":"text","text":""}""", """{"type":"text_delta","text":${mapper.writeValueAsString(text)}}""")
+                    }
+                    calls.forEach {
+                        block(
+                            """{"type":"tool_use","id":"${it.id}","name":"${tool.name}"}""",
+                            """{"type":"input_json_delta","partial_json":${mapper.writeValueAsString(it.args)}}""",
+                        )
+                    }
+                    add(
+                        "message_delta" to
+                            """{"type":"message_delta","delta":{"stop_reason":"${if (calls.isEmpty()) "end_turn" else "tool_use"}"},""" +
+                            """"usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}""",
+                    )
+                    add("message_stop" to """{"type":"message_stop"}""")
+                }
+            return events.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
+        }
+
         fun chatClient(
             apiType: AiApiType,
             usageTracking: Boolean,
             modelName: String? = null,
+            messagesApi: Boolean = false,
         ) = run {
             val usageConfig = UsageConfigProperties(enabled = usageTracking)
             val factory =
@@ -209,6 +260,7 @@ class AgentSimpleReplayWireSpec :
                     AnthropicProperties(promptCachingEnabled = true),
                     usageConfig,
                     RequestyPromptCacheProperties(),
+                    requestyMessages = RequestyMessagesProperties(enabled = messagesApi),
                     // The stub stands in for Requesty, so the cache markers of RequestyPromptCache are sent.
                     isRequestyBaseUrl = { true },
                 )
@@ -226,7 +278,7 @@ class AgentSimpleReplayWireSpec :
                 AiModel(
                     metadata = EntityMetadata(id = UUID.randomUUID()),
                     aiProviderId = providerId,
-                    // A Claude model name: RequestyPromptCache marks its requests and they stay on chat completions.
+                    // A Claude model name: RequestyPromptCache marks its requests, on chat completions unless messagesApi.
                     apiModelName =
                         modelName ?: if (apiType == AiApiType.Anthropic) "claude-sonnet-4-5" else "anthropic/claude-sonnet-4-5",
                     maxCompletionTokens = 1024,
@@ -404,6 +456,81 @@ class AgentSimpleReplayWireSpec :
                 next.take(withoutReasoning.size) shouldBe withoutReasoning
                 next.ofType("function_call").map { it.get("call_id").asText() } shouldBe listOf("call_a", "call_b", "call_c")
                 next.ofType("function_call_output").map { it.get("call_id").asText() } shouldBe listOf("call_a", "call_b", "call_c")
+            }
+        }
+
+        /** The request as it is, with its cache markers, which move to the newest message on every request, removed. */
+        fun JsonNode.withoutCacheControl(): JsonNode =
+            when (this) {
+                is ObjectNode -> {
+                    val copy = mapper.createObjectNode()
+                    fields().forEach { (name, value) -> if (name != "cache_control") copy.set<JsonNode>(name, value.withoutCacheControl()) }
+                    copy
+                }
+
+                is ArrayNode -> {
+                    mapper.createArrayNode().also { array -> forEach { array.add(it.withoutCacheControl()) } }
+                }
+
+                else -> {
+                    this
+                }
+            }
+
+        /** The first turn of a case on the Messages API: two tool rounds, with text, thinking and two calls in one. */
+        fun enqueueMessagesTurn(lastAnswer: String) {
+            val path = ProviderStubServer.ANTHROPIC_PATH
+            val firstRound = arrayOf(Call("call_a", """{"filePath":"a"}"""), Call("call_b", """{"filePath":"b"}"""))
+            stub.enqueueSse(path, messages("Let me look.", *firstRound, signature = "sig-1"))
+            stub.enqueueSse(path, messages("", Call("call_c", """{"filePath":"c"}"""), signature = "sig-2"))
+            stub.enqueueSse(path, messages("Done.", signature = "sig-3"))
+            stub.enqueueSse(path, messages(lastAnswer))
+        }
+
+        for (usageTracking in listOf(true, false)) {
+            val loop = if (usageTracking) "the AgentOS tool loop" else "the Spring AI tool loop"
+            "Messages API, $loop: the second turn starts with the exact request that ended the first one, thinking included" {
+                enqueueMessagesTurn(lastAnswer = "Next done.")
+                val agent =
+                    AgentSimple(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        name = "dev",
+                        chatClient = chatClient(AiApiType.OpenAI, usageTracking, messagesApi = true),
+                        tools = listOf(tool),
+                        systemPrompt = "You develop this repository.",
+                        llmProvider = "stub",
+                        llmModel = "m",
+                    )
+                val firstTurn = userMessage("Read the three files")
+                val stored =
+                    agent
+                        .run(listOf(firstTurn)) { true }
+                        .toList()
+                        .filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+                agent.run(listOf(firstTurn) + stored + userMessage("And now?")) { true }.toList()
+
+                val raw = stub.requestBodies(ProviderStubServer.ANTHROPIC_PATH).map { mapper.readTree(it) }
+                raw shouldHaveSize 4
+                // The markers are really there, on the system block and on the last block of the last message.
+                raw.forEach { body ->
+                    body.at("/system/0/cache_control/type").asText() shouldBe "ephemeral"
+                    body.get("messages").last().get("content").last().get("cache_control").get("type").asText() shouldBe "ephemeral"
+                }
+                val bodies = raw.map { it.withoutCacheControl() }
+                val lastOfFirstTurn = bodies[2]
+                val firstOfSecondTurn = bodies[3]
+                val previous = lastOfFirstTurn.get("messages").toList()
+                val next = firstOfSecondTurn.get("messages").toList()
+                val blocks = previous.flatMap { it.get("content").toList() }
+                // Guards the comparison below: what the model gave back must be in the request it is compared with.
+                blocks.ofType("thinking").map { it.get("signature").asText() } shouldBe listOf("sig-1", "sig-2")
+                blocks.ofType("tool_use") shouldHaveSize 3
+                withClue("first turn ended with:\n$previous\nsecond turn started with:\n$next") {
+                    next.take(previous.size) shouldBe previous
+                    next shouldHaveSize previous.size + 2
+                }
+                (firstOfSecondTurn as ObjectNode).deepCopy().apply { remove("messages") } shouldBe
+                    (lastOfFirstTurn as ObjectNode).deepCopy().apply { remove("messages") }
             }
         }
 
