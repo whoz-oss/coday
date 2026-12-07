@@ -125,7 +125,7 @@ describe('NamespaceSectionsComponent', () => {
         all(el, 'section.namespace-section').map((item) =>
           item.classList.contains('namespace-section--active-collapsed')
         )
-      const toggles = (el: HTMLElement): HTMLButtonElement[] => all<HTMLButtonElement>(el, '.namespace-section__toggle')
+      const toggles = (el: HTMLElement): HTMLButtonElement[] => all<HTMLButtonElement>(el, '.namespace-section__open')
 
       let el = render([
         view(ns('a', 'Alpha'), { active: true, expanded: false, cases: [] }),
@@ -449,8 +449,10 @@ describe('NamespaceSectionsComponent', () => {
       expect(more(renderWithHidden([ns('x', 'X')], 'alpha'))).toBeNull()
     })
 
-    it('shows a dot when a hidden namespace has an unread case, and none otherwise', () => {
-      expect(renderWithHidden([ns('x', 'X')], '', ['x']).querySelector('.namespace-sections__more-unread')).not.toBeNull()
+    it('shows a dot when a hidden namespace has an unread case', () => {
+      expect(
+        renderWithHidden([ns('x', 'X')], '', ['x']).querySelector('.namespace-sections__more-unread')
+      ).not.toBeNull()
     })
 
     it('shows no dot when the unread case is in a shown namespace', () => {
