@@ -48,6 +48,8 @@ export class ShellCaseSwitcherMobileComponent {
   /** Whether the compact Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   readonly canSwitchListMode = input(false)
   readonly listMode = input<CaseListMode>('mine')
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
 
   // ── Namespace picker (same inputs and outputs as the mobile top bar) ──────────────
   readonly selectedNamespace = input<NamespaceListItem | null>(null)

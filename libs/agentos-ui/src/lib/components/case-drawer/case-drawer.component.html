@@ -23,6 +23,7 @@
         [class.case-drawer-compact__badge--error]="item.status === Status.ERROR"
         [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
         [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
+        [class.case-drawer-compact__badge--unread]="item.unread"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
         (mouseenter)="onCompactBadgeEnter($event, item)"
@@ -264,7 +265,12 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name">{{ node.name }}</span>
+          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
+            node.name
+          }}</span>
+          @if (isUnread(node)) {
+            <span class="sr-only">(unread)</span>
+          }
           @if (isSearchActive() && node.summary) {
             <span class="case-tree-node__summary">{{ node.summary }}</span>
           }

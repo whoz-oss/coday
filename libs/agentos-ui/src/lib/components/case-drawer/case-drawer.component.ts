@@ -35,7 +35,13 @@ export interface CaseTreeItem extends CaseListItem {
    * included. Lets a collapsed parent row show that work is going on in its branch.
    */
   hasRunningDescendant: boolean
+  /** The case has an unread notification (its title is shown in bold). */
+  unread?: boolean
+  /** A case below this one, at any depth, is unread: shown on the row while its branch is collapsed. */
+  hasUnreadDescendant?: boolean
 }
+
+const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 
 /**
  * CaseDrawerComponent — presentational drawer for the case list.
@@ -67,6 +73,8 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
   /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
   readonly mobile = input<boolean>(false)
 
@@ -96,7 +104,7 @@ export class CaseDrawerComponent {
   protected readonly rootItems = computed(() => {
     const cases = this.cases()
     const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases), modifiedAt)
+    return promoteFavoritesAndGroup(buildTree(cases, this.unreadCaseIds()), modifiedAt)
   })
 
   /**
@@ -273,6 +281,11 @@ export class CaseDrawerComponent {
 
   protected isExpanded(id: string): boolean {
     return this.expandOverrides().get(id) ?? this.autoExpandedIds().has(id)
+  }
+
+  /** Whether a row's title is bold: the case is unread, or a case below it is while the branch is collapsed. */
+  protected isUnread(node: Pick<CaseTreeItem, 'id' | 'unread' | 'hasUnreadDescendant'>): boolean {
+    return !!node.unread || (!!node.hasUnreadDescendant && !this.isExpanded(node.id))
   }
 
   protected toggleExpand(event: Event, id: string): void {
@@ -556,7 +569,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[]): CaseTreeItem[] {
+function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -569,6 +582,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
     canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
     hasRunningDescendant: false,
+    unread: unreadIds.has(c.id ?? ''),
+    hasUnreadDescendant: false,
   })
 
   const nodeMap = new Map<string, CaseTreeItem>()
@@ -595,7 +610,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
         const hasRunningDescendant = children.some(
           (child) => child.status === CaseStatusEventStatusEnum.RUNNING || child.hasRunningDescendant
         )
-        return { ...item, children, hasRunningDescendant }
+        const hasUnreadDescendant = children.some((child) => child.unread || child.hasUnreadDescendant)
+        return { ...item, children, hasRunningDescendant, hasUnreadDescendant }
       })
 
   return sortDesc(roots)
@@ -666,17 +682,28 @@ function liftFavoriteSubtrees(node: CaseTreeItem, favorites: CaseTreeItem[]): Ca
 }
 
 /**
+ * Whether a case (its displayed name, id or summary) contains the query, case-insensitively. [lowerCaseQuery] is
+ * already lower-cased by the caller. Shared by the drawer search and the namespace sections filter, so both agree.
+ */
+export function caseMatchesQuery(
+  item: { name: string; id: string; summary?: string | null },
+  lowerCaseQuery: string
+): boolean {
+  return (
+    item.name.toLowerCase().includes(lowerCaseQuery) ||
+    item.id.toLowerCase().includes(lowerCaseQuery) ||
+    (item.summary?.toLowerCase().includes(lowerCaseQuery) ?? false)
+  )
+}
+
+/**
  * Recursively collect all tree nodes (at any depth) whose name, id or summary
  * contains the given query string (case-insensitive).
  * Returns a flat list — hierarchy is not preserved in search results.
  */
 function collectMatching(nodes: CaseTreeItem[], query: string): CaseTreeItem[] {
   return nodes.reduce<CaseTreeItem[]>((acc, node) => {
-    const matches =
-      node.name.toLowerCase().includes(query) ||
-      node.id.toLowerCase().includes(query) ||
-      (node.summary?.toLowerCase().includes(query) ?? false)
-    if (matches) acc.push(node)
+    if (caseMatchesQuery(node, query)) acc.push(node)
     if (node.children.length) acc.push(...collectMatching(node.children, query))
     return acc
   }, [])
