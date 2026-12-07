@@ -360,7 +360,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             service(adapter).resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
             val binding = adapter.bindings.single()
             val expectedTitle = if (explicit) listOfNotNull(ticket, "Session naming-$index").joinToString(" ")
-                else listOfNotNull(ticket, instructions).joinToString(" ").ifEmpty { null }
+                else listOfNotNull(ticket, instructions).joinToString(" ").ifEmpty { "Step A" }
             assertThat(binding.title).isEqualTo(expectedTitle)
         }
     }
