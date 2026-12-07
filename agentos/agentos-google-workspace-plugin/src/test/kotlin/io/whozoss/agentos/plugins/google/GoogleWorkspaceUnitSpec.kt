@@ -20,11 +20,13 @@ private const val ORIGIN = "https://www.googleapis.com:443"
 internal class FakeCapability(
     var services: Map<String, Set<String>> = mapOf("DRIVE" to setOf(DRIVE_SCOPE), "CALENDAR" to setOf(CALENDAR_SCOPE), "GMAIL" to setOf(GMAIL_SCOPE)),
     var origins: Set<String> = setOf(ORIGIN),
+    var endpoints: Map<String, String> = emptyMap(),
 ) : ConnectionCapability {
     override fun authorize(destination: String): Credential? = null
     override fun requireActive() {}
     override fun allowedServiceScopes(): Map<String, Set<String>> = services
     override fun allowedResourceOrigins(): Set<String> = origins
+    override fun allowedServiceEndpoints(): Map<String, String> = endpoints
 }
 
 class GoogleWorkspaceUnitSpec : StringSpec({

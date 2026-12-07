@@ -44,6 +44,13 @@ data class ConnectionPolicy(
      * Two policies cannot declare overlapping domains: one provider, one policy.
      */
     val providerDomains: Set<String> = emptySet(),
+    /**
+     * The endpoint of a service reached through another protocol than [resourceOrigins] (an MCP server of the provider,
+     * for instance), by service name. HTTPS, with a path and without a query, on one of [providerDomains] when the
+     * policy lists any. A plugin receives the endpoints of the services offered to the bound Auth Setting, and those of
+     * names that are no service of the policy (an auxiliary server such as a profile lookup).
+     */
+    val serviceEndpoints: Map<String, String> = emptyMap(),
 )
 
 /** Immutable startup snapshot; all matching bindings intersect, never override. */
@@ -58,6 +65,7 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         serviceScopes = p.serviceScopes.mapValues { it.value.toSet() },
         providerDomains = p.providerDomains.map { it.lowercase().trimEnd('.') }.toSet(),
         allowedIntegrationTypes = p.allowedIntegrationTypes.toSet(), resourceOrigins = p.resourceOrigins.map { origin(it, true) }.toSet(),
+        serviceEndpoints = p.serviceEndpoints.mapValues { serviceEndpoint(it.value) },
     ) }
     private val names = config.authSettingNames.mapValues { it.value.toSet() }
     private val ids = config.authSettingIds.mapValues { it.value.toSet() }
@@ -70,6 +78,10 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         } }) { DENIED }
         // A provider domain is a bare DNS name: no wildcard, scheme, path, port or userinfo.
         check(policies.values.all { p -> p.providerDomains.all { DOMAIN.matches(it) } }) { DENIED }
+        // A service endpoint is named like a service and stays on the provider's domains.
+        check(policies.values.all { p -> p.serviceEndpoints.all { (service, url) ->
+            service.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && (p.providerDomains.isEmpty() || owned(url, p.providerDomains))
+        } }) { DENIED }
         // One provider, one policy: overlapping domains would make two policies intersect and both become unusable.
         val declared = policies.flatMap { (id, p) -> p.providerDomains.map { id to it } }
         check(declared.none { (a, da) -> declared.any { (b, db) -> a != b && (inDomains(da, setOf(db)) || inDomains(db, setOf(da))) } }) { DENIED }
@@ -104,6 +116,21 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
     fun resourceOrigins(setting: AuthSetting): Set<String> {
         requireSetting(setting)
         return selected(setting).map { it.resourceOrigins }.reduceOrNull { a, b -> a intersect b }.orEmpty()
+    }
+
+    /**
+     * The service endpoints every governing policy of [setting] gives identically, narrowed to the services offered to
+     * the setting ([serviceScopes]) and to the names that are no service of these policies. Empty when none governs it.
+     */
+    fun serviceEndpoints(setting: AuthSetting): Map<String, String> {
+        requireSetting(setting)
+        val selected = selected(setting)
+        if (selected.isEmpty()) return emptyMap()
+        val offered = serviceScopes(setting).keys
+        val declared = selected.flatMap { it.serviceScopes.keys }.toSet()
+        return selected.map { it.serviceEndpoints }
+            .reduce { a, b -> a.filter { (service, url) -> b[service] == url } }
+            .filterKeys { it in offered || it !in declared }
     }
 
     /** Whether any policy is configured: without one nothing is governed, so there is nothing to audit. */
@@ -255,5 +282,13 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
             return "https://${url.host}:${url.port}"
         }
         private fun requireEndpoint(raw: String, allowed: Set<String>) { check(endpoint(raw) in allowed) { DENIED } }
+
+        /** A service endpoint: an exact HTTPS URL with a path (an MCP endpoint is not an origin) and no query. */
+        private fun serviceEndpoint(raw: String): String {
+            val normalized = endpoint(raw)
+            val url = normalized.toHttpUrlOrNull()!!
+            check(url.encodedPath != "/" && url.query == null) { DENIED }
+            return normalized
+        }
     }
 }

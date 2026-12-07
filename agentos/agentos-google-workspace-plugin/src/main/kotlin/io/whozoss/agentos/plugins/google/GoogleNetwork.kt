@@ -4,6 +4,7 @@ import io.whozoss.agentos.plugins.http.net.HttpClientHolder
 import io.whozoss.agentos.plugins.http.net.OutboundUrlPolicy
 import io.whozoss.agentos.plugins.http.net.BoundedBodyReader
 import io.whozoss.agentos.plugins.http.net.UrlCheck
+import io.whozoss.agentos.plugins.google.mcp.McpTransport
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -16,6 +17,9 @@ internal object GoogleNetwork {
 
     /** The only origin a transport talks to is the one the host's connection policy allows, given per call. */
     fun transport(origin: String): GoogleTransport = GoogleHttpTransport(checkNotNull(holder).client, origin)
+
+    /** The MCP server of one service, at the endpoint the host's connection policy gives, per call. */
+    fun mcpTransport(endpoint: String): McpTransport = GoogleMcpHttpTransport(checkNotNull(holder).client, endpoint)
     @Synchronized fun start() { if (holder == null) holder = HttpClientHolder(OutboundUrlPolicy()) }
     @Synchronized fun stop() { holder?.shutdown(); holder = null }
 }

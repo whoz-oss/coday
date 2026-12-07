@@ -6,6 +6,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.whozoss.agentos.plugins.google.mcp.McpTransport
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -41,6 +42,9 @@ internal enum class Backend { REST, MCP }
 abstract class GoogleWorkspaceContract internal constructor(
     private val backend: Backend,
     private val transportFor: (GoogleWorld) -> GoogleTransport,
+    /** The MCP servers of the backend, and their endpoints in the connection policy; none for a REST backend. */
+    private val mcpFor: ((GoogleWorld) -> McpTransport)? = null,
+    private val endpoints: Map<String, String> = emptyMap(),
 ) : StringSpec() {
     private val mapper = jacksonObjectMapper()
     private val namespace: UUID = UUID.randomUUID()
@@ -58,15 +62,18 @@ abstract class GoogleWorkspaceContract internal constructor(
             Credential(userId = user, authSettingId = UUID.randomUUID(), credentialType = CredentialType.OAUTH_TOKENS,
                 data = mapOf("accessToken" to token, "scope" to scope))
         },
-        authSettingName = "GOOGLE", connectionCapability = FakeCapability(services = services))
+        authSettingName = "GOOGLE", connectionCapability = FakeCapability(services = services, endpoints = endpoints))
 
-    private suspend fun GoogleWorld.call(tool: String, config: String, args: String = "{}", bound: ToolContext = context()): ToolExecutionResult {
-        val world = this
-        return GoogleWorkspaceToolProvider { _ -> transportFor(world) }
+    private fun provider(world: GoogleWorld) = GoogleWorkspaceToolProvider(
+        { _ -> mcpFor?.invoke(world) ?: McpTransport { _, _, _, _ -> error("no MCP server in this backend") } },
+        { _ -> transportFor(world) },
+    )
+
+    private suspend fun GoogleWorld.call(tool: String, config: String, args: String = "{}", bound: ToolContext = context()): ToolExecutionResult =
+        provider(this)
             .provideTools(mapper.readTree(config), "GW", bound)
             .single { it.name == "GW__$tool" }
             .executeWithJson(args, bound)
-    }
 
     private fun json(result: ToolExecutionResult): JsonNode {
         result.success shouldBe true
@@ -119,7 +126,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 "gmail":{"enabled":true},"gmailDrafts":{"enabled":true},
                 "calendarWrite":{"enabled":true,"allowMyCalendar":true,"allowedAttendeeDomains":["whoz.com"]},
                 "driveWrite":{"enabled":true,"writableSharedDriveIds":["DRIVE_B"]}}"""
-            val tools = GoogleWorkspaceToolProvider { _ -> transportFor(GoogleWorld()) }.provideTools(mapper.readTree(all), "GW", context())
+            val tools = provider(GoogleWorld()).provideTools(mapper.readTree(all), "GW", context())
             val surface = tools.associate { tool ->
                 val schema = mapper.readTree(tool.inputSchema)
                 tool.name to (schema.get("properties").fieldNames().asSequence().toSet() to schema.get("required").map { it.textValue() }.toSet())
@@ -353,8 +360,10 @@ abstract class GoogleWorkspaceContract internal constructor(
         // Gmail
         // -------------------------------------------------------------------------------------------------------
 
+        // Divergence: the REST API gives the Date header as written in the mail, the MCP server an RFC 3339 instant.
+        val mailDate = if (backend == Backend.REST) "Mon, 1 Dec 2026 10:00:00 +0000" else "2026-12-01T10:00:00Z"
         val headersOf = { id: String, subject: String ->
-            """{"id":"$id","headers":{"subject":"$subject","from":"sender@example.test","to":"connected@example.test","date":"Mon, 1 Dec 2026 10:00:00 +0000"}}"""
+            """{"id":"$id","headers":{"subject":"$subject","from":"sender@example.test","to":"connected@example.test","date":"$mailDate"}}"""
         }
         "[$backend] gmail_metadata answers the four headers, never the snippet, thread or other headers" {
             val world = GoogleWorld().apply { message("m1", "Hello") }
@@ -498,7 +507,9 @@ abstract class GoogleWorkspaceContract internal constructor(
         }
         "[$backend] a file this integration uploaded is updated, and is marked editable when read" {
             val world = GoogleWorld().apply { file("f1", "Notes.md", "text/markdown", drive = "DRIVE_B", text = "v1", uploadedBy = marker) }
-            json(world.call("drive_metadata", uploads, """{"fileId":"f1"}""")).get("editable").booleanValue() shouldBe true
+            divergence("the Drive MCP server gives no application properties: reads cannot tell which files this integration uploaded") { backend ->
+                json(world.call("drive_metadata", uploads, """{"fileId":"f1"}""")).has("editable") shouldBe (backend == Backend.REST)
+            }
             expectJson(world.call("drive_update", uploads, """{"fileId":"f1","content":"v2"}"""),
                 """{"fileId":"f1","name":"Notes.md","mimeType":"text/markdown","webViewLink":"https://drive.google.com/file/d/f1/view","bytes":2,"updated":true}""")
             world.files.getValue("f1").text shouldBe "v2"
@@ -545,3 +556,19 @@ abstract class GoogleWorkspaceContract internal constructor(
 
 /** The contract against the Google REST APIs: the reference behaviour the MCP backend must keep. */
 class RestContractSpec : GoogleWorkspaceContract(Backend.REST, { world -> RestEmulator(world) })
+
+/**
+ * The same contract against the MCP servers of Google, for every service that has one. Drive uploads stay on the REST
+ * API (the Drive MCP server cannot tell which files an integration uploaded), so both emulators share the world.
+ */
+class McpContractSpec : GoogleWorkspaceContract(
+    Backend.MCP, { world -> RestEmulator(world) }, { world -> McpEmulator(world) },
+    mapOf(
+        "DRIVE" to "https://drivemcp.googleapis.com/mcp/v1self",
+        "CALENDAR" to "https://calendarmcp.googleapis.com/mcp/v1self",
+        "CALENDAR_WRITE" to "https://calendarmcp.googleapis.com/mcp/v1self",
+        "GMAIL" to "https://gmailmcp.googleapis.com/mcp/v1self",
+        "GMAIL_DRAFTS" to "https://gmailmcp.googleapis.com/mcp/v1self",
+        "PEOPLE" to "https://people.googleapis.com/mcp/v1",
+    ),
+)

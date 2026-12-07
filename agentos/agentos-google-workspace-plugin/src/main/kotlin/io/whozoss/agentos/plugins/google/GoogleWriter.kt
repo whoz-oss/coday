@@ -28,8 +28,9 @@ import java.util.Base64
  */
 internal class GoogleWriter(
     private val policy: GooglePolicy,
-    private val gmail: GmailGateway,
-    private val calendar: CalendarGateway,
+    /** Built only when a draft is created: a run without Gmail drafts never needs its protocol. */
+    private val gmail: () -> GmailGateway,
+    private val calendar: () -> CalendarGateway,
 ) {
     /** What the tool returns, and the facts the host may record in its audit trail (no content, no full address). */
     class Result(val output: JsonNode, val audit: Map<String, Any?>)
@@ -135,8 +136,8 @@ internal class GoogleWriter(
         val subject = args.get("subject").textValue()
         val body = args.get("body").textValue()
         requireGoverned(subject.none { it.isISOControl() }, "INVALID_INPUT")
-        val account = accountDomain(policy.draftAccountDomains) { gmail.accountAddress() }
-        val draftId = gmail.createDraft(to.map { it.first }, cc.map { it.first }, subject, body).also { GooglePolicy.id(it) }
+        val account = accountDomain(policy.draftAccountDomains) { gmail().accountAddress() }
+        val draftId = gmail().createDraft(to.map { it.first }, cc.map { it.first }, subject, body).also { GooglePolicy.id(it) }
         val output = mapper.createObjectNode().put("draftId", draftId).put("sent", false)
             .put("note", "Draft created in Gmail, not sent. The user reviews and sends it from Gmail.")
         return Result(output, audit(draftId, (to + cc).map { it.second }, account))
@@ -173,14 +174,14 @@ internal class GoogleWriter(
         // The rule of this service: nobody outside the allowed domains is invited. Exact domain, no subdomain.
         requireGoverned(attendees.all { it.second in policy.attendeeDomains }, reason = "attendees must belong to the allowed domains")
         // The account is checked with what the Calendar events scope can read: the owner of the primary calendar.
-        val account = accountDomain(policy.calendarAccountDomains) { calendar.primaryOwner() }
+        val account = accountDomain(policy.calendarAccountDomains) { calendar().primaryOwner() }
         // Always with seconds: OffsetDateTime.toString() drops them when they are zero, which is not RFC3339.
         fun time(moment: Moment) = when (moment) {
             is Day -> CalendarTime(date = moment.date.toString())
             is At -> CalendarTime(dateTime = moment.value.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME), timeZone = timeZone)
         }
         // Guests can neither widen the invitation list nor change the event: the gateway imposes it, nothing here chooses it.
-        val created = calendar.create(NewCalendarEvent(
+        val created = calendar().create(NewCalendarEvent(
             calendarId, args.get("summary").textValue(), args.get("description")?.textValue(), args.get("location")?.textValue(),
             time(start), time(end), attendees.map { it.first },
         ))
