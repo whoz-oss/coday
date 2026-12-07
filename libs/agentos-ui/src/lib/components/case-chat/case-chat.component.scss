@@ -810,6 +810,7 @@
   }
 
   // Why a re-run was refused, under the message it concerns.
+  &__file-link-error,
   &__rerun-error {
     margin: 0;
     color: var(--color-error);

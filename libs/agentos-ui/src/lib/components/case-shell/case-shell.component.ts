@@ -14,7 +14,19 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
+import {
+  catchError,
+  debounceTime,
+  distinctUntilChanged,
+  filter,
+  map,
+  merge,
+  of,
+  pairwise,
+  skip,
+  startWith,
+  switchMap,
+} from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -34,7 +46,6 @@ import { CaseListMode, CaseStateService } from '../../services/case-state.servic
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
-import { projectRootOf } from '../../services/file-link'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
@@ -245,11 +256,24 @@ export class CaseShellComponent {
   })
 
   /**
-   * Root of the namespace project on this machine (parent of its configPath, from the namespace list already loaded),
-   * from which the chat opens file references. Null without a configPath: file references then stay plain code.
+   * Folder of the shared files of the ?ns namespace, when it has its own (`sharedExchangePath`): the project of the
+   * namespaces set up on one. The chat links to the files inside it, and can check that they exist since they are the
+   * files of the Files panel. Null without it, or when it cannot be read: no file link then.
    */
-  protected readonly projectRoot = computed(() =>
-    projectRootOf(this.namespaces().find((namespace) => namespace.id === this.namespaceId())?.configPath)
+  protected readonly projectRoot = toSignal(
+    this.namespaceId$.pipe(
+      distinctUntilChanged(),
+      switchMap((id) =>
+        id
+          ? this.namespaceController.getByIdNamespace(id).pipe(
+              map((namespace) => namespace.sharedExchangePath || null),
+              catchError(() => of(null)),
+              startWith(null)
+            )
+          : of(null)
+      )
+    ),
+    { initialValue: null }
   )
 
   /**

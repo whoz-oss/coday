@@ -17,7 +17,7 @@ import {
   THEME_VARIANT_DEFINITIONS,
   ThemeMode,
 } from '../../services/theme.service'
-import { EnterKeyBehavior, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { EnterKeyBehavior, FileLinkTarget, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 
 interface UserGlobalEntry {
@@ -123,7 +123,14 @@ export class UserProfileComponent implements OnInit {
     { value: false, label: 'Hidden' },
   ]
 
-  /** URL template of the file links to the IDE, reflected in the IDE links section. */
+  /** Where the file links of the chat open, reflected in the File links section. */
+  protected readonly fileLinkTarget = this.preferencesPort.fileLinkTarget
+  protected readonly fileLinkTargetOptions: ReadonlyArray<{ value: FileLinkTarget; label: string }> = [
+    { value: 'panel', label: 'Side panel' },
+    { value: 'ide', label: 'IntelliJ' },
+  ]
+
+  /** URL template of the file links to the IDE, shown when they open there. */
   protected readonly ideUrlTemplate = this.preferencesPort.ideUrlTemplate
 
   /**
@@ -281,6 +288,10 @@ export class UserProfileComponent implements OnInit {
 
   protected setAllNamespacesInSidebar(value: boolean): void {
     this.preferencesPort.setAllNamespacesInSidebar(value)
+  }
+
+  protected setFileLinkTarget(target: FileLinkTarget): void {
+    this.preferencesPort.setFileLinkTarget(target)
   }
 
   protected setIdeUrlTemplate(value: string): void {

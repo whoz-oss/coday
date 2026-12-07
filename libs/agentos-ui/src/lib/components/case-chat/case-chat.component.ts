@@ -379,13 +379,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly namespaceId = this.route.snapshot.queryParams['ns'] as string
 
   /**
-   * Root of the namespace project on this machine, from which the file references of the messages open in the IDE.
-   * Null while unknown or when the namespace has no configPath (personal namespace): file references are plain code.
+   * Project folder of the namespace: the files it holds are linked in the messages. Null while unknown or without one:
+   * file references are plain code.
    */
   readonly projectRoot = input<string | null>(null)
 
-  /** True when the file references of the messages render as links to the IDE. */
-  protected readonly fileLinks = computed(() => this.projectRoot() !== null)
+  /** Why the file link clicked last did not open; empty otherwise. */
+  protected readonly fileLinkError = signal('')
+  private fileLinkCheck: Subscription | null = null
 
   /**
    * Reactive case ID — updated in sync with the queryParams subscription so that
@@ -433,10 +434,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly events = signal<CaseEvent[]>([])
 
   /**
-   * Markdown HTML per message event id, of what the message shows as its text (see [bodyOf]), rendered once per state
-   * of the file links (see [messageHtml]).
+   * Markdown HTML per message event id, of what the message shows as its text (see [bodyOf]), rendered once per
+   * project folder (see [messageHtml]).
    */
-  private readonly messageHtmlCache = new Map<string, { fileLinks: boolean; html: SafeHtml }>()
+  private readonly messageHtmlCache = new Map<string, { projectRoot: string | null; html: SafeHtml }>()
 
   // ---------------------------------------------------------------------------
   // Edit and re-run of a user message
@@ -1860,6 +1861,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (this.exchangeRefreshTimer !== null) clearTimeout(this.exchangeRefreshTimer)
     this.scrollListenerCleanup?.()
     this.messagesClickCleanup?.()
+    this.fileLinkCheck?.unsubscribe()
   }
 
   // ---------------------------------------------------------------------------
@@ -1899,17 +1901,41 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.messagesClickCleanup = () => el.removeEventListener('click', onClick)
   }
 
-  /** A file reference rendered in a message opens in the IDE; any other click in the messages is left alone. */
+  /** A file reference rendered in a message opens its file; any other click in the messages is left alone. */
   private onMessagesClick(event: MouseEvent): void {
     const link = event.target instanceof Element ? event.target.closest('a.agentos-file-link') : null
+    this.resetFileLink()
     if (!link) return
     event.preventDefault()
     const root = this.projectRoot()
-    if (!root) return
-    const path = resolveFilePath(root, link.getAttribute('data-file') ?? '')
+    const path = link.getAttribute('data-file')
+    if (!root || !path) return
     const line = Number(link.getAttribute('data-line')) || undefined
     const column = Number(link.getAttribute('data-column')) || undefined
-    window.location.assign(buildIdeUrl(this.preferences.ideUrlTemplate(), path, line, column))
+    // Only a file the server has is opened: an IDE given a missing one opens an empty editor or a stray project.
+    this.fileLinkCheck = this.exchangeState.getBlob(ExchangeFileEntryScopeEnum.NAMESPACE, path).subscribe({
+      next: () => {
+        if (this.preferences.fileLinkTarget() === 'ide') {
+          const url = buildIdeUrl(this.preferences.ideUrlTemplate(), resolveFilePath(root, path), line, column)
+          window.location.assign(url)
+        } else {
+          this.openExchangeFile({ scope: ExchangeFileEntryScopeEnum.NAMESPACE, path })
+        }
+      },
+      error: (err: unknown) => {
+        const missing = err instanceof HttpErrorResponse && err.status === 404
+        this.fileLinkError.set(
+          missing ? `File not found in this project: ${path}` : `This file could not be opened: ${path}`
+        )
+      },
+    })
+  }
+
+  /** Forgets the last file link clicked: a check still running opens nothing. */
+  private resetFileLink(): void {
+    this.fileLinkCheck?.unsubscribe()
+    this.fileLinkCheck = null
+    this.fileLinkError.set('')
   }
 
   /** Programmatically scroll the messages container to the very bottom. */
@@ -2482,6 +2508,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * Called when the router reuses this component instance for a different case.
    */
   private reinitialise(): void {
+    this.resetFileLink()
     this.selectedTeamAgent.set(null)
     this.sendError.set('')
     this.handRaises.set([])
@@ -3334,9 +3361,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   // Markdown rendering
   // ---------------------------------------------------------------------------
 
-  /** Render markdown to sanitized SafeHtml, with file links when the project root is known. */
+  /** Render markdown to sanitized SafeHtml, with links to the files of the project when there is one. */
   private renderMarkdown(text: string): SafeHtml {
-    return this.markdown.render(text, { fileLinks: this.fileLinks() })
+    return this.markdown.render(text, { projectRoot: this.projectRoot() })
   }
 
   /**
@@ -3344,11 +3371,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * in the messages already shown). Read by the timeline computed, which then tracks the project root.
    */
   private messageHtml(event: CaseMessageEvent): SafeHtml {
-    const fileLinks = this.fileLinks()
+    const projectRoot = this.projectRoot()
     const cached = this.messageHtmlCache.get(event.id)
-    if (cached?.fileLinks === fileLinks) return cached.html
+    if (cached?.projectRoot === projectRoot) return cached.html
     const html = this.renderMarkdown(this.bodyOf(event))
-    this.messageHtmlCache.set(event.id, { fileLinks, html })
+    this.messageHtmlCache.set(event.id, { projectRoot, html })
     return html
   }
 

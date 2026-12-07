@@ -5,6 +5,10 @@ import { MOBILE_SHELL_QUERY } from '../layout/layout-breakpoints'
 export const ENTER_KEY_BEHAVIORS = ['send', 'newline'] as const
 export type EnterKeyBehavior = (typeof ENTER_KEY_BEHAVIORS)[number]
 
+/** Where a file link of the chat opens: the Files panel of the app, or the IDE of the user. */
+export const FILE_LINK_TARGETS = ['panel', 'ide'] as const
+export type FileLinkTarget = (typeof FILE_LINK_TARGETS)[number]
+
 /**
  * Abstraction over user input preferences. agentos-ui components consume this port — never a
  * concrete host service — so the lib keeps no dependency on app-level services from apps/client
@@ -47,6 +51,9 @@ export interface UserPreferencesPort {
    */
   readonly allNamespacesInSidebar: Signal<boolean>
   setAllNamespacesInSidebar(value: boolean): void
+  /** Where the file links of the chat open: the Files panel (default) or the IDE. */
+  readonly fileLinkTarget: Signal<FileLinkTarget>
+  setFileLinkTarget(target: FileLinkTarget): void
   /** URL template opening a file in the IDE: `{file}` (URL-encoded absolute path), `{line}`, `{column}`. */
   readonly ideUrlTemplate: Signal<string>
   setIdeUrlTemplate(value: string): void
@@ -57,6 +64,8 @@ const STORAGE_KEY = 'agentos.enter-key-behavior'
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
 const SHOW_USAGE_STORAGE_KEY = 'agentos.case-chat.showUsage'
 const ALL_NAMESPACES_STORAGE_KEY = 'agentos.sidebar.allNamespaces'
+const FILE_LINK_TARGET_STORAGE_KEY = 'agentos.file-links.target'
+const DEFAULT_FILE_LINK_TARGET: FileLinkTarget = 'panel'
 const IDE_URL_TEMPLATE_STORAGE_KEY = 'agentos.ide.url-template'
 const DEFAULT_IDE_URL_TEMPLATE = 'idea://open?file={file}&line={line}'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
@@ -92,6 +101,9 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
 
   private readonly _allNamespacesInSidebar = signal<boolean>(this.readStoredAllNamespaces())
   readonly allNamespacesInSidebar: Signal<boolean> = this._allNamespacesInSidebar.asReadonly()
+
+  private readonly _fileLinkTarget = signal<FileLinkTarget>(this.readStoredFileLinkTarget())
+  readonly fileLinkTarget: Signal<FileLinkTarget> = this._fileLinkTarget.asReadonly()
 
   private readonly _ideUrlTemplate = signal<string>(
     this.readStoredString(IDE_URL_TEMPLATE_STORAGE_KEY, DEFAULT_IDE_URL_TEMPLATE)
@@ -129,6 +141,11 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
     }
+  }
+
+  setFileLinkTarget(target: FileLinkTarget): void {
+    this._fileLinkTarget.set(target)
+    this.writeStoredString(FILE_LINK_TARGET_STORAGE_KEY, target)
   }
 
   /** A blank template resets to the default, so the file links always have one. */
@@ -185,6 +202,12 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
       // localStorage may be unavailable; fall back to the default (off).
       return false
     }
+  }
+
+  /** An absent or unknown value reads as the default. */
+  private readStoredFileLinkTarget(): FileLinkTarget {
+    const stored = this.readStoredString(FILE_LINK_TARGET_STORAGE_KEY, DEFAULT_FILE_LINK_TARGET)
+    return FILE_LINK_TARGETS.find((target) => target === stored) ?? DEFAULT_FILE_LINK_TARGET
   }
 
   private readStoredString(key: string, fallback: string): string {

@@ -562,7 +562,7 @@
                 <agentos-delegation-card
                   [delegation]="item.delegation"
                   [namespaceId]="namespaceId"
-                  [fileLinks]="fileLinks()"
+                  [projectRoot]="projectRoot()"
                 />
               } @else if (item.kind === 'toolGroup') {
                 @let summary = toolGroupSummary(item.calls);
@@ -632,6 +632,10 @@
           </div>
         }
       </div>
+
+      @if (fileLinkError()) {
+        <p class="case-chat__file-link-error" role="alert">{{ fileLinkError() }}</p>
+      }
 
       @if (sideQuestions.visible()) {
         <!-- The aside of a /btw side question: not a timeline item, nothing of it is saved in the case. -->

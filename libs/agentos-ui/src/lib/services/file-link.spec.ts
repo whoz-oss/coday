@@ -2,7 +2,7 @@ import {
   buildIdeUrl,
   escapeHtml,
   parseFileReference,
-  projectRootOf,
+  projectPathOf,
   renderFileCodespan,
   resolveFilePath,
 } from './file-link'
@@ -47,39 +47,29 @@ describe('parseFileReference', () => {
   })
 })
 
-describe('resolveFilePath', () => {
-  it('returns an absolute path as it is', () => {
-    expect(resolveFilePath('/root/proj', '/abs/x.kt')).toBe('/abs/x.kt')
+describe('projectPathOf', () => {
+  it('keeps a relative path, without its leading ./', () => {
+    expect(projectPathOf('/work/app', 'src/a.ts')).toBe('src/a.ts')
+    expect(projectPathOf('/work/app', './x/y.md')).toBe('x/y.md')
   })
 
-  it('joins a relative path to the project root', () => {
-    expect(resolveFilePath('/root/proj', 'src/a.ts')).toBe('/root/proj/src/a.ts')
+  it('makes an absolute path inside the project relative to it', () => {
+    expect(projectPathOf('/work/app', '/work/app/src/a.ts')).toBe('src/a.ts')
+    expect(projectPathOf('/work/app/', '/work/app/src/a.ts')).toBe('src/a.ts')
   })
 
-  it('strips a leading ./ before joining', () => {
-    expect(resolveFilePath('/root/proj', './x/y.md')).toBe('/root/proj/x/y.md')
-  })
-
-  it('joins with exactly one slash when the root ends with one', () => {
-    expect(resolveFilePath('/root/proj/', 'src/a.ts')).toBe('/root/proj/src/a.ts')
-  })
+  it.each(['/etc/x.conf', '/work/a.ts', '/work/app-two/src/a.ts', '../other/a.ts'])(
+    'is null outside the project: %s',
+    (path) => {
+      expect(projectPathOf('/work/app', path)).toBeNull()
+    }
+  )
 })
 
-describe('projectRootOf', () => {
-  it('is the parent directory of the namespace configPath', () => {
-    expect(projectRootOf('/Users/ali/Workspace/app/version/coday')).toBe('/Users/ali/Workspace/app/version')
-  })
-
-  it('ignores trailing slashes of the configPath', () => {
-    expect(projectRootOf('/Users/ali/app/coday//')).toBe('/Users/ali/app')
-  })
-
-  it('is the filesystem root for a configPath right under it', () => {
-    expect(projectRootOf('/coday')).toBe('/')
-  })
-
-  it.each([undefined, '', '   ', '/', 'relative/coday'])('is null for the configPath %p', (configPath) => {
-    expect(projectRootOf(configPath)).toBeNull()
+describe('resolveFilePath', () => {
+  it('joins the path to the project folder with exactly one slash', () => {
+    expect(resolveFilePath('/work/app', 'src/a.ts')).toBe('/work/app/src/a.ts')
+    expect(resolveFilePath('/work/app/', 'src/a.ts')).toBe('/work/app/src/a.ts')
   })
 })
 
@@ -120,14 +110,14 @@ describe('escapeHtml', () => {
 describe('renderFileCodespan', () => {
   it('renders a link around the code, with the path and no position for a bare reference', () => {
     expect(renderFileCodespan('src/a.ts', { path: 'src/a.ts' })).toBe(
-      '<a class="agentos-file-link" href="#" data-file="src/a.ts" title="Open in IntelliJ IDEA"><code>src/a.ts</code></a>'
+      '<a class="agentos-file-link" href="#" data-file="src/a.ts" title="Open file"><code>src/a.ts</code></a>'
     )
   })
 
   it('adds the line and column data attributes when given', () => {
     expect(renderFileCodespan('/abs/x.kt:10:5', { path: '/abs/x.kt', line: 10, column: 5 })).toBe(
       '<a class="agentos-file-link" href="#" data-file="/abs/x.kt" data-line="10" data-column="5" ' +
-        'title="Open in IntelliJ IDEA"><code>/abs/x.kt:10:5</code></a>'
+        'title="Open file"><code>/abs/x.kt:10:5</code></a>'
     )
   })
 

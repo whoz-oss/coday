@@ -49,20 +49,18 @@ function isAbsolutePath(path: string): boolean {
 }
 
 /**
- * Root of the namespace project on this machine: the parent directory of its `configPath`, as the FILES integration
- * of the namespaces reads it (`{{NAMESPACE_CONFIG_PATH}}/..`). Null without an absolute configPath.
+ * The path of a referenced file relative to the project folder, or null when the file is not inside it: an absolute
+ * path elsewhere, or one that climbs out with `../`. Nothing is looked up: a relative path is taken from the root.
  */
-export function projectRootOf(configPath: string | undefined): string | null {
-  const path = configPath?.trim().replace(/\/+$/, '') ?? ''
-  if (!isAbsolutePath(path)) return null
-  return path.slice(0, path.lastIndexOf('/')) || '/'
+export function projectPathOf(root: string, path: string): string | null {
+  if (!isAbsolutePath(path)) return path.startsWith('../') ? null : path.replace(/^\.\//, '')
+  const folder = `${root.replace(/\/+$/, '')}/`
+  return path.startsWith(folder) ? path.slice(folder.length) : null
 }
 
-/** Absolute paths are returned as they are; relative ones are joined to the project root with one `/`. */
-export function resolveFilePath(root: string, path: string): string {
-  if (isAbsolutePath(path)) return path
-  const relative = path.replace(/^(?:\.\/)+/, '')
-  return `${root.replace(/\/+$/, '')}/${relative}`
+/** The absolute path of a file given by its path in the project ([projectPathOf]). */
+export function resolveFilePath(root: string, projectPath: string): string {
+  return `${root.replace(/\/+$/, '')}/${projectPath}`
 }
 
 /** Fills an IDE URL template: `{file}` is the URL-encoded absolute path, `{line}` and `{column}` default to 1. */
@@ -79,14 +77,14 @@ export function escapeHtml(text: string): string {
 
 /**
  * Markup of a file reference rendered as a code span. `escapedText` is the code text already HTML-escaped; the
- * attribute values are escaped here. The link keeps `href="#"` (IDE URLs are stripped by the sanitizer): the click
- * handler of the chat reads the data attributes and opens the IDE.
+ * attribute values are escaped here. `ref.path` is the path in the project. The link keeps `href="#"`: the click handler
+ * of the chat reads the data attributes and opens the file where the user chose.
  */
 export function renderFileCodespan(escapedText: string, ref: FileReference): string {
   const line = ref.line === undefined ? '' : ` data-line="${ref.line}"`
   const column = ref.column === undefined ? '' : ` data-column="${ref.column}"`
   return (
     `<a class="agentos-file-link" href="#" data-file="${escapeHtml(ref.path)}"${line}${column} ` +
-    `title="Open in IntelliJ IDEA"><code>${escapedText}</code></a>`
+    `title="Open file"><code>${escapedText}</code></a>`
   )
 }

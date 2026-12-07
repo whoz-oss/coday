@@ -182,6 +182,7 @@ class StubCaseMembersComponent {
  */
 describe('CaseChatComponent — submit with attachments', () => {
   let http: { post: jest.Mock; get: jest.Mock; delete: jest.Mock }
+  let fileLinkTarget: WritableSignal<'panel' | 'ide'>
   let exchangeState: {
     uploadFile: jest.Mock
     canWriteCase: ReturnType<typeof signal<boolean>>
@@ -191,6 +192,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     refreshCase: jest.Mock
     refreshNamespace: jest.Mock
     deleteFile: jest.Mock
+    getBlob: jest.Mock
   }
   let calls: string[]
   /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
@@ -249,6 +251,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       get: jest.fn().mockImplementation(() => of({})),
       delete: jest.fn().mockImplementation(() => of(null)),
     }
+    fileLinkTarget = signal<'panel' | 'ide'>('panel')
     exchangeState = {
       uploadFile: jest.fn().mockImplementation(async () => {
         calls.push('upload')
@@ -261,6 +264,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       refreshCase: jest.fn(),
       refreshNamespace: jest.fn(),
       deleteFile: jest.fn().mockResolvedValue({ success: true }),
+      getBlob: jest.fn().mockReturnValue(of(new Blob(['x']))),
     }
     TestBed.configureTestingModule({
       providers: [
@@ -307,6 +311,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             enterKeyBehavior: signal('send'),
             // A same-page URL, so opening a file link changes the hash instead of navigating jsdom away.
             ideUrlTemplate: signal('#{file}:{line}:{column}'),
+            fileLinkTarget,
           },
         },
       ],
@@ -6001,11 +6006,11 @@ describe('CaseChatComponent — submit with attachments', () => {
       startsAgentTurn: false,
     })
 
-    /** A chat showing one agent message that references a relative and an absolute file. */
+    /** A chat showing one agent message that references a file of the project, by both its paths, and one outside. */
     const chatWith = (projectRoot: string | null): ComponentRef<CaseChatComponent> => {
       const ref = makeComponent()
       ref.setInput('projectRoot', projectRoot)
-      ref.instance['events'].set([agentMessage('See `src/a.ts:10:5` and `/abs/x.kt`')])
+      ref.instance['events'].set([agentMessage('See `src/a.ts:10:5`, `/work/app/b.kt` and `/etc/x.conf`')])
       return ref
     }
 
@@ -6031,53 +6036,108 @@ describe('CaseChatComponent — submit with attachments', () => {
       jest.restoreAllMocks()
     })
 
-    it('renders file references as links and opens a relative one from the project root', () => {
-      const ref = chatWith('/Users/ali/app')
-      const links = renderedMessage(ref).querySelectorAll('a.agentos-file-link')
-      expect(links).toHaveLength(2)
+    const links = (ref: ComponentRef<CaseChatComponent>): Element[] => [
+      ...renderedMessage(ref).querySelectorAll('a.agentos-file-link'),
+    ]
 
-      const event = click(ref, links[0]!.querySelector('code')!)
+    it('links the files of the project only: one outside it stays plain code', () => {
+      const ref = chatWith('/work/app')
 
-      expect(window.location.hash).toBe('#%2FUsers%2Fali%2Fapp%2Fsrc%2Fa.ts:10:5')
+      expect(links(ref).map((link) => link.getAttribute('data-file'))).toEqual(['src/a.ts', 'b.kt'])
+    })
+
+    it('opens an existing file in the side panel by default', () => {
+      const ref = chatWith('/work/app')
+
+      const event = click(ref, links(ref)[0]!.querySelector('code')!)
+
       expect(event.defaultPrevented).toBe(true)
+      expect(exchangeState.getBlob).toHaveBeenCalledWith(ExchangeFileEntryScopeEnum.NAMESPACE, 'src/a.ts')
+      expect(ref.instance['exchangeOpen']()).toBe(true)
+      expect(ref.instance['fileOpenRequest']()?.ref).toEqual({
+        scope: ExchangeFileEntryScopeEnum.NAMESPACE,
+        path: 'src/a.ts',
+      })
+      expect(window.location.hash).toBe('')
     })
 
-    it('opens an absolute file reference as it is, at its first line without position', () => {
-      const ref = chatWith('/Users/ali/app')
+    it('opens an existing file in the IDE, at its position, when the user chose it', () => {
+      fileLinkTarget.set('ide')
+      const ref = chatWith('/work/app')
 
-      click(ref, renderedMessage(ref).querySelectorAll('a.agentos-file-link')[1]!)
+      click(ref, links(ref)[0]!)
+      expect(window.location.hash).toBe('#%2Fwork%2Fapp%2Fsrc%2Fa.ts:10:5')
 
-      expect(window.location.hash).toBe('#%2Fabs%2Fx.kt:1:1')
+      click(ref, links(ref)[1]!)
+      expect(window.location.hash).toBe('#%2Fwork%2Fapp%2Fb.kt:1:1')
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
     })
 
-    it('renders file references as plain code, opening nothing, without a project root', () => {
-      const prompt = jest.spyOn(window, 'prompt')
+    it.each(['panel', 'ide'] as const)('opens nothing and says so when the file does not exist (%s)', (target) => {
+      fileLinkTarget.set(target)
+      exchangeState.getBlob.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })))
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+
+      expect(ref.instance['fileLinkError']()).toBe('File not found in this project: src/a.ts')
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+      expect(window.location.hash).toBe('')
+
+      // The next click in the messages clears it.
+      click(ref, document.createElement('p'))
+      expect(ref.instance['fileLinkError']()).toBe('')
+    })
+
+    it('opens nothing when the file cannot be checked', () => {
+      fileLinkTarget.set('ide')
+      exchangeState.getBlob.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+
+      expect(ref.instance['fileLinkError']()).toBe('This file could not be opened: src/a.ts')
+      expect(window.location.hash).toBe('')
+    })
+
+    it('opens only the last file clicked, and nothing once the chat moved to another case', () => {
+      const first = new Subject<Blob>()
+      const second = new Subject<Blob>()
+      exchangeState.getBlob.mockReturnValueOnce(first).mockReturnValueOnce(second)
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+      click(ref, links(ref)[1]!)
+      first.next(new Blob(['x']))
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+
+      ref.instance['resetFileLink']()
+      second.next(new Blob(['x']))
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+    })
+
+    it('renders file references as plain code, opening nothing, without a project folder', () => {
       const ref = chatWith(null)
       const message = renderedMessage(ref)
       expect(message.querySelector('a')).toBeNull()
-      expect([...message.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
-        'src/a.ts:10:5',
-        '/abs/x.kt',
-      ])
 
       const event = click(ref, message.querySelector('code')!)
 
-      expect(window.location.hash).toBe('')
       expect(event.defaultPrevented).toBe(false)
-      expect(prompt).not.toHaveBeenCalled()
+      expect(exchangeState.getBlob).not.toHaveBeenCalled()
     })
 
-    it('renders the links in the messages already shown once the project root arrives', () => {
+    it('renders the links in the messages already shown once the project folder is known', () => {
       const ref = chatWith(null)
       expect(renderedMessage(ref).querySelector('a.agentos-file-link')).toBeNull()
 
-      ref.setInput('projectRoot', '/Users/ali/app')
+      ref.setInput('projectRoot', '/work/app')
 
       expect(renderedMessage(ref).querySelectorAll('a.agentos-file-link')).toHaveLength(2)
     })
 
     it('renders the answer of a side question without links: only the messages open them', () => {
-      const ref = chatWith('/Users/ali/app')
+      const ref = chatWith('/work/app')
       ref.instance['sideQuestions'].answer.set('See `src/a.ts`')
 
       const html = TestBed.inject(DomSanitizer).sanitize(SecurityContext.HTML, ref.instance['sideAnswerHtml']())
@@ -6087,7 +6147,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
 
     it('leaves a click outside a file link alone', () => {
-      const ref = chatWith('/Users/ali/app')
+      const ref = chatWith('/work/app')
 
       const event = click(ref, document.createElement('p'))
 

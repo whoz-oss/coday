@@ -235,6 +235,23 @@ describe('AgentosUserPreferencesService', () => {
     })
   })
 
+  describe('file link target', () => {
+    const TARGET_KEY = 'agentos.file-links.target'
+
+    it('is the side panel when nothing, or something unknown, is stored', () => {
+      expect(new AgentosUserPreferencesService().fileLinkTarget()).toBe('panel')
+      localStorage.setItem(TARGET_KEY, 'vim')
+      expect(new AgentosUserPreferencesService().fileLinkTarget()).toBe('panel')
+    })
+
+    it('persists the choice, read back by a new instance', () => {
+      const service = new AgentosUserPreferencesService()
+      service.setFileLinkTarget('ide')
+      expect(service.fileLinkTarget()).toBe('ide')
+      expect(new AgentosUserPreferencesService().fileLinkTarget()).toBe('ide')
+    })
+  })
+
   describe('IDE file links', () => {
     const TEMPLATE_KEY = 'agentos.ide.url-template'
     const DEFAULT_TEMPLATE = 'idea://open?file={file}&line={line}'
