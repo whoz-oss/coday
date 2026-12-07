@@ -78,6 +78,36 @@
       </ds-form-field>
     </ds-group>
 
+    <ds-group heading="File links">
+      <ds-form-field
+        label="Open file links in"
+        hint="Where a file named in an agent reply opens. With IntelliJ, open the project there first."
+      >
+        <ds-segmented
+          label="Open file links in"
+          [options]="fileLinkTargetOptions"
+          [value]="fileLinkTarget()"
+          (valueChange)="setFileLinkTarget($event)"
+        />
+      </ds-form-field>
+      @if (fileLinkTarget() === 'ide') {
+        <ds-form-field
+          label="IDE URL template"
+          controlId="ide-url-template"
+          hint="{file} is the URL-encoded absolute path, {line} and {column} the position."
+        >
+          <input
+            dsControl
+            #urlTemplateInput
+            id="ide-url-template"
+            type="text"
+            [value]="ideUrlTemplate()"
+            (change)="setIdeUrlTemplate(urlTemplateInput.value)"
+          />
+        </ds-form-field>
+      }
+    </ds-group>
+
     @if (isEditing()) {
       <form class="ds-form" [formGroup]="form" (ngSubmit)="save()">
         <ds-group heading="Identity">

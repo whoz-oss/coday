@@ -9,10 +9,12 @@ import {
   input,
   model,
   output,
+  SecurityContext,
   signal,
   WritableSignal,
 } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
+import { DomSanitizer } from '@angular/platform-browser'
 import { ActivatedRoute } from '@angular/router'
 import {
   ActorRoleEnum,
@@ -180,6 +182,7 @@ class StubCaseMembersComponent {
  */
 describe('CaseChatComponent — submit with attachments', () => {
   let http: { post: jest.Mock; get: jest.Mock; delete: jest.Mock }
+  let fileLinkTarget: WritableSignal<'panel' | 'ide'>
   let exchangeState: {
     uploadFile: jest.Mock
     canWriteCase: ReturnType<typeof signal<boolean>>
@@ -189,6 +192,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     refreshCase: jest.Mock
     refreshNamespace: jest.Mock
     deleteFile: jest.Mock
+    getBlob: jest.Mock
   }
   let calls: string[]
   /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
@@ -247,6 +251,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       get: jest.fn().mockImplementation(() => of({})),
       delete: jest.fn().mockImplementation(() => of(null)),
     }
+    fileLinkTarget = signal<'panel' | 'ide'>('panel')
     exchangeState = {
       uploadFile: jest.fn().mockImplementation(async () => {
         calls.push('upload')
@@ -259,6 +264,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       refreshCase: jest.fn(),
       refreshNamespace: jest.fn(),
       deleteFile: jest.fn().mockResolvedValue({ success: true }),
+      getBlob: jest.fn().mockReturnValue(of(new Blob(['x']))),
     }
     TestBed.configureTestingModule({
       providers: [
@@ -303,6 +309,9 @@ describe('CaseChatComponent — submit with attachments', () => {
             showUsage,
             setShowUsage,
             enterKeyBehavior: signal('send'),
+            // A same-page URL, so opening a file link changes the hash instead of navigating jsdom away.
+            ideUrlTemplate: signal('#{file}:{line}:{column}'),
+            fileLinkTarget,
           },
         },
       ],
@@ -5357,6 +5366,9 @@ describe('CaseChatComponent — submit with attachments', () => {
       it('forgets what the chat held about the deleted message: markdown, editor, error and comments', () => {
         emit('MessageEvent', mine('m-1'))
         emit('MessageEvent', agentMessage('m-2'))
+        // The markdown is rendered (and cached) when the timeline is read.
+        ref.instance['timeline']()
+        expect([...ref.instance['messageHtmlCache'].keys()]).toEqual(['m-1', 'm-2'])
         ref.instance['rerunError'].set({ eventId: 'm-1', message: 'nope' })
         ref.instance['editingId'].set('m-1')
         ref.instance['annotations'].set([
@@ -5978,6 +5990,169 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['events'].set([question(), answer('a-1', 'u-1', 'blue')])
 
       expect(ref.instance['timeline']().map((item) => item.kind)).toEqual(['question'])
+    })
+  })
+
+  describe('file links in messages', () => {
+    const agentMessage = (text: string): CaseMessageEvent => ({
+      id: 'm-1',
+      type: 'MessageEvent',
+      caseId: 'c-1',
+      namespaceId: 'ns-1',
+      timestamp: '2026-01-01T10:00:00Z',
+      metadata: { id: '', created: '', modified: '', removed: false },
+      actor: { id: 'a-1', role: ActorRoleEnum.AGENT, displayName: 'Agent' },
+      content: [{ type: 'Text', content: text }],
+      startsAgentTurn: false,
+    })
+
+    /** A chat showing one agent message that references a file of the project, by both its paths, and one outside. */
+    const chatWith = (projectRoot: string | null): ComponentRef<CaseChatComponent> => {
+      const ref = makeComponent()
+      ref.setInput('projectRoot', projectRoot)
+      ref.instance['events'].set([agentMessage('See `src/a.ts:10:5`, `/work/app/b.kt` and `/etc/x.conf`')])
+      return ref
+    }
+
+    /** The message as the template injects it: its rendered HTML in a DOM element. */
+    const renderedMessage = (ref: ComponentRef<CaseChatComponent>): HTMLElement => {
+      const item = ref.instance['timeline']().find((entry) => entry.kind === 'message')
+      const host = document.createElement('div')
+      const html = item?.kind === 'message' ? item.html : ''
+      host.innerHTML = TestBed.inject(DomSanitizer).sanitize(SecurityContext.HTML, html) ?? ''
+      return host
+    }
+
+    /** Dispatches a click on the target and hands it to the messages click handler. */
+    const click = (ref: ComponentRef<CaseChatComponent>, target: Element): MouseEvent => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      ref.instance['onMessagesClick'](event)
+      return event
+    }
+
+    afterEach(() => {
+      window.location.hash = ''
+      jest.restoreAllMocks()
+    })
+
+    const links = (ref: ComponentRef<CaseChatComponent>): Element[] => [
+      ...renderedMessage(ref).querySelectorAll('a.agentos-file-link'),
+    ]
+
+    it('links the files of the project only: one outside it stays plain code', () => {
+      const ref = chatWith('/work/app')
+
+      expect(links(ref).map((link) => link.getAttribute('data-file'))).toEqual(['src/a.ts', 'b.kt'])
+    })
+
+    it('opens an existing file in the side panel by default', () => {
+      const ref = chatWith('/work/app')
+
+      const event = click(ref, links(ref)[0]!.querySelector('code')!)
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(exchangeState.getBlob).toHaveBeenCalledWith(ExchangeFileEntryScopeEnum.NAMESPACE, 'src/a.ts')
+      expect(ref.instance['exchangeOpen']()).toBe(true)
+      expect(ref.instance['fileOpenRequest']()?.ref).toEqual({
+        scope: ExchangeFileEntryScopeEnum.NAMESPACE,
+        path: 'src/a.ts',
+      })
+      expect(window.location.hash).toBe('')
+    })
+
+    it('opens an existing file in the IDE, at its position, when the user chose it', () => {
+      fileLinkTarget.set('ide')
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+      expect(window.location.hash).toBe('#%2Fwork%2Fapp%2Fsrc%2Fa.ts:10:5')
+
+      click(ref, links(ref)[1]!)
+      expect(window.location.hash).toBe('#%2Fwork%2Fapp%2Fb.kt:1:1')
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+    })
+
+    it.each(['panel', 'ide'] as const)('opens nothing and says so when the file does not exist (%s)', (target) => {
+      fileLinkTarget.set(target)
+      exchangeState.getBlob.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })))
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+
+      expect(ref.instance['fileLinkError']()).toBe('File not found in this project: src/a.ts')
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+      expect(window.location.hash).toBe('')
+
+      // The next click in the messages clears it.
+      click(ref, document.createElement('p'))
+      expect(ref.instance['fileLinkError']()).toBe('')
+    })
+
+    it('opens nothing when the file cannot be checked', () => {
+      fileLinkTarget.set('ide')
+      exchangeState.getBlob.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+
+      expect(ref.instance['fileLinkError']()).toBe('This file could not be opened: src/a.ts')
+      expect(window.location.hash).toBe('')
+    })
+
+    it('opens only the last file clicked, and nothing once the chat moved to another case', () => {
+      const first = new Subject<Blob>()
+      const second = new Subject<Blob>()
+      exchangeState.getBlob.mockReturnValueOnce(first).mockReturnValueOnce(second)
+      const ref = chatWith('/work/app')
+
+      click(ref, links(ref)[0]!)
+      click(ref, links(ref)[1]!)
+      first.next(new Blob(['x']))
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+
+      ref.instance['resetFileLink']()
+      second.next(new Blob(['x']))
+      expect(ref.instance['fileOpenRequest']()).toBeNull()
+    })
+
+    it('renders file references as plain code, opening nothing, without a project folder', () => {
+      const ref = chatWith(null)
+      const message = renderedMessage(ref)
+      expect(message.querySelector('a')).toBeNull()
+
+      const event = click(ref, message.querySelector('code')!)
+
+      expect(event.defaultPrevented).toBe(false)
+      expect(exchangeState.getBlob).not.toHaveBeenCalled()
+    })
+
+    it('renders the links in the messages already shown once the project folder is known', () => {
+      const ref = chatWith(null)
+      expect(renderedMessage(ref).querySelector('a.agentos-file-link')).toBeNull()
+
+      ref.setInput('projectRoot', '/work/app')
+
+      expect(renderedMessage(ref).querySelectorAll('a.agentos-file-link')).toHaveLength(2)
+    })
+
+    it('renders the answer of a side question without links: only the messages open them', () => {
+      const ref = chatWith('/work/app')
+      ref.instance['sideQuestions'].answer.set('See `src/a.ts`')
+
+      const html = TestBed.inject(DomSanitizer).sanitize(SecurityContext.HTML, ref.instance['sideAnswerHtml']())
+
+      expect(html).toContain('<code>src/a.ts</code>')
+      expect(html).not.toContain('agentos-file-link')
+    })
+
+    it('leaves a click outside a file link alone', () => {
+      const ref = chatWith('/work/app')
+
+      const event = click(ref, document.createElement('p'))
+
+      expect(window.location.hash).toBe('')
+      expect(event.defaultPrevented).toBe(false)
     })
   })
 
@@ -6608,7 +6783,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(ref.instance['messageText'](item)).toBe(text)
       })
 
-      it('renders the markdown of the text alone: the cache holds no line', () => {
+      it('renders the markdown of the text alone, without the lines of the files', () => {
         const original = globalThis.EventSource
         const source = Object.assign(new EventTarget(), { close: jest.fn() })
         globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
@@ -6623,11 +6798,10 @@ describe('CaseChatComponent — submit with attachments', () => {
             })
           )
 
-          const html = String(ref.instance['messageHtmlCache'].get('u2'))
+          const html = String(timelineMessage(ref, 'u2').html)
           expect(html).toContain('<strong>this</strong>')
           expect(html).not.toContain('Files attached')
           expect(html).not.toContain('Files referenced')
-          expect(String(timelineMessage(ref, 'u2').html)).toBe(html)
           expect(timelineMessage(ref, 'u2').files).toHaveLength(2)
         } finally {
           ref.destroy()
@@ -7430,9 +7604,10 @@ describe('CaseChatComponent — submit with attachments', () => {
           const voice = userMessage('m-1', [audio, { type: 'Text', content: 'hello **there**' }])
           source.dispatchEvent(new MessageEvent('MessageEvent', { data: JSON.stringify(voice) }))
 
-          expect(ref.instance['messageHtmlCache'].has('m-1')).toBe(true)
           const item = ref.instance['timeline']()[0]!
           expect(item.kind === 'message' && ref.instance['audioOf'](item.event)).toEqual(audio)
+          const html = item.kind === 'message' ? item.html : ''
+          expect(TestBed.inject(DomSanitizer).sanitize(SecurityContext.HTML, html)).toContain('<strong>there</strong>')
         } finally {
           ref.destroy()
           globalThis.EventSource = original

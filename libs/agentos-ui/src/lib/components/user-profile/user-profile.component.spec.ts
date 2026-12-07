@@ -7,7 +7,7 @@ import { AiProviderConfigStateService } from '../../services/ai-provider-config-
 import { AuthSettingConfigStateService } from '../../services/auth-setting-config-state.service'
 import { IntegrationConfigStateService } from '../../services/integration-config-state.service'
 import { UserStateService } from '../../services/user-state.service'
-import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { FileLinkTarget, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserProfileComponent } from './user-profile.component'
 
 /** The protected members the tests drive. */
@@ -28,9 +28,13 @@ describe('UserProfileComponent (prompt cache)', () => {
     enterKeyBehavior: ReturnType<typeof signal<'send' | 'newline'>>
     showTechnical: ReturnType<typeof signal<boolean>>
     allNamespacesInSidebar: ReturnType<typeof signal<boolean>>
+    fileLinkTarget: ReturnType<typeof signal<FileLinkTarget>>
+    ideUrlTemplate: ReturnType<typeof signal<string>>
     setEnterKeyBehavior: jest.Mock
     setShowTechnical: jest.Mock
     setAllNamespacesInSidebar: jest.Mock
+    setFileLinkTarget: jest.Mock
+    setIdeUrlTemplate: jest.Mock
   }
   let fixture: ComponentFixture<UserProfileComponent>
   let component: UserProfileComponent
@@ -62,9 +66,13 @@ describe('UserProfileComponent (prompt cache)', () => {
       enterKeyBehavior: signal<'send' | 'newline'>('send'),
       showTechnical: signal(true),
       allNamespacesInSidebar: signal(false),
+      fileLinkTarget: signal<FileLinkTarget>('panel'),
+      ideUrlTemplate: signal('idea://open?file={file}&line={line}'),
       setEnterKeyBehavior: jest.fn(),
       setShowTechnical: jest.fn(),
       setAllNamespacesInSidebar: jest.fn(),
+      setFileLinkTarget: jest.fn(),
+      setIdeUrlTemplate: jest.fn(),
     }
 
     TestBed.configureTestingModule({
@@ -145,6 +153,27 @@ describe('UserProfileComponent (prompt cache)', () => {
     expect(userState.updateMe).toHaveBeenCalledWith(
       expect.objectContaining({ promptCacheTtl: PromptCacheTtl.STANDARD })
     )
+  })
+
+  describe('file links', () => {
+    it('offers the side panel and IntelliJ, and the URL template only for IntelliJ', () => {
+      const element = render()
+      expect(element.textContent).toContain('Open file links in')
+      expect(element.textContent).toContain('Side panel')
+      expect(element.textContent).toContain('IntelliJ')
+      expect(element.querySelector('#ide-url-template')).toBeNull()
+
+      prefsStub.fileLinkTarget.set('ide')
+
+      expect(render().querySelector('#ide-url-template')).not.toBeNull()
+    })
+
+    it('stores the choice through the preferences port', () => {
+      render()
+      ;(component as unknown as { setFileLinkTarget: (value: FileLinkTarget) => void }).setFileLinkTarget('ide')
+
+      expect(prefsStub.setFileLinkTarget).toHaveBeenCalledWith('ide')
+    })
   })
 
   describe('sidebar namespaces', () => {

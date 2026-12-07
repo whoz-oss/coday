@@ -3,6 +3,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import DOMPurify from 'dompurify'
 import { marked, Renderer } from 'marked'
 import { COPY_FEEDBACK_MS, copyText } from './clipboard.utils'
+import { escapeHtml, parseFileReference, projectPathOf, renderFileCodespan } from './file-link'
 
 const CODE_CLASS = 'ds-md-code'
 const COPY_BUTTON_CLASS = 'ds-md-code__copy'
@@ -10,6 +11,8 @@ const COPY_BUTTON_CLASS = 'ds-md-code__copy'
 export interface MarkdownRenderOptions {
   /** Offer a copy button on fenced code blocks (default true). */
   copyButton?: boolean
+  /** Project folder: the code spans that look like a file inside it render as links. None without it (default). */
+  projectRoot?: string | null
 }
 
 function isExternal(href: string): boolean {
@@ -21,11 +24,12 @@ function isExternal(href: string): boolean {
   }
 }
 
-function buildRenderer(copyButton: boolean): Renderer {
+function buildRenderer(copyButton: boolean, projectRoot: string | null): Renderer {
   const renderer = new Renderer()
   const link = renderer.link.bind(renderer)
   const code = renderer.code.bind(renderer)
   const table = renderer.table.bind(renderer)
+  const codespan = renderer.codespan.bind(renderer)
   renderer.code = (token): string =>
     `<div class="${CODE_CLASS}">` +
     code(token).replace('<pre>', '<pre class="agentos-chat-code-block">') +
@@ -34,6 +38,12 @@ function buildRenderer(copyButton: boolean): Renderer {
         '<span class="material-icons" aria-hidden="true">content_copy</span></button>'
       : '') +
     '</div>'
+  // marked passes the raw code text: it is escaped here, as the default codespan renderer would do.
+  renderer.codespan = (token): string => {
+    const ref = projectRoot ? parseFileReference(token.text) : null
+    const path = projectRoot && ref ? projectPathOf(projectRoot, ref.path) : null
+    return ref && path ? renderFileCodespan(escapeHtml(token.text), { ...ref, path }) : codespan(token)
+  }
   // The wrapper scrolls a wide table sideways instead of squeezing its columns or clipping it (styled by .ds-md-table).
   renderer.table = (token): string => `<div class="ds-md-table">${table(token)}</div>`
   renderer.link = (token): string => {
@@ -47,8 +57,15 @@ function buildRenderer(copyButton: boolean): Renderer {
   return renderer
 }
 
-// Two fixed renderers keep rendering stateless.
-const renderers = { withCopy: buildRenderer(true), withoutCopy: buildRenderer(false) }
+/** One renderer per combination of options (a few namespaces at most), never changed once built. */
+const renderers = new Map<string, Renderer>()
+
+function rendererFor(copyButton: boolean, projectRoot: string | null): Renderer {
+  const key = `${copyButton}:${projectRoot ?? ''}`
+  const renderer = renderers.get(key) ?? buildRenderer(copyButton, projectRoot)
+  renderers.set(key, renderer)
+  return renderer
+}
 
 function onCopyClick(event: Event): void {
   const button = (event.target as Element | null)?.closest?.<HTMLElement>(`.${COPY_BUTTON_CLASS}`)
@@ -80,10 +97,13 @@ function ensureCopyListener(): void {
  * THE sanitized Markdown pipeline (marked, then DOMPurify) as an HTML string, shared by the chat messages, the
  * delegation outcomes and the editor of the exchange viewer (which needs the markup itself, not a trusted value).
  */
-export function renderSanitizedMarkdown(text: string, { copyButton = true }: MarkdownRenderOptions = {}): string {
+export function renderSanitizedMarkdown(
+  text: string,
+  { copyButton = true, projectRoot = null }: MarkdownRenderOptions = {}
+): string {
   if (!text) return ''
   if (copyButton) ensureCopyListener()
-  const renderer = copyButton ? renderers.withCopy : renderers.withoutCopy
+  const renderer = rendererFor(copyButton, projectRoot)
   const html = marked.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
   return DOMPurify.sanitize(html, {
     ADD_TAGS: ['span'],

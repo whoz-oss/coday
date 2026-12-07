@@ -98,7 +98,12 @@ describe('CaseShellComponent', () => {
     setListMode: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
-  let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
+  let namespaceControllerMock: {
+    listAllNamespace: jest.Mock
+    getByIdNamespace: jest.Mock
+    starNamespace: jest.Mock
+    unstarNamespace: jest.Mock
+  }
   let caseListUpdates$: Subject<string>
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
@@ -128,6 +133,7 @@ describe('CaseShellComponent', () => {
         adminCaseListingEffective?: AdminCaseListing
         favorite?: boolean
         personal?: boolean
+        sharedExchangePath?: string
       }>
     } = {}
   ): CaseShellComponent {
@@ -168,6 +174,14 @@ describe('CaseShellComponent', () => {
                     ]
                   : [])
             )
+      ),
+      getByIdNamespace: jest.fn((id: string) =>
+        access.namespacesError
+          ? throwError(() => new Error('502'))
+          : of({
+              id,
+              sharedExchangePath: access.namespaces?.find((namespace) => namespace.id === id)?.sharedExchangePath,
+            })
       ),
       starNamespace: jest.fn().mockReturnValue(of(undefined)),
       unstarNamespace: jest.fn().mockReturnValue(of(undefined)),
@@ -285,6 +299,21 @@ describe('CaseShellComponent', () => {
     const component = makeComponent({ ns: NS_ID }, [], { namespacesError: true })
     expect(component['namespaces']()).toEqual([])
     expect(component['showNsPicker']()).toBe(false)
+    expect(component['projectRoot']()).toBeNull()
+  })
+
+  it('gives the chat the shared files folder of the ?ns namespace as project folder, and follows a switch', () => {
+    const member = NamespaceListItemRoleEnum.MEMBER
+    const component = makeComponent({ ns: 'ns-a' }, [], {
+      namespaces: [
+        { id: 'ns-a', name: 'A', role: member, sharedExchangePath: '/work/a' },
+        { id: 'ns-b', name: 'B', role: member },
+      ],
+    })
+    expect(component['projectRoot']()).toBe('/work/a')
+
+    queryParams$.next({ ns: 'ns-b' })
+    expect(component['projectRoot']()).toBeNull()
   })
 
   it('keeps workspace actions unavailable without a known permission', () => {
@@ -699,6 +728,7 @@ describe('CaseShellComponent', () => {
           {
             provide: NamespaceControllerService,
             useValue: {
+              getByIdNamespace: (id: string) => of({ id, name: id }),
               listAllNamespace: () =>
                 of([
                   { id: 'ns-a', name: 'Alpha', role: R.ADMIN },

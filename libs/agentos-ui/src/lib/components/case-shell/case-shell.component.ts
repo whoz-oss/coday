@@ -14,7 +14,19 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
+import {
+  catchError,
+  debounceTime,
+  distinctUntilChanged,
+  filter,
+  map,
+  merge,
+  of,
+  pairwise,
+  skip,
+  startWith,
+  switchMap,
+} from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -242,6 +254,27 @@ export class CaseShellComponent {
     const namespaceRole = this.namespaces().find((namespace) => namespace.id === this.namespaceId())?.role
     return namespaceRole === 'ADMIN' || namespaceRole === 'SUPER-ADMIN'
   })
+
+  /**
+   * Folder of the shared files of the ?ns namespace, when it has its own (`sharedExchangePath`): the project of the
+   * namespaces set up on one. The chat links to the files inside it, and can check that they exist since they are the
+   * files of the Files panel. Null without it, or when it cannot be read: no file link then.
+   */
+  protected readonly projectRoot = toSignal(
+    this.namespaceId$.pipe(
+      distinctUntilChanged(),
+      switchMap((id) =>
+        id
+          ? this.namespaceController.getByIdNamespace(id).pipe(
+              map((namespace) => namespace.sharedExchangePath || null),
+              catchError(() => of(null)),
+              startWith(null)
+            )
+          : of(null)
+      )
+    ),
+    { initialValue: null }
+  )
 
   /**
    * What the caller sees in the case list. Only an administrator of the namespace (role ADMIN or SUPER-ADMIN, from the

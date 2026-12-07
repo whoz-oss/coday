@@ -1,5 +1,6 @@
+import { SecurityContext } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { SafeHtml } from '@angular/platform-browser'
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { COPY_FEEDBACK_MS } from './clipboard.utils'
 import { MarkdownRendererService } from './markdown-renderer.service'
 
@@ -78,5 +79,77 @@ describe('MarkdownRendererService code blocks', () => {
     await click(el.querySelector('pre') as HTMLElement)
     await click(document.body)
     expect(writeText).not.toHaveBeenCalled()
+  })
+})
+
+describe('MarkdownRendererService codespan', () => {
+  let service: MarkdownRendererService
+  let sanitizer: DomSanitizer
+
+  /** The sanitized HTML of a markdown string, as it reaches innerHTML (in the project /work/app unless told otherwise). */
+  const html = (markdown: string, projectRoot: string | null = '/work/app'): string =>
+    (sanitizer.sanitize(SecurityContext.HTML, service.render(markdown, { projectRoot })) ?? '').trim()
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({})
+    service = TestBed.inject(MarkdownRendererService)
+    sanitizer = TestBed.inject(DomSanitizer)
+  })
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('renders a file reference code span as a link to the file', () => {
+    expect(html('Edit `src/a.ts`')).toBe(
+      '<p>Edit <a class="agentos-file-link" href="#" data-file="src/a.ts" title="Open file">' +
+        '<code>src/a.ts</code></a></p>'
+    )
+  })
+
+  it('carries the line and column of a file reference', () => {
+    expect(html('See `/work/app/x.kt:10:5`')).toContain(
+      'data-file="x.kt" data-line="10" data-column="5" title="Open file"><code>/work/app/x.kt:10:5</code></a>'
+    )
+  })
+
+  it('renders a file outside the project as plain code', () => {
+    expect(html('See `/etc/x.conf`')).toBe('<p>See <code>/etc/x.conf</code></p>')
+    expect(html('See `../other/a.ts`')).toBe('<p>See <code>../other/a.ts</code></p>')
+  })
+
+  it('links the same absolute path in its own project only', () => {
+    expect(html('`/work/app/a.ts`', '/work/app')).toContain('data-file="a.ts"')
+    expect(html('`/work/app/a.ts`', '/work/other')).not.toContain('agentos-file-link')
+  })
+
+  it('renders a file reference as plain code without a project', () => {
+    expect(html('Edit `src/a.ts:3`', null)).toBe('<p>Edit <code>src/a.ts:3</code></p>')
+    expect(sanitizer.sanitize(SecurityContext.HTML, service.render('`src/a.ts`'))).not.toContain('agentos-file-link')
+  })
+
+  it('renders a code span that is not a file reference exactly as before', () => {
+    expect(html('Run `npm run build`')).toBe('<p>Run <code>npm run build</code></p>')
+    expect(html('The `user.name` field')).toBe('<p>The <code>user.name</code> field</p>')
+  })
+
+  it('never turns the text of a code span into markup', () => {
+    const rendered = html('Try `<script>alert(1)</script>` and `a.ts<img src=x onerror=alert(1)>`')
+
+    expect(rendered).not.toContain('<script')
+    expect(rendered).not.toContain('<img')
+    expect(rendered).toContain('<code>&lt;script&gt;alert(1)&lt;/script&gt;</code>')
+    expect(rendered).toContain('<code>a.ts&lt;img src=x onerror=alert(1)&gt;</code>')
+  })
+
+  it('leaves fenced code blocks unchanged', () => {
+    const block = '```\nsrc/a.ts\n```'
+    expect(html(block)).toBe(html(block, null))
+    expect(html(block)).not.toContain('agentos-file-link')
+  })
+
+  it('combines with the copy button option', () => {
+    const rendered = service.render('`src/a.ts`\n\n```\ncode\n```', { projectRoot: '/work/app', copyButton: false })
+    const text = sanitizer.sanitize(SecurityContext.HTML, rendered) ?? ''
+    expect(text).toContain('agentos-file-link')
+    expect(text).not.toContain('ds-md-code__copy')
   })
 })
