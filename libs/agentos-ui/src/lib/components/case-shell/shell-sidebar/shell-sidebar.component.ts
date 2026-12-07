@@ -120,6 +120,11 @@ export class ShellSidebarComponent {
     this.searchOpen.set(false)
   }
 
+  /** "N more namespaces": a hidden namespace is reached by its name, so the search takes the focus. */
+  protected focusSearch(): void {
+    this.searchInputRef()?.nativeElement.focus()
+  }
+
   protected onCompactSearchBtnClick(event: MouseEvent): void {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     this.compactSearchTop.set(rect.top)
@@ -209,6 +214,8 @@ export class ShellSidebarComponent {
   readonly allNamespaces = input(false)
   /** The sections of the "All at once" mode, already ordered and built by the shell. */
   readonly sections = input<NamespaceSectionView[]>([])
+  /** The namespaces left out of the sections (a platform admin's), for the "N more namespaces" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
   /** Ids of the namespaces with an unread case: their section name is shown in bold. */

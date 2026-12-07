@@ -14,7 +14,7 @@ export interface NamespaceSectionView {
   /** A divider is drawn above: this section opens a new group (personal / starred / others). */
   separatorBefore: boolean
   expanded: boolean
-  /** The namespace of the URL (`?ns`): marked (accent border and name, tinted header when collapsed). */
+  /** The namespace of the URL (`?ns`): marked, and always expanded. */
   active: boolean
   /** Null: not loaded (collapsed, or first load in flight). */
   cases: Case[] | null
@@ -45,6 +45,10 @@ export type NamespaceSectionAction =
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
  * once" sidebar mode, like the channel groups of Slack).
  *
+ * The sections share the height they are given: every header stays on screen, and an expanded section scrolls inside
+ * its own body (see the stylesheet). The header has three targets: the chevron folds the section, the name and the +
+ * open the new case page of the namespace.
+ *
  * Presentational: it draws the sections it is given, in the order it is given, and reports every click as one
  * {@link NamespaceSectionAction}. The shell owns the data, the navigation and the mutations.
  */
@@ -66,8 +70,12 @@ export class NamespaceSectionsComponent {
   readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
   /** The lists of the namespaces a search reaches are still loading: no match yet is not "no match". */
   readonly searching = input(false)
+  /** The namespaces left out of the sections (a platform admin's): counted on the "N more namespaces" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
 
   readonly action = output<NamespaceSectionAction>()
+  /** The "N more namespaces" line was clicked: a hidden namespace is reached by typing its name in the search. */
+  readonly moreRequested = output<void>()
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -85,6 +93,12 @@ export class NamespaceSectionsComponent {
   })
 
   protected readonly filtering = computed(() => this.query() !== '')
+
+  /** One of the hidden namespaces has an unread case: the "more" line says so, so that nothing slips by unseen. */
+  protected readonly hiddenHasUnread = computed(() => {
+    const unread = this.unreadNamespaceIds()
+    return this.hiddenNamespaces().some((namespace) => unread.has(namespace.id))
+  })
 
   protected initials(name: string): string {
     return namespaceInitials(name)
