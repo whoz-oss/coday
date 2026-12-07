@@ -28,9 +28,11 @@ describe('UserProfileComponent (prompt cache)', () => {
     enterKeyBehavior: ReturnType<typeof signal<'send' | 'newline'>>
     showTechnical: ReturnType<typeof signal<boolean>>
     allNamespacesInSidebar: ReturnType<typeof signal<boolean>>
+    ideUrlTemplate: ReturnType<typeof signal<string>>
     setEnterKeyBehavior: jest.Mock
     setShowTechnical: jest.Mock
     setAllNamespacesInSidebar: jest.Mock
+    setIdeUrlTemplate: jest.Mock
   }
   let fixture: ComponentFixture<UserProfileComponent>
   let component: UserProfileComponent
@@ -62,9 +64,11 @@ describe('UserProfileComponent (prompt cache)', () => {
       enterKeyBehavior: signal<'send' | 'newline'>('send'),
       showTechnical: signal(true),
       allNamespacesInSidebar: signal(false),
+      ideUrlTemplate: signal('idea://open?file={file}&line={line}'),
       setEnterKeyBehavior: jest.fn(),
       setShowTechnical: jest.fn(),
       setAllNamespacesInSidebar: jest.fn(),
+      setIdeUrlTemplate: jest.fn(),
     }
 
     TestBed.configureTestingModule({

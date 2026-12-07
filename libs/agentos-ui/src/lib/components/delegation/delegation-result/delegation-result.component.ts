@@ -9,9 +9,14 @@ import { DelegationResult } from '../models/delegation.models'
 })
 export class DelegationResultComponent {
   readonly result = input.required<DelegationResult>()
+  /** Render the file references of the result as IDE links (the namespace has a project root to open them from). */
+  readonly fileLinks = input(false)
   private readonly markdown = inject(MarkdownRendererService)
   protected readonly html = computed(() =>
     // Read-only preview: no copy button.
-    this.markdown.render(this.result().result ?? this.result().error ?? 'No result returned.', { copyButton: false })
+    this.markdown.render(this.result().result ?? this.result().error ?? 'No result returned.', {
+      copyButton: false,
+      fileLinks: this.fileLinks(),
+    })
   )
 }

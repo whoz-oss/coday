@@ -172,6 +172,7 @@
       @for (chatNamespace of [namespaceId()]; track chatNamespace) {
         <agentos-case-chat
           [showToolCallsOverride]="showToolCalls()"
+          [projectRoot]="projectRoot()"
           [canContinue]="canContinueActiveCase()"
           [compactNav]="true"
           [navUnread]="hasUnreadNotifications()"

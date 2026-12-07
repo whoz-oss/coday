@@ -84,6 +84,7 @@ import { OAuthAgentosService } from '../../services/oauth-agentos.service'
 import { questionElementId, QuestionPanelComponent } from '../question-panel/question-panel.component'
 import { ConfigChangeCardComponent } from '../config-change-card/config-change-card.component'
 import { MarkdownRendererService } from '../../services/markdown-renderer.service'
+import { buildIdeUrl, resolveFilePath } from '../../services/file-link'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
 import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
@@ -334,10 +335,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly autocomplete = inject(ComposerAutocompleteService)
   /** The aside of the /btw side questions: component-scoped, so each chat has its own and it ends with the chat. */
   protected readonly sideQuestions = inject(SideQuestionStateService)
-  /** The answer of the aside, rendered like an agent message. */
+  /** The answer of the aside, rendered like an agent message, without file links: they open from the messages only. */
   protected readonly sideAnswerHtml = computed<SafeHtml>(() => {
     const answer = this.sideQuestions.answer()
-    return answer ? this.renderMarkdown(answer) : ''
+    return answer ? this.markdown.render(answer) : ''
   })
   /** Voice messages: the recorder is component-scoped (microphone released with the host), the capability is app-wide. */
   protected readonly voice = inject(VoiceRecorderService)
@@ -376,6 +377,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   // through a signal read inside a zone.runOutsideAngular context.
   protected caseId = this.route.snapshot.queryParams['case'] as string
   protected readonly namespaceId = this.route.snapshot.queryParams['ns'] as string
+
+  /**
+   * Root of the namespace project on this machine, from which the file references of the messages open in the IDE.
+   * Null while unknown or when the namespace has no configPath (personal namespace): file references are plain code.
+   */
+  readonly projectRoot = input<string | null>(null)
+
+  /** True when the file references of the messages render as links to the IDE. */
+  protected readonly fileLinks = computed(() => this.projectRoot() !== null)
 
   /**
    * Reactive case ID — updated in sync with the queryParams subscription so that
@@ -423,10 +433,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly events = signal<CaseEvent[]>([])
 
   /**
-   * Pre-computed markdown HTML per event id, of what the message shows as its text (see [bodyOf]).
-   * Populated at SSE ingestion time so the computed() timeline stays synchronous.
+   * Markdown HTML per message event id, of what the message shows as its text (see [bodyOf]), rendered once per state
+   * of the file links (see [messageHtml]).
    */
-  private readonly messageHtmlCache = new Map<string, SafeHtml>()
+  private readonly messageHtmlCache = new Map<string, { fileLinks: boolean; html: SafeHtml }>()
 
   // ---------------------------------------------------------------------------
   // Edit and re-run of a user message
@@ -1177,6 +1187,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /** Listener cleanup function registered on the messages container. */
   private scrollListenerCleanup: (() => void) | null = null
+  /** Removes the file-link click listener registered on the messages container. */
+  private messagesClickCleanup: (() => void) | null = null
 
   constructor() {
     // A reply is kept as the case's draft (#1812): leaving loses nothing, so it is not an unsent draft to ask about (#1788).
@@ -1285,6 +1297,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // Register DOM-dependent behaviour after the first render.
     afterNextRender(() => {
       this.attachScrollListener()
+      this.attachMessagesClickListener()
       this.resizeComposer()
     })
   }
@@ -1432,7 +1445,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         items.push({
           kind: 'message',
           event: msg,
-          html: isPending ? this.pendingHtml() : (this.messageHtmlCache.get(e.id) ?? ''),
+          html: isPending ? this.pendingHtml() : this.messageHtml(msg),
           files: role === 'USER' ? splitAttachmentMentions(this.extractText(msg)).files : [],
           annotations: role === 'USER' ? annotationsOf(msg) : [],
           isFirstInGroup,
@@ -1846,6 +1859,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.eventSource?.close()
     if (this.exchangeRefreshTimer !== null) clearTimeout(this.exchangeRefreshTimer)
     this.scrollListenerCleanup?.()
+    this.messagesClickCleanup?.()
   }
 
   // ---------------------------------------------------------------------------
@@ -1868,6 +1882,34 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
     el.addEventListener('scroll', onScroll, { passive: true })
     this.scrollListenerCleanup = () => el.removeEventListener('scroll', onScroll)
+  }
+
+  /**
+   * Delegated click listener on the messages container, for the file references rendered as links in a message.
+   * A native listener (not a template handler): the links are injected HTML, and the template a11y lint wants a key
+   * handler on a clickable div. Enter on a focused link fires its click, which reaches this listener too.
+   */
+  private attachMessagesClickListener(): void {
+    const el = this.messagesContainer()?.nativeElement
+    if (!el) return
+
+    const onClick = (event: MouseEvent): void => this.onMessagesClick(event)
+
+    el.addEventListener('click', onClick)
+    this.messagesClickCleanup = () => el.removeEventListener('click', onClick)
+  }
+
+  /** A file reference rendered in a message opens in the IDE; any other click in the messages is left alone. */
+  private onMessagesClick(event: MouseEvent): void {
+    const link = event.target instanceof Element ? event.target.closest('a.agentos-file-link') : null
+    if (!link) return
+    event.preventDefault()
+    const root = this.projectRoot()
+    if (!root) return
+    const path = resolveFilePath(root, link.getAttribute('data-file') ?? '')
+    const line = Number(link.getAttribute('data-line')) || undefined
+    const column = Number(link.getAttribute('data-column')) || undefined
+    window.location.assign(buildIdeUrl(this.preferences.ideUrlTemplate(), path, line, column))
   }
 
   /** Programmatically scroll the messages container to the very bottom. */
@@ -1967,13 +2009,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             return
           }
 
-          // Pre-compute markdown HTML for MessageEvent before adding to signal.
           if (event.type === 'MessageEvent') {
             const msg = event as CaseMessageEvent
-            const text = this.bodyOf(msg)
-            if (!this.messageHtmlCache.has(event.id)) {
-              this.messageHtmlCache.set(event.id, this.renderMarkdown(text))
-            }
             if (msg.actor.role === 'AGENT') {
               this.caseState.notifyAgentMessageEvent(msg)
             } else {
@@ -3297,12 +3334,22 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   // Markdown rendering
   // ---------------------------------------------------------------------------
 
-  /**
-   * Render markdown to sanitized SafeHtml synchronously.
-   * Called once per MessageEvent at SSE ingestion time.
-   */
+  /** Render markdown to sanitized SafeHtml, with file links when the project root is known. */
   private renderMarkdown(text: string): SafeHtml {
-    return this.markdown.render(text)
+    return this.markdown.render(text, { fileLinks: this.fileLinks() })
+  }
+
+  /**
+   * The HTML of a message, rendered once and again only when the project root arrives or goes (the file links appear
+   * in the messages already shown). Read by the timeline computed, which then tracks the project root.
+   */
+  private messageHtml(event: CaseMessageEvent): SafeHtml {
+    const fileLinks = this.fileLinks()
+    const cached = this.messageHtmlCache.get(event.id)
+    if (cached?.fileLinks === fileLinks) return cached.html
+    const html = this.renderMarkdown(this.bodyOf(event))
+    this.messageHtmlCache.set(event.id, { fileLinks, html })
+    return html
   }
 
   // ---------------------------------------------------------------------------

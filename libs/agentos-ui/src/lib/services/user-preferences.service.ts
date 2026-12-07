@@ -47,6 +47,9 @@ export interface UserPreferencesPort {
    */
   readonly allNamespacesInSidebar: Signal<boolean>
   setAllNamespacesInSidebar(value: boolean): void
+  /** URL template opening a file in the IDE: `{file}` (URL-encoded absolute path), `{line}`, `{column}`. */
+  readonly ideUrlTemplate: Signal<string>
+  setIdeUrlTemplate(value: string): void
 }
 
 const STORAGE_KEY = 'agentos.enter-key-behavior'
@@ -54,6 +57,8 @@ const STORAGE_KEY = 'agentos.enter-key-behavior'
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
 const SHOW_USAGE_STORAGE_KEY = 'agentos.case-chat.showUsage'
 const ALL_NAMESPACES_STORAGE_KEY = 'agentos.sidebar.allNamespaces'
+const IDE_URL_TEMPLATE_STORAGE_KEY = 'agentos.ide.url-template'
+const DEFAULT_IDE_URL_TEMPLATE = 'idea://open?file={file}&line={line}'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
 
 /**
@@ -88,6 +93,11 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
   private readonly _allNamespacesInSidebar = signal<boolean>(this.readStoredAllNamespaces())
   readonly allNamespacesInSidebar: Signal<boolean> = this._allNamespacesInSidebar.asReadonly()
 
+  private readonly _ideUrlTemplate = signal<string>(
+    this.readStoredString(IDE_URL_TEMPLATE_STORAGE_KEY, DEFAULT_IDE_URL_TEMPLATE)
+  )
+  readonly ideUrlTemplate: Signal<string> = this._ideUrlTemplate.asReadonly()
+
   readonly composerHint = computed(() =>
     this._enterKeyBehavior() === 'newline'
       ? 'Enter for a new line · Ctrl/Cmd+Enter to send'
@@ -119,6 +129,13 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
     }
+  }
+
+  /** A blank template resets to the default, so the file links always have one. */
+  setIdeUrlTemplate(value: string): void {
+    const template = value.trim() || DEFAULT_IDE_URL_TEMPLATE
+    this._ideUrlTemplate.set(template)
+    this.writeStoredString(IDE_URL_TEMPLATE_STORAGE_KEY, template)
   }
 
   shouldSend(event: KeyboardEvent): boolean {
@@ -167,6 +184,23 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable; fall back to the default (off).
       return false
+    }
+  }
+
+  private readStoredString(key: string, fallback: string): string {
+    try {
+      return localStorage.getItem(key) ?? fallback
+    } catch {
+      // localStorage may be unavailable; fall back to the default.
+      return fallback
+    }
+  }
+
+  private writeStoredString(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
     }
   }
 
