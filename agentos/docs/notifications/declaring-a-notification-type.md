@@ -95,7 +95,7 @@ plugin needs it yet. A producer under `caseFlow`, `caseEvent` or `casePlugin` ma
 
 ## 3. What the user gets, with no further work
 
-- A row in the preferences screen (`/notifications`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
+- A row in the notification preferences of the user settings (`/user`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
   label and description, one switch per available channel. Nothing in the client names a type.
 - Delivery to the persisted inbox when the in-app channel is on for them, a `notification-created` hint on their stream, and the unread
   count of the bell. When the in-app delivery is accepted, the Companion and the browser pop-up of the user's device show it too: they

@@ -38,7 +38,7 @@ describe('CompanionDeviceTogglesComponent', () => {
     expect(alerts.textContent).toContain('Alerts on this device')
     expect(alerts.textContent).toContain('On')
     expect(alerts.title).toBe(
-      'Browser pop-ups on this device while AgentOS is open and the Companion is closed. Your notifications stay in the inbox. Choose which ones in Notification preferences.'
+      'Browser pop-ups on this device while AgentOS is open and the Companion is closed. Your notifications stay in the inbox. Choose which ones in your user settings.'
     )
   })
 

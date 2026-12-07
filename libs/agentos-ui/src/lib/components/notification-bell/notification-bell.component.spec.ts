@@ -237,7 +237,7 @@ describe('NotificationBellComponent', () => {
       const link = element().querySelector('.notification-bell__footer a') as HTMLAnchorElement
 
       expect(link.textContent).toContain('Notification preferences')
-      expect(link.getAttribute('href')).toBe('/notifications')
+      expect(link.getAttribute('href')).toBe('/user')
     })
   })
 
