@@ -5,6 +5,7 @@ import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.agent.DefaultAgentResolver
+import io.whozoss.agentos.agent.LastLlmRequestRegistry
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
@@ -153,6 +154,10 @@ class CaseServiceImpl(
      * without it notifies nobody. Last, so that no positional construction of the service breaks.
      */
     private val caseEventNotifier: CaseEventNotifier? = null,
+    /** The last LLM request of each case's turns: forgotten when a run starts, or the case is killed or deleted. */
+    private val lastLlmRequestRegistry: LastLlmRequestRegistry = LastLlmRequestRegistry(),
+    /** The cases stopped since their last run started, for the side questions: kept whether usage is tracked or not. */
+    private val runAdmission: CaseRunAdmission = CaseRunAdmission(),
 ) : CaseService,
     SubCaseManager {
     /**
@@ -399,17 +404,23 @@ class CaseServiceImpl(
             }
         }
 
-    /** Kills the runtime of [caseId] when it is live, drops the state of its room, then soft-deletes it. */
+    /** Kills the runtime of [caseId] when it is live, drops what is kept in memory about it, then soft-deletes it. */
     private fun deleteSingle(caseId: UUID): Boolean {
         if (activeRuntimes.containsKey(caseId)) {
             killSingleCase(caseId)
         }
         forgetRoom(caseId)
+        lastLlmRequestRegistry.forget(caseId)
+        runAdmission.forget(caseId)
         return caseRepository.delete(caseId)
     }
 
     override fun deleteByParent(parentId: UUID): Int {
-        findByParent(parentId).forEach { killSingleCase(it.id) }
+        findByParent(parentId).forEach {
+            killSingleCase(it.id)
+            lastLlmRequestRegistry.forget(it.id)
+            runAdmission.forget(it.id)
+        }
         return caseRepository.deleteByParent(parentId)
     }
 
@@ -1093,6 +1104,11 @@ class CaseServiceImpl(
         }
 
         logger.info { "Running agent: $agentName for case $caseId" }
+        // The conversation moves on: the last request of the previous turn no longer ends it (a redirect, too), and
+        // a side question about to reuse it falls back on the transcript. The new generation goes to the agent.
+        val llmRequestGeneration = lastLlmRequestRegistry.invalidate(caseId)
+        // Before the agent is resolved: a stop arriving from now on (during the resolution too) is this run's, and stays.
+        runAdmission.runStarting(caseId)
         val usageAccumulator = if (usageConfig.enabled) UsageAccumulator() else null
         // One read for the per-case overrides (reasoning effort, model), fresh at every agent run.
         val storedCase = findById(caseId)
@@ -1109,6 +1125,7 @@ class CaseServiceImpl(
                     saved
                 },
                 usageAccumulator = usageAccumulator,
+                llmRequestGeneration = llmRequestGeneration,
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
@@ -1380,6 +1397,8 @@ class CaseServiceImpl(
         // Mark every runtime interrupted before unblocking any waiting model call. With a gate, a
         // launch admitted but not running yet is cancelled in the same pass.
         family.forEach { if (gatedRuns != null) gatedRuns.cancelAdmitted(it) else it.requestInterrupt() }
+        // No side question for them until their next run, whether usage is tracked or not.
+        family.forEach { runAdmission.stopped(it.id) }
         if (usageConfig.enabled) runCostService?.stop(caseId)
         // Cancel the running turns, so an agent waiting in a tool or an LLM stream stops now. Only once
         // every runtime is marked: a cancelled child ends IDLE, which completes its parent's delegation.
@@ -1415,6 +1434,8 @@ class CaseServiceImpl(
 
     private fun killSingleCase(caseId: UUID) {
         logger.info { "Killing case: $caseId" }
+        lastLlmRequestRegistry.invalidate(caseId)
+        runAdmission.stopped(caseId)
         val runtime = activeRuntimes[caseId]
         if (gatedRuns != null) gatedRuns.kill(caseId, runtime) else runtime?.requestKill()
         if (usageConfig.enabled) runCostService?.stop(caseId)

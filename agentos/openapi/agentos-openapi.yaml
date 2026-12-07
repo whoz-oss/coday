@@ -2179,9 +2179,12 @@ paths:
   /api/cases/{caseId}/side-questions:
     post:
       description: "POST /api/cases/{caseId}/side-questions: answers a quick question\
-        \ from the conversation of the case, without tools. Nothing is persisted or\
-        \ broadcast, and a running turn is not interrupted. 400 for a blank or too\
-        \ long question, 409 when the namespace has no default AI model, 502 when\
+        \ from the conversation of the case, without running any tool. Nothing is\
+        \ added to the conversation of the case or broadcast, and a running turn is\
+        \ not interrupted; its LLM usage is recorded on the case and counts toward\
+        \ its run cost, so it needs WRITE on the case. 400 for a blank or too long\
+        \ question, 409 when the namespace has no default AI model or the case is\
+        \ stopped, waiting for a cost confirmation or at its run cost limit, 502 when\
         \ the model fails to answer, 403 for a guest of the case."
       operationId: askSideQuestionCaseSideQuestion
       parameters:

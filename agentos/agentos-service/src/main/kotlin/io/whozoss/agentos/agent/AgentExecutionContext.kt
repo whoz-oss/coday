@@ -37,6 +37,9 @@ import java.util.UUID
  * @param modelName The case-level override of the AI model ([io.whozoss.agentos.caseFlow.Case.modelName], an alias or
  *   an API model name), read at the start of the run. Null means each agent uses its own model. Replaces the model
  *   of the agent; when it no longer resolves, the agent's own model is used instead.
+ * @param llmRequestGeneration The generation of the case returned by [LastLlmRequestRegistry.invalidate] when the
+ *   run started: a SIMPLE agent's last request is only recorded if the case is still at it when the turn ends.
+ *   Null outside a case run: nothing is recorded.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -48,6 +51,7 @@ data class AgentExecutionContext(
     val usageAccumulator: UsageAccumulator? = null,
     val reasoningEffort: ReasoningEffort? = null,
     val modelName: String? = null,
+    val llmRequestGeneration: Long? = null,
 ) {
     fun toToolContext(
         userExternalId: String?,

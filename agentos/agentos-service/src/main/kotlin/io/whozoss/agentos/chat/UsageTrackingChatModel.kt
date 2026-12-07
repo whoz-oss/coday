@@ -43,6 +43,12 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * A cost reported by the provider for a request ([providerCost]) replaces the pricing estimate, and the cache writes
  * it reported are counted as such instead of as plain input.
+ *
+ * With [runTools] false, no tool is ever executed: a response that asks for tools is returned as it is, after
+ * accounting. It is the switch of the calls that must not change anything (the side questions); Spring AI's
+ * `internalToolExecutionEnabled` flag is not enough, since this class executes the tools itself.
+ *
+ * [exchangeRecorder] sees every request sent to the provider, tool rounds included, and the text of its response.
  */
 class UsageTrackingChatModel(
     private val delegate: ChatModel,
@@ -52,6 +58,8 @@ class UsageTrackingChatModel(
     private val toolManager: ToolCallingManager = DefaultToolCallingManager.builder().build(),
     private val maxToolRounds: Int = LimitsConfigProperties().agentMaxIterations,
     private val providerCost: ProviderReportedCost? = null,
+    private val runTools: Boolean = true,
+    private val exchangeRecorder: LlmExchangeRecorder? = null,
 ) : ChatModel by delegate {
     /**
      * Kotlin `by delegate` does not forward Java interface default methods: without this override,
@@ -92,7 +100,7 @@ class UsageTrackingChatModel(
     ): ChatResponse {
         val response = trackedCall(prompt)
         return when {
-            !response.hasToolCalls() -> {
+            !response.hasToolCalls() || !runTools -> {
                 response
             }
 
@@ -115,8 +123,10 @@ class UsageTrackingChatModel(
     private fun trackedCall(prompt: Prompt): ChatResponse {
         awaitPermission()
         providerCost?.clear()
+        exchangeRecorder?.requestSent(prompt)
         return delegate.call(prompt).also {
             record(CostCalculator.extract(it, apiType, model))
+            exchangeRecorder?.responseReceived(it.result?.output?.text)
         }
     }
 
@@ -125,6 +135,7 @@ class UsageTrackingChatModel(
         val summary = trackedCall(summaryPrompt(prompt))
         val text = summary.result?.output?.text.orEmpty()
         val completed = completeSummary(text, droppedCall = summary.hasToolCalls())
+        exchangeRecorder?.responseReceived(completed)
         val generations =
             if (completed == text) {
                 summary.results
@@ -166,11 +177,15 @@ class UsageTrackingChatModel(
     ): Flux<ChatResponse> =
         Flux.defer {
             val aggregated = AtomicReference<ChatResponse?>(null)
-            MessageAggregator().aggregate(trackedStream(prompt), aggregated::set).concatWith(
+            val roundCompleted: (ChatResponse) -> Unit = { response ->
+                aggregated.set(response)
+                exchangeRecorder?.responseReceived(response.result?.output?.text)
+            }
+            MessageAggregator().aggregate(trackedStream(prompt), roundCompleted).concatWith(
                 Flux.defer {
                     val response = aggregated.get()
                     when {
-                        response == null || !response.hasToolCalls() -> {
+                        response == null || !response.hasToolCalls() || !runTools -> {
                             Flux.empty()
                         }
 
@@ -206,6 +221,7 @@ class UsageTrackingChatModel(
             .thenMany(
                 Flux.defer {
                     providerCost?.clear()
+                    exchangeRecorder?.requestSent(prompt)
                     delegate.stream(prompt)
                 },
             ).doOnNext { response ->
@@ -255,6 +271,7 @@ class UsageTrackingChatModel(
                     val summary = aggregated.get()
                     val streamed = summary?.result?.output?.text.orEmpty()
                     val completed = completeSummary(streamed, droppedCall = summary?.hasToolCalls() == true)
+                    exchangeRecorder?.responseReceived(completed)
                     Flux.just(limitReached(completed.removePrefix(streamed)))
                 },
             )
