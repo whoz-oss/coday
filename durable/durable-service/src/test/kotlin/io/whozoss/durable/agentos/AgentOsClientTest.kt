@@ -258,5 +258,28 @@ class AgentOsClientTest {
         assertEquals(15, rec.path("interval").asInt())
         assertTrue(rec.path("every").isMissingNode)
     }
+
+    @Test
+    fun `models returns the dedicated supervisor models and queries by-namespaceId`() {
+        reply = { call ->
+            when (call) {
+                "GET /api/ai-models/by-namespaceId/ns-1" -> 200 to listOf(
+                    mapOf("alias" to "SMALL_SUPERVISOR", "apiModelName" to "claude-haiku"),
+                    mapOf("alias" to "BIG_SUPERVISOR", "apiModelName" to "claude-sonnet"),
+                    mapOf("alias" to "BIGGEST_SUPERVISOR", "apiModelName" to "claude-opus"),
+                    mapOf("alias" to "SMALL", "apiModelName" to "claude-haiku"),
+                )
+                "GET /api/ai-models/platform" -> 200 to emptyList<Any>()
+                else -> 404 to null
+            }
+        }
+
+        assertEquals(
+            listOf("BIGGEST_SUPERVISOR", "BIG_SUPERVISOR", "SMALL_SUPERVISOR"),
+            client.models("ns-1", "alice"),
+        )
+        assertTrue("GET /api/ai-models/by-namespaceId/ns-1" in calls())
+    }
 }
+
 

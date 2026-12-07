@@ -64,11 +64,15 @@ interface AgentOsDirectory {
 
     fun agents(namespaceId: String, owner: String?): List<AgentOsAgentOption>
 
-    /** Lists the AI model aliases/names available in [namespaceId] (plus standard aliases BIGGEST, BIG, SMALL). */
-    fun models(namespaceId: String, owner: String?): List<String> = listOf("BIGGEST", "BIG", "SMALL")
+    /** Lists the AI model aliases available for the Supervisor in [namespaceId] (defaults to the dedicated supervisor models). */
+    fun models(namespaceId: String, owner: String?): List<String> = SUPERVISOR_MODELS
 
     /** Updates the `modelName` of an AgentConfig in AgentOS and returns the applied `modelName`. */
     fun updateAgentModel(namespaceId: String, agentName: String, modelName: String, owner: String?): String? = null
+
+    companion object {
+        val SUPERVISOR_MODELS: List<String> = listOf("BIGGEST_SUPERVISOR", "BIG_SUPERVISOR", "SMALL_SUPERVISOR")
+    }
 }
 
 @Component
@@ -129,18 +133,26 @@ class AgentOsClient(
     }
 
     override fun models(namespaceId: String, owner: String?): List<String> {
-        val standard = listOf("BIGGEST", "BIG", "SMALL")
+        val standard = AgentOsDirectory.SUPERVISOR_MODELS
         if (namespaceId.isBlank()) return standard
         return try {
-            val fromNamespace = rest.get().uri("/api/ai-models/by-parentId/{id}", namespaceId.trim()).asOwner(owner)
-                .retrieve().body(JsonNode::class.java).items()
-                .flatMap { listOfNotNull(it.text("alias"), it.text("apiModelName")) }
+            val fromNamespace = runCatching {
+                rest.get().uri("/api/ai-models/by-namespaceId/{id}", namespaceId.trim()).asOwner(owner)
+                    .retrieve().body(JsonNode::class.java).items()
+                    .mapNotNull { it.text("alias") ?: it.text("apiModelName") }
+            }.getOrDefault(emptyList())
             val fromPlatform = runCatching {
                 rest.get().uri("/api/ai-models/platform").asOwner(owner)
                     .retrieve().body(JsonNode::class.java).items()
-                    .flatMap { listOfNotNull(it.text("alias"), it.text("apiModelName")) }
+                    .mapNotNull { it.text("alias") ?: it.text("apiModelName") }
             }.getOrDefault(emptyList())
-            (standard + fromNamespace + fromPlatform).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val configured = (fromNamespace + fromPlatform).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val supervisorConfigured = configured.filter { it in standard }
+            if (supervisorConfigured.isNotEmpty()) {
+                (standard.filter { it in supervisorConfigured } + standard).distinct()
+            } else {
+                standard
+            }
         } catch (e: Exception) {
             logger.debug { "[AgentOS] models of namespace $namespaceId not listed: ${e.message}" }
             standard
@@ -376,4 +388,5 @@ class AgentOsClient(
         }
     }
 }
+
 

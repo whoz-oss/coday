@@ -68,8 +68,8 @@ export class SupervisorDrawerService {
   readonly casePrompts = computed(() => this.feed()?.casePrompts ?? [])
   readonly openQuestions = computed(() => this.questions().length + this.casePrompts().length)
   readonly busy = computed(() => this.sending() || this.feed()?.busy === true)
-  readonly modelName = computed(() => this.feed()?.modelName ?? 'BIGGEST')
-  readonly availableModels = computed(() => this.feed()?.availableModels ?? ['BIGGEST', 'BIG', 'SMALL'])
+  readonly modelName = computed(() => this.feed()?.modelName ?? 'BIGGEST_SUPERVISOR')
+  readonly availableModels = computed(() => this.feed()?.availableModels ?? ['BIGGEST_SUPERVISOR', 'BIG_SUPERVISOR', 'SMALL_SUPERVISOR'])
 
   private fastPollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -242,3 +242,4 @@ export class SupervisorDrawerService {
     this.fastPollTimer = undefined
   }
 }
+
