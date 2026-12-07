@@ -9,9 +9,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.api.membership.MemberItem
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.util.UUID
@@ -151,6 +153,17 @@ class ShareCaseToolUnitSpec :
             request.captured.caseId shouldBe currentCaseId
         }
 
+        "the case the tool runs in is handed to the service as runCaseId, even when another case is shared" {
+            val request = slot<CaseShareRequest>()
+            val sharing = mockk<CaseSharingService> { every { share(capture(request)) } returns listOf(alice) }
+            val other = UUID.randomUUID()
+
+            tool(sharing).execute(ShareCaseTool.Input(caseId = other.toString(), members = listOf(member())), context())
+
+            request.captured.caseId shouldBe other
+            request.captured.runCaseId shouldBe currentCaseId
+        }
+
         "an explicit caseId wins over the current case" {
             val request = slot<CaseShareRequest>()
             val sharing = mockk<CaseSharingService> { every { share(capture(request)) } returns listOf(alice) }
@@ -264,6 +277,41 @@ class ShareCaseToolUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // Guest confirmation
+        // -------------------------------------------------------------------------
+
+        "a share that needs the confirmation of the requester suspends the run on a SINGLE_CHOICE question to them" {
+            val proposal =
+                CaseGuestShareProposal(
+                    questionId = UUID.randomUUID(),
+                    caseId = currentCaseId,
+                    askedInCaseId = currentCaseId,
+                    callerUserId = userId,
+                    entries = listOf(CaseGuestShareEntry(aliceId, "MEMBER")),
+                    guestUserIds = listOf(aliceId),
+                    createdAtEpochMillis = 42L,
+                )
+            val sharing =
+                mockk<CaseSharingService> {
+                    every { share(any()) } throws CaseGuestConfirmationRequiredException(proposal, "Share it with Alice?")
+                }
+
+            val interrupt =
+                shouldThrow<AgentInterrupt.AwaitAnswer> {
+                    tool(sharing).execute(ShareCaseTool.Input(members = listOf(member())), context())
+                }
+
+            interrupt.question shouldBe "Share it with Alice?"
+            interrupt.options shouldBe listOf("Share with guest", "Cancel")
+            interrupt.questionType shouldBe QuestionType.SINGLE_CHOICE
+            interrupt.userId shouldBe userId
+            interrupt.questionId shouldBe proposal.questionId
+            val structured = interrupt.structuredOutput!!
+            structured["schema"].asText() shouldBe GUEST_SHARE_SCHEMA
+            mapper.treeToValue(structured, CaseGuestShareProposal::class.java) shouldBe proposal
+        }
+
+        // -------------------------------------------------------------------------
         // Schema
         // -------------------------------------------------------------------------
 
@@ -279,5 +327,11 @@ class ShareCaseToolUnitSpec :
         "the description says it never removes anyone and ignores the current user" {
             tool().description shouldContain "never removes anyone"
             tool().description shouldContain "ignores the current user"
+        }
+
+        "the description tells the LLM how the guest warning works" {
+            tool().description shouldContain "Share with guest"
+            tool().description shouldContain "Cancel"
+            tool().description shouldContain "call ShareCase again with exactly the same members"
         }
     })

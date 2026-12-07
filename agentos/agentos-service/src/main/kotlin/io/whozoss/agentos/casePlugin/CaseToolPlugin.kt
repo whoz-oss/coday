@@ -18,8 +18,8 @@ import java.util.UUID
  * - [FreeCaseStarterTool] (`FreeCaseStarter`): starts a new, independent case with another agent, for the
  *   current user.
  * - [FreeCaseStarterForUserTool] (`FreeCaseStarterForUser`): the same, for a user named by the caller.
- * - [ShareCaseTool] (`ShareCase`): gives users of the namespace the MEMBER or ADMIN role on a case, by default the
- *   current one.
+ * - [ShareCaseTool] (`ShareCase`): gives users of the namespace, or guests outside it after the user confirms a
+ *   warning, the MEMBER or ADMIN role on a case, by default the current one.
  * - [ClearContextTool] (`ClearContext`): stops sending the earlier turns of the current case to the LLM.
  * - [CompactContextTool] (`CompactContext`): the same, replacing them by a summary written by the calling agent.
  *   Neither modifies the case history, see [io.whozoss.agentos.caseEvent.sinceContextReset].
@@ -130,7 +130,7 @@ class CaseToolPlugin(
                 {
                   "type": "object",
                   "title": "Case Plugin Configuration",
-                  "description": "Lets an agent work with other cases of the namespace: read a bounded passage of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). It can also list the user's past cases of the namespace (ListCases) and search their messages (SearchCases), to find a past conversation without knowing its id. An agent can be granted only some of the nine tools by naming them in its integrations.",
+                  "description": "Lets an agent work with other cases of the namespace: read a bounded passage of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace, or with guests outside it after the user confirms a warning (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). It can also list the user's past cases of the namespace (ListCases) and search their messages (SearchCases), to find a past conversation without knowing its id. An agent can be granted only some of the nine tools by naming them in its integrations.",
                   "properties": {
                     "includesTechnicalEvents": {
                       "type": "boolean",
