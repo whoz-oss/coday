@@ -55,23 +55,28 @@ describe('buildAgentosSpec (unmanaged profile)', () => {
 })
 
 describe('buildAgentosSpec (FACTORY_URL)', () => {
-  it('tells AgentOS where the managed Factory is, on loopback', () => {
-    expect(agentos({ factoryPort: 3003 }).env['FACTORY_URL']).toBe('http://127.0.0.1:3003')
+  it('routes AgentOS through the Express proxy in the unmanaged profile', () => {
+    const baseEnv: NodeJS.ProcessEnv = { PATH: '/bin' }
+    expect(agentos({ factoryPort: 3003, baseEnv }).env['FACTORY_URL']).toBe('http://127.0.0.1:3000')
+    expect(baseEnv['FACTORY_URL']).toBeUndefined()
+  })
+
+  it('calls the managed Factory directly in the managed profile', () => {
     expect(agentos({ factoryPort: 3003, profile: 'managed' }).env['FACTORY_URL']).toBe('http://127.0.0.1:3003')
   })
 
-  it('keeps an explicit FACTORY_URL', () => {
-    const spec = agentos({ factoryPort: 3003, baseEnv: { FACTORY_URL: 'https://factory.acme.com' } })
+  it.each(['unmanaged', 'managed'])('keeps an explicit FACTORY_URL in the %s profile', (profile) => {
+    const spec = agentos({ factoryPort: 3003, profile, baseEnv: { FACTORY_URL: 'https://factory.acme.com' } })
     expect(spec.env['FACTORY_URL']).toBe('https://factory.acme.com')
   })
 
-  it('sets nothing when the managed Factory is disabled', () => {
-    const spec = agentos({ factoryPort: 3003, baseEnv: { CODAY_NO_FACTORY: '1' } })
+  it.each(['unmanaged', 'managed'])('sets nothing when the managed Factory is disabled in the %s profile', (profile) => {
+    const spec = agentos({ factoryPort: 3003, profile, baseEnv: { CODAY_NO_FACTORY: '1' } })
     expect(spec.env['FACTORY_URL']).toBeUndefined()
   })
 
-  it('sets nothing without a Factory port', () => {
-    expect(agentos().env['FACTORY_URL']).toBeUndefined()
+  it.each(['unmanaged', 'managed'])('sets nothing without a Factory port in the %s profile', (profile) => {
+    expect(agentos({ profile }).env['FACTORY_URL']).toBeUndefined()
   })
 })
 
