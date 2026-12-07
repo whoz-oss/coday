@@ -395,17 +395,22 @@ agentos:
   openai:
     responses:
       # Call OpenAI (api.openai.com) and Requesty through the Responses API (/v1/responses) instead of chat completions.
-      # Other OpenAI-compatible servers and vLLM always use chat completions, and so do Claude models via Requesty
-      # (see agentos.requesty.prompt-cache.model-pattern).
+      # Other OpenAI-compatible servers and vLLM always use chat completions. Claude models via Requesty use the
+      # Messages API (see agentos.requesty.messages.enabled).
       # Override with env var: AGENTOS_OPENAI_RESPONSES_ENABLED
       enabled: true
       # Models that stay on chat completions: a regular expression searched in the API model name. Blank excludes none.
       # Override with env var: AGENTOS_OPENAI_RESPONSES_EXCLUDED_MODEL_PATTERN
       excluded-model-pattern: ""
   requesty:
+    messages:
+      # Call Claude models via Requesty (see agentos.requesty.prompt-cache.model-pattern) through Anthropic's Messages
+      # API (/v1/messages) instead of chat completions. Off, they use chat completions with the same cache markers.
+      # Override with env var: AGENTOS_REQUESTY_MESSAGES_ENABLED
+      enabled: true
     prompt-cache:
-      # Claude models via Requesty (requesty.ai): they stay on chat completions, where they get explicit cache markers
-      # (cache_control, ttl 1h when their user chose the Extended prompt cache, requesty.auto_cache false).
+      # Claude models via Requesty (requesty.ai): they get explicit cache markers on the Messages API and on chat
+      # completions (cache_control, ttl 1h when their user chose the Extended prompt cache, requesty.auto_cache false).
       # A regular expression searched in the API model name. The default matches every Claude model name and every
       # policy named after Anthropic; Requesty policy names do not always tell the backing model, so extend it for
       # policies backed by Claude, e.g. "(?i)claude|anthropic|^policy/sonnet-with-fallback$".

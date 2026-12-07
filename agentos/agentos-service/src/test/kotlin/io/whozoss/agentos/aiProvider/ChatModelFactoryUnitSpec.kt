@@ -10,9 +10,11 @@ import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
 import io.whozoss.agentos.chat.HttpChatModel
-import io.whozoss.agentos.chat.ResponsesWireFormat
+import io.whozoss.agentos.chat.MessagesWireFormat
 import io.whozoss.agentos.chat.OpenAiResponsesProperties
+import io.whozoss.agentos.chat.RequestyMessagesProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
+import io.whozoss.agentos.chat.ResponsesWireFormat
 import io.whozoss.agentos.chat.sentTo
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -20,6 +22,7 @@ import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
+import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -192,16 +195,56 @@ class ChatModelFactoryUnitSpec : StringSpec({
 
     val requesty = "https://router.eu.requesty.ai"
 
-    listOf(
-        "policy/claude-haiku",
-        "anthropic/claude-sonnet-4-5",
-        "policy/anthropic-best",
-        "vertex/claude-haiku-5-5@eu",
-    ).forEach { modelName ->
+    val claudeModels =
+        listOf(
+            "policy/claude-haiku",
+            "anthropic/claude-sonnet-4-5",
+            "policy/anthropic-best",
+            "policy/dev-auto-claude",
+            "vertex/claude-haiku-5-5@eu",
+        )
+    val messagesOff =
+        ChatModelFactory(
+            ObservationRegistry.NOOP,
+            AnthropicProperties(promptCachingEnabled = true),
+            requestyMessages = RequestyMessagesProperties(enabled = false),
+        )
+
+    claudeModels.forEach { modelName ->
         listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
-            "Requesty keeps chat completions for $modelName with the $ttl prompt cache" {
-                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiChatModel::class
+            "Requesty uses the Messages API for $modelName with the $ttl prompt cache" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe MessagesWireFormat::class
             }
+
+            "Requesty goes back to chat completions for $modelName with the $ttl prompt cache when the Messages API is off" {
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl, using = messagesOff) shouldBe OpenAiChatModel::class
+            }
+        }
+    }
+
+    "the Messages API gets the prompt cache choice of the user" {
+        val model = factory.createChatModel(AiApiType.OpenAI, requesty, "key", "policy/claude-haiku", promptCacheTtl = PromptCacheTtl.EXTENDED)
+
+        val body = (model as HttpChatModel).wire.body(listOf(UserMessage("Hello")), OpenAiChatOptions.builder().model("m").build(), emptyList(), false, true)
+
+        body.at("/messages/0/content/0/cache_control/ttl").asText() shouldBe "1h"
+    }
+
+    mapOf(
+        "https://api.openai.com" to ResponsesWireFormat::class,
+        "https://llm.example.com" to OpenAiChatModel::class,
+    ).forEach { (baseUrl, expected) ->
+        "Claude model names at $baseUrl are unaffected by the Messages API" {
+            claudeModels.forEach { modelName ->
+                apiUsed(baseUrl, modelName = modelName) shouldBe expected
+                apiUsed(baseUrl, modelName = modelName, using = messagesOff) shouldBe expected
+            }
+        }
+    }
+
+    "Anthropic providers keep the Spring AI Anthropic model, whatever the Messages API setting" {
+        listOf(factory, messagesOff).forEach { using ->
+            apiUsed(requesty, AiApiType.Anthropic, modelName = "claude-sonnet-4-5", using = using) shouldBe AnthropicChatModel::class
         }
     }
 
@@ -213,7 +256,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
         }
     }
 
-    "a Claude-backed policy added to the model pattern stays on chat completions via Requesty" {
+    "a Claude-backed policy added to the model pattern uses the Messages API via Requesty" {
         val custom =
             ChatModelFactory(
                 ObservationRegistry.NOOP,
@@ -221,7 +264,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
                 requestyPromptCache = RequestyPromptCacheProperties("(?i)claude|anthropic|^policy/sonnet-with-fallback$"),
             )
 
-        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe OpenAiChatModel::class
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe MessagesWireFormat::class
         apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe ResponsesWireFormat::class
     }
 

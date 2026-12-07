@@ -67,6 +67,7 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.usage.enabled", "LLM usage accounting and the run-cost guard"),
         property("agentos.anthropic.prompt-caching-enabled", "Anthropic prompt caching"),
         property("agentos.openai.responses.enabled", "Responses API for OpenAI and Requesty models"),
+        property("agentos.requesty.messages.enabled", "Messages API for Claude models via Requesty"),
         property("agentos.personal-namespace.enabled", "A private namespace for every user"),
         property("agentos.defaults.coday-agent.enabled", "A 'Coday' agent in every personal namespace"),
         property("agentos.defaults.searcher-agent.enabled", "A read-only 'Searcher' sub-agent in every personal namespace"),
