@@ -38,9 +38,10 @@ below, including a link to the full conversation in the AgentOS UI for agent run
 
 `agentos-model.mjs` also works as a grader (`defaultTest.options.provider`) for `llm-rubric`,
 `factuality`, … Only providers of type `OpenAI` (including gateways such as Requesty) and `vLLM` are
-supported. The request has the shape AgentOS gives it. Resolution differs from an agent run in three
-ways: an unknown alias is an error instead of falling back to `default`, user-global models are not
-visible, and the user's provider overlays are not applied.
+supported. The request is a chat completion with the options AgentOS sends, whereas AgentOS itself calls
+OpenAI and Requesty through the Responses API. Resolution differs from an agent run in three ways: an
+unknown alias is an error instead of falling back to `default`, user-global models are not visible, and
+the user's provider overlays are not applied.
 
 ## Cost: two sources
 
