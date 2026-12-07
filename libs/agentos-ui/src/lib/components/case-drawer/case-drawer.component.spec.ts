@@ -639,12 +639,14 @@ describe('CaseDrawerComponent', () => {
     it('offers a sub-case action by default, and none without canCreate', () => {
       const ref = makeComponentRef([OWN])
       render(ref)
-      expect(host(ref).querySelector('button[title="Create sub-case"]')).not.toBeNull()
+      expect(ref.instance['menuItemsFor'](ref.instance['rootItems']()[0]!).map((item) => item.key)).toContain('subCase')
 
       ref.setInput('canCreate', false)
       render(ref)
 
-      expect(host(ref).querySelector('button[title="Create sub-case"]')).toBeNull()
+      expect(ref.instance['menuItemsFor'](ref.instance['rootItems']()[0]!).map((item) => item.key)).not.toContain(
+        'subCase'
+      )
       expect(ref.instance['rootItems']()[0]!.canCreateSubCase).toBe(false)
     })
 

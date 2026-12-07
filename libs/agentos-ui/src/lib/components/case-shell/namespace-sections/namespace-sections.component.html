@@ -107,6 +107,7 @@
               [workspaces]="section.workspaces"
               [activeCaseId]="activeCaseId()"
               [compact]="false"
+              [canCreate]="canCreate()"
               [filterQuery]="drawerQuery(section)"
               [unreadCaseIds]="unreadCaseIds()"
               (caseSelected)="emit({ kind: 'select-case', namespaceId: section.namespace.id, caseId: $event })"
@@ -140,9 +141,52 @@
       }
     </section>
   } @empty {
-    @if (filtering()) {
+    @if (filtering() && !sharedSectionVisible()) {
       <p class="namespace-sections__empty" role="status">{{ searching() ? 'Searching…' : 'No case matches' }}</p>
     }
+  }
+  @if (sharedSectionVisible()) {
+    @if (!filtering() && visibleSections().length > 0) {
+      <div class="namespace-sections__sep" aria-hidden="true"></div>
+    }
+    <section
+      class="namespace-section namespace-section--shared"
+      [class.namespace-section--active]="sharedView()"
+      [class.namespace-section--expanded]="true"
+    >
+      <div class="namespace-section__header">
+        <button
+          type="button"
+          class="namespace-section__toggle"
+          aria-expanded="true"
+          [attr.aria-current]="sharedView() ? 'true' : null"
+          [title]="sharedLabel"
+          (click)="emit({ kind: 'select-shared-view' })"
+        >
+          <span class="material-icons namespace-section__chevron" aria-hidden="true">expand_more</span>
+          <span class="namespace-section__mark" aria-hidden="true">
+            <span class="material-icons">folder_shared</span>
+          </span>
+          <span class="namespace-section__name">{{ sharedLabel }}</span>
+          <span class="namespace-section__count">{{ sharedRootCount() }}</span>
+        </button>
+      </div>
+      <div class="namespace-section__body" role="group" [attr.aria-label]="sharedLabel">
+        <agentos-case-drawer
+          [cases]="sharedCases()"
+          [activeCaseId]="activeCaseId()"
+          [compact]="false"
+          [filterQuery]="sharedDrawerQuery()"
+          [canCreate]="false"
+          [unreadCaseIds]="unreadCaseIds()"
+          (caseSelected)="emit({ kind: 'select-shared-case', caseId: $event })"
+          (starToggled)="emit({ kind: 'star-shared-case', caseId: $event.id, starred: $event.starred })"
+          (renameRequested)="emit({ kind: 'rename-shared-case', caseId: $event.id, title: $event.title })"
+          (deleteRequested)="emit({ kind: 'delete-shared-case', caseId: $event })"
+          (killRequested)="emit({ kind: 'kill-shared-case', caseId: $event })"
+        />
+      </div>
+    </section>
   }
   @if (searching() && filtering() && visibleSections().length > 0) {
     <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>

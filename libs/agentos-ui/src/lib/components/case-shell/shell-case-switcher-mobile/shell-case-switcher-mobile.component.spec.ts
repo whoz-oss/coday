@@ -2,11 +2,10 @@ import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { By } from '@angular/platform-browser'
 import { provideRouter } from '@angular/router'
-import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { Case } from '@whoz-oss/agentos-api-client'
 import { CompanionNavigationService } from '../../../services/companion-navigation.service'
 import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
-import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile.component'
 
 /** A case modified [minutesAgo] minutes ago, so every case of a test falls in the same day group. */
@@ -74,65 +73,13 @@ describe('ShellCaseSwitcherMobileComponent', () => {
   })
 
   describe('header', () => {
-    const namespace = (id: string, name: string): NamespaceListItem => ({ id, name }) as NamespaceListItem
-
-    it('holds the namespace picker, the notification bell and the close button', () => {
+    it('holds the drawer title and close button', () => {
       const fixture = mount([makeCase('a')])
-      fixture.componentRef.setInput('selectedNamespace', namespace('ns-1', 'Acme'))
-      fixture.detectChanges()
 
       const header = root(fixture).querySelector('.mobile-drawer__header')!
-      expect(header.querySelector('.mobile-drawer__ns-name')?.textContent?.trim()).toBe('Acme')
-      expect(header.querySelector('.mobile-drawer__ns-mark')?.textContent?.trim()).toBe('A')
-      expect(header.querySelector('agentos-notification-bell')).not.toBeNull()
+      expect(header.querySelector('.mobile-drawer__header-title')?.textContent?.trim()).toBe('Cases')
       expect(header.querySelector('.mobile-drawer__close-btn')).not.toBeNull()
-    })
-
-    it('asks the shell to toggle the namespace menu when the picker is clicked', () => {
-      const fixture = mount([makeCase('a')])
-      const toggles: MouseEvent[] = []
-      fixture.componentInstance.nsMenuToggled.subscribe((event) => toggles.push(event))
-
-      root(fixture).querySelector<HTMLButtonElement>('.mobile-drawer__ns-btn')!.click()
-
-      expect(toggles).toHaveLength(1)
-    })
-
-    it('shows the namespace menu while it is open, and re-emits its choices', () => {
-      const fixture = mount([makeCase('a')])
-      const acme = namespace('ns-1', 'Acme')
-      fixture.componentRef.setInput('namespaces', [acme, namespace('ns-2', 'Beta')])
-      fixture.componentRef.setInput('selectedNamespace', acme)
-      expect(root(fixture).querySelector('agentos-namespace-menu')).toBeNull()
-
-      fixture.componentRef.setInput('nsMenuOpen', true)
-      fixture.detectChanges()
-
-      const menu = fixture.debugElement.query(By.directive(NamespaceMenuComponent))
-      expect(menu).not.toBeNull()
-      const selected: NamespaceListItem[] = []
-      const closed: Event[] = []
-      fixture.componentInstance.namespaceSelected.subscribe((ns) => selected.push(ns))
-      fixture.componentInstance.nsMenuClosed.subscribe((event) => closed.push(event))
-
-      const beta = namespace('ns-2', 'Beta')
-      ;(menu.componentInstance as NamespaceMenuComponent).namespaceSelected.emit(beta)
-      ;(menu.componentInstance as NamespaceMenuComponent).closeRequested.emit()
-
-      expect(selected).toEqual([beta])
-      expect(closed).toHaveLength(1)
-    })
-
-    it('closes the namespace menu from its backdrop', () => {
-      const fixture = mount([makeCase('a')])
-      fixture.componentRef.setInput('nsMenuOpen', true)
-      fixture.detectChanges()
-      const closed: Event[] = []
-      fixture.componentInstance.nsMenuClosed.subscribe((event) => closed.push(event))
-
-      root(fixture).querySelector<HTMLElement>('.mobile-drawer__ns-backdrop')!.click()
-
-      expect(closed).toHaveLength(1)
+      expect(header.querySelector('agentos-notification-bell')).toBeNull()
     })
   })
 
@@ -245,13 +192,15 @@ describe('ShellCaseSwitcherMobileComponent', () => {
 
   it('offers a sub-case action unless the shell takes the right to create away ("Shared with me")', () => {
     const fixture = mount([{ ...makeCase('a'), role: 'ADMIN' } as unknown as Case])
-    expect(root(fixture).querySelector('button[title="Create sub-case"]')).not.toBeNull()
+    const drawer = drawerOf(fixture)
+    const node = drawer['rootItems']()[0]!
+    expect(drawer['menuItemsFor'](node).map((item) => item.key)).toContain('subCase')
 
     fixture.componentRef.setInput('canCreate', false)
     fixture.detectChanges()
 
-    expect(drawerOf(fixture).canCreate()).toBe(false)
-    expect(root(fixture).querySelector('button[title="Create sub-case"]')).toBeNull()
+    expect(drawer.canCreate()).toBe(false)
+    expect(drawer['menuItemsFor'](drawer['rootItems']()[0]!).map((item) => item.key)).not.toContain('subCase')
   })
 
   it('re-emits every action of the shared drawer on its own outputs', () => {

@@ -413,13 +413,34 @@ export class CaseDrawerComponent {
 
   /** Entries of the kebab menu of a row, in display order. */
   protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
-    return this.rowActions(node).menu.flatMap((action) => MENU_ITEMS[action] ?? [])
+    const items: KebabMenuItem[] = []
+    let separatorAdded = false
+    for (const action of this.rowActions(node).menu) {
+      if (this.mobile() && !separatorAdded && (action === 'stop' || action === 'delete') && items.length > 0) {
+        items.push({ key: 'sep', label: '', variant: 'separator' })
+        separatorAdded = true
+      }
+      if (action === 'star') {
+        items.push({
+          key: 'star',
+          label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
+          icon: 'star',
+          track: 'CaseDrawer-star',
+        })
+      } else if (MENU_ITEMS[action]) {
+        items.push(MENU_ITEMS[action]!)
+      }
+    }
+    return items
   }
 
   protected onMenuAction(node: CaseTreeItem, action: string): void {
     switch (action) {
       case 'subCase':
         if (node.canCreateSubCase) this.subCaseCreateRequested.emit(node.id)
+        break
+      case 'star':
+        if (this.mobile() && node.canStar) this.onStarToggled(node)
         break
       case 'rename':
         // Not started here: the menu gives the focus back to its trigger when it closes, which would
@@ -490,8 +511,8 @@ export interface CaseRowActions {
  * What a case row offers, from the caller's rights and the case status. The status only decides where Stop goes
  * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
  *
- * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: only the star in
- * the bar, every other action in the menu.
+ * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action is
+ * in the menu.
  */
 export function caseRowActions(
   node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
@@ -505,13 +526,14 @@ export function caseRowActions(
 
   const bar: CaseRowAction[] = []
   const menu: CaseRowAction[] = []
-  if (node.canStar) bar.push('star')
   if (mobile) {
     if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canStar) menu.push('star')
     if (node.canRename) menu.push('rename')
     if (canStop) menu.push('stop')
     if (node.canDelete) menu.push('delete')
   } else {
+    if (node.canStar) bar.push('star')
     if (canStop && running) bar.push('stop')
     if (node.canDelete) bar.push('delete')
     if (node.canCreateSubCase) menu.push('subCase')
@@ -574,11 +596,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(
-  cases: Case[],
-  canCreate = true,
-  unreadIds: ReadonlySet<string> = NO_UNREAD
-): CaseTreeItem[] {
+function buildTree(cases: Case[], canCreate = true, unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
