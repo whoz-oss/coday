@@ -141,6 +141,8 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical: signal(false),
+            showUsage: signal(true),
+            setShowUsage: jest.fn(),
             enterKeyBehavior: signal('send'),
           },
         },
@@ -374,7 +376,10 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
     it('shows each hand in a bar above the composer, with the agent and its reason', async () => {
       await openChat()
 
-      await pushHands([hand('QA-Architect', 'The retry path is untested'), hand('Architect', 'This breaks the contract')])
+      await pushHands([
+        hand('QA-Architect', 'The retry path is untested'),
+        hand('Architect', 'This breaks the contract'),
+      ])
 
       const bar = banner()!
       expect(hands()).toHaveLength(2)
@@ -414,7 +419,6 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
     it('forgets the hands when the stream drops, the next one starts with a snapshot', async () => {
       await openChat()
       await pushHands([hand()])
-
       ;(sources[sources.length - 1]!.onerror as () => void)()
       await settle()
 
@@ -487,10 +491,9 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       await settle()
 
       expect(component()['yieldingFloorAgent']()).toBe('QA-Architect')
-      expect(Array.from(root().querySelectorAll<HTMLButtonElement>('.case-chat__hand-action')).map((b) => b.disabled)).toEqual([
-        true,
-        true,
-      ])
+      expect(
+        Array.from(root().querySelectorAll<HTMLButtonElement>('.case-chat__hand-action')).map((b) => b.disabled)
+      ).toEqual([true, true])
       component()['yieldFloor'](hand('Architect'))
       expect(http.post).toHaveBeenCalledTimes(1)
 
@@ -576,10 +579,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
   describe('as a member without Case WRITE', () => {
     beforeEach(() => {
       canWriteCase.set(false)
-      members = [
-        ({ id: ME, email: `${ME}@example.com`, role: 'MEMBER', guest: false }) as MemberItem,
-        member('u-1'),
-      ]
+      members = [{ id: ME, email: `${ME}@example.com`, role: 'MEMBER', guest: false } as MemberItem, member('u-1')]
     })
 
     it('sees the hands but has neither Give the floor nor Dismiss: the server would answer 403', async () => {
@@ -764,12 +764,18 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
     it('leaves the messages around it as bubbles, each speaker starting its own group', async () => {
       await openChat()
 
-      component()['events'].set([ordinaryMessage(), floorMessage(ME, 'Benjamin'), { ...ordinaryMessage(), id: 'm-after' }])
+      component()['events'].set([
+        ordinaryMessage(),
+        floorMessage(ME, 'Benjamin'),
+        { ...ordinaryMessage(), id: 'm-after' },
+      ])
       await settle()
 
       expect(root().querySelectorAll('.case-chat__bubble')).toHaveLength(2)
       expect(root().querySelectorAll('.case-chat__handoff')).toHaveLength(1)
-      const kinds = component()['timeline']().map((item) => item.kind)
+      const kinds = component()
+        ['timeline']()
+        .map((item) => item.kind)
       expect(kinds).toEqual(['message', 'handoff', 'message'])
       // The message after the marker opens a group of its own: its author is named again.
       const after = component()['timeline']()[2]

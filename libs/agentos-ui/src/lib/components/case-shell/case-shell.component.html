@@ -1,25 +1,33 @@
 <div class="case-shell" [class.case-shell--user-avatar]="allNamespacesMode()">
   <!-- ═══ MOBILE TOP BAR ═══
        hamburger | {C} | NS picker | spacer | + New case
+       Only while no case is open: with a case, the case bar of the chat carries ☰ and (+), and the drawer carries the
+       namespace picker and the notification bell.
   -->
-  <agentos-shell-topbar-mobile
-    [selectedNamespace]="selectedNamespace()"
-    [namespaces]="namespaces()"
-    [nsMenuOpen]="nsMenuOpen()"
-    [canConfigureNamespace]="canConfigureNamespace()"
-    [newCaseDisabled]="isOnNewCaseComposer()"
-    (drawerToggled)="toggleMobileDrawer()"
-    (createRequested)="onMobileCreateCase()"
-    (namespaceSelected)="onNamespaceSelected($event)"
-    (namespaceStarToggled)="onNamespaceStarToggled($event)"
-    (nsMenuToggled)="toggleNsMenu($event)"
-    (nsMenuClosed)="closeNsMenu($event)"
-    (configureNamespaceRequested)="onConfigureNamespace()"
-  />
+  @if (!activeCaseId()) {
+    <agentos-shell-topbar-mobile
+      [selectedNamespace]="selectedNamespace()"
+      [namespaces]="namespaces()"
+      [nsMenuOpen]="nsMenuOpen()"
+      [canConfigureNamespace]="canConfigureNamespace()"
+      [newCaseDisabled]="isOnNewCaseComposer()"
+      (drawerToggled)="toggleMobileDrawer()"
+      (createRequested)="onMobileCreateCase()"
+      (namespaceSelected)="onNamespaceSelected($event)"
+      (namespaceStarToggled)="onNamespaceStarToggled($event)"
+      (nsMenuToggled)="toggleNsMenu($event)"
+      (nsMenuClosed)="closeNsMenu($event)"
+      (configureNamespaceRequested)="onConfigureNamespace()"
+    />
+  }
 
   <!-- ═══ MOBILE CASE DRAWER (overlay slide-in) ═══ -->
   <agentos-shell-case-switcher-mobile
     [open]="mobileDrawerOpen()"
+    [selectedNamespace]="selectedNamespace()"
+    [namespaces]="namespaces()"
+    [nsMenuOpen]="nsMenuOpen()"
+    [canConfigureNamespace]="canConfigureNamespace()"
     [cases]="cases()"
     [workspaces]="workspaceService.byRoot()"
     [activeCaseId]="activeCaseId()"
@@ -34,6 +42,11 @@
     [listMode]="effectiveListMode()"
     [unreadCaseIds]="unreadCaseIds()"
     (closed)="mobileDrawerOpen.set(false)"
+    (namespaceSelected)="onNamespaceSelected($event)"
+    (namespaceStarToggled)="onNamespaceStarToggled($event)"
+    (nsMenuToggled)="toggleNsMenu($event)"
+    (nsMenuClosed)="closeNsMenu($event)"
+    (configureNamespaceRequested)="onConfigureNamespace()"
     (listModeChanged)="onListModeChanged($event)"
     (caseSelected)="onMobileCaseSelect($event)"
     (subCaseCreateRequested)="onSubCaseCreateRequested($event)"
@@ -160,7 +173,11 @@
         <agentos-case-chat
           [showToolCallsOverride]="showToolCalls()"
           [canContinue]="canContinueActiveCase()"
+          [compactNav]="true"
+          [navUnread]="hasUnreadNotifications()"
           [shareOffer]="activeShareOffer()"
+          (navRequested)="toggleMobileDrawer()"
+          (createRequested)="onMobileCreateCase()"
           (shareOfferClosed)="onShareOfferClosed()"
           (starToggled)="onStarToggled($event)"
           (deleteRequested)="onDeleteRequested($event)"
