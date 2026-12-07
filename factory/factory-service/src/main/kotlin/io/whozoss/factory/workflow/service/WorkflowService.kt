@@ -1603,7 +1603,7 @@ class WorkflowService(
         val repoRoot = if (choice == OutcomeTransitionService.CorrectionDecision.STOP) {
             ""
         } else {
-            requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the decision was not queued.")
+            requireRepoRoot(namespaceId, instance.runOwner() ?: actorId, "The namespace repository root could not be resolved; the decision was not queued.")
         }
         val ticket = (instance.instance["ticket"] as? String)
             ?: ((instance.instance["relations"] as? Map<*, *>)?.get("ticket") as? String)
@@ -1904,7 +1904,8 @@ class WorkflowService(
         }
         val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
         // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
-        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
+        // The rerun resolves its repository as the run owner when one is recorded, else as the requesting actor.
+        val repoRoot = requireRepoRoot(namespaceId, instance.runOwner() ?: actorId, "The namespace repository root could not be resolved; the retry was not queued.")
         val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
         val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
             .retryFailed(
@@ -2007,7 +2008,7 @@ class WorkflowService(
         codeRetryRefusal(instance, step, stepStates, evidence)?.let { (code, message) ->
             throw WorkflowException(code, message, statusCode = 409)
         }
-        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
+        val repoRoot = requireRepoRoot(namespaceId, instance.runOwner() ?: actorId, "The namespace repository root could not be resolved; the retry was not queued.")
         val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
         val durable = retryExecution?.execution?.get("retryOfExecutionId")
         val failure = checkNotNull(latestFailure(evidence, stepId, durable))
@@ -2249,17 +2250,14 @@ class WorkflowService(
                 refuse("ENVIRONMENT_REVISION_MISMATCH", predecessor.attemptId)
             }
         }
-        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
-        val rootStatus = agentOsExecutionAdapter?.caseStatus(root, actorId) ?: refuse("ROOT_STATUS_UNAVAILABLE", predecessor.attemptId)
-        if (rootStatus != "IDLE") refuse("ROOT_NOT_IDLE", predecessor.attemptId, rootStatus)
-        val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
-        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
         // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
         // The rerun resolves its repository as the run owner when one is recorded, else as the requesting actor.
         val runOwner = instance.runOwner() ?: actorId
         val repoRoot = requireRepoRoot(namespaceId, runOwner, "The namespace repository root could not be resolved; the retry was not queued.")
-        val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
-            .retryFailed(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
+        val rootStatus = agentOsExecutionAdapter?.caseStatus(root, runOwner) ?: refuse("ROOT_STATUS_UNAVAILABLE", predecessor.attemptId)
+        if (rootStatus != "IDLE") refuse("ROOT_NOT_IDLE", predecessor.attemptId, rootStatus)
+        val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
+        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
         val retry = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry is unavailable."))
             .retryFailedInSubCase(
                 scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId,
@@ -3328,3 +3326,4 @@ private fun HumanInteractionRecord.toJson(): Map<String, Any?> = buildMap {
         ).forEach { key -> payload[key]?.let { put(key, it) } }
     }
 }
+

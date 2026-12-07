@@ -10,10 +10,6 @@
 
 export interface Recurrence {
   days: Array<RecurrenceDaysEnum>
-  /**
-   * Interval length for MINUTE and HOUR units
-   */
-  every?: number | null
   interval: number
   timeUtc: string
   unit: RecurrenceUnitEnum

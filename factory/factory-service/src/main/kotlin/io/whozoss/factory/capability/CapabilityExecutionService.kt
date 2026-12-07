@@ -1990,18 +1990,12 @@ class CapabilityExecutionService(
     }
 
     /**
-     * Resolves the authenticated external user identity to relay to AgentOS as
-     * `X-External-User-Id` exclusively from the boundary-authenticated persisted
-     * controllerRequest. Body-supplied execution actors and old environment owners are not credentials.
+     * Resolves the authenticated external user identity to relay to AgentOS as `X-External-User-Id`:
+     * the run owner recorded at creation, else the boundary-authenticated `controllerRequest.actorId`.
+     * Body-supplied execution actors and old environment owners are never used.
      */
-    private fun resolveExternalUserId(scope: TenantScope, instance: WorkflowInstanceRecord?): String? {
-        if (instance != null) {
-            val controllerRequest = instance.instance["controllerRequest"] as? Map<*, *>
-            (controllerRequest?.get("actorId") as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        // No body-derived execution actor or legacy environment attribution fallback.
-        return null
-    }
+    private fun resolveExternalUserId(scope: TenantScope, instance: WorkflowInstanceRecord?): String? =
+        instance?.runOwner()
 
     /**
      * The projected step definitions of a workflow instance, reconstructed from
@@ -3305,3 +3299,4 @@ class CapabilityExecutionService(
         )
     }
 }
+

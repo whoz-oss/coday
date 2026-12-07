@@ -19,7 +19,6 @@ import {
   ScheduledPrompt,
   SchedulerEndType,
   SchedulerUnit,
-  isIntervalUnit,
 } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { catchError, forkJoin, of, Observable } from 'rxjs'
@@ -82,7 +81,6 @@ export class ScheduledPromptFormComponent implements OnInit {
       }),
       days: new FormControl<DayOfWeek[]>([], { nonNullable: true }),
       interval: new FormControl<number>(1, { nonNullable: true }),
-      every: new FormControl<number | null>(null),
       timeUtc: new FormControl<string>('09:00', {
         nonNullable: true,
         validators: [Validators.required, Validators.pattern(/^([01]\d|2[0-3]):[0-5]\d$/)],
@@ -115,7 +113,6 @@ export class ScheduledPromptFormComponent implements OnInit {
         endDateRequiredValidator,
         occurrenceCountRequiredValidator,
         daysRequiredForWeekValidator,
-        everyRequiredValidator,
         intervalRangeValidator,
       ],
     }
@@ -135,9 +132,6 @@ export class ScheduledPromptFormComponent implements OnInit {
   }
   protected get unitControl() {
     return this.form.controls.unit
-  }
-  protected get everyControl() {
-    return this.form.controls.every
   }
   protected get daysControl() {
     return this.form.controls.days
@@ -208,7 +202,6 @@ export class ScheduledPromptFormComponent implements OnInit {
   )
   private readonly endTypeSignal = toSignal(this.endTypeControl.valueChanges.pipe(startWith(this.endTypeControl.value)))
 
-  protected readonly isInterval = computed(() => isIntervalUnit(this.unitSignal() ?? SchedulerUnit.WEEK))
   protected readonly showDayFilter = computed(() => this.unitSignal() === SchedulerUnit.WEEK)
   /** MINUTE, HOUR and DAY repeat every N units; WEEK and MONTH are always every 1. */
   protected readonly showInterval = computed(() => FIXED_PERIOD_UNITS.includes(this.unitSignal() as SchedulerUnit))
@@ -305,7 +298,6 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.promptContentControl.setValue(def.promptContent)
     this.unitControl.setValue(def.recurrence.unit)
     this.daysControl.setValue(def.recurrence.days ?? [])
-    this.everyControl.setValue(def.recurrence.every ?? null)
     if (def.recurrence.unit === SchedulerUnit.WEEK && this.daysControl.value.length === 0) {
       // Legacy weekly prompt saved without days: the scheduler fires on the start date's weekday.
       const startDay = dayOfWeekFromIsoDate(def.planning.startDate)
@@ -364,7 +356,6 @@ export class ScheduledPromptFormComponent implements OnInit {
         days: this.unitControl.value === SchedulerUnit.WEEK ? this.daysControl.value : [],
         interval: this.showInterval() ? this.intervalControl.value : 1,
         timeUtc: this.timeUtcControl.value,
-        every: isIntervalUnit(this.unitControl.value) ? this.everyControl.value : null,
       },
       planning: {
         startDate: this.startDateControl.value,
@@ -422,15 +413,6 @@ function endDateRequiredValidator(group: AbstractControl): ValidationErrors | nu
   const endDate = group.get('endDate')?.value as string | null | undefined
   if (endType === SchedulerEndType.ON_DATE && !endDate) {
     return { endDateRequired: true }
-  }
-  return null
-}
-
-function everyRequiredValidator(group: AbstractControl): ValidationErrors | null {
-  const unit = group.get('unit')?.value as SchedulerUnit | undefined
-  const every = group.get('every')?.value as number | null | undefined
-  if (unit && isIntervalUnit(unit) && (every == null || every < 1 || !Number.isInteger(every))) {
-    return { everyRequired: true }
   }
   return null
 }

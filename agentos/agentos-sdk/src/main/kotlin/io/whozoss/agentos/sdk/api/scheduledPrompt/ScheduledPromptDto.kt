@@ -48,8 +48,6 @@ enum class SchedulerEndType {
  * [days] is an optional filter on days of the week (Java [DayOfWeek]); only applies
  * to WEEK — ignored for the other units. An empty list means no day filter (fires on the same
  * day-of-week as startDate every week).
- * [every] minutes or hours, on a grid anchored at `startDate@timeUtc`. It must be absent (or 1)
- * for WEEK and MONTH.
  * [interval] is the number of units between two runs (see its own KDoc for the bounds).
  * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson. For MINUTE, HOUR and
  * DAY it is the time of the first run on startDate.
@@ -64,9 +62,6 @@ data class RecurrenceDto(
     @field:NotNull(message = "timeUtc must not be null")
     @field:JsonFormat(pattern = "HH:mm")
     val timeUtc: LocalTime,
-    @field:Positive(message = "every must be > 0")
-    @field:Schema(types = ["integer", "null"], description = "Interval length for MINUTE and HOUR units")
-    val every: Int? = null,
 ) {
     @get:AssertTrue(message = "interval must be 1-59 for MINUTE, 1-23 for HOUR, 1-31 for DAY and 1 for WEEK or MONTH")
     @get:JsonIgnore
