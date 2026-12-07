@@ -25,7 +25,12 @@ class CasePluginConfigurationUnitSpec :
             ToolContext(namespaceId = namespaceId, userId = user, userExternalId = null, caseEvents = emptyList())
 
         fun configuration(caseToolService: CaseToolService) =
-            CasePluginConfiguration(caseToolService, mockk<CaseStarterService>(), mockk<CaseSharingService>())
+            CasePluginConfiguration(
+                caseToolService,
+                mockk<CaseStarterService>(),
+                mockk<CaseSharingService>(),
+                mockk<CaseHistoryService>(),
+            )
 
         "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
             val caseId = UUID.randomUUID()
@@ -73,8 +78,12 @@ class CasePluginConfigurationUnitSpec :
             val caseSharingService = mockk<CaseSharingService>()
             every { caseSharingService.share(any()) } returns emptyList()
             val plugin =
-                CasePluginConfiguration(mockk<CaseToolService>(), mockk<CaseStarterService>(), caseSharingService)
-                    .caseToolPlugin() as CaseToolPlugin
+                CasePluginConfiguration(
+                    mockk<CaseToolService>(),
+                    mockk<CaseStarterService>(),
+                    caseSharingService,
+                    mockk<CaseHistoryService>(),
+                ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val shareCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ShareCaseTool>().single()
 
@@ -88,7 +97,25 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseSharingService.share(match { it.caseId == caseId && it.callerUserId == userId }) }
         }
 
-        "the plugin it produces is the CASE integration, with its seven tools" {
+        "ListCases lists through the CaseHistoryService of the configuration, for the user and the namespace of the ToolContext" {
+            val caseHistoryService = mockk<CaseHistoryService>()
+            every { caseHistoryService.listCases(any(), any(), any(), any(), any(), any()) } returns CaseListing(emptyList(), 0)
+            val plugin =
+                CasePluginConfiguration(
+                    mockk<CaseToolService>(),
+                    mockk<CaseStarterService>(),
+                    mockk<CaseSharingService>(),
+                    caseHistoryService,
+                ).caseToolPlugin() as CaseToolPlugin
+            val ctx = context(userId)
+            val listCases = plugin.provideTools(config = null, context = ctx).filterIsInstance<ListCasesTool>().single()
+
+            listCases.execute(ListCasesTool.Input(), ctx).success shouldBe true
+
+            verify(exactly = 1) { caseHistoryService.listCases(userId, namespaceId, any(), any(), any(), any()) }
+        }
+
+        "the plugin it produces is the CASE integration, with its nine tools" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -101,6 +128,8 @@ class CasePluginConfigurationUnitSpec :
                     "ClearContext",
                     "CompactContext",
                     "CurrentCase",
+                    "ListCases",
+                    "SearchCases",
                 )
         }
     })

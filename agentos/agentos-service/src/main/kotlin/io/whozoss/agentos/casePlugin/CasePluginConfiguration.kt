@@ -6,7 +6,8 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
- * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext` and `CurrentCase`).
+ * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`,
+ * `ListCases` and `SearchCases`).
  * The two context tools and `CurrentCase` are stateless and need no service.
  *
  * Declared in a dedicated `@Configuration` class (mirroring
@@ -23,12 +24,15 @@ import org.springframework.context.annotation.Configuration
  *   proxy.
  * - [CaseSharingService]: the share side (`ShareCase`). Like [CaseToolService], it injects repositories rather than
  *   `CaseService`.
+ * - [CaseHistoryService]: the past cases (`ListCases`, `SearchCases`). Like [CaseToolService], it injects
+ *   repositories and services rather than `CaseService`.
  */
 @Configuration
 class CasePluginConfiguration(
     private val caseToolService: CaseToolService,
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
+    private val caseHistoryService: CaseHistoryService,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
@@ -36,5 +40,6 @@ class CasePluginConfiguration(
             caseEventsLoader = caseToolService::findCaseEvents,
             caseStarterService = caseStarterService,
             caseSharingService = caseSharingService,
+            caseHistoryService = caseHistoryService,
         )
 }

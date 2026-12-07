@@ -11,6 +11,10 @@ integrations:
   GITHUB:
     - gh
   GIT:
+  CASE:
+    - ListCases
+    - SearchCases
+    - ReadCase
   ATLASSIAN_JIRA:
   ATLASSIAN_CONFLUENCE:
     - getSpaces
