@@ -38,6 +38,7 @@ class InMemoryNotificationRepository : NotificationRepository {
     ) = notifications.values.filter { n ->
         n.recipientUserId == userId &&
             n.expiresAt.isAfter(now) &&
+            n.deletedAt == null &&
             deliveries.values.any {
                 it.notificationId == n.id &&
                     it.channelId == NotificationIds.IN_APP &&
@@ -113,6 +114,16 @@ class InMemoryNotificationRepository : NotificationRepository {
         val unread = visible(userId, now).filter { it.readAt == null }
         unread.forEach { notifications[it.id] = it.copy(readAt = now) }
         return unread.size
+    }
+
+    override fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID> {
+        val targets = visible(userId, now).filter { it.id in ids }
+        targets.forEach { notifications[it.id] = it.copy(deletedAt = now) }
+        return targets.map { it.id }
     }
 
     override fun deleteExpired(

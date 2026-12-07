@@ -1,0 +1,4 @@
+// Width at or below which the shell switches to its phone layout: mobile top bar, ☰ drawer, single case bar.
+// Keep in sync with MOBILE_SHELL_QUERY in layout-breakpoints.ts.
+// Use: @use '<relative path>/layout/breakpoints' as bp;  then  @media #{bp.$mobile-shell-query} { … }
+$mobile-shell-query: '(max-width: 900px)';

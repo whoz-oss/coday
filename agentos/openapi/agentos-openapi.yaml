@@ -3697,6 +3697,25 @@ paths:
       summary: "The caller's inbox: unread first, then newest first"
       tags:
       - notifications
+  /api/notifications/inbox/delete:
+    post:
+      operationId: deleteNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationDeleteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDeleteResult"
+          description: OK
+      summary: Deletes notifications of the caller; ids of anyone else are ignored
+      tags:
+      - notifications
   /api/notifications/inbox/read-all:
     post:
       operationId: markAllNotificationsRead
@@ -7732,6 +7751,24 @@ components:
       - code
       - field
       - message
+    NotificationDeleteRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - ids
+    NotificationDeleteResult:
+      type: object
+      properties:
+        deleted:
+          type: integer
+          format: int32
+      required:
+      - deleted
     NotificationEntity:
       type: object
       properties:

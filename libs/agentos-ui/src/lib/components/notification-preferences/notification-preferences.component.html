@@ -9,12 +9,10 @@
     <p class="ds-hint">Loading…</p>
   } @else if (catalog()) {
     @for (category of categories(); track category.id) {
-      <ds-group [heading]="category.title">
+      <ds-group [heading]="heading(category)">
         @if (category.subgroup) {
           <span class="ds-micro">{{ category.subgroup }}</span>
         }
-        <p class="ds-hint">{{ category.description }}</p>
-        <p class="ds-hint">{{ policySentence(category) }}</p>
 
         <div class="settings-table__wrap">
           <table dsTable role="table">

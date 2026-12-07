@@ -6,9 +6,9 @@ import java.util.UUID
 /**
  * Persistence of notifications and their deliveries.
  *
- * Every read made for a user is keyed on that user, leaves out what expired, and lists only the notifications whose
- * in-app delivery was accepted. [findByIdempotencyKey] is the exception: idempotency must see a notification even when
- * it is not shown.
+ * Every read made for a user is keyed on that user, leaves out what expired or was deleted by the user, and lists only
+ * the notifications whose in-app delivery was accepted. [findByIdempotencyKey] is the exception: idempotency must see a
+ * notification even when it is not shown or was deleted.
  */
 interface NotificationRepository {
     fun findByIdempotencyKey(
@@ -69,6 +69,13 @@ interface NotificationRepository {
         userId: UUID,
         now: Instant,
     ): Int
+
+    /** Marks deleted the caller's notifications among [ids] that are visible in the inbox; returns the ids actually deleted. */
+    fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID>
 
     /** Deletes up to [batch] expired notifications and their deliveries. */
     fun deleteExpired(

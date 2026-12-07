@@ -155,6 +155,8 @@ model/notification-channel-update-request.ts
 model/notification-channel.ts
 model/notification-configuration-error.ts
 model/notification-configuration-field-error.ts
+model/notification-delete-request.ts
+model/notification-delete-result.ts
 model/notification-entity.ts
 model/notification-item.ts
 model/notification-mark-all-read.ts

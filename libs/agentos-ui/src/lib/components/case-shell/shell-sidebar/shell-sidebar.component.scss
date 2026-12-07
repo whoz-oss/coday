@@ -1,9 +1,10 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../../layout/breakpoints' as bp;
 
 :host {
   display: contents;
 
-  @media (max-width: 900px) {
+  @media #{bp.$mobile-shell-query} {
     display: none !important;
   }
 }

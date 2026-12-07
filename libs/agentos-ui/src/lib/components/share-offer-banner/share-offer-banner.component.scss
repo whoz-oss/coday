@@ -1,0 +1,73 @@
+:host {
+  display: block;
+  flex: none;
+}
+
+// A slim bar under the case header, in the look of the notice bars of the chat: informative, not a dialog.
+.share-offer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-divider);
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg));
+  color: var(--color-text);
+
+  &__icon {
+    flex: none;
+    font-size: 18px;
+    color: var(--color-accent-700);
+  }
+
+  &__text {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  &__actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
+  }
+
+  &__btn {
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md, 0);
+    font-family: var(--font-heading);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+
+    &--primary {
+      background: var(--color-accent);
+      color: var(--color-text-inverse);
+
+      &:hover {
+        opacity: 0.9;
+      }
+    }
+
+    &--secondary {
+      background: transparent;
+      border-color: var(--color-divider);
+      color: var(--color-text);
+
+      &:hover {
+        background: var(--color-bg-hover);
+      }
+    }
+  }
+}
