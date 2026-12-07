@@ -1123,6 +1123,31 @@ class CaseControllerSpec :
         }
 
         // -------------------------------------------------------------------------
+        // deleteMessage — DELETE /api/cases/{caseId}/messages/{eventId}
+        // -------------------------------------------------------------------------
+
+        "deleteMessage delegates to the service with the current user as actor" {
+            val caseId = UUID.randomUUID()
+            val eventId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.deleteMessage(caseId, eventId, callerId.toString()) } returns listOf(eventId)
+
+            controller.deleteMessage(caseId, eventId)
+
+            verify(exactly = 1) { caseService.deleteMessage(caseId, eventId, callerId.toString()) }
+        }
+
+        "deleteMessage lets the refusals of the service through" {
+            val caseId = UUID.randomUUID()
+            val eventId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.deleteMessage(caseId, eventId, callerId.toString()) } throws
+                AccessDeniedException("Only the author of a message can delete it")
+
+            shouldThrow<AccessDeniedException> { controller.deleteMessage(caseId, eventId) }
+        }
+
+        // -------------------------------------------------------------------------
         // getById
         // -------------------------------------------------------------------------
 

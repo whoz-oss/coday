@@ -45,6 +45,7 @@ enum class CaseEventType(
     CASE_UPDATED("CaseUpdatedEvent"),
     SUB_CASE_STARTED("SubCaseStartedEvent"),
     SUB_CASE_FINISHED("SubCaseFinishedEvent"),
+    MESSAGE_DELETED("MessageDeletedEvent"),
     ;
 
     fun isFirstLevel(): Boolean = this in listOf(MESSAGE, QUESTION, ANSWER)
@@ -90,6 +91,7 @@ enum class CaseEventType(
     JsonSubTypes.Type(value = CaseUpdatedEvent::class, name = "CaseUpdatedEvent"),
     JsonSubTypes.Type(value = SubCaseStartedEvent::class, name = "SubCaseStartedEvent"),
     JsonSubTypes.Type(value = SubCaseFinishedEvent::class, name = "SubCaseFinishedEvent"),
+    JsonSubTypes.Type(value = MessageDeletedEvent::class, name = "MessageDeletedEvent"),
 )
 sealed interface CaseEvent : Entity {
     val namespaceId: UUID
@@ -144,8 +146,21 @@ data class ErrorEvent(
     override val caseId: UUID,
     override val timestamp: Instant = Instant.now(),
     val message: String,
+    /** Machine code of the failure, one of [ErrorEventCodes]; null for a free-text error. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val errorCode: String? = null,
+    /** HTTP status returned by the provider when known. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val httpStatus: Int? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.ERROR
+}
+
+/** Stable string values of [ErrorEvent.errorCode], extensible without breaking consumers. */
+object ErrorEventCodes {
+    const val CONTEXT_TOO_LARGE = "CONTEXT_TOO_LARGE"
+    const val PROVIDER_CLIENT_ERROR = "PROVIDER_CLIENT_ERROR"
+    const val PROVIDER_SERVER_ERROR = "PROVIDER_SERVER_ERROR"
 }
 
 /**
@@ -262,6 +277,11 @@ data class MessageEvent(
  * phases. Null when the tool has no enrichment phases (the common case), so that
  * existing [ToolRequestEvent] construction sites that do not pass this parameter
  * continue to work without change.
+ *
+ * [roundId], [roundText], [providerCallId] and [agentId] record which model response requested the call, so that a
+ * later turn replays the conversation exactly as the model saw it, and the provider finds the prefix it cached. They
+ * are null on events recorded before they existed, and for runtimes that do not record them: those calls are
+ * replayed as before.
  */
 data class ToolRequestEvent(
     override val metadata: EntityMetadata = EntityMetadata(),
@@ -273,6 +293,18 @@ data class ToolRequestEvent(
     val args: String?,
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val enrichmentPhases: List<EnrichmentPhaseTrace>? = null,
+    /** Identifies the model response that requested this call: the calls sharing it were requested together. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val roundId: String? = null,
+    /** The text of that response, before its tool calls. Set on the first call of the response only, when not empty. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val roundText: String? = null,
+    /** The id the model gave this call, which differs from [toolRequestId]. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val providerCallId: String? = null,
+    /** The agent whose model requested the call: [roundText] is that agent's own words, not another agent's. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val agentId: UUID? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_REQUEST
 }
@@ -568,4 +600,26 @@ data class CaseUpdatedEvent(
 ) : CaseEvent,
     TransientCaseEvent {
     override val type: CaseEventType = CaseEventType.CASE_UPDATED
+}
+
+/**
+ * Emitted when messages were hard-deleted from the case: clients drop these events from their timeline.
+ *
+ * Transient: the events are already physically removed from the store when it is emitted, and it is never replayed
+ * (a client that reconnects simply no longer receives the deleted events).
+ *
+ * @param messageId The message the user deleted.
+ * @param deletedEventIds Every event removed with it: the message itself, plus the events a deleted re-run had cut
+ *   out of the conversation, which would otherwise come back into it.
+ */
+data class MessageDeletedEvent(
+    override val metadata: EntityMetadata = EntityMetadata(),
+    override val namespaceId: UUID,
+    override val caseId: UUID,
+    override val timestamp: Instant = Instant.now(),
+    val messageId: UUID,
+    val deletedEventIds: List<UUID>,
+) : CaseEvent,
+    TransientCaseEvent {
+    override val type: CaseEventType = CaseEventType.MESSAGE_DELETED
 }

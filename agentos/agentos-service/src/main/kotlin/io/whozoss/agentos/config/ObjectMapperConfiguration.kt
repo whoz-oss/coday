@@ -88,6 +88,7 @@ class ObjectMapperConfiguration {
      * - [io.whozoss.agentos.agentConfig.AgentConfigController]
      * - [io.whozoss.agentos.integrationConfig.IntegrationConfigController]
      * - [io.whozoss.agentos.prompt.PromptController]
+     * - [io.whozoss.agentos.skill.SkillController]
      *
      * and by [io.whozoss.agentos.configFile.ConfigFileService], to compare a file with the database copy
      * that masks it.

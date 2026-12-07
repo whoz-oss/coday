@@ -226,7 +226,9 @@ agentos:
     # A declared token whose value is empty (the environment variable is not set) removes the integrations that
     # carry it from the run, with a warning, rather than handing the plugin a literal {{NAME}}. An undeclared
     # {{SOMETHING}} is plain text and left untouched. CASE_EXCHANGE, NAMESPACE_EXCHANGE and NAMESPACE_CONFIG_PATH
-    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories).
+    # are reserved and ignored with a warning (the first two are the case and namespace exchange directories, the
+    # last one is the configuration directory of the namespace; each of them is resolved on every run by its own
+    # customizer).
     #
     # Another entry can be added without editing this file, with the environment variable
     # AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_<NAME> (relaxed binding), e.g. AGENTOS_INTEGRATIONS_ENVIRONMENT_TOKENS_NAMESPACE_PATH=/data/ns,
@@ -282,7 +284,8 @@ agentos:
     # only has to name 'CASE' in its integrations to receive ReadCase, FreeCaseStarter (cases for the
     # current user) and FreeCaseStarterForUser (cases for a user it names, ADMIN of the namespace only),
     # and ShareCase (gives users of the namespace access to a case), ClearContext and CompactContext (stop
-    # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary).
+    # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
+    # CurrentCase (gives the ids of the current case and of its namespace).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the
@@ -358,6 +361,20 @@ agentos:
       # back to false later does NOT delete an already-created agent; disable or delete it through the API.
       # Override with env var: AGENTOS_DEFAULTS_CODAY_AGENT_ENABLED
       enabled: ${AGENTOS_DEFAULTS_CODAY_AGENT_ENABLED:true}
+    searcher-agent:
+      # Declare that every personal namespace should own a read-only agent named 'Searcher', the sub-agent
+      # that 'Coday' delegates its wide searches to, so the reading and the dead ends stay out of the
+      # conversation of the agent that delegated and only a compact report comes back. When true (shipped
+      # default), SearcherAgentSeeder creates it, as a namespace-scoped agent on the model alias BIG,
+      # when the namespace is provisioned and owns none, and the provisioner deploys it. Its integrations
+      # only list the tools that read and search the files of the conversation and the shared folder of
+      # the namespace, plus AGENTOS_CONFIG limited to 'read': it cannot change anything.
+      #
+      # Same semantics as coday-agent: EXISTENCE, not content (an agent named 'Searcher' that the
+      # namespace already owns is never rewritten) and create-only (setting this back to false does NOT
+      # delete an already-created agent).
+      # Override with env var: AGENTOS_DEFAULTS_SEARCHER_AGENT_ENABLED
+      enabled: ${AGENTOS_DEFAULTS_SEARCHER_AGENT_ENABLED:true}
   # Environment-level fallback agent name. Consulted when a namespace has no
   # defaultAgentName configured. The named agent must exist in the case's namespace.
   # Override with env var: AGENTOS_DEFAULTS_AGENT_NAME

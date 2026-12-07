@@ -169,6 +169,28 @@ class DurableAgentAttemptService(
         successor: DurableAgentAttempt,
         now: Instant = Instant.now(),
         afterTransferAndBind: (() -> Unit)? = null,
+    ): DurableAgentAttempt = registerTransferring(scope, predecessor, successor, now, afterTransferAndBind, ::requireSuccessorPreservesIdentity)
+
+    /**
+     * Registers the successor in a new sub-case of the predecessor's root. As for the classic retry, the
+     * occupation is transferred (never released) in the same transaction, leaving the predecessor untouched.
+     */
+    @Transactional
+    fun registerSubCaseRetryTransferringOccupancy(
+        scope: TenantScope,
+        predecessor: DurableAgentAttempt,
+        successor: DurableAgentAttempt,
+        now: Instant = Instant.now(),
+        afterTransferAndBind: (() -> Unit)? = null,
+    ): DurableAgentAttempt = registerTransferring(scope, predecessor, successor, now, afterTransferAndBind, ::requireSuccessorJoinsRootAsSubCase)
+
+    private fun registerTransferring(
+        scope: TenantScope,
+        predecessor: DurableAgentAttempt,
+        successor: DurableAgentAttempt,
+        now: Instant,
+        afterTransferAndBind: (() -> Unit)?,
+        guard: (DurableAgentAttempt, DurableAgentAttempt) -> Unit,
     ): DurableAgentAttempt {
         val handleParts = listOf(
             predecessor.occupancyResourceIdentity,
@@ -179,7 +201,7 @@ class DurableAgentAttemptService(
         if (handleParts.any { it != null } && !handleParts.all { it != null }) {
             throw WorktreeExecutionOccupancyStaleRelease("Attempt '${predecessor.attemptId}' has a partial worktree occupancy handle")
         }
-        requireSuccessorPreservesIdentity(predecessor, successor)
+        guard(predecessor, successor)
         val transfer = handleParts.all { it != null } && heldByPredecessor(scope, predecessor)
         if (transfer) {
             val expectedOwner = WorktreeExecutionOccupancyService.agentOwnerId(
@@ -208,6 +230,19 @@ class DurableAgentAttemptService(
             current.ownerKind == predecessor.occupancyOwnerKind &&
             current.ownerId == predecessor.occupancyOwnerId &&
             current.generation == predecessor.occupancyGeneration
+    }
+
+    private fun requireSuccessorJoinsRootAsSubCase(predecessor: DurableAgentAttempt, successor: DurableAgentAttempt) {
+        val root = predecessor.rootCaseId
+        if (successor.attemptId == predecessor.attemptId ||
+            successor.namespaceId != predecessor.namespaceId || successor.workflowId != predecessor.workflowId ||
+            successor.stepId != predecessor.stepId || successor.environmentRef != predecessor.environmentRef ||
+            successor.expectedEnvironmentRevision != predecessor.expectedEnvironmentRevision ||
+            root.isNullOrBlank() || successor.rootCaseId != root || successor.parentCaseId != root ||
+            successor.caseId == predecessor.caseId || successor.caseId == root
+        ) {
+            throw WorktreeExecutionOccupancyStaleRelease("Sub-case successor does not join the predecessor's root case")
+        }
     }
 
     private fun requireSuccessorPreservesIdentity(predecessor: DurableAgentAttempt, successor: DurableAgentAttempt) {

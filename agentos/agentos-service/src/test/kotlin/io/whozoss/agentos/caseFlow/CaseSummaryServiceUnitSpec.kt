@@ -260,6 +260,32 @@ class CaseSummaryServiceUnitSpec :
             text shouldContain "Agent: Done, step one finished"
         }
 
+        "keeps the text of a message before its comments, and only the start of a long passage" {
+            val case = makeCase()
+            val passage = "step three ".repeat(300)
+            val commented =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    actor = userActor,
+                    content =
+                        listOf(
+                            MessageContent.Annotation(
+                                eventId = UUID.randomUUID(),
+                                quote = passage,
+                                comment = "too\nvague",
+                            ),
+                            MessageContent.Text("Rewrite step 3 in French"),
+                        ),
+                )
+
+            val transcript = CaseSummaryService.buildTranscript(null, listOf(commented))!!
+
+            transcript shouldContain "User: Rewrite step 3 in French (comment on \"step three step three"
+            transcript shouldContain "…\": too vague)"
+            transcript.lines().size shouldBe 1
+        }
+
         "keeps only the last messages" {
             val case = makeCase()
             val events = (1..20).map { message("message-$it", case.id) }

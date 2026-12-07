@@ -1,3 +1,14 @@
+@if (annotations().length > 0) {
+  <!-- The comments of the message, kept as they are by a re-run: not editable here. -->
+  <ul class="message-editor__annotations" aria-label="Comments on passages, kept by the re-run">
+    @for (annotation of annotations(); track $index) {
+      <li class="message-editor__annotation">
+        <span class="message-editor__annotation-quote">{{ annotation.quote }}</span>
+        <span class="message-editor__annotation-comment">{{ annotation.comment }}</span>
+      </li>
+    }
+  </ul>
+}
 <textarea
   #field
   class="message-editor__input"

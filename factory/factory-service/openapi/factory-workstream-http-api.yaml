@@ -7,7 +7,7 @@ info:
     Factory-issued JWT (optional when Factory runs in local security mode, FACTORY_SECURITY_MODE=local). Factory resolves the single AgentOS
     workstream from the explicit namespaceId within the authenticated organization. Every operation requires
     the namespaceId from the assignment. Only start_workflow initializes a missing mapping; reads and
-    request_agent_retry are lookup-only and return WORKFLOW_NOT_FOUND when unmapped. Other identifiers are
+    request_agent_retry and relaunch_workflow are lookup-only and return WORKFLOW_NOT_FOUND when unmapped. Other identifiers are
     references resolved inside that boundary. Human validations are answered in Factory only.
 servers:
   - url: https://factory.example.invalid
@@ -116,7 +116,7 @@ paths:
           required: true
           schema: { type: string, maxLength: 128 }
       responses:
-        '200': { description: 'Workflow state with steps, blockers, allowed actions and bounded attempts.' }
+        '200': { description: 'Workflow state with steps, blockers, retry and retry_in_sub_case actions, and bounded attempts.' }
   /api/factory/workstream-service/workflows/{workflowId}/attempts:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
@@ -161,21 +161,61 @@ paths:
           schema: { type: string, maxLength: 128 }
       responses:
         '200': { description: Pending human actions. }
-  /api/factory/workstream-service/workflows/{workflowId}/retries:
+  /api/factory/workstream-service/workflows/{workflowId}/relaunch:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
     post:
-      operationId: request_agent_retry
-      summary: Request a governed retry of a blocked step.
+      operationId: relaunch_workflow
+      summary: Relaunch a workflow as a new independent run.
       description: >-
-        Only opens a retry request that a human approves in Factory. A repeated call for the same step
-        returns the existing open request instead of opening another. Requires an existing namespace
-        mapping; never initializes a missing workstream (WORKFLOW_NOT_FOUND).
+        Inherits the pinned definition, ticket and launch inputs without modifying the source.
+        Omitted title and initialRequest are inherited; blank values clear them. Never initializes a mapping.
       parameters:
         - name: workflowId
           in: path
           required: true
           schema: { type: string, maxLength: 128 }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, maxLength: 200 }
+                initialRequest: { type: string, maxLength: 4000 }
+      responses:
+        '200': { description: Identical relaunch replayed. }
+        '201': { description: New independent run created. }
+        '400': { description: Invalid request. }
+        '403': { description: 'WORKSTREAM_NAMESPACE_MAPPING_INVALID or WORKSTREAM_BOUNDARY_VIOLATION.' }
+        '404': { description: 'WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.' }
+        '409': { description: 'WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.' }
+  /api/factory/workstream-service/workflows/{workflowId}/retries:
+    parameters:
+      - $ref: '#/components/parameters/NamespaceId'
+    post:
+      operationId: request_agent_retry
+      summary: Request a governed retry of a failed step.
+      description: >-
+        Queues the same retry as the Cockpit for an eligible failed agent or code step of a failed run.
+        No separate human approval is required. A code retry may release an occupancy retained by the
+        previous execution under the caller's identity; this is not proof that the previous writer stopped.
+        Requires an existing namespace mapping (WORKFLOW_NOT_FOUND if unmapped).
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$' }
       requestBody:
         required: true
         content:
@@ -183,15 +223,18 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [stepId, expectedRevision, reasonCode]
+              required: [stepId, expectedRevision]
               properties:
                 stepId: { type: string, maxLength: 128 }
                 expectedRevision: { type: integer, minimum: 1 }
-                reasonCode: { type: string, maxLength: 64 }
+                reasonCode: { type: string, maxLength: 64, deprecated: true, description: Accepted for compatibility and ignored. }
+                additionalContext: { type: string, maxLength: 4000, description: Optional context for an agent step only. }
+                type: { type: string, enum: [retry, retry_in_sub_case], default: retry }
       responses:
-        '200': { description: An open retry request already existed for this step. }
-        '201': { description: Retry requested; awaiting human approval in Factory. }
-        '409': { description: Stale revision or the step is not blocked. }
+        '200': { description: Idempotent replay of an accepted retry. }
+        '201': { description: Retry accepted and queued. }
+        '400': { description: INVALID_RETRY_REQUEST or INVALID_REQUEST. }
+        '409': { description: 'REVISION_CONFLICT, INTERACTION_STALE, ACTION_NOT_ALLOWED, WORKFLOW_SEALED, SUB_CASE_RECOVERY_REFUSED or IDEMPOTENCY_KEY_COLLISION.' }
   /api/factory/workstream-service/workstreams/{workstreamId}:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
@@ -217,7 +260,7 @@ components:
       name: namespaceId
       in: query
       required: true
-      description: AgentOS namespace UUID from the assignment. Resolved inside the authenticated organization; only start_workflow initializes a missing mapping. Reads and retry require an existing mapping.
+      description: AgentOS namespace UUID from the assignment. Resolved inside the authenticated organization; only start_workflow initializes a missing mapping. Reads, retry and relaunch require an existing mapping.
       schema:
         type: string
         format: uuid

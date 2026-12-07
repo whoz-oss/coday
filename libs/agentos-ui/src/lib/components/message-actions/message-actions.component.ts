@@ -21,6 +21,12 @@ export const RELOAD_TOOLTIP =
 export const REWIND_TOOLTIP = 'Rewind to this message'
 
 /**
+ * What the delete button of a message says: the message is removed for good, for everyone, and the agents no longer
+ * see it.
+ */
+export const DELETE_MESSAGE_TOOLTIP = 'Delete this message permanently'
+
+/**
  * MessageActionsComponent: the actions under the bubble of a message, always visible.
  *
  * Every bubble can be copied. The reload button and the pencil are offered only when the host says the message can
@@ -28,15 +34,19 @@ export const REWIND_TOOLTIP = 'Rewind to this message'
  * asks the host to run the message again as it is, the pencil asks it to open the editor. Neither does anything else.
  * The rewind button is offered only when the host says the case can be rewound to the message: it asks the host to
  * rewind (the host confirms first).
+ * The delete button is offered only when the host says the message can be deleted: it asks the host to delete it for
+ * good (the host confirms first).
  *
  * Usage:
  *   <agentos-message-actions
  *     [text]="text"
  *     [editable]="canEdit(item)"
  *     [rewindable]="canRewind(item)"
+ *     [deletable]="canDelete(item)"
  *     (reloadRequested)="reload(item)"
  *     (editRequested)="edit(item)"
  *     (rewindRequested)="rewind(item)"
+ *     (deleteRequested)="delete(item)"
  *   />
  */
 @Component({
@@ -53,14 +63,19 @@ export class MessageActionsComponent {
   readonly editable = input(false)
   /** Whether the case can be rewound to this message. */
   readonly rewindable = input(false)
+  /** Whether the message can be deleted for good. */
+  readonly deletable = input(false)
 
   readonly editRequested = output<void>()
   /** Run the message again, text untouched. */
   readonly reloadRequested = output<void>()
   /** Rewind the case to this message. */
   readonly rewindRequested = output<void>()
+  /** Delete this message for good. */
+  readonly deleteRequested = output<void>()
 
   protected readonly editTooltip = RERUN_TOOLTIP
   protected readonly reloadTooltip = RELOAD_TOOLTIP
   protected readonly rewindTooltip = REWIND_TOOLTIP
+  protected readonly deleteTooltip = DELETE_MESSAGE_TOOLTIP
 }

@@ -116,7 +116,7 @@ test.fixme('story 6.6 — AI Providers all-scopes golden path', async ({ page })
   await expect(page).toHaveURL(/templateScope=namespace/)
   await expect(page).toHaveURL(new RegExp(`template=${NS_PROVIDER_ID}`))
   await page.getByLabel('Pour moi sur ce namespace').click()
-  await page.getByLabel('Name').fill('My Override Anthropic')
+  await page.getByLabel('Provider name').fill('My Override Anthropic')
   await page.getByLabel('API key').fill('sk-ant-myfreshkey')
   await page.getByRole('button', { name: /create/i }).click()
 

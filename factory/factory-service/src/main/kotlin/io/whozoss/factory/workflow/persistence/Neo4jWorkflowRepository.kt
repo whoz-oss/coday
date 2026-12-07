@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
+import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.workflowException
@@ -36,7 +38,7 @@ class Neo4jWorkflowRepository(
     private val transitionAppender: WorkflowTransitionAppender,
     private val codeTransitions: SpringDataNeo4jWorkflowCodeTransitionRepository,
     private val objectMapper: ObjectMapper,
-    private val deletionGuard: WorkflowDefinitionDeletionGuard,
+    private val archiveGuard: WorkflowDefinitionArchiveGuard,
     private val definitionCreator: WorkflowDefinitionCreator,
 ) : WorkflowRepository {
 
@@ -57,6 +59,12 @@ class Neo4jWorkflowRepository(
     override fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord) {
         if (!definitionCreator.createIfAbsent(scope, record)) {
             val stored = findDefinition(scope, record.workflowType, record.version)
+            if (stored?.status == WorkflowDefinitionStatuses.DEPRECATED) {
+                throw workflowException(
+                    WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED,
+                    "This version is archived. Register a new version; an archived version is never reactivated.",
+                )
+            }
             if (stored?.definitionHash != record.definitionHash) {
                 throw workflowException(
                     "WORKFLOW_DEFINITION_ALREADY_EXISTS",
@@ -66,17 +74,21 @@ class Neo4jWorkflowRepository(
         }
     }
 
+    /**
+     * Archives (soft-deletes) the definition: it is never removed from the store. Refused while a non-terminal run
+     * pins it; idempotent on an already archived definition.
+     */
     @Transactional
-    override fun deleteDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
-        val id = WorkflowDefinitionNode.compositeId(scope.organizationId, workflowType, version)
-        if (deletionGuard.lock(scope.organizationId, workflowType, version) == null) return false
-        deletionGuard.assertUnused(scope.organizationId, workflowType, version)
-        definitions.deleteById(id)
+    override fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
+        val state = archiveGuard.lockState(scope.organizationId, workflowType, version) ?: return false
+        if (state.status == WorkflowDefinitionStatuses.DEPRECATED) return true
+        archiveGuard.assertNoActiveRuns(scope.organizationId, workflowType, version)
+        archiveGuard.markDeprecated(scope.organizationId, workflowType, version, Instant.now())
         return true
     }
 
     override fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) {
-        deletionGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
+        archiveGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
     }
 
     // ------------------------------------------------------------------
@@ -104,7 +116,7 @@ class Neo4jWorkflowRepository(
         val type = record.instance["workflowType"] as? String
         val version = record.instance["definitionVersion"] as? String
         if (type != null && version != null) {
-            deletionGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
+            archiveGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
                 (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty())
         }
         instances.save(WorkflowInstanceNode.fromDomain(scope, record, objectMapper))
@@ -262,6 +274,51 @@ class Neo4jWorkflowRepository(
         return node.toDomain(objectMapper)
     }
 
+    override fun replaceStepStateIfUnchanged(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        expectedStatuses: List<String>,
+        status: String,
+        payload: Map<String, Any?>,
+    ): Boolean =
+        stepStates.replaceIfUnchanged(
+            id = WorkflowStepStateNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                stepId,
+            ),
+            expectedRevision = expectedRevision,
+            expectedStatuses = expectedStatuses,
+            status = status,
+            payload = objectMapper.writeJson(payload),
+            updatedAt = Instant.now(),
+        ) > 0
+
+    override fun blockStepIfUnchanged(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        fromStatuses: List<String>,
+        payload: Map<String, Any?>,
+    ): Boolean =
+        replaceStepStateIfUnchanged(
+            scope = scope,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            stepId = stepId,
+            expectedRevision = expectedRevision,
+            expectedStatuses = fromStatuses,
+            status = WorkflowStatuses.BLOCKED,
+            payload = payload,
+        )
+
     override fun updateStepStatus(
         scope: TenantScope,
         namespaceId: String,
@@ -393,6 +450,9 @@ class Neo4jWorkflowRepository(
             return ProjectionPublishResult.Idempotent(current)
         }
         val nextRevision = current.revision + 1
+        // Known, accepted window: `existing.displayTitle` is read above and the whole node is saved below, so a
+        // rename landing in between can be overwritten. A rename is a retryable display action; a Cypher-level
+        // merge of the title is a follow-up.
         projections.save(
             WorkflowProjectionNode.fromDomain(
                 scope = scope,
@@ -401,9 +461,11 @@ class Neo4jWorkflowRepository(
                 lifecycleState = current.lifecycleState,
                 objectMapper = objectMapper,
                 createdAt = existing.createdAt,
+                // A re-publication (sequencer, transition) never wipes a rename.
+                displayTitle = existing.displayTitle,
             ),
         )
-        return ProjectionPublishResult.Changed(record.copy(revision = nextRevision))
+        return ProjectionPublishResult.Changed(record.copy(revision = nextRevision, displayTitle = existing.displayTitle))
     }
 
     override fun setProjectionLifecycle(
@@ -417,6 +479,18 @@ class Neo4jWorkflowRepository(
             id = projectionId(scope, namespaceId, workflowId),
             fromStates = from,
             toState = to,
+            updatedAt = Instant.now(),
+        ) > 0
+
+    override fun setProjectionDisplayTitle(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        title: String,
+    ): Boolean =
+        projections.casUpdateDisplayTitle(
+            id = projectionId(scope, namespaceId, workflowId),
+            title = title,
             updatedAt = Instant.now(),
         ) > 0
 

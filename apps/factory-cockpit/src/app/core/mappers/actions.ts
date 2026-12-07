@@ -234,6 +234,8 @@ export function extractAllowedActions(payload: unknown): AllowedAction[] {
     const type = getString(obj, 'type')
     if (!type) continue
     const action: AllowedAction = { type: type as AllowedActionType }
+    const stepKind = getString(obj, 'stepKind')
+    if (stepKind === 'agent' || stepKind === 'code') action.stepKind = stepKind
     const label = getString(obj, 'label')
     if (label) action.label = label
     const interactionId = getString(obj, 'interactionId')
@@ -246,6 +248,8 @@ export function extractAllowedActions(payload: unknown): AllowedAction[] {
     if (caseId) action.caseId = caseId
     const questionEventId = getString(obj, 'questionEventId')
     if (questionEventId) action.questionEventId = questionEventId
+    const pauseEventId = getString(obj, 'pauseEventId')
+    if (pauseEventId) action.pauseEventId = pauseEventId
     const expectedRevision = getNumber(obj, 'expectedRevision')
     if (expectedRevision !== undefined) action.expectedRevision = expectedRevision
     actions.push(action)

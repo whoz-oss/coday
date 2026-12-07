@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../layout/breakpoints' as bp;
 
 :host {
   display: flex;
@@ -37,6 +38,8 @@
   height: 54px;
   flex: none;
   padding: 0 12px;
+  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
+  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
   border-bottom: 1px solid var(--color-divider);
   background: var(--color-bg);
   min-width: 0;
@@ -44,51 +47,43 @@
 
   @media (min-width: 600px) {
     padding: 0 20px;
+    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
   }
+
+  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
+  @media #{bp.$mobile-shell-query} {
+    height: 52px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+}
+
+// ☰ of the phone bar, with the dot of the unread notifications.
+.case-chat__header-nav-wrap {
+  position: relative;
+  flex: none;
+}
+
+.case-chat__header-nav-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+  pointer-events: none;
+}
+
+.case-chat__header-new {
+  flex: none;
 }
 
 // Star active state — ds-icon-button doesn't have a built-in active variant.
 // We override the color token consumed by variant-default directly on the host tag.
 .case-chat__header-star--active {
   --color-text-secondary: var(--color-accent);
-}
-
-// Inline delete confirmation
-.case-chat__header-confirm {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.case-chat__header-confirm-label {
-  font-size: 11px;
-  color: var(--red-deep);
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.case-chat__header-confirm-yes {
-  @include ds.confirm-btn-danger(30px);
-
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
-}
-
-.case-chat__header-confirm-no {
-  @include ds.icon-button(30px);
-
-  border: 1px solid var(--color-divider);
-  color: var(--color-neutral-600);
-
-  &:hover {
-    color: var(--color-text);
-    border-color: var(--color-neutral-500);
-    background: var(--color-bg-hover);
-  }
 }
 
 // Title + badge wrapper — flex:1 pushes actions to the right
@@ -174,10 +169,237 @@
     font-size: 14px;
   }
 
-  &--team {
+  &--team,
+  &--room {
     color: var(--color-accent-800);
     border-color: var(--color-accent-300);
     background: var(--color-accent-200);
+  }
+}
+
+// The agents invited into the case (the room): a chip that opens the Share case panel, where they are managed.
+.case-chat__header-agents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent-800);
+  padding: 2px 7px;
+  border: 1px solid var(--color-accent-300);
+  border-radius: var(--radius-pill, 0);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+
+  .material-icons {
+    font-size: 14px;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--color-accent-200);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+// The message that gave an agent the floor: a compact marker of the room, centered between the bubbles.
+.case-chat__handoff {
+  flex-shrink: 0;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 90%;
+  min-width: 0;
+  padding: 4px 12px;
+  border: 1px dashed var(--color-accent-300);
+  border-radius: var(--radius-pill, var(--radius-md, 0));
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.case-chat__handoff-icon {
+  flex: none;
+  font-size: 15px;
+  color: var(--color-accent-700);
+}
+
+.case-chat__handoff-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  strong {
+    font-weight: 600;
+    color: var(--color-text);
+  }
+}
+
+.case-chat__handoff-time {
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: 0.65rem;
+  color: var(--color-text-tertiary);
+}
+
+// The hands the invited agents have up: one slim row each, above the composer, never over the conversation.
+.case-chat__hands {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.case-chat__hand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--color-accent-300);
+  border-radius: var(--radius-md, 0);
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg));
+  font-size: 13px;
+  animation: autocomplete-in 0.12s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+
+  &--interactive:hover {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
+  }
+}
+
+.case-chat__hand-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+.case-chat__hand-icon {
+  flex: none;
+  font-size: 16px;
+  color: var(--color-accent-700);
+}
+
+.case-chat__hand-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.case-chat__hand-agent {
+  font-weight: 600;
+}
+
+.case-chat__hand-reason {
+  color: var(--color-text-secondary);
+}
+
+.case-chat__hand-action {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &--primary {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-text-inverse);
+
+    &:hover:not(:disabled) {
+      background: var(--color-accent);
+      opacity: 0.9;
+    }
+  }
+}
+
+.case-chat__hand-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-md, 0);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+
+  .material-icons {
+    font-size: 16px;
+  }
+
+  &:hover {
+    background: var(--color-bg-hover);
+    color: var(--color-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .case-chat__hand {
+    animation: none;
   }
 }
 
@@ -741,6 +963,78 @@
     min-width: 0;
   }
 
+  // The comments on passages a message carries: the passage as a quote (clickable, to see it in its answer), the
+  // comment under it.
+  &__bubble-annotation {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  &__bubble-annotations {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__bubble-annotation-quote {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    padding: 0 0 0 0.625rem;
+    border: 0;
+    border-left: 3px solid var(--color-accent-300, var(--color-divider));
+    background: none;
+    color: var(--color-text-secondary, rgba(0, 0, 0, 0.6));
+    font: inherit;
+    font-size: 0.875rem;
+    font-style: italic;
+    text-align: left;
+    white-space: pre-line;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+    }
+  }
+
+  &__bubble-annotation-comment {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  // The comments waiting in the composer for the next message, as chips in a row that wraps. The row never takes
+  // more than about three lines of chips: beyond, it scrolls, so that the composer keeps its place on screen and the
+  // conversation stays readable however many passages are commented.
+  &__annotations {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 0.375rem;
+    min-width: 0;
+    max-height: min(30vh, 7.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.5rem 0.75rem 0;
+  }
+
+  &__annotation {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+  }
+
   // The bubble of a message being edited: the editor takes its place, on a neutral ground so the text field reads
   // as one. Scoped under the turn to win over the user-bubble colours above, which have the same specificity.
   .case-chat__turn &__bubble--editing {
@@ -823,7 +1117,7 @@
     }
   }
 
-  // Spinner of a call (or group) that is still running.
+  // Spinner of a call that is still running.
   &__tool-call-spinner {
     display: inline-block;
     width: 10px;
@@ -897,19 +1191,6 @@
     background: transparent;
     font-size: 12px;
     overflow: hidden;
-    transition: border-color 0.15s ease;
-
-    &--failed {
-      border-color: var(--color-error);
-    }
-
-    // Live accent: a shimmering left border while the agent works through the group.
-    &--running {
-      border-color: var(--color-warning);
-      border-left-width: 3px;
-      border-left-color: var(--color-warning);
-      animation: case-chat-tool-group-shimmer 1.6s ease-in-out infinite;
-    }
   }
 
   &__tool-group-header {
@@ -1470,8 +1751,18 @@
     // iOS Safari zooms the page when a field under 16px takes the focus.
     @include ds.touch-input-font-size;
 
+    // One line by default (rows=1), auto-grown by resizeComposer() up to four lines, then it scrolls.
+    @media (max-width: 600px), (pointer: coarse) {
+      min-height: calc(1.55 * 16px + 17px);
+      max-height: calc(4 * 1.55 * 16px + 17px);
+    }
+
+    // The placeholder stays on one line; the ellipsis is a last resort.
     &::placeholder {
       color: var(--color-neutral-700);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     &:disabled {
       opacity: 0.5;
@@ -1584,19 +1875,8 @@
   }
 }
 
-@keyframes case-chat-tool-group-shimmer {
-  0%,
-  100% {
-    border-left-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
-  }
-  50% {
-    border-left-color: var(--color-warning);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .case-chat__tool-call-spinner,
-  .case-chat__tool-group--running {
+  .case-chat__tool-call-spinner {
     animation: none;
   }
 }

@@ -1,0 +1,14 @@
+<div class="annotation-chip">
+  <button
+    type="button"
+    class="annotation-chip__open"
+    [title]="fullText()"
+    [attr.aria-label]="'Show the passage of the comment: ' + comment()"
+    (click)="opened.emit()"
+  >
+    <span class="annotation-chip__icon material-icons" aria-hidden="true">format_quote</span>
+    <span class="annotation-chip__quote">“{{ shownQuote() }}”</span>
+    <span class="annotation-chip__comment">{{ shownComment() }}</span>
+  </button>
+  <ds-icon-button icon="close" title="Remove the comment" [disabled]="disabled()" (action)="removed.emit()" />
+</div>

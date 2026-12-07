@@ -16,6 +16,7 @@ export interface AgentConfig {
   advancedExecution?: boolean
   createdBy?: string
   createdOn?: string
+  delegationModels?: Array<string>
   /**
    * Seconds each outgoing delegation waits without any activity from its sub-case, nested delegations included, before stopping it. Null or omitted inherits the server default; on PUT this clears an existing override.
    */

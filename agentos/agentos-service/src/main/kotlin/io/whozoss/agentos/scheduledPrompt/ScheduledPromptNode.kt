@@ -29,7 +29,7 @@ import java.util.UUID
  *
  * ### Stored as strings
  *
- * [unit] and [endType] are stored as the enum name (e.g. "DAY", "NEVER").
+ * [unit] and [endType] are stored as the enum name (e.g. "WEEK", "NEVER").
  * [days] is stored as a list of [DayOfWeek] names (e.g. ["MONDAY", "FRIDAY"]).
  * [timeUtc] is stored as [LocalTime] (SDN converts to ISO-8601 "HH:mm:ss" string).
  * [startDate] and [endDate] are stored as [LocalDate] (SDN converts to ISO-8601).
@@ -55,6 +55,8 @@ data class ScheduledPromptNode(
     // --- Recurrence fields (flattened) ---
     val unit: String,
     val days: List<String> = emptyList(),
+    /** Null on nodes written before the interval existed: read as 1. */
+    val interval: Int? = null,
     val timeUtc: LocalTime,
     // --- Planning fields (flattened) ---
     val startDate: LocalDate,
@@ -63,6 +65,8 @@ data class ScheduledPromptNode(
     val maxOccurrenceCount: Int? = null,
     // --- Common ---
     val enabled: Boolean = true,
+    /** Null on nodes written before the option existed: read as false. */
+    val worktree: Boolean? = null,
     val nextRunAt: Instant,
     val lastRunAt: Instant? = null,
     val tripleKey: String,
@@ -94,6 +98,7 @@ data class ScheduledPromptNode(
             recurrence = Recurrence(
                 unit = SchedulerUnit.valueOf(unit),
                 days = days.map { DayOfWeek.valueOf(it) },
+                interval = interval ?: 1,
                 timeUtc = timeUtc,
             ),
             planning = Planning(
@@ -103,6 +108,7 @@ data class ScheduledPromptNode(
                 maxOccurrenceCount = maxOccurrenceCount,
             ),
             enabled = enabled,
+            worktree = worktree ?: false,
             nextRunAt = nextRunAt,
             lastRunAt = lastRunAt,
             externalMetadata = externalMetadataJson?.let { MAPPER.readValue(it, EXTERNAL_METADATA_TYPE) },
@@ -128,12 +134,14 @@ data class ScheduledPromptNode(
                 description = scheduledPrompt.description,
                 unit = scheduledPrompt.recurrence.unit.name,
                 days = scheduledPrompt.recurrence.days.map { it.name },
+                interval = scheduledPrompt.recurrence.interval,
                 timeUtc = scheduledPrompt.recurrence.timeUtc,
                 startDate = scheduledPrompt.planning.startDate,
                 endType = scheduledPrompt.planning.endType.name,
                 endDate = scheduledPrompt.planning.endDate,
                 maxOccurrenceCount = scheduledPrompt.planning.maxOccurrenceCount,
                 enabled = scheduledPrompt.enabled,
+                worktree = scheduledPrompt.worktree,
                 nextRunAt = scheduledPrompt.nextRunAt,
                 lastRunAt = scheduledPrompt.lastRunAt,
                 tripleKey = computeTripleKey(scheduledPrompt.namespaceId, scheduledPrompt.userId, scheduledPrompt.name),

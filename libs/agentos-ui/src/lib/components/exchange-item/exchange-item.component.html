@@ -1,5 +1,7 @@
 <div
   class="exchange-item"
+  [agentosExchangeDraggable]="dragSource()"
+  (dragRefused)="dragRefused.emit($event)"
   [class.exchange-item--active]="active()"
   [class.exchange-item--missing]="row().missing"
   [attr.data-git-status]="row().gitStatus ?? null"
@@ -32,6 +34,9 @@
         @for (badge of row().badges; track badge.label) {
           <span class="exchange-item__badge exchange-item__badge--{{ badge.variant }}">{{ badge.label }}</span>
         }
+        @if (copyState() !== 'idle') {
+          <span class="exchange-item__copy-feedback" aria-hidden="true">{{ copyFeedbackLabel() }}</span>
+        }
       </span>
     </span>
   </button>
@@ -48,28 +53,16 @@
     </button>
   }
 
-  <div class="exchange-item__actions" [class.exchange-item__actions--hidden]="row().missing">
-    <ds-icon-button
-      [icon]="copyState() === 'copied' ? 'check' : 'content_copy'"
-      variant="default"
-      [title]="copyState() === 'copied' ? 'Copied' : copyState() === 'failed' ? 'Copy failed' : 'Copy relative path'"
-      (action)="copyPath()"
-    />
-    <ds-icon-button
-      icon="download"
-      variant="default"
-      [title]="'Download ' + row().filename"
-      (action)="downloadRequested.emit()"
-    />
-    @if (canWrite()) {
-      <ds-icon-button
-        icon="delete"
-        variant="danger"
-        [title]="'Delete ' + row().filename"
-        (action)="deleteRequested.emit()"
+  @if (menuItems().length > 0 && !row().missing) {
+    <div class="exchange-item__actions">
+      <ds-kebab-menu
+        [items]="menuItems()"
+        [label]="'Actions for ' + row().filename"
+        [trackId]="'ExchangeItem-menu_' + scope() + ':' + row().path"
+        (itemSelected)="onMenuAction($event)"
       />
-    }
-  </div>
+    </div>
+  }
 
-  <span class="exchange-item__sr-only" aria-live="polite">{{ copyState() === 'copied' ? 'Path copied' : '' }}</span>
+  <span class="exchange-item__sr-only" aria-live="polite">{{ copyFeedbackLabel() }}</span>
 </div>

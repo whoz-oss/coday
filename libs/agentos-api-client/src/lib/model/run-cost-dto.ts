@@ -8,11 +8,13 @@
  * Do not edit the class manually.
  */
 import { PausedCostDto } from './paused-cost-dto'
+import { CostBreakdownDto } from './cost-breakdown-dto'
 
 export interface RunCostDto {
   active: boolean
   caseId: string
   cost: number
+  costBreakdown: CostBreakdownDto
   liveTokens: number
   paused: boolean
   pausedCases: Array<PausedCostDto>

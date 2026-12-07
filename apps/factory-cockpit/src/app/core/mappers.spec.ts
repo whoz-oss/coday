@@ -8,6 +8,7 @@ import {
   extractRealCost,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
   mapProjectionToLanes,
   mapProjectionToPhaseByStepId,
   mapProjectionToPhaseByAttemptId,
@@ -664,6 +665,37 @@ describe('mappers', () => {
         failureCode: 'VERIFICATION_FAILED',
         status: 'failed',
       })
+    })
+
+    it.each([false, true])('marks only the case change in the timeline (ledger: %s)', (useLedger) => {
+      const steps = [
+        { id: 'build', name: 'Build', status: 'failed', responsibility: { kind: 'agent', name: 'builder' } },
+      ]
+      const attempts = ['root', 'root', 'child', 'child'].map((caseId, index) => ({
+        attemptId: `a-${index + 1}`,
+        attemptNumber: index + 1,
+        stepId: 'build',
+        agentName: 'builder',
+        status: 'failed',
+        startedAt: isoOffset(index * 30),
+        completedAt: isoOffset(index * 30 + 20),
+        caseId,
+      }))
+      const executions = useLedger
+        ? attempts.map((attempt) => ({
+            executionId: `e-${attempt.attemptNumber}`,
+            executionNumber: attempt.attemptNumber,
+            attemptId: attempt.attemptId,
+            stepId: 'build',
+            status: 'failed' as const,
+          }))
+        : []
+      const blocks = mapProjectionToLanes({ projection: { steps } }, undefined, attempts, executions).flatMap(
+        (lane) => lane.blocks
+      )
+      expect(blocks.filter((block) => block.subCase).map((block) => [block.attemptId, block.caseId])).toEqual([
+        ['a-3', 'child'],
+      ])
     })
 
     it('uses terminal timestamps in finishedAt, completedAt, endedAt priority order', () => {
@@ -1739,6 +1771,46 @@ describe('mappers', () => {
       ])
     })
 
+    it('keeps the pauseEventId of a continue_agent action apart from the queryUser questionEventId', () => {
+      expect(
+        extractAllowedActions([
+          {
+            type: 'continue_agent',
+            stepId: 'build',
+            attemptId: 'a-1',
+            caseId: 'c-1',
+            pauseEventId: 'pause-1',
+            expectedRevision: 7,
+            label: "Continue agent 'Builder'",
+          },
+        ])
+      ).toEqual([
+        {
+          type: 'continue_agent',
+          stepId: 'build',
+          attemptId: 'a-1',
+          caseId: 'c-1',
+          pauseEventId: 'pause-1',
+          expectedRevision: 7,
+          label: "Continue agent 'Builder'",
+        },
+      ])
+    })
+
+    it('maps retry step kinds and ignores unknown kinds', () => {
+      expect(
+        extractAllowedActions([
+          { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+          { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+          { type: 'retry', stepId: 'legacy', stepKind: 'unknown' },
+        ])
+      ).toEqual([
+        { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+        { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+        { type: 'retry', stepId: 'legacy' },
+      ])
+    })
+
     it('accepts the { allowedActions } block and drops entries without a type', () => {
       expect(extractAllowedActions({ allowedActions: [{ type: 'retry', stepId: 'x' }, { stepId: 'y' }] })).toEqual([
         { type: 'retry', stepId: 'x' },
@@ -2466,6 +2538,12 @@ describe('mappers', () => {
 
       expect(session.executionState).toBe('waiting_human')
       expect(session.status).toBe('running')
+      const summary = mapSessionDetailToRunSummary({ workflowId: 'wz-36374' }, session)
+      expect(summary.correctionExhausted).toEqual({
+        cycleNumber: 2,
+        maxCycles: 2,
+        triggeringStepId: 'code-review',
+      })
     })
 
     it('still ends as failed when the backend publishes a terminal failed status (technical failure)', () => {
@@ -2492,6 +2570,205 @@ describe('mappers', () => {
       })
 
       expect(session.status).toBe('failed')
+    })
+  })
+
+  describe('NEEDS_RESEARCH return replay (#1929)', () => {
+    const stepOf = (id: string, status: string, executionId: string, dependsOn: string[] = []) => ({
+      id,
+      name: id,
+      status,
+      executionId,
+      dependsOn,
+      responsibility: { kind: 'agent', name: id === 'design' ? 'Archay' : 'Builder' },
+    })
+    const designAttempt = {
+      attemptId: 'att-design-1',
+      stepId: 'design',
+      attemptNumber: 1,
+      agentName: 'Archay',
+      status: 'succeeded',
+      caseId: 'case-1',
+      startedAt,
+      completedAt: isoOffset(10),
+    }
+    const researchAttempt = {
+      attemptId: 'att-1',
+      stepId: 'build',
+      attemptNumber: 1,
+      agentName: 'Builder',
+      status: 'INDETERMINATE',
+      failureCode: 'AGENT_NEEDS_RESEARCH',
+      caseId: 'case-1',
+      startedAt: isoOffset(10),
+      completedAt: isoOffset(40),
+    }
+    const rejectedLedger = [
+      { executionId: 'd-1', stepId: 'design', executionNumber: 1, cycleNumber: 0, status: 'completed' },
+      {
+        executionId: 'b-1',
+        stepId: 'build',
+        executionNumber: 1,
+        cycleNumber: 0,
+        status: 'needs_research',
+        attemptId: 'att-1',
+        startedAt: isoOffset(10),
+        completedAt: isoOffset(40),
+      },
+    ]
+    const replayedLedger = [
+      ...rejectedLedger,
+      {
+        executionId: 'd-2',
+        stepId: 'design',
+        executionNumber: 2,
+        cycleNumber: 1,
+        status: 'pending',
+        triggeringExecutionId: 'b-1',
+      },
+      {
+        executionId: 'b-2',
+        stepId: 'build',
+        executionNumber: 2,
+        cycleNumber: 1,
+        status: 'pending',
+        triggeringExecutionId: 'b-1',
+      },
+    ]
+    const correction = {
+      cycleId: 'cycle-1',
+      cycleNumber: 1,
+      maxCycles: 2,
+      status: 'active',
+      triggeringStepId: 'build',
+      returnTargetStepId: 'design',
+    }
+    const detailOf = (projection: Record<string, unknown>, attempts: unknown[]) =>
+      mapProjectionToSessionDetail(
+        { workflowId: 'wf-1929', projection },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        attempts
+      )
+
+    it('does not keep a replayed run waiting for a human because of the rejected NEEDS_RESEARCH attempt', () => {
+      const session = detailOf(
+        {
+          status: 'ready',
+          correction,
+          stepExecutions: replayedLedger,
+          steps: [stepOf('design', 'pending', 'd-2'), stepOf('build', 'pending', 'b-2', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('pending')
+      expect(session.executionState).not.toBe('waiting_human')
+      expect(session.status).toBe('queued')
+      expect(mapSessionDetailToRunSummary({ workflowId: 'wf-1929' }, session).cardState).toBe('pending')
+      // The rejected attempt stays visible in the timeline, still rendered as a human-wait block.
+      const rejected = session.lanes.flatMap((lane) => lane.blocks).find((block) => block.executionId === 'b-1')
+      expect(rejected).toMatchObject({
+        stepId: 'build',
+        attemptId: 'att-1',
+        failureCode: 'AGENT_NEEDS_RESEARCH',
+        status: 'waiting_human',
+      })
+    })
+
+    it('is running, not waiting for a human, while the replayed target executes', () => {
+      const session = detailOf(
+        {
+          status: 'running',
+          correction,
+          stepExecutions: replayedLedger.map((execution) =>
+            execution.executionId === 'd-2' ? { ...execution, status: 'running', startedAt: isoOffset(50) } : execution
+          ),
+          steps: [stepOf('design', 'running', 'd-2'), stepOf('build', 'pending', 'b-2', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('running')
+      expect(session.status).toBe('running')
+    })
+
+    it('still waits for a human while the NEEDS_RESEARCH step is parked in its current execution', () => {
+      const session = detailOf(
+        {
+          status: 'needs_research',
+          stepExecutions: rejectedLedger,
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'needs_research', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+      expect(session.status).toBe('running')
+    })
+
+    it('waits for a human when the latest execution of the step still points at the NEEDS_RESEARCH attempt', () => {
+      // Projected step status not yet needs_research (e.g. between persistence steps): the ledger link is enough.
+      const session = detailOf(
+        {
+          status: 'ready',
+          stepExecutions: rejectedLedger,
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'pending', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+    })
+
+    it('keeps the legacy behavior without an execution ledger: a NEEDS_RESEARCH attempt waits for a human', () => {
+      const session = detailOf(
+        {
+          status: 'ready',
+          steps: [stepOf('design', 'completed', 'd-1'), stepOf('build', 'pending', 'b-1', ['design'])],
+        },
+        [designAttempt, researchAttempt]
+      )
+
+      expect(session.executionState).toBe('waiting_human')
+    })
+
+    it('renders a historical attempt of an undeclared step defensively from its recorded agent name', () => {
+      const lanes = mapProjectionToLanes(
+        { projection: { steps: [stepOf('design', 'completed', 'd-1')] } },
+        { startedAt },
+        [
+          {
+            attemptId: 'att-legacy',
+            stepId: 'design--searcher',
+            attemptNumber: 1,
+            agentName: 'Searcher',
+            status: 'succeeded',
+            caseId: 'case-1',
+            startedAt: isoOffset(5),
+            completedAt: isoOffset(15),
+          },
+          {
+            attemptId: 'att-anonymous',
+            stepId: 'orphan-step',
+            attemptNumber: 1,
+            agentName: '',
+            status: 'succeeded',
+            caseId: 'case-1',
+            startedAt: isoOffset(20),
+            completedAt: isoOffset(25),
+          },
+        ]
+      )
+
+      const blocks = lanes.flatMap((lane) => lane.blocks)
+      expect(blocks.find((block) => block.attemptId === 'att-legacy')).toMatchObject({ label: 'Searcher' })
+      expect(lanes.map((lane) => lane.id)).toContain('agent:Searcher')
+      // No agent name recorded: the step id is the fallback, never a hardcoded Searcher.
+      expect(lanes.map((lane) => lane.id)).toContain('agent:orphan-step')
+      expect(lanes.map((lane) => lane.id).filter((id) => id === 'agent:Searcher')).toHaveLength(1)
     })
   })
 
@@ -2788,6 +3065,54 @@ describe('mappers', () => {
       expect(run.branch).toBe('feature/x')
       expect(run.workflowType).toBe('adw_simple_sdlc')
       expect(run.status).toBe('working')
+    })
+
+    it('keeps instance-only ticket out of the card while mapping the relaunch context', () => {
+      const input = {
+        ...snapshot,
+        governanceMode: 'governed',
+        relations: {},
+        controllerRequest,
+        instance: { ticket: 'WZ-1', definitionVersion: '2.0.0', runId: 'parent' },
+      }
+      const run = mapProjectionToFactoryRun(input)
+      expect(run).toMatchObject({ governed: true, parentRunId: 'parent' })
+      expect(run.ticket).toBeUndefined()
+      expect(run.branch).toBeUndefined()
+      expect(mapSnapshotToRelaunchContext(input)).toMatchObject({
+        ticket: 'WZ-1',
+        definitionVersion: '2.0.0',
+        initialRequest: controllerRequest.text,
+        title: 'My run',
+      })
+    })
+
+    it('maps only governed standalone runs as eligible and reads a parent from relations', () => {
+      expect(mapProjectionToFactoryRun(snapshot).governed).toBe(false)
+      const run = mapProjectionToFactoryRun({
+        ...snapshot,
+        governanceMode: 'governed',
+        instance: { runId: '  ' },
+        relations: { runId: 'parent' },
+      })
+      expect(run.governed).toBe(true)
+      expect(run.parentRunId).toBe('parent')
+    })
+
+    it('uses the relation ticket as a fallback for the relaunch detail', () => {
+      const context = mapSnapshotToRelaunchContext({
+        ...snapshot,
+        controllerRequest,
+        definitionVersion: '1.2.0',
+      })
+      expect(context).toMatchObject({
+        workflowId: 'wf-1',
+        namespaceId: 'ns-1',
+        title: 'My run',
+        ticket: 'ABC-1',
+        definitionVersion: '1.2.0',
+        initialRequest: controllerRequest.text,
+      })
     })
 
     it('leaves namespaceId undefined when the snapshot has none', () => {

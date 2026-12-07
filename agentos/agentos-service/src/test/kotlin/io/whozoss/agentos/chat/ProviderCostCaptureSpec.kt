@@ -1,6 +1,7 @@
 package io.whozoss.agentos.chat
 
 import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.micrometer.observation.ObservationRegistry
@@ -106,6 +107,58 @@ class ProviderCostCaptureSpec :
                     server.stop(0)
                 }
             }
+        }
+
+        "Requesty's cache writes are read from its usage, streamed or not, and counted as cache writes" {
+            // The usage Requesty sends for a Claude call, as recorded (numbers kept, nothing else).
+            val requestyUsage =
+                """{"completion_tokens":5,"completion_tokens_details":{"reasoning_tokens":0},"prompt_tokens":40884,""" +
+                    """"prompt_tokens_details":{"cached_tokens":2,"caching_token_details":{"caching_5m_tokens":40880,""" +
+                    """"caching_1h_tokens":0},"caching_tokens":40880},"total_tokens":40889,"cost":0.206698}"""
+            listOf(false, true).forEach { streaming ->
+                val server =
+                    HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                        createContext("/v1/chat/completions") { exchange ->
+                            exchange.requestBody.readAllBytes()
+                            val body =
+                                if (streaming) {
+                                    listOf(
+                                        """{"id":"r","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}""",
+                                        """{"id":"r","object":"chat.completion.chunk","created":0,"model":"m","choices":[],"usage":$requestyUsage}""",
+                                    ).joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+                                } else {
+                                    """{"id":"r","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,""" +
+                                        """"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}],"usage":$requestyUsage}"""
+                                }
+                            exchange.responseHeaders.add("Content-Type", if (streaming) "text/event-stream" else "application/json")
+                            exchange.sendResponseHeaders(200, 0)
+                            exchange.responseBody.use { it.write(body.toByteArray()) }
+                        }
+                        start()
+                    }
+                try {
+                    val accumulator = UsageAccumulator()
+                    val prompt = client(server, accumulator).prompt("Hello")
+                    if (streaming) prompt.stream().content().blockLast(Duration.ofSeconds(5)) else prompt.call().content()
+
+                    withClue(if (streaming) "stream" else "call") {
+                        accumulator.total.cacheReadTokens shouldBe 2L
+                        accumulator.total.cacheWriteTokens shouldBe 40880L
+                        accumulator.total.inputTokens shouldBe 2L
+                        accumulator.total.estimatedCostUsd shouldBe 0.206698
+                    }
+                } finally {
+                    server.stop(0)
+                }
+            }
+        }
+
+        "SSE scanner reads cache writes reported in a chunk without a cost" {
+            val sink = ProviderReportedCost()
+            val scanner = ProviderCostCapture.SseCostScanner(sink)
+            scanner.accept("data: {\"usage\":{\"prompt_tokens_details\":{\"caching_tokens\":7}}}\n\n".toByteArray())
+            sink.takeCacheWrites() shouldBe 7L
+            sink.take() shouldBe null
         }
 
         "SSE scanner reads a cost split across buffers and multi-byte characters" {

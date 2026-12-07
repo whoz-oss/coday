@@ -1,5 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
@@ -10,6 +11,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -107,6 +109,7 @@ object CaseTranscriptFormatter {
             is ThinkingEvent -> null
             is TextChunkEvent -> null
             is CaseUpdatedEvent -> null
+            is MessageDeletedEvent -> null
         }
 
     private fun renderContent(content: MessageContent): String =
@@ -114,5 +117,6 @@ object CaseTranscriptFormatter {
             is MessageContent.Text -> content.content
             is MessageContent.Image -> "[image]"
             is MessageContent.Audio -> "[audio]"
+            is MessageContent.Annotation -> content.promptText()
         }
 }

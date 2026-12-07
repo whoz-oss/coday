@@ -1,7 +1,14 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
 import { fakeAsync, flush, TestBed } from '@angular/core/testing'
 import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
-import { CaseDrawerComponent, CaseTreeItem } from './case-drawer.component'
+import {
+  CaseDrawerComponent,
+  CaseRowAction,
+  caseRowActions,
+  CaseTreeItem,
+  compactGlyphStatus,
+  showsActivity,
+} from './case-drawer.component'
 
 const adminNode = (overrides: Partial<CaseTreeItem> = {}): CaseTreeItem => ({
   id: 'x',
@@ -12,6 +19,7 @@ const adminNode = (overrides: Partial<CaseTreeItem> = {}): CaseTreeItem => ({
   canRename: true,
   canCreateSubCase: true,
   status: 'IDLE',
+  hasRunningDescendant: false,
   children: [],
   ...overrides,
 })
@@ -69,6 +77,22 @@ function render(ref: ComponentRef<CaseDrawerComponent>): void {
 
 function host(ref: ComponentRef<CaseDrawerComponent>): HTMLElement {
   return ref.location.nativeElement as HTMLElement
+}
+
+/** Row of the case showing [name], among the rendered rows. */
+function rowByName(ref: ComponentRef<CaseDrawerComponent>, name: string): HTMLElement {
+  return Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row')).find(
+    (row) => row.querySelector('.case-tree-node__name')?.textContent?.trim() === name
+  )!
+}
+
+/**
+ * Rename as the kebab menu drives it: the entry is picked, then the menu closes (and gives the focus back to its
+ * trigger) before the editor opens.
+ */
+function pickRename(ref: ComponentRef<CaseDrawerComponent>, node: CaseTreeItem): void {
+  ref.instance['onMenuAction'](node, 'rename')
+  ref.instance['onMenuClosed']()
 }
 
 describe('CaseDrawerComponent', () => {
@@ -142,7 +166,7 @@ describe('CaseDrawerComponent', () => {
     expect(roots[0].children.map((i) => i.id)).toEqual(['child'])
   })
 
-  it('offers sub-case creation only for writable root cases and emits the parent without selecting it', () => {
+  it('offers sub-case creation only for writable root cases, from the menu, and emits the parent without selecting it', () => {
     const ref = makeComponentRef(
       [
         { id: 'root', namespaceId: 'ns', title: 'Root', role: CaseRoleEnum.ADMIN } as Case,
@@ -158,9 +182,18 @@ describe('CaseDrawerComponent', () => {
     ref.instance.caseSelected.subscribe((id) => selected.push(id))
     render(ref)
 
-    const buttons = host(ref).querySelectorAll<HTMLButtonElement>('button[title="Create sub-case"]')
-    expect(buttons).toHaveLength(1)
-    buttons[0].click()
+    const nodes = ref.instance['rootItems']()
+    const root = nodes.find((n) => n.id === 'root')!
+    const keysOf = (node: CaseTreeItem) => ref.instance['menuItemsFor'](node).map((i) => i.key)
+    expect(keysOf(root)).toContain('subCase')
+    expect(keysOf(nodes.find((n) => n.id === 'member')!)).not.toContain('subCase')
+    expect(keysOf(root.children[0])).not.toContain('subCase')
+    expect(keysOf(nodes.find((n) => n.id === 'orphan')!)).not.toContain('subCase')
+    // The row no longer carries an inline sub-case button.
+    expect(host(ref).querySelector('button[title="Create sub-case"]')).toBeNull()
+
+    ref.instance['onMenuAction'](root, 'subCase')
+    ref.instance['onMenuAction'](nodes.find((n) => n.id === 'member')!, 'subCase')
     expect(created).toEqual(['root'])
     expect(selected).toEqual([])
   })
@@ -233,32 +266,63 @@ describe('CaseDrawerComponent', () => {
     expect(component['rootItems']()[0].groupKey).toBe('older')
   })
 
-  it('builds overflow-menu items: star toggle, and delete only when the caller may delete', () => {
+  it('builds the menu items of a row from what the caller may do', () => {
     const component = makeComponent()
 
     const admin = component['menuItemsFor'](adminNode())
-    expect(admin.map((i) => i.key)).toEqual(['star', 'delete'])
-    expect(admin[0].label).toBe('Add to favorites')
-    expect(admin.find((i) => i.key === 'delete')?.variant).toBe('danger')
+    expect(admin.map((i) => i.key)).toEqual(['subCase', 'rename', 'stop'])
+    expect(admin.map((i) => i.label)).toEqual(['Create sub-case', 'Rename', 'Stop case'])
+    expect(admin.find((i) => i.key === 'stop')?.variant).toBe('danger')
+    // Delete is a bar button on desktop, and the star is never a menu entry.
+    expect(admin.map((i) => i.key)).not.toContain('delete')
+    expect(admin.map((i) => i.key)).not.toContain('star')
 
-    const favMember = component['menuItemsFor'](memberNode({ favorite: true }))
-    expect(favMember.map((i) => i.key)).toEqual(['star'])
-    expect(favMember[0].label).toBe('Remove from favorites')
+    // A member may neither rename, nor stop, nor delete; the sub-case right here comes from the node.
+    expect(component['menuItemsFor'](memberNode({ canCreateSubCase: false }))).toEqual([])
+    expect(component['menuItemsFor'](memberNode()).map((i) => i.key)).toEqual(['subCase'])
   })
 
-  it('dispatches overflow-menu actions to star and delete', () => {
+  it('dispatches menu actions: sub-case, rename (deferred), stop and delete (confirmed first)', () => {
     const component = makeComponent()
     const stars: Array<{ id: string; starred: boolean }> = []
     const deletes: string[] = []
+    const kills: string[] = []
+    const subCases: string[] = []
     component.starToggled.subscribe((e) => stars.push(e))
     component.deleteRequested.subscribe((id) => deletes.push(id))
+    component.killRequested.subscribe((id) => kills.push(id))
+    component.subCaseCreateRequested.subscribe((id) => subCases.push(id))
     const node = adminNode({ id: 'case-1', name: 'case-1' })
 
-    component['onMenuAction'](node, 'star')
+    component['onMenuAction'](node, 'subCase')
+    component['onMenuAction'](node, 'stop')
     component['onMenuAction'](node, 'delete')
+    component['onMenuAction'](node, 'star')
+    component['onMenuAction'](node, 'unknown')
 
-    expect(stars).toEqual([{ id: 'case-1', starred: true }])
-    expect(deletes).toEqual(['case-1'])
+    // Stop and delete only open their inline confirmation: nothing is emitted yet.
+    expect(subCases).toEqual(['case-1'])
+    expect(stars).toEqual([])
+    expect(deletes).toEqual([])
+    expect(kills).toEqual([])
+    expect(component['expandedConfirmingDeleteId']()).toBe('case-1')
+  })
+
+  it('opens one confirmation at a time on a row', () => {
+    const component = makeComponent()
+
+    component['askKill']('a')
+    expect(component['expandedConfirmingKillId']()).toBe('a')
+    expect(component['isConfirming']('a')).toBe(true)
+    expect(component['isConfirming']('b')).toBe(false)
+
+    component['askDelete']('a')
+    expect(component['expandedConfirmingKillId']()).toBeNull()
+    expect(component['expandedConfirmingDeleteId']()).toBe('a')
+
+    component['askKill']('a')
+    expect(component['expandedConfirmingDeleteId']()).toBeNull()
+    expect(component['expandedConfirmingKillId']()).toBe('a')
   })
 
   describe('cases without a direct relation (namespace admin, All cases)', () => {
@@ -286,7 +350,7 @@ describe('CaseDrawerComponent', () => {
       expect(rowOf('Member').querySelector('[title="Add to favorites"]')).not.toBeNull()
     })
 
-    it('offers no rename, delete, stop or sub-case on a case with no role', () => {
+    it('offers no rename, delete, stop, sub-case or kebab on a case with no role', () => {
       const ref = makeComponentRef([NO_ROLE])
       render(ref)
 
@@ -295,6 +359,8 @@ describe('CaseDrawerComponent', () => {
       expect(root.querySelector('[title="Delete case"]')).toBeNull()
       expect(root.querySelector('[title^="Stop case"]')).toBeNull()
       expect(root.querySelector('[title="Create sub-case"]')).toBeNull()
+      // Nothing is left for a menu to hold.
+      expect(root.querySelector('ds-kebab-menu')).toBeNull()
     })
 
     it('still lets the caller open such a case', () => {
@@ -308,7 +374,7 @@ describe('CaseDrawerComponent', () => {
       expect(selected).toEqual(['n'])
     })
 
-    it('does not emit a star for such a case through the menu action', () => {
+    it('has no star menu entry, and offers no star for a case with no role', () => {
       const component = makeComponent()
       const stars: Array<{ id: string; starred: boolean }> = []
       component.starToggled.subscribe((e) => stars.push(e))
@@ -316,7 +382,213 @@ describe('CaseDrawerComponent', () => {
       component['onMenuAction'](adminNode({ canStar: false }), 'star')
 
       expect(stars).toEqual([])
-      expect(component['menuItemsFor'](adminNode({ canStar: false })).map((i) => i.key)).toEqual(['delete'])
+      expect(component['menuItemsFor'](adminNode({ canStar: false })).map((i) => i.key)).not.toContain('star')
+      expect(caseRowActions(adminNode({ canStar: false }), false).bar).not.toContain('star')
+    })
+  })
+
+  // What a row offers is one pure rule, so that the template and these tests read the same thing.
+  describe('caseRowActions', () => {
+    const STATUSES = ['IDLE', 'PENDING', 'RUNNING', 'KILLED', 'ERROR']
+    const without = (actions: CaseRowAction[], removed: CaseRowAction) => actions.filter((a) => a !== removed)
+
+    it.each(STATUSES)('offers the same desktop actions on a %s admin case, Stop apart', (status) => {
+      const { bar, menu } = caseRowActions(adminNode({ status }), false)
+
+      expect(without(bar, 'stop')).toEqual(['star', 'delete'])
+      expect(without(menu, 'stop')).toEqual(['subCase', 'rename'])
+    })
+
+    it.each([
+      ['IDLE', { bar: false, menu: true }],
+      ['PENDING', { bar: false, menu: true }],
+      ['RUNNING', { bar: true, menu: false }],
+      ['KILLED', { bar: false, menu: false }],
+      ['ERROR', { bar: false, menu: false }],
+    ])('puts Stop of a %s case where the status says on desktop', (status, where) => {
+      const { bar, menu } = caseRowActions(adminNode({ status }), false)
+
+      expect(bar.includes('stop')).toBe(where.bar)
+      expect(menu.includes('stop')).toBe(where.menu)
+    })
+
+    it.each(STATUSES)('puts every available action in the menu on mobile for a %s case', (status) => {
+      const { bar, menu } = caseRowActions(adminNode({ status }), true)
+      const ended = status === 'KILLED' || status === 'ERROR'
+
+      expect(bar).toEqual([])
+      expect(menu).toEqual(
+        ended ? ['subCase', 'star', 'rename', 'delete'] : ['subCase', 'star', 'rename', 'stop', 'delete']
+      )
+    })
+
+    it('offers a member the star and the sub-case entry only', () => {
+      expect(caseRowActions(memberNode(), false)).toEqual({ bar: ['star'], menu: ['subCase'] })
+      expect(caseRowActions(memberNode({ status: 'RUNNING' }), false)).toEqual({ bar: ['star'], menu: ['subCase'] })
+    })
+
+    it('offers nothing on a case with no role, whatever the mode', () => {
+      const noRole = adminNode({
+        canStar: false,
+        canDelete: false,
+        canRename: false,
+        canCreateSubCase: false,
+        status: 'RUNNING',
+      })
+
+      expect(caseRowActions(noRole, false)).toEqual({ bar: [], menu: [] })
+      expect(caseRowActions(noRole, true)).toEqual({ bar: [], menu: [] })
+    })
+  })
+
+  describe('row actions, rendered', () => {
+    const IDLE = {
+      id: 'i',
+      namespaceId: 'ns',
+      title: 'Idle one',
+      status: 'IDLE',
+      role: CaseRoleEnum.ADMIN,
+    } as unknown as Case
+    const RUNNING = {
+      id: 'r',
+      namespaceId: 'ns',
+      title: 'Running one',
+      status: 'RUNNING',
+      role: CaseRoleEnum.ADMIN,
+    } as unknown as Case
+
+    it('gives a running and an idle case the same bar: star, delete and a kebab, plus Stop when running', () => {
+      const ref = makeComponentRef([IDLE, RUNNING])
+      render(ref)
+
+      for (const name of ['Idle one', 'Running one']) {
+        const row = rowByName(ref, name)
+        expect(row.querySelector('[title="Add to favorites"]')).not.toBeNull()
+        expect(row.querySelector('[title="Delete case"]')).not.toBeNull()
+        expect(row.querySelector(`button[title="Actions for ${name}"]`)).not.toBeNull()
+        // Rename and sub-case moved into the menu.
+        expect(row.querySelector('[title="Rename case"]')).toBeNull()
+        expect(row.querySelector('[title="Create sub-case"]')).toBeNull()
+      }
+      expect(rowByName(ref, 'Running one').querySelector('[title^="Stop case"]')).not.toBeNull()
+      expect(rowByName(ref, 'Idle one').querySelector('[title^="Stop case"]')).toBeNull()
+    })
+
+    it('lists sub-case, rename and stop in the menu of an idle case, once opened', () => {
+      const ref = makeComponentRef([IDLE])
+      render(ref)
+
+      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+      render(ref)
+
+      const tracks = Array.from(document.querySelectorAll('.mat-mdc-menu-panel [data-track]')).map((el) =>
+        el.getAttribute('data-track')
+      )
+      expect(tracks).toEqual(['CaseDrawer-subCase', 'CaseDrawer-rename', 'CaseDrawer-stop'])
+    })
+
+    it('leaves Stop out of the menu of a running case, where it is a bar button', () => {
+      const component = makeComponent([RUNNING])
+      const node = component['rootItems']()[0]
+
+      expect(component['menuItemsFor'](node).map((i) => i.key)).toEqual(['subCase', 'rename'])
+    })
+
+    it('confirms a delete picked in the menu before emitting it', () => {
+      const ref = makeComponentRef([IDLE])
+      const deleted: string[] = []
+      ref.instance.deleteRequested.subscribe((id) => deleted.push(id))
+      render(ref)
+      const node = ref.instance['rootItems']()[0]
+
+      ref.instance['onMenuAction'](node, 'delete')
+      render(ref)
+
+      const row = rowByName(ref, 'Idle one')
+      expect(deleted).toEqual([])
+      expect(row.classList).toContain('case-tree-node__row--confirming')
+      row.querySelector<HTMLButtonElement>('[title="Confirm delete"]')!.click()
+      render(ref)
+      expect(deleted).toEqual(['i'])
+      expect(rowByName(ref, 'Idle one').classList).not.toContain('case-tree-node__row--confirming')
+    })
+
+    it('confirms a stop picked in the menu before emitting it, and a delete asked after replaces it', () => {
+      const ref = makeComponentRef([IDLE])
+      const killed: string[] = []
+      ref.instance.killRequested.subscribe((id) => killed.push(id))
+      render(ref)
+      const node = ref.instance['rootItems']()[0]
+
+      ref.instance['onMenuAction'](node, 'stop')
+      render(ref)
+      expect(killed).toEqual([])
+      expect(rowByName(ref, 'Idle one').classList).toContain('case-tree-node__row--confirming')
+
+      ref.instance['onMenuAction'](node, 'delete')
+      render(ref)
+      expect(rowByName(ref, 'Idle one').querySelector('[title="Confirm stop"]')).toBeNull()
+      expect(rowByName(ref, 'Idle one').querySelector('[title="Confirm delete"]')).not.toBeNull()
+
+      ref.instance['onMenuAction'](node, 'stop')
+      render(ref)
+      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('[title="Confirm stop"]')!.click()
+      expect(killed).toEqual(['i'])
+    })
+
+    it('opens the stop and delete confirmations from the bar buttons too', () => {
+      const ref = makeComponentRef([RUNNING])
+      render(ref)
+
+      rowByName(ref, 'Running one').querySelector<HTMLButtonElement>('[title^="Stop case"]')!.click()
+      render(ref)
+      expect(rowByName(ref, 'Running one').querySelector('[title="Confirm stop"]')).not.toBeNull()
+
+      rowByName(ref, 'Running one').querySelector<HTMLButtonElement>('[title="Cancel"]')!.click()
+      render(ref)
+      rowByName(ref, 'Running one').querySelector<HTMLButtonElement>('[title="Delete case"]')!.click()
+      render(ref)
+      expect(rowByName(ref, 'Running one').querySelector('[title="Confirm delete"]')).not.toBeNull()
+    })
+
+    describe('mobile', () => {
+      it('marks the host and keeps one kebab trigger on a row, running or not', () => {
+        const ref = makeComponentRef([IDLE, RUNNING])
+        ref.setInput('mobile', true)
+        render(ref)
+
+        expect(host(ref).classList).toContain('case-drawer--mobile')
+        for (const name of ['Idle one', 'Running one']) {
+          const row = rowByName(ref, name)
+          expect(row.querySelector('[title="Add to favorites"]')).toBeNull()
+          expect(row.querySelector(`button[title="Actions for ${name}"]`)).not.toBeNull()
+          expect(row.querySelector('[title="Delete case"]')).toBeNull()
+          expect(row.querySelector('[title^="Stop case"]')).toBeNull()
+        }
+      })
+
+      it('puts sub-case, star, rename, stop and delete in the menu', () => {
+        const ref = makeComponentRef([RUNNING])
+        ref.setInput('mobile', true)
+        render(ref)
+        const node = ref.instance['rootItems']()[0]
+
+        expect(ref.instance['menuItemsFor'](node).map((i) => i.key)).toEqual([
+          'subCase',
+          'star',
+          'rename',
+          'sep',
+          'stop',
+          'delete',
+        ])
+      })
+
+      it('is off by default', () => {
+        const ref = makeComponentRef([IDLE])
+
+        expect(ref.instance.mobile()).toBe(false)
+        expect(host(ref).classList).not.toContain('case-drawer--mobile')
+      })
     })
   })
 
@@ -402,6 +674,254 @@ describe('CaseDrawerComponent', () => {
 
       const summary = host(ref).querySelector('.case-tree-node__summary')
       expect(summary?.textContent).toContain('Migration of the invoicing service')
+    })
+  })
+
+  // An ancestor of a running sub-case shows the running spinner, collapsed or not (#1892).
+  describe('activity of a branch', () => {
+    const mk = (id: string, status: string, parentCaseId?: string, extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', title: id, status, parentCaseId, ...extra }) as unknown as Case
+
+    /** R › C › G (running) and a quiet sibling branch S › T. */
+    const family = (grandchildStatus = 'RUNNING'): Case[] => [
+      mk('R', 'IDLE'),
+      mk('C', 'IDLE', 'R'),
+      mk('G', grandchildStatus, 'C'),
+      mk('S', 'IDLE'),
+      mk('T', 'IDLE', 'S'),
+    ]
+
+    const nodeOf = (items: CaseTreeItem[], id: string): CaseTreeItem => {
+      for (const item of items) {
+        if (item.id === id) return item
+        const found = item.children.length ? nodeOf(item.children, id) : undefined
+        if (found) return found
+      }
+      return undefined as unknown as CaseTreeItem
+    }
+
+    const rowOf = (ref: ComponentRef<CaseDrawerComponent>, id: string): HTMLElement =>
+      Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row')).find(
+        (row) => row.querySelector('.case-tree-node__name')?.textContent?.trim() === id
+      )!
+
+    const runningGlyphs = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph.is-running')
+
+    it('flags every ancestor of a running sub-case, at any depth, and nothing else', () => {
+      const roots = makeComponent(family())['rootItems']()
+
+      expect(nodeOf(roots, 'R').hasRunningDescendant).toBe(true)
+      expect(nodeOf(roots, 'C').hasRunningDescendant).toBe(true)
+      expect(nodeOf(roots, 'G').hasRunningDescendant).toBe(false)
+      expect(nodeOf(roots, 'S').hasRunningDescendant).toBe(false)
+      expect(nodeOf(roots, 'T').hasRunningDescendant).toBe(false)
+    })
+
+    it('keeps the flag while one running descendant is left, and drops it when the last one stops', () => {
+      const two = [mk('R', 'IDLE'), mk('A', 'RUNNING', 'R'), mk('B', 'RUNNING', 'R')]
+      const ref = makeComponentRef(two)
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(true)
+
+      ref.setInput('cases', [mk('R', 'IDLE'), mk('A', 'IDLE', 'R'), mk('B', 'RUNNING', 'R')])
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(true)
+
+      ref.setInput('cases', [mk('R', 'IDLE'), mk('A', 'IDLE', 'R'), mk('B', 'IDLE', 'R')])
+      expect(nodeOf(ref.instance['rootItems'](), 'R').hasRunningDescendant).toBe(false)
+    })
+
+    it('shows the spinner on the collapsed ancestor only, and removes it when the last sub-case stops', () => {
+      const ref = makeComponentRef(family())
+      render(ref)
+
+      expect(ref.instance['isExpanded']('R')).toBe(false)
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'S'))).toHaveLength(0)
+
+      ref.setInput('cases', family('IDLE'))
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(0)
+    })
+
+    it('keeps the spinner on the ancestor once its branch is expanded, and shows it on every level', () => {
+      const ref = makeComponentRef(family())
+      ref.instance['toggleExpand'](new Event('click'), 'R')
+      ref.instance['toggleExpand'](new Event('click'), 'C')
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'C'))).toHaveLength(1)
+      // The running leaf keeps its own glyph, one and only one.
+      expect(rowOf(ref, 'G').querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'G'))).toHaveLength(1)
+    })
+
+    it('shows the spinner on a parent that runs itself, not on an idle parent with idle children', () => {
+      const ref = makeComponentRef([mk('P', 'RUNNING'), mk('K', 'IDLE', 'P'), mk('Q', 'IDLE'), mk('L', 'IDLE', 'Q')])
+      render(ref)
+
+      expect(runningGlyphs(rowOf(ref, 'P'))).toHaveLength(1)
+      expect(runningGlyphs(rowOf(ref, 'Q'))).toHaveLength(0)
+    })
+
+    it('leaves the glyph of the active leaf sub-case unchanged', () => {
+      const ref = makeComponentRef(family(), 'G')
+      render(ref)
+
+      const leaf = rowOf(ref, 'G')
+      expect(leaf.querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      expect(runningGlyphs(leaf)).toHaveLength(1)
+    })
+
+    it('keeps a running sub-case nested under a favorited parent, whose row shows the spinner', () => {
+      const ref = makeComponentRef([mk('F', 'IDLE', undefined, { favorite: true }), mk('K', 'RUNNING', 'F')])
+      render(ref)
+
+      const roots = ref.instance['rootItems']()
+      expect(roots.map((i) => i.id)).toEqual(['F'])
+      expect(roots[0].children.map((i) => i.id)).toEqual(['K'])
+      expect(roots[0].hasRunningDescendant).toBe(true)
+      expect(runningGlyphs(rowOf(ref, 'F'))).toHaveLength(1)
+    })
+
+    describe('compact rail', () => {
+      const glyphOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+        Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+          .find((badge) => badge.getAttribute('aria-label')?.startsWith(id + ' '))!
+          .querySelector('agentos-case-status-glyph')!
+
+      it('shows the running glyph on a root whose family runs', () => {
+        const ref = makeComponentRef(family())
+        ref.setInput('compact', true)
+        render(ref)
+
+        expect(glyphOf(ref, 'R').classList).toContain('is-running')
+        expect(glyphOf(ref, 'S').classList).not.toContain('is-running')
+      })
+
+      it('keeps an ERROR or KILLED root visible even when its family runs', () => {
+        const ref = makeComponentRef([
+          mk('E', 'ERROR'),
+          mk('EK', 'RUNNING', 'E'),
+          mk('X', 'KILLED'),
+          mk('XK', 'RUNNING', 'X'),
+        ])
+        ref.setInput('compact', true)
+        render(ref)
+
+        expect(glyphOf(ref, 'E').classList).toContain('is-error')
+        expect(glyphOf(ref, 'X').classList).toContain('is-killed')
+      })
+    })
+
+    describe('helpers', () => {
+      it.each([
+        ['RUNNING', false, true],
+        ['RUNNING', true, true],
+        ['IDLE', true, true],
+        ['IDLE', false, false],
+        ['PENDING', false, false],
+        ['ERROR', true, true],
+      ])('showsActivity(%s, descendant=%s) is %s', (status, hasRunningDescendant, expected) => {
+        expect(showsActivity({ status, hasRunningDescendant })).toBe(expected)
+      })
+
+      it.each([
+        ['IDLE', true, 'RUNNING'],
+        ['PENDING', true, 'RUNNING'],
+        ['RUNNING', false, 'RUNNING'],
+        ['ERROR', true, 'ERROR'],
+        ['KILLED', true, 'KILLED'],
+        ['IDLE', false, 'IDLE'],
+        ['PENDING', false, 'PENDING'],
+      ])('compactGlyphStatus(%s, descendant=%s) is %s', (status, hasRunningDescendant, expected) => {
+        expect(compactGlyphStatus({ status, hasRunningDescendant })).toBe(expected)
+      })
+    })
+  })
+
+  describe('unread', () => {
+    const mk = (id: string, parentCaseId?: string): Case =>
+      ({ id, namespaceId: 'ns', title: id, status: 'IDLE', parentCaseId }) as unknown as Case
+    const nameOf = (ref: ComponentRef<CaseDrawerComponent>, id: string): HTMLElement =>
+      Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__name')).find(
+        (name) => name.textContent?.trim() === id
+      )!
+
+    it('shows the title of an unread case in bold, and only that one, with a text for assistive technologies', () => {
+      const ref = makeComponentRef([mk('a'), mk('b')])
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+
+      expect(nameOf(ref, 'a').classList).toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'b').classList).not.toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'a').closest('.case-tree-node__select')?.textContent).toContain('(unread)')
+      expect(nameOf(ref, 'b').closest('.case-tree-node__select')?.textContent).not.toContain('(unread)')
+    })
+
+    it('shows nothing in bold by default', () => {
+      const ref = makeComponentRef([mk('a')])
+      render(ref)
+
+      expect(host(ref).querySelector('.case-tree-node__name--unread')).toBeNull()
+    })
+
+    it('follows the ids live: a case read is not bold any more', () => {
+      const ref = makeComponentRef([mk('a')])
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+      expect(nameOf(ref, 'a').classList).toContain('case-tree-node__name--unread')
+
+      ref.setInput('unreadCaseIds', new Set<string>())
+      render(ref)
+
+      expect(nameOf(ref, 'a').classList).not.toContain('case-tree-node__name--unread')
+    })
+
+    it('flags every ancestor of an unread sub-case, at any depth, and nothing else', () => {
+      const ref = makeComponentRef([mk('R'), mk('C', 'R'), mk('G', 'C'), mk('S')])
+      ref.setInput('unreadCaseIds', new Set(['G']))
+      const nodeOf = (items: CaseTreeItem[], id: string): CaseTreeItem | undefined => {
+        for (const entry of items) {
+          if (entry.id === id) return entry
+          const found = nodeOf(entry.children, id)
+          if (found) return found
+        }
+        return undefined
+      }
+      const roots = ref.instance['rootItems']()
+
+      expect(nodeOf(roots, 'R')?.hasUnreadDescendant).toBe(true)
+      expect(nodeOf(roots, 'C')?.hasUnreadDescendant).toBe(true)
+      expect(nodeOf(roots, 'G')?.unread).toBe(true)
+      expect(nodeOf(roots, 'G')?.hasUnreadDescendant).toBe(false)
+      expect(nodeOf(roots, 'S')?.unread).toBe(false)
+      expect(nodeOf(roots, 'S')?.hasUnreadDescendant).toBe(false)
+    })
+
+    it('shows a collapsed parent in bold for an unread sub-case, and not once its branch is open', () => {
+      const ref = makeComponentRef([mk('R'), mk('K', 'R')])
+      ref.setInput('unreadCaseIds', new Set(['K']))
+      render(ref)
+      expect(nameOf(ref, 'R').classList).toContain('case-tree-node__name--unread')
+
+      ref.instance['toggleExpand'](new Event('click'), 'R')
+      render(ref)
+
+      expect(nameOf(ref, 'R').classList).not.toContain('case-tree-node__name--unread')
+      expect(nameOf(ref, 'K').classList).toContain('case-tree-node__name--unread')
+    })
+
+    it('puts a dot on the badge of an unread case in the compact rail', () => {
+      const ref = makeComponentRef([mk('a'), mk('b')])
+      ref.setInput('compact', true)
+      ref.setInput('unreadCaseIds', new Set(['a']))
+      render(ref)
+      const badges = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+      const badgeOf = (id: string) => badges.find((badge) => badge.getAttribute('aria-label')?.startsWith(id + ' '))!
+
+      expect(badgeOf('a').classList).toContain('case-drawer-compact__badge--unread')
+      expect(badgeOf('b').classList).not.toContain('case-drawer-compact__badge--unread')
     })
   })
 
@@ -613,18 +1133,45 @@ describe('CaseDrawerComponent', () => {
   describe('inline rename, rendered', () => {
     const CASE_A = { id: 'a', namespaceId: 'ns', title: 'Old name', role: CaseRoleEnum.ADMIN } as unknown as Case
 
-    it('shows a rename action only when the caller may rename', () => {
+    it('shows a rename entry in the menu only when the caller may rename', () => {
       const admin = makeComponentRef([CASE_A])
-      expect(host(admin).querySelector('[title="Rename case"]')).not.toBeNull()
+      const adminItem = admin.instance['rootItems']()[0]
+      expect(admin.instance['menuItemsFor'](adminItem).map((i) => i.key)).toContain('rename')
 
       const member = makeComponentRef([{ ...CASE_A, role: CaseRoleEnum.MEMBER } as unknown as Case])
-      expect(host(member).querySelector('[title="Rename case"]')).toBeNull()
+      const memberItem = member.instance['rootItems']()[0]
+      expect(member.instance['menuItemsFor'](memberItem).map((i) => i.key)).not.toContain('rename')
     })
 
-    it('swaps the title button for an input seeded with the current name when the action is clicked', () => {
+    it('does not open the editor when rename is picked, only once the menu has closed', () => {
+      const ref = makeComponentRef([CASE_A])
+      const node = ref.instance['rootItems']()[0]
+
+      ref.instance['onMenuAction'](node, 'rename')
+      expect(ref.instance['editingCaseId']()).toBeNull()
+
+      ref.instance['onMenuClosed']()
+      expect(ref.instance['editingCaseId']()).toBe('a')
+
+      // The pending rename is consumed: a later close does not reopen the editor.
+      ref.instance['cancelRename']()
+      ref.instance['onMenuClosed']()
+      expect(ref.instance['editingCaseId']()).toBeNull()
+    })
+
+    it('does not rename a case the caller may not rename', () => {
+      const ref = makeComponentRef([CASE_A])
+      const node = { ...ref.instance['rootItems']()[0], canRename: false }
+
+      pickRename(ref, node)
+
+      expect(ref.instance['editingCaseId']()).toBeNull()
+    })
+
+    it('swaps the title button for an input seeded with the current name when rename is picked', () => {
       const ref = makeComponentRef([CASE_A])
 
-      host(ref).querySelector<HTMLButtonElement>('[title="Rename case"]')!.click()
+      pickRename(ref, ref.instance['rootItems']()[0])
       render(ref)
 
       const input = host(ref).querySelector<HTMLInputElement>('.case-tree-node__name-input')
@@ -638,7 +1185,7 @@ describe('CaseDrawerComponent', () => {
       const emitted: Array<{ id: string; title: string }> = []
       ref.instance.renameRequested.subscribe((e) => emitted.push(e))
 
-      host(ref).querySelector<HTMLButtonElement>('[title="Rename case"]')!.click()
+      pickRename(ref, ref.instance['rootItems']()[0])
       render(ref)
       const input = host(ref).querySelector<HTMLInputElement>('.case-tree-node__name-input')!
       input.value = 'New name'
@@ -651,7 +1198,7 @@ describe('CaseDrawerComponent', () => {
     it('renders the validation message as an alert tied to the input', () => {
       const ref = makeComponentRef([CASE_A])
 
-      host(ref).querySelector<HTMLButtonElement>('[title="Rename case"]')!.click()
+      pickRename(ref, ref.instance['rootItems']()[0])
       render(ref)
       const input = host(ref).querySelector<HTMLInputElement>('.case-tree-node__name-input')!
       input.value = '  '
@@ -684,7 +1231,8 @@ describe('CaseDrawerComponent', () => {
 
       expect(host(ref).querySelectorAll('.case-tree-node__row')).toHaveLength(2)
 
-      host(ref).querySelectorAll<HTMLButtonElement>('[title="Rename case"]')[1].click()
+      const nodeOf = (id: string) => ref.instance['flatFilteredItems']().find((n) => n.id === id)!
+      pickRename(ref, nodeOf('c'))
       render(ref)
 
       expect(host(ref).querySelectorAll('.case-tree-node__name-input')).toHaveLength(1)
@@ -697,7 +1245,7 @@ describe('CaseDrawerComponent', () => {
     const CASE_A = { id: 'a', namespaceId: 'ns', title: 'Old name', role: CaseRoleEnum.ADMIN } as unknown as Case
 
     function openEditor(ref: ComponentRef<CaseDrawerComponent>): HTMLInputElement {
-      host(ref).querySelector<HTMLButtonElement>('[title="Rename case"]')!.click()
+      pickRename(ref, ref.instance['rootItems']()[0])
       render(ref)
       flush()
       return host(ref).querySelector<HTMLInputElement>('.case-tree-node__name-input')!

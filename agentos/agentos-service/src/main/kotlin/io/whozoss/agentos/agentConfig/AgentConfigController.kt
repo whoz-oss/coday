@@ -139,6 +139,7 @@ class AgentConfigController(
                     externalMetadata = resource.externalMetadata,
                     enabled = resource.enabled ?: existing.enabled,
                     subAgents = resource.subAgents.nullOrNotBlankItems(),
+                    delegationModels = resource.delegationModels.nullOrNotBlankItems(),
                     delegationTimeoutSeconds = resource.delegationTimeoutSeconds,
                     skillSelectors = resource.skillSelectors.nullOrNotBlankItems(),
                     loopConfig = resource.loopConfig,
@@ -285,6 +286,7 @@ internal fun toDomain(resource: AgentConfigDto): AgentConfig {
         externalMetadata = resource.externalMetadata,
         enabled = resource.enabled ?: false,
         subAgents = resource.subAgents.nullOrNotBlankItems(),
+        delegationModels = resource.delegationModels.nullOrNotBlankItems(),
         delegationTimeoutSeconds = resource.delegationTimeoutSeconds,
         skillSelectors = resource.skillSelectors.nullOrNotBlankItems(),
         loopConfig = resource.loopConfig,
@@ -312,8 +314,8 @@ internal fun toDto(entity: AgentConfig) =
         updatedOn = entity.metadata.modified,
         enabled = entity.enabled,
         subAgents = entity.subAgents,
+        delegationModels = entity.delegationModels,
         delegationTimeoutSeconds = entity.delegationTimeoutSeconds,
         skillSelectors = entity.skillSelectors,
         loopConfig = entity.loopConfig,
     )
-

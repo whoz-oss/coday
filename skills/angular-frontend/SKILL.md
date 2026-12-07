@@ -16,10 +16,9 @@ Open with `FILES` the documents that match the task, and follow them over this s
 - `apps/client/docs/angular-guidelines.md`: mandatory Angular patterns (standalone, `inject()`, `@if`/`@for`, signals, typed forms, OnPush)
 - `apps/client/docs/architecture.md`: layout of the client and the two frontends
 - `apps/client/docs/entity-crud-pattern.md`: when building list/form/detail pages for an entity
-- `apps/client/docs/nx-tasks.md`: build, lint, test and client generation commands
 - `libs/design-system/GUIDELINES.md`: when touching `ds-*` primitives, tokens or the type scale
 - `libs/agentos-ui/GUIDELINES.md`: when touching AgentOS pages, themes or page patterns
-- `libs/agentos-api-client/GUIDELINES.md`: when consuming or regenerating the API client
+- `libs/agentos-api-client/GUIDELINES.md`: when consuming the API client
 
 ## Component architecture
 
@@ -52,15 +51,7 @@ Open with `FILES` the documents that match the task, and follow them over this s
   `libs/agentos-api-client/src/custom/`. The generated client follows `agentos/openapi/agentos-openapi.yaml`,
   itself generated from the Kotlin controllers.
 
-## Verification
+## Tests
 
-Run what applies and report exactly what you ran and what you could not run:
-
-```bash
-pnpm nx lint <project>
-pnpm nx test <project>
-pnpm nx build <project>
-pnpm nx affected -t lint test
-```
-
-For a visible change, check it in the browser when a CHROME integration and a running stack are available.
+Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code. You only write
+code and tests: **never execute any build, lint, or test command** (CI runs them).

@@ -9,14 +9,20 @@
 # The default repository is set with GH_REPO, so no git worktree is needed for gh to know
 # which repository to use. The -R owner/repo flag still overrides it.
 #
-# {{NAMESPACE_CONFIG_PATH}} is resolved automatically at load time for files placed in
-# {configPath}/integrations/.
+# Cases with and without a worktree: the integration is rooted at {{NAMESPACE_CONFIG_PATH}}, which
+# is resolved for each run. Without a worktree it is the namespace configPath, in the main clone. With one,
+# it is the same location inside the case worktree, so the commands that need the local checkout
+# (pr create from the current branch, pr checkout, pr status) run on the case's own branch. A worktree
+# that cannot be used (not ready, or not writable by the user) removes this integration from the run
+# rather than running gh in the main clone.
+#
+# {{NAMESPACE_CONFIG_PATH}} is resolved for each run, for configs of every origin.
 name: "GITHUB"
 integrationType: "BASH"
 description: "GitHub access to whoz-oss/coday through the gh CLI (no Docker / MCP server needed)."
 authSettingName: "GITHUB_TOKEN"
 parameters:
-  workingDirectory: "{{CASE_EXCHANGE}}/repo"
+  workingDirectory: "{{NAMESPACE_CONFIG_PATH}}"
   defaultTimeoutSeconds: 60
   tools:
     - name: "gh"

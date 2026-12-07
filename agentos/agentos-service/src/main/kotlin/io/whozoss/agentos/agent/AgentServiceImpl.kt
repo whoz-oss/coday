@@ -28,6 +28,7 @@ import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeScopeGuidance
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.ExchangeToolGrantService
+import io.whozoss.agentos.exchange.ExchangeTransferTool
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -46,6 +47,7 @@ import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.util.StringUtils.nullOrNotBlankItems
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.skill.Skill
@@ -198,6 +200,9 @@ class AgentServiceImpl(
      * - Returns null when [candidates] is empty.
      *
      * The precedence order is: namespace > platform.
+     *
+     * Same rule as [io.whozoss.agentos.agentConfig.shadowedAgentConfig], which the explicit `AGENT` message path of
+     * the case service uses without throwing: keep the two aligned.
      */
     private fun resolveWithShadowing(
         candidates: List<AgentConfig>,
@@ -988,19 +993,18 @@ class AgentServiceImpl(
         val patterns = config.subAgents?.filter { it.isNotBlank() }
         if (patterns.isNullOrEmpty() || context.caseId == null) return null
 
-        val accessibleNames =
+        val accessibleConfigs =
             if (context.userId != null) {
                 agentConfigService
                     .findDeployedByNamespaceIdAndUserIdAndName(
                         namespaceId = context.namespaceId,
                         userId = context.userId,
                         agentName = null,
-                    ).map { it.name }
+                    )
             } else {
-                agentConfigService
-                    .findByNamespace(context.namespaceId, withDisabled = false)
-                    .map { it.name }
+                agentConfigService.findByNamespace(context.namespaceId, withDisabled = false)
             }
+        val accessibleNames = accessibleConfigs.map { it.name }
 
         val regexes = patterns.map { globToRegex(it) }
         val allowedAgents = accessibleNames.filter { name -> regexes.any { it.matches(name) } }
@@ -1033,6 +1037,8 @@ class AgentServiceImpl(
             parentCaseId = context.caseId,
             namespaceId = context.namespaceId,
             allowedAgents = allowedAgents,
+            allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
+            agentDescriptions = accessibleConfigs.associate { it.name to it.description },
             loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
             timeoutMs =
                 (
@@ -1097,8 +1103,55 @@ class AgentServiceImpl(
         // cached prompt prefix -- the same both-scopes condition [ExchangeScopeGuidance.buildBlock]
         // applies to the instructions block.
         val bothGranted = scopes.case != null && scopes.namespace != null
-        return listOfNotNull(scopes.case, scopes.namespace).flatMap { grantScope(it, toolContext, bothGranted) }
+        val scopeTools = listOfNotNull(scopes.case, scopes.namespace).flatMap { grantScope(it, toolContext, bothGranted) }
+        return scopeTools + listOfNotNull(transferTool(scopes))
     }
+
+    /**
+     * The cross-scope transfer tool, only when both scopes are granted and at least one is writable.
+     *
+     * A single scope has nothing to transfer to or from, so its tool set stays byte for byte what it was.
+     * The writable set comes from [ExchangeScope.access], which already folds the invoking user's right and
+     * the agent's own allowlist, so the tool never writes where no per-scope write tool could. The removable
+     * set narrows it to the scopes whose allowlist also allows `moveFile` or `remove`, so a move never takes a
+     * file out of a scope where the agent could not have removed it.
+     */
+    private fun transferTool(scopes: ResolvedExchangeScopes): ExchangeTransferTool? {
+        val case = scopes.case
+        val namespace = scopes.namespace
+        val writable =
+            listOfNotNull(
+                case?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }?.let { ExchangeTransferTool.Scope.CASE },
+                namespace
+                    ?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }
+                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
+            ).toSet()
+        val removable =
+            listOfNotNull(
+                case?.takeIf { it.canRemove(ExchangeTransferTool.Scope.CASE, writable) }?.let { ExchangeTransferTool.Scope.CASE },
+                namespace
+                    ?.takeIf { it.canRemove(ExchangeTransferTool.Scope.NAMESPACE, writable) }
+                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
+            ).toSet()
+        return when {
+            case == null || namespace == null || writable.isEmpty() -> null
+            else ->
+                ExchangeTransferTool(
+                    caseRoot = case.root,
+                    namespaceRoot = namespace.root,
+                    writable = writable,
+                    removable = removable,
+                    exchangeStorageService = exchangeStorageService,
+                    denyPatterns = exchangeToolGrantService.transferDenyPatterns(),
+                )
+        }
+    }
+
+    /** Whether a move may take a file out of this scope: it is writable and its allowlist allows removing. */
+    private fun ExchangeScope.canRemove(
+        self: ExchangeTransferTool.Scope,
+        writable: Set<ExchangeTransferTool.Scope>,
+    ): Boolean = self in writable && exchangeToolGrantService.grantsRemovingTool(configName, grant.allowedTools)
 
     /**
      * One exchange scope, decided but not yet granted.

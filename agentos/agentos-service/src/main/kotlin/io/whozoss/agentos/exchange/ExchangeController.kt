@@ -1,5 +1,7 @@
 package io.whozoss.agentos.exchange
 
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.media.SchemaProperty
@@ -14,6 +16,7 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.sdk.api.exchange.ExchangeApi
 import io.whozoss.agentos.sdk.api.exchange.ExchangeCapability
 import io.whozoss.agentos.sdk.api.exchange.ExchangeDeleteResponse
+import io.whozoss.agentos.sdk.api.exchange.ExchangeDirectoryEntry
 import io.whozoss.agentos.sdk.api.exchange.ExchangeDirectoryListing
 import io.whozoss.agentos.sdk.api.exchange.ExchangeFileContent
 import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
@@ -145,7 +148,10 @@ class ExchangeController(
     fun uploadCaseFile(
         @PathVariable caseId: UUID,
         @RequestParam("file") file: MultipartFile,
-    ): ExchangeFileEntry = withFileMutation(caseId) { root -> uploadTo(root, ExchangeScope.CASE, file, "case $caseId") }
+        @Parameter(name = "path", `in` = ParameterIn.QUERY, description = "Folder to upload into; the scope root when blank.")
+        @RequestParam("path", required = false, defaultValue = "") path: String,
+    ): ExchangeFileEntry =
+        withFileMutation(caseId) { root -> uploadTo(root, ExchangeScope.CASE, file, path, "case $caseId") }
 
     @DeleteMapping("/api/cases/{caseId}/files", produces = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
@@ -170,6 +176,64 @@ class ExchangeController(
         @PathVariable caseId: UUID,
         @RequestBody request: ExchangeFileUpdateRequest,
     ): ExchangeFileContent = withFileMutation(caseId) { root -> updateIn(root, request, "case $caseId") }
+
+    /**
+     * Create a folder in a case's files. Its parent must exist.
+     *
+     * Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as
+     * [browseCaseFiles]). A denied write is a 403.
+     */
+    @PostMapping(
+        "/api/cases/{caseId}/folders",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun createCaseFolder(
+        @PathVariable caseId: UUID,
+        @RequestBody request: ExchangeFolderCreateRequest,
+    ): ExchangeDirectoryEntry = withFileMutation(caseId) { root -> createFolderIn(root, request, "case $caseId") }
+
+    /**
+     * Move or rename a file or folder of a case. Create-only: an existing destination is a 409.
+     *
+     * Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as [browseCaseFiles]).
+     */
+    @PostMapping(
+        "/api/cases/{caseId}/files/move",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun moveCaseFile(
+        @PathVariable caseId: UUID,
+        @RequestBody request: ExchangeMoveRequest,
+    ): ExchangeDirectoryEntry = withFileMutation(caseId) { root -> moveIn(root, request, "case $caseId") }
+
+    /**
+     * What a case folder holds, for the confirmation shown before it is deleted.
+     *
+     * Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as [browseCaseFiles]).
+     */
+    @GetMapping("/api/cases/{caseId}/folders/summary", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
+    @HideOnAccessDenied
+    fun getCaseFolderSummary(
+        @PathVariable caseId: UUID,
+        @RequestParam path: String,
+    ): ExchangeFolderSummary = summaryFor(caseRootFor(caseId), path)
+
+    /**
+     * Delete a case folder and everything in it. Everything is checked before anything is removed.
+     *
+     * Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as [browseCaseFiles]).
+     */
+    @DeleteMapping("/api/cases/{caseId}/folders", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun deleteCaseFolder(
+        @PathVariable caseId: UUID,
+        @RequestParam path: String,
+    ): ExchangeDeleteResponse = withFileMutation(caseId) { root -> deleteFolderFrom(root, path, "case $caseId") }
 
     // ========================================
     // Namespace scope (reads for any member; writes gated on Namespace WRITE = namespace admin / super-admin)
@@ -243,11 +307,14 @@ class ExchangeController(
     fun uploadNamespaceFile(
         @PathVariable namespaceId: UUID,
         @RequestParam("file") file: MultipartFile,
+        @Parameter(name = "path", `in` = ParameterIn.QUERY, description = "Folder to upload into; the scope root when blank.")
+        @RequestParam("path", required = false, defaultValue = "") path: String,
     ): ExchangeFileEntry =
         uploadTo(
             exchangeStorageService.namespaceRoot(namespaceId),
             ExchangeScope.NAMESPACE,
             file,
+            path,
             "namespace $namespaceId",
         )
 
@@ -271,6 +338,50 @@ class ExchangeController(
         @RequestBody request: ExchangeFileUpdateRequest,
     ): ExchangeFileContent =
         updateIn(exchangeStorageService.namespaceRoot(namespaceId), request, "namespace $namespaceId")
+
+    /** Create a folder in a namespace's shared files. Its parent must exist. */
+    @PostMapping(
+        "/api/namespaces/{namespaceId}/folders",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    fun createNamespaceFolder(
+        @PathVariable namespaceId: UUID,
+        @RequestBody request: ExchangeFolderCreateRequest,
+    ): ExchangeDirectoryEntry =
+        createFolderIn(exchangeStorageService.namespaceRoot(namespaceId), request, "namespace $namespaceId")
+
+    /** Move or rename a file or folder of a namespace's shared files. Create-only: an existing destination is a 409. */
+    @PostMapping(
+        "/api/namespaces/{namespaceId}/files/move",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    fun moveNamespaceFile(
+        @PathVariable namespaceId: UUID,
+        @RequestBody request: ExchangeMoveRequest,
+    ): ExchangeDirectoryEntry =
+        moveIn(exchangeStorageService.namespaceRoot(namespaceId), request, "namespace $namespaceId")
+
+    /** What a namespace folder holds, for the confirmation shown before it is deleted. */
+    @GetMapping("/api/namespaces/{namespaceId}/folders/summary", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
+    @HideOnAccessDenied
+    fun getNamespaceFolderSummary(
+        @PathVariable namespaceId: UUID,
+        @RequestParam path: String,
+    ): ExchangeFolderSummary = summaryFor(exchangeStorageService.namespaceRoot(namespaceId), path)
+
+    /** Delete a namespace folder and everything in it. Everything is checked before anything is removed. */
+    @DeleteMapping("/api/namespaces/{namespaceId}/folders", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    fun deleteNamespaceFolder(
+        @PathVariable namespaceId: UUID,
+        @RequestParam path: String,
+    ): ExchangeDeleteResponse =
+        deleteFolderFrom(exchangeStorageService.namespaceRoot(namespaceId), path, "namespace $namespaceId")
 
     // ========================================
     // Helpers
@@ -336,19 +447,56 @@ class ExchangeController(
     ): ResponseEntity<ByteArray> =
         downloadResponse(mapStorageErrors { exchangeStorageService.readBytes(root, path) }, path)
 
-    /** Validate the upload against the extension allow-list, then create the file under [root]. */
+    /**
+     * Validate the upload against the extension allow-list, then create the file in the folder [directory]
+     * (the scope root when blank) under [root].
+     */
     private fun uploadTo(
         root: Path,
         scope: ExchangeScope,
         file: MultipartFile,
+        directory: String,
         logTarget: String,
     ): ExchangeFileEntry {
-        val relativePath = uploadRelativePath(file)
-        if (!exchangeStorageService.isUploadAllowed(relativePath)) {
-            throw BadRequestException("File type not allowed for upload: '$relativePath'")
+        val filename = uploadFilename(file)
+        if (!exchangeStorageService.isUploadAllowed(filename)) {
+            throw BadRequestException("File type not allowed for upload: '$filename'")
         }
-        logger.info { "Uploading file '$relativePath' to $logTarget" }
-        return mapStorageErrors { exchangeStorageService.writeNew(root, relativePath, file.bytes, scope) }
+        logger.info { "Uploading file '$filename' to '$directory' of $logTarget" }
+        return mapStorageErrors { exchangeStorageService.writeNewIn(root, directory, filename, file.bytes, scope) }
+    }
+
+    private fun createFolderIn(
+        root: Path,
+        request: ExchangeFolderCreateRequest,
+        logTarget: String,
+    ): ExchangeDirectoryEntry {
+        logger.info { "Creating folder '${request.path}' in $logTarget" }
+        return mapStorageErrors { exchangeStorageService.createDirectory(root, request.path) }
+    }
+
+    private fun moveIn(
+        root: Path,
+        request: ExchangeMoveRequest,
+        logTarget: String,
+    ): ExchangeDirectoryEntry {
+        logger.info { "Moving '${request.from}' to '${request.to}' in $logTarget" }
+        return mapStorageErrors { exchangeStorageService.move(root, request.from, request.to) }
+    }
+
+    private fun summaryFor(
+        root: Path,
+        path: String,
+    ): ExchangeFolderSummary = mapStorageErrors { exchangeStorageService.folderSummary(root, path) }
+
+    private fun deleteFolderFrom(
+        root: Path,
+        path: String,
+        logTarget: String,
+    ): ExchangeDeleteResponse {
+        val count = mapStorageErrors { exchangeStorageService.deleteDirectory(root, path) }
+        logger.info { "Deleted folder '$path' ($count items) from $logTarget" }
+        return ExchangeDeleteResponse(true, "Deleted $count items")
     }
 
     /** Delete a file under [root], mapping storage failures to HTTP statuses. */
@@ -413,11 +561,10 @@ class ExchangeController(
     private fun currentUserId(): String = userService.getCurrentUser().id.toString()
 
     /**
-     * Relative path for an upload: the multipart filename as-is. This method does not sanitise it;
-     * any traversal in the name is caught downstream by [ExchangeStorageService] path resolution,
-     * which confines the write to the scope root.
+     * The multipart filename. It is a name, not a path: the storage refuses one that holds a separator,
+     * `.` or `..` (400), and the target folder comes from the `path` query parameter.
      */
-    private fun uploadRelativePath(file: MultipartFile): String =
+    private fun uploadFilename(file: MultipartFile): String =
         file.originalFilename?.takeIf { it.isNotBlank() }
             ?: throw BadRequestException("Uploaded file must have a filename")
 

@@ -76,6 +76,13 @@ xcrun notarytool submit apps/desktop/release/Coday-0.32.0.dmg \
 xcrun stapler staple apps/desktop/release/Coday-0.32.0.dmg
 ```
 
+### Entitlements
+
+The app is signed with the hardened runtime, so microphone access (voice messages) requires the
+`com.apple.security.device.audio-input` entitlement in `macos/entitlements.mac.plist` and the
+`NSMicrophoneUsageDescription` text set through `build.mac.extendInfo` in `package.json`. Without them macOS
+hands the app a silent microphone stream and every voice message ends with "No speech was detected".
+
 ### Verify Signing
 
 ```bash

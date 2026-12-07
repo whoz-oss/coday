@@ -23,6 +23,8 @@ export interface KebabMenuItem {
   variant?: 'default' | 'danger' | 'separator'
   /** When true the item is shown but cannot be clicked. */
   disabled?: boolean
+  /** Optional automation identifier rendered as `data-track` on the menu item. */
+  track?: string
 }
 
 /**
@@ -48,8 +50,17 @@ export interface KebabMenuItem {
 export class KebabMenuComponent implements AfterViewInit {
   @Input({ required: true }) items!: KebabMenuItem[]
 
+  /** Accessible name and tooltip of the trigger button. Say what the menu acts on when several are shown. */
+  @Input() label = 'More actions'
+
+  /** Optional automation identifier forwarded to the trigger button as `data-track`. */
+  @Input() trackId: string | null = null
+
   /** Emits the `key` of the selected menu item. */
   @Output() itemSelected = new EventEmitter<string>()
+
+  /** Emits when the menu has closed, after the focus went back to the trigger. */
+  @Output() closed = new EventEmitter<void>()
 
   @ViewChild('menu') private menu!: MatMenu
 

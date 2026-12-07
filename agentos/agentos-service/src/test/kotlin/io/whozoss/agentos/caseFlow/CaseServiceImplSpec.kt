@@ -40,9 +40,9 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.git.CaseResourceBinding
 import io.whozoss.agentos.git.CaseResourceStatus
+import io.whozoss.agentos.git.CaseWorkspace
+import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.git.GitCaseLaunchGate
-import io.whozoss.agentos.git.GitExchangeRoot
-import io.whozoss.agentos.git.GitExchangeRootResolver
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.git.InMemoryCaseResourceBindingService
 import io.whozoss.agentos.git.WorkspaceLifecycleLocks
@@ -61,6 +61,7 @@ import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseStartedEvent
 import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
@@ -99,6 +100,7 @@ import kotlinx.coroutines.withTimeout
 import org.springframework.dao.OptimisticLockingFailureException
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -266,6 +268,7 @@ class CaseServiceImplSpec :
                 },
             coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
             namespaceRunCostThreshold: Double? = null,
+            aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
         ): CaseServiceImpl {
             val namespace =
                 Namespace(
@@ -297,6 +300,7 @@ class CaseServiceImplSpec :
                 caseLaunchGate = caseLaunchGate,
                 caseWorkspaceProvisioning = caseWorkspaceProvisioning,
                 runCostService = runCostService,
+                aiModelService = aiModelService,
                 coroutineContext = coroutineContext,
             )
         }
@@ -589,6 +593,50 @@ class CaseServiceImplSpec :
             } finally { service.shutdown() }
         }
 
+        "AGENT mode picks the namespace agent when a platform agent has the same name" {
+            val platformConfig = AgentConfig(namespaceId = null, name = agentName)
+            val namespaceConfig = AgentConfig(namespaceId = namespaceId, name = agentName)
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(platformConfig, namespaceConfig)
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                val runtime = service.getCaseRuntime(case.id)
+                val awaiter = expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName hello")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                awaiter.join()
+                events.findByParent(case.id).filterIsInstance<AgentSelectedEvent>().single().agentId shouldBe
+                    namespaceConfig.id
+                service.getById(case.id).status shouldBe CaseStatus.IDLE
+            } finally { service.shutdown() }
+        }
+
+        "AGENT mode still rejects two agents of the same level with the same name" {
+            val configs = mockk<AgentConfigService> {
+                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                    listOf(
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                        AgentConfig(namespaceId = namespaceId, name = agentName),
+                    )
+            }
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agentConfigService = configs, caseEventService = events,
+                coroutineContext = StandardTestDispatcher())
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
+                shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@$agentName help")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                }.statusCode.value() shouldBe 400
+                events.findByParent(case.id) shouldHaveSize 0
+            } finally { service.shutdown() }
+        }
+
         "HUMAN transport stores and broadcasts discussion without selecting or launching AI" {
             val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
             val users = mockk<UserService> {
@@ -641,7 +689,7 @@ class CaseServiceImplSpec :
             bindings: InMemoryCaseResourceBindingService,
         ): GitCaseLaunchGate =
             GitCaseLaunchGate(
-                GitExchangeRootResolver(
+                CaseWorkspaceResolver(
                     repository,
                     bindings,
                     ExchangeStorageService(
@@ -687,7 +735,7 @@ class CaseServiceImplSpec :
                     val repository = InMemoryCaseRepository()
                     val case = repository.save(Case(namespaceId = namespaceId, status = status))
                     val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
-                    val roots = mockk<GitExchangeRootResolver>()
+                    val roots = mockk<CaseWorkspaceResolver>()
                     val binding =
                         if (withWorkspace) {
                             CaseResourceBinding(
@@ -699,7 +747,7 @@ class CaseServiceImplSpec :
                         } else {
                             null
                         }
-                    every { roots.resolveGit(case.id) } returns GitExchangeRoot(Path.of("/tmp/case"), binding, case.id)
+                    every { roots.resolve(case.id) } returns binding?.let { CaseWorkspace(it, Path.of("/tmp/case/repo")) }
                     val agent = finishingAgent()
                     val service =
                         buildService(
@@ -789,17 +837,16 @@ class CaseServiceImplSpec :
                     }
                 }
             val repository = InMemoryCaseRepository()
-            val roots = mockk<GitExchangeRootResolver>()
-            every { roots.resolveGit(any<UUID>()) } returns
-                GitExchangeRoot(
-                    Path.of("/tmp/case"),
+            val roots = mockk<CaseWorkspaceResolver>()
+            every { roots.resolve(any<UUID>()) } returns
+                CaseWorkspace(
                     CaseResourceBinding(
                         rootCaseId = rootId,
                         namespaceId = namespaceId,
                         integrationConfigId = UUID.randomUUID(),
                         status = CaseResourceStatus.READY,
                     ),
-                    rootId,
+                    Path.of("/tmp/case/repo"),
                 )
             val gate = GitCaseLaunchGate(roots, repository)
             val agent = finishingAgent()
@@ -2815,6 +2862,37 @@ class CaseServiceImplSpec :
             subCase.parentCaseId shouldBe parentCase.id
         }
 
+        "startSubCase persists the trimmed model and clears a blank model" {
+            val service = buildService(coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                for ((input, expected) in listOf("x" to "x", "  x  " to "x", "  " to null)) {
+                    val child = service.startSubCase(parent.id, namespaceId, agentName, "work", userId, input)
+                    service.getById(child.id).modelName shouldBe expected
+                }
+            } finally { service.shutdown() }
+        }
+
+        "startSubCase rejects an unknown model before persistence permissions or runtime" {
+            val repository = spyk(InMemoryCaseRepository())
+            val models = mockk<io.whozoss.agentos.aiModel.AiModelService>()
+            every { models.findAiModel(namespaceId, "missing") } returns null
+            val agentService = mockk<AgentService>(relaxed = true)
+            val service = buildService(caseRepository = repository, aiModelService = models,
+                agentService = agentService, coroutineContext = StandardTestDispatcher())
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                clearMocks(repository, permissionService, agentService, answers = false)
+                shouldThrow<BadRequestException> {
+                    service.startSubCase(parent.id, namespaceId, agentName, "work", userId, "missing")
+                }.message shouldContain "Unknown AI model"
+                verify(exactly = 0) { repository.save(any()) }
+                verify(exactly = 0) { repository.linkParentToChild(any(), any()) }
+                verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
+                coVerify(exactly = 0) { agentService.findAgentByName(any(), any(), any()) }
+            } finally { service.shutdown() }
+        }
+
         "a root case takes the namespace run cost threshold at creation" {
             val service = buildService(namespaceRunCostThreshold = 2.0)
 
@@ -2917,6 +2995,102 @@ class CaseServiceImplSpec :
             }
         }
 
+        // -------------------------------------------------------------------------
+        // delete: the whole subtree goes with the case (#1922)
+        // -------------------------------------------------------------------------
+
+        "delete cascades to sub-cases at every depth" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val grandchild = service.create(Case(namespaceId = namespaceId, parentCaseId = child.id))
+
+                service.delete(root.id) shouldBe true
+
+                listOf(root, child, grandchild).forEach { deleted ->
+                    service.findById(deleted.id).shouldBeNull()
+                    service.findById(deleted.id, withRemoved = true).shouldNotBeNull().metadata.removed shouldBe true
+                }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete also removes sub-cases in a terminal status" {
+            val repository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = repository)
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val killed = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.KILLED))
+                val errored = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.ERROR))
+                val idle = repository.save(Case(namespaceId = namespaceId, parentCaseId = root.id, status = CaseStatus.IDLE))
+
+                service.delete(root.id) shouldBe true
+
+                listOf(killed, errored, idle).forEach { service.findById(it.id).shouldBeNull() }
+                // A sub-case that already ended keeps the status it ended with.
+                service.findById(killed.id, withRemoved = true).shouldNotBeNull().status shouldBe CaseStatus.KILLED
+                service.findById(errored.id, withRemoved = true).shouldNotBeNull().status shouldBe CaseStatus.ERROR
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete kills a running sub-case before removing it" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                service.findActiveRuntime(child.id).shouldNotBeNull()
+
+                service.delete(root.id) shouldBe true
+
+                service.findActiveRuntime(child.id).shouldBeNull()
+                service.findActiveRuntime(root.id).shouldBeNull()
+                val removedChild = service.findById(child.id, withRemoved = true).shouldNotBeNull()
+                removedChild.status shouldBe CaseStatus.KILLED
+                removedChild.metadata.removed shouldBe true
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleting a sub-case leaves its parent and siblings intact" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val sibling = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+                val grandchild = service.create(Case(namespaceId = namespaceId, parentCaseId = child.id))
+
+                service.delete(child.id) shouldBe true
+
+                service.findById(child.id).shouldBeNull()
+                service.findById(grandchild.id).shouldBeNull()
+                service.findById(root.id).shouldNotBeNull()
+                service.findById(sibling.id).shouldNotBeNull()
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "delete of an unknown or already removed case returns false and removes nothing else" {
+            val service = buildService()
+            try {
+                val root = service.create(Case(namespaceId = namespaceId))
+                val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+
+                service.delete(UUID.randomUUID()) shouldBe false
+                service.delete(root.id) shouldBe true
+                service.delete(root.id) shouldBe false
+
+                service.findById(child.id).shouldBeNull()
+            } finally {
+                service.shutdown()
+            }
+        }
+
         "create refuses a worktree choice for a sub-case, which shares its root's" {
             listOf(true, false).forEach { worktree ->
                 val repository = spyk(InMemoryCaseRepository())
@@ -2980,6 +3154,7 @@ class CaseServiceImplSpec :
                     }
                     every { findActiveByParentCaseId(any()) } answers { delegate.findActiveByParentCaseId(firstArg()) }
                     every { findActiveDescendants(any()) } answers { delegate.findActiveDescendants(firstArg()) }
+                    every { findDescendants(any()) } answers { delegate.findDescendants(firstArg()) }
                     every { countAncestorDepth(any()) } answers { delegate.countAncestorDepth(firstArg()) }
                     every { linkParentToChild(any(), any()) } throws RuntimeException("simulated Neo4j link failure")
                 }
@@ -3106,6 +3281,42 @@ class CaseServiceImplSpec :
                     .filterIsInstance<CaseStatusEvent>()
                     .last()
                     .status shouldBe CaseStatus.IDLE
+            }
+        }
+
+        "a status change of a sub-case tells the clients to reload the case list of its namespace" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val parent = service.create(Case(namespaceId = namespaceId))
+                val child =
+                    caseRepository.save(
+                        Case(namespaceId = namespaceId, parentCaseId = parent.id, status = CaseStatus.KILLED),
+                    )
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(child.id)
+
+                service.getById(child.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseUpdated(namespaceId) }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "a status change of a root case does not tell the clients to reload the case list" {
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseRepository = caseRepository)
+            try {
+                val root = caseRepository.save(Case(namespaceId = namespaceId, status = CaseStatus.KILLED))
+                clearMocks(caseListUpdateBroadcaster, answers = false)
+
+                service.reopenCase(root.id)
+
+                service.getById(root.id).status shouldBe CaseStatus.IDLE
+                verify(exactly = 0) { caseListUpdateBroadcaster.publishCaseUpdated(any()) }
+            } finally {
+                service.shutdown()
             }
         }
 
@@ -3395,6 +3606,254 @@ class CaseServiceImplSpec :
 
                     shouldThrow<ConflictException> { service.rewindCase(case.id, message.id) }
                 }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // deleteMessage: hard-delete one message of an idle case (#1983)
+        // -------------------------------------------------------------------------
+
+        fun agentReply(
+            caseId: UUID,
+            text: String,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = caseId,
+            actor = Actor(id = agentId.toString(), displayName = agentName, role = ActorRole.AGENT),
+            content = listOf(MessageContent.Text(text)),
+        )
+
+        "deleteMessage hard-deletes a user message of its author in the store and in the live runtime, and tells the clients" {
+            val histories = mutableListOf<List<CaseEvent>>()
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(agent = recordingAgent(histories), caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                val scope = CoroutineScope(Dispatchers.IO)
+                listOf("first", "second").forEach { text ->
+                    val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                    awaitSubscribers(runtime)
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text(text)))
+                    idle.join()
+                    awaitNotRunning(runtime)
+                }
+                val first =
+                    caseEventService
+                        .findByParent(case.id)
+                        .filterIsInstance<MessageEvent>()
+                        .single { it.content == listOf(MessageContent.Text("first")) }
+                val received = CopyOnWriteArrayList<CaseEvent>()
+                val collector = scope.launch { runtime.events.collect { received.add(it) } }
+                awaitSubscribers(runtime)
+
+                service.deleteMessage(case.id, first.id, userId.toString()) shouldBe listOf(first.id)
+
+                withTimeout(3_000) { while (received.none { it is MessageDeletedEvent }) delay(10) }
+                collector.cancel()
+                // Physically gone, even for a read that includes the removed events.
+                caseEventService.findByParent(case.id).none { it.id == first.id } shouldBe true
+                caseEventService.findByIds(listOf(first.id), withRemoved = true) shouldBe emptyList()
+                runtime.conversationSnapshot().none { it.id == first.id } shouldBe true
+                // The event that told the clients is transient: it is emitted, never stored.
+                val told = received.filterIsInstance<MessageDeletedEvent>().single()
+                told.messageId shouldBe first.id
+                told.deletedEventIds shouldBe listOf(first.id)
+                told.caseId shouldBe case.id
+                caseEventService.findByParent(case.id).none { it is MessageDeletedEvent } shouldBe true
+                service.getById(case.id).status shouldBe CaseStatus.IDLE
+
+                // The agent no longer sees it from the next run on.
+                val idle = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("third")))
+                idle.join()
+                userTexts(histories.last()) shouldBe listOf("second", "third")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage on a case without a live runtime leaves the shortened history for the next rehydration" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, _) = seedTwoTurns(caseRepository, caseEventService)
+
+                service.deleteMessage(case.id, first.id, userId.toString())
+
+                userTexts(caseEventService.findByParent(case.id)) shouldBe listOf("second")
+                // No runtime was created just to delete a message.
+                service.findActiveRuntime(case.id) shouldBe null
+                userTexts(service.getCaseRuntime(case.id).conversationSnapshot()) shouldBe listOf("second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage lets any case writer delete an agent message, whoever they are" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val reply = caseEventService.create(agentReply(case.id, "answer"))
+                val teammate = UUID.randomUUID().toString()
+
+                service.deleteMessage(case.id, reply.id, teammate) shouldBe listOf(reply.id)
+
+                caseEventService.findByIds(listOf(reply.id), withRemoved = true) shouldBe emptyList()
+                userTexts(caseEventService.findByParent(case.id)) shouldBe listOf("first", "second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a user message of someone else with AccessDeniedException and deletes nothing" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, _) = seedTwoTurns(caseRepository, caseEventService)
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<org.springframework.security.access.AccessDeniedException> {
+                    service.deleteMessage(case.id, first.id, UUID.randomUUID().toString())
+                }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        listOf(CaseStatus.RUNNING, CaseStatus.PENDING, CaseStatus.KILLED, CaseStatus.ERROR).forEach { status ->
+            "deleteMessage of a $status case throws ConflictException and deletes nothing" {
+                val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val caseRepository = InMemoryCaseRepository()
+                val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+                try {
+                    val (case, first, _) = seedTwoTurns(caseRepository, caseEventService, status)
+                    val eventCount = caseEventService.findByParent(case.id).size
+
+                    shouldThrow<ConflictException> { service.deleteMessage(case.id, first.id, userId.toString()) }
+
+                    caseEventService.findByParent(case.id).size shouldBe eventCount
+                } finally {
+                    service.shutdown()
+                }
+            }
+        }
+
+        "deleteMessage is refused while an admitted launch has not started yet" {
+            val gate = TestLaunchGate().also { it.open = true }
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = buildService(caseLaunchGate = gate, caseEventService = caseEventService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId))
+                val runtime = service.getCaseRuntime(case.id)
+                synchronized(runtime) {
+                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("admitted")))
+                    service.hasRunningExecutions(listOf(case.id)) shouldBe true
+                    val message = caseEventService.findByParent(case.id).filterIsInstance<MessageEvent>().single()
+
+                    shouldThrow<ConflictException> { service.deleteMessage(case.id, message.id, userId.toString()) }
+
+                    caseEventService.findByParent(case.id).any { it.id == message.id } shouldBe true
+                }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage of an unknown case throws ResourceNotFoundException" {
+            val service = buildService()
+            shouldThrow<ResourceNotFoundException> {
+                service.deleteMessage(UUID.randomUUID(), UUID.randomUUID(), userId.toString())
+            }
+        }
+
+        "deleteMessage refuses an unknown or a foreign event with ResourceNotFoundException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val (_, _, foreign) = seedTwoTurns(caseRepository, caseEventService)
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, UUID.randomUUID(), userId.toString()) }
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, foreign.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+                userTexts(caseEventService.findByParent(foreign.caseId)) shouldBe listOf("first", "second")
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a non-message event with BadRequestException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, _) = seedTwoTurns(caseRepository, caseEventService)
+                val selected = caseEventService.findByParent(case.id).first { it is AgentSelectedEvent }
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<BadRequestException> { service.deleteMessage(case.id, selected.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage refuses a message that a re-run cut out of the conversation with ResourceNotFoundException" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, _, second) = seedTwoTurns(caseRepository, caseEventService)
+                caseEventService.create(userMessage(case.id, "second, edited").copy(rerunOf = second.id))
+                val eventCount = caseEventService.findByParent(case.id).size
+
+                shouldThrow<ResourceNotFoundException> { service.deleteMessage(case.id, second.id, userId.toString()) }
+
+                caseEventService.findByParent(case.id).size shouldBe eventCount
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "deleteMessage of a re-run does not bring the events it had cut out back into the conversation" {
+            val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val caseRepository = InMemoryCaseRepository()
+            val service = buildService(caseEventService = caseEventService, caseRepository = caseRepository)
+            try {
+                val (case, first, second) = seedTwoTurns(caseRepository, caseEventService)
+                val rerun = caseEventService.create(userMessage(case.id, "second, edited").copy(rerunOf = second.id))
+                caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+                caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+                val runtime = service.getCaseRuntime(case.id)
+                val before = runtime.conversationSnapshot()
+                val cutOut = caseEventService.findByParent(case.id).filter { e -> before.none { it.id == e.id } }
+                cutOut.isNotEmpty() shouldBe true
+
+                val deleted = service.deleteMessage(case.id, rerun.id, userId.toString())
+
+                deleted.first() shouldBe rerun.id
+                deleted.toSet() shouldBe setOf(rerun.id) + cutOut.map { it.id }
+                // The conversation is what it was minus the re-run: the replaced message does not come back.
+                runtime.conversationSnapshot().map { it.id } shouldBe before.map { it.id }.filter { it != rerun.id }
+                userTexts(runtime.conversationSnapshot()) shouldBe listOf("first")
+                val stored = caseEventService.findByParent(case.id)
+                stored.none { it.id == second.id || it.id == rerun.id } shouldBe true
+                stored.any { it.id == first.id } shouldBe true
+                caseEventService.findByIds(deleted, withRemoved = true) shouldBe emptyList()
             } finally {
                 service.shutdown()
             }

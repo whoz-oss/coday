@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.entity.ExternalIdentifierResolver
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -22,6 +23,7 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import org.springframework.beans.factory.ObjectProvider
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -39,8 +41,10 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
     // same namespaceService/userService/permissionService mocks.
     val externalIdentifierResolver = ExternalIdentifierResolver(namespaceService, userService)
     val overlayScopeAuthorizer = OverlayScopeAuthorizer(permissionService, userService, externalIdentifierResolver)
+    val manualTrigger = mockk<ScheduledPromptManualTrigger>(relaxed = true)
+    val manualTriggerProvider = mockk<ObjectProvider<ScheduledPromptManualTrigger>>()
     val controller = ScheduledPromptController(
-        service, userService, permissionService, overlayScopeAuthorizer,
+        service, userService, permissionService, overlayScopeAuthorizer, manualTriggerProvider,
     )
 
     val namespaceId: UUID = UUID.randomUUID()
@@ -56,8 +60,9 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
     fun recurrenceDto(
         unit: SchedulerUnit = SchedulerUnit.WEEK,
         days: List<DayOfWeek> = emptyList(),
+        interval: Int = 1,
         timeUtc: LocalTime = LocalTime.of(8, 0),
-    ) = RecurrenceDto(unit = unit, days = days, timeUtc = timeUtc)
+    ) = RecurrenceDto(unit = unit, days = days, interval = interval, timeUtc = timeUtc)
 
     fun planningDto(
         startDate: LocalDate = today,
@@ -78,6 +83,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         planning: Planning = Planning(startDate = today),
         nextRunAt: Instant = fixedNextRun,
         lastRunAt: Instant? = null,
+        worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = id),
@@ -89,6 +95,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        worktree = worktree,
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         externalMetadata = externalMetadata,
@@ -103,6 +110,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence: RecurrenceDto = recurrenceDto(),
         planning: PlanningDto = planningDto(),
         content: String = promptContent,
+        worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
     ) = ScheduledPromptDto(
         id = id,
@@ -114,11 +122,13 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        worktree = worktree,
         externalMetadata = externalMetadata,
     )
 
     beforeTest {
         clearAllMocks()
+        every { manualTriggerProvider.ifAvailable } returns manualTrigger
         every { userService.getCurrentUser() } returns adminUser()
         every { namespaceService.findById(any()) } returns Namespace(
             metadata = EntityMetadata(id = namespaceId),
@@ -214,6 +224,78 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         result.recurrence.unit shouldBe SchedulerUnit.WEEK
         result.recurrence.days shouldBe listOf(DayOfWeek.MONDAY)
         result.recurrence.timeUtc shouldBe time
+    }
+
+    // -------------------------------------------------------------------------
+    // interval (#1935) — create, update, toDto, DTO default
+    // -------------------------------------------------------------------------
+
+    "a recurrence DTO built without an interval defaults to 1" {
+        RecurrenceDto(unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(8, 0)).interval shouldBe 1
+    }
+
+    "create round-trips a MINUTE recurrence with its interval" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        val result = controller.create(dto(recurrence = recurrenceDto(unit = SchedulerUnit.MINUTE, interval = 15)))
+        capturedEntity?.recurrence?.unit shouldBe SchedulerUnit.MINUTE
+        capturedEntity?.recurrence?.interval shouldBe 15
+        result.recurrence.unit shouldBe SchedulerUnit.MINUTE
+        result.recurrence.interval shouldBe 15
+    }
+
+    "update replaces the recurrence interval with the one sent" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        val result = controller.update(id, dto(id = id, recurrence = recurrenceDto(unit = SchedulerUnit.HOUR, interval = 2)))
+        result.recurrence.unit shouldBe SchedulerUnit.HOUR
+        result.recurrence.interval shouldBe 2
+    }
+
+    "toDto exposes the recurrence interval of the domain entity" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id, recurrence = Recurrence(unit = SchedulerUnit.DAY, interval = 3, timeUtc = LocalTime.of(9, 0)))
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).recurrence.interval shouldBe 3
+    }
+
+    // -------------------------------------------------------------------------
+    // runNow (#1935)
+    // -------------------------------------------------------------------------
+
+    "runNow delegates to the manual trigger and maps the run to its DTO" {
+        val id = UUID.randomUUID()
+        val scheduledFor = Instant.parse("2026-01-01T09:30:00Z")
+        val run = ScheduledPromptRun(
+            scheduledPromptId = id,
+            scheduledFor = scheduledFor,
+            status = RunStatus.RUNNING,
+            correlationId = "sp-x-manual-1",
+            trigger = RunTrigger.MANUAL,
+        )
+        every { manualTrigger.runNow(id) } returns run
+        val result = controller.runNow(id)
+        result.id shouldBe run.id
+        result.scheduledPromptId shouldBe id
+        result.scheduledFor shouldBe scheduledFor
+        result.status shouldBe "RUNNING"
+        result.trigger shouldBe "MANUAL"
+    }
+
+    "runNow throws a conflict when the scheduler is disabled on the instance" {
+        every { manualTriggerProvider.ifAvailable } returns null
+        shouldThrow<ConflictException> { controller.runNow(UUID.randomUUID()) }
+    }
+
+    "runNow propagates the refusal of the manual trigger" {
+        val id = UUID.randomUUID()
+        every { manualTrigger.runNow(id) } throws ConflictException("A run of this scheduled prompt is already in progress")
+        shouldThrow<ConflictException> { controller.runNow(id) }
     }
 
     "create round-trips planning ON_DATE" {
@@ -575,5 +657,64 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
         val result = controller.update(id, dto(id = id, externalMetadata = incomingMetadata))
         result.externalMetadata shouldBe incomingMetadata
+    }
+
+    // -------------------------------------------------------------------------
+    // worktree opt-in (#1862) — create, update, toDto, DTO default
+    // -------------------------------------------------------------------------
+
+    "a DTO built without the worktree option defaults to false" {
+        dto().worktree shouldBe false
+    }
+
+    "create passes worktree = true from the DTO to the domain entity" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        val result = controller.create(dto(worktree = true))
+        capturedEntity?.worktree shouldBe true
+        result.worktree shouldBe true
+    }
+
+    "create without the worktree option stores false" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        controller.create(dto())
+        capturedEntity?.worktree shouldBe false
+    }
+
+    "update replaces the worktree option with the one sent" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, worktree = false)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id, worktree = true)).worktree shouldBe true
+    }
+
+    "update without the worktree option switches it off, like any other field of the full-replace DTO" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, worktree = true)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id)).worktree shouldBe false
+    }
+
+    "toDto exposes the worktree option of the domain entity" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id, worktree = true)
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).worktree shouldBe true
+    }
+
+    "toDto exposes worktree = false for a schedule without the option" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id)
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).worktree shouldBe false
     }
 })

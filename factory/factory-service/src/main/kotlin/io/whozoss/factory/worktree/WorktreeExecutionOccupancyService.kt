@@ -146,6 +146,13 @@ class WorktreeExecutionOccupancyService(
         )
     }
 
+    fun releaseCodeOwnerInCurrentTransaction(
+        scope: TenantScope,
+        resourceIdentity: String,
+        ownerId: String,
+        generation: Long,
+    ): Boolean = occupations.releaseIfOwnedJoiningTransaction(scope, resourceIdentity, "code", ownerId, generation)
+
     /** Releases only the exact durable acquisition captured by an attempt. */
     fun releaseOwned(handle: WorktreeExecutionOccupancyHandle): Boolean = try {
         release(handle)

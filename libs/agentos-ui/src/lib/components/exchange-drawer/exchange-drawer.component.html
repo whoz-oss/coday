@@ -1,5 +1,29 @@
-<div class="exchange-drawer">
-  @if (activeFile(); as ref) {
+<div
+  class="exchange-drawer"
+  [class.exchange-drawer--page]="pageMode()"
+  (dragover)="onStrayDragOver($event)"
+  (drop)="onStrayDrop($event)"
+>
+  @if (pageMode()) {
+    <div class="exchange-drawer__split">
+      <div class="exchange-drawer__pane exchange-drawer__pane--list">
+        <ng-container [ngTemplateOutlet]="listsTpl" />
+      </div>
+      <div class="exchange-drawer__pane exchange-drawer__pane--viewer">
+        @if (activeFile(); as ref) {
+          <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
+        } @else {
+          <ds-empty-state icon="description" title="Select a file to preview it" />
+        }
+      </div>
+    </div>
+  } @else if (activeFile(); as ref) {
+    <ng-container [ngTemplateOutlet]="viewerTpl" [ngTemplateOutletContext]="{ $implicit: ref }" />
+  } @else {
+    <ng-container [ngTemplateOutlet]="listsTpl" />
+  }
+
+  <ng-template #viewerTpl let-ref>
     <agentos-exchange-content-viewer
       [file]="ref"
       [content]="selectedContent()"
@@ -12,6 +36,7 @@
       [saveError]="saveError()"
       [namespaceId]="namespaceId()"
       [request]="request()"
+      [selectionActions]="!pageMode()"
       (closeRequested)="onViewerClose()"
       (downloadRequested)="downloadRequested.emit($event)"
       (saveRequested)="saveRequested.emit($event)"
@@ -20,21 +45,36 @@
       (requestCleared)="requestCleared.emit($event)"
       (dirtyChanged)="dirtyChanged.emit($event)"
     />
-  } @else {
-    <header class="exchange-drawer__header">
-      <span class="exchange-drawer__title">
-        <span class="material-icons" aria-hidden="true">folder_open</span>
-        Files
-      </span>
-      <ds-icon-button icon="close" variant="default" title="Close files panel" (action)="closeRequested.emit()" />
-    </header>
+  </ng-template>
+
+  <ng-template #listsTpl>
+    @if (!pageMode()) {
+      <header class="exchange-drawer__header">
+        <span class="exchange-drawer__title">
+          <span class="material-icons" aria-hidden="true">folder_open</span>
+          Files
+        </span>
+        <ds-icon-button icon="close" variant="default" title="Close files panel" (action)="closeRequested.emit()" />
+      </header>
+    }
 
     <div class="exchange-drawer__sections">
-      @if (caseSectionVisible()) {
+      @if (caseSectionVisible() && !pageMode()) {
         <section class="exchange-drawer__section" data-track="ExchangeDrawer-caseSection">
           <div class="exchange-drawer__section-header">
             <h3 class="exchange-drawer__section-title" tabindex="-1">Case files</h3>
             <div class="exchange-drawer__section-actions">
+              @if (caseFiles().length > 0 || caseFolders().length > 0 || caseBreadcrumb().length > 0) {
+                @if (!caseQuery()) {
+                  <ds-icon-button
+                    [icon]="sortIcon(caseSort())"
+                    variant="default"
+                    [title]="sortTitle(caseSort())"
+                    inputTrack="ExchangeDrawer-caseSort"
+                    (action)="toggleSort(CASE, caseSort())"
+                  />
+                }
+              }
               @if (canWriteCase()) {
                 <ds-icon-button
                   icon="upload_file"
@@ -46,27 +86,24 @@
               } @else if (caseStatus() === 'ready') {
                 <span class="exchange-drawer__readonly-badge">read-only</span>
               }
-              @if (caseFiles().length > 0 || caseFolders().length > 0 || caseBreadcrumb().length > 0) {
-                @if (!caseQuery()) {
-                  <ds-icon-button
-                    [icon]="sortIcon(caseSort())"
-                    variant="default"
-                    [title]="sortTitle(caseSort())"
-                    inputTrack="ExchangeDrawer-caseSort"
-                    (action)="toggleSort(CASE, caseSort())"
-                  />
-                }
-                <ds-icon-button
-                  icon="download"
-                  variant="default"
-                  title="Download all case files"
-                  (action)="downloadAllRequested.emit(CASE)"
+              @if (caseMenuItems().length > 0) {
+                <ds-kebab-menu
+                  [items]="caseMenuItems()"
+                  label="Case files actions"
+                  trackId="ExchangeDrawer-caseMenu"
+                  (itemSelected)="onSectionMenuAction(CASE, $event)"
                 />
               }
             </div>
           </div>
 
-          <div class="exchange-drawer__section-body">
+          <div
+            class="exchange-drawer__section-body"
+            [agentosExchangeDropTarget]="caseBodyTarget()"
+            [canWrite]="canWriteCase()"
+            (moveDropped)="onMoveDropped($event)"
+            (filesDropped)="onFilesDropped($event)"
+          >
             @if (environmentActive() && caseId(); as id) {
               <agentos-exchange-environment
                 [scope]="{ id: id }"
@@ -98,6 +135,9 @@
                 </div>
               }
               @default {
+                @if (nameForm()?.scope === CASE) {
+                  <ng-container [ngTemplateOutlet]="nameFormTpl" />
+                }
                 <ng-container
                   [ngTemplateOutlet]="filterField"
                   [ngTemplateOutletContext]="{ scope: CASE, value: caseInput(), status: caseAnnouncement() }"
@@ -116,14 +156,27 @@
                   @if (caseBreadcrumb().length > 0 || caseFolders().length > 0) {
                     <agentos-exchange-folder-nav
                       [breadcrumb]="caseBreadcrumb()"
+                      [scope]="CASE"
+                      [canWrite]="canWriteCase()"
                       (navigated)="onFolderOpen(CASE, $event)"
+                      (moveDropped)="onMoveDropped($event)"
+                      (filesDropped)="onFilesDropped($event)"
                     />
                   }
 
                   @if (caseFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of caseFolders(); track folder.path) {
-                        <li role="listitem">
+                        <li
+                          role="listitem"
+                          class="exchange-drawer__folder-row"
+                          [agentosExchangeDraggable]="folderSource(CASE, folder.path)"
+                          [agentosExchangeDropTarget]="folderTarget(CASE, folder.path)"
+                          [canWrite]="canWriteCase()"
+                          (dragRefused)="dragRefused.emit($event)"
+                          (moveDropped)="onMoveDropped($event)"
+                          (filesDropped)="onFilesDropped($event)"
+                        >
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -151,6 +204,15 @@
                               >chevron_right</span
                             >
                           </button>
+                          @if (canWriteCase()) {
+                            <ds-kebab-menu
+                              class="exchange-drawer__folder-menu"
+                              [items]="folderMenuItems(CASE, folder.path)"
+                              [label]="'Actions for folder ' + folder.name"
+                              [trackId]="'ExchangeDrawer-folderMenu_CASE:' + folder.path"
+                              (itemSelected)="onFolderMenuAction(CASE, folder.path, $event)"
+                            />
+                          }
                         </li>
                       }
                     </ul>
@@ -160,7 +222,7 @@
                     <ds-empty-state
                       icon="folder_open"
                       title="No case files"
-                      [hint]="canWriteCase() ? 'Upload a file to share it with this case.' : undefined"
+                      [hint]="canWriteCase() ? 'Upload a file or create a folder.' : undefined"
                     />
                   } @else {
                     <agentos-exchange-file-list
@@ -175,6 +237,9 @@
                       (diffRequested)="openFileDiff($event)"
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
+                      (renameRequested)="openRenameForm($event)"
+                      (moveRequested)="openMoveForm($event, false)"
+                      (dragRefused)="dragRefused.emit($event)"
                     />
                     @if (caseHasMore()) {
                       <button
@@ -199,6 +264,17 @@
           <div class="exchange-drawer__section-header">
             <h3 class="exchange-drawer__section-title" tabindex="-1">Namespace files</h3>
             <div class="exchange-drawer__section-actions">
+              @if (namespaceFiles().length > 0 || namespaceFolders().length > 0 || namespaceBreadcrumb().length > 0) {
+                @if (!namespaceQuery()) {
+                  <ds-icon-button
+                    [icon]="sortIcon(namespaceSort())"
+                    variant="default"
+                    [title]="sortTitle(namespaceSort())"
+                    inputTrack="ExchangeDrawer-namespaceSort"
+                    (action)="toggleSort(NAMESPACE, namespaceSort())"
+                  />
+                }
+              }
               @if (canWriteNamespace()) {
                 <ds-icon-button
                   icon="upload_file"
@@ -210,27 +286,24 @@
               } @else {
                 <span class="exchange-drawer__readonly-badge">read-only</span>
               }
-              @if (namespaceFiles().length > 0 || namespaceFolders().length > 0 || namespaceBreadcrumb().length > 0) {
-                @if (!namespaceQuery()) {
-                  <ds-icon-button
-                    [icon]="sortIcon(namespaceSort())"
-                    variant="default"
-                    [title]="sortTitle(namespaceSort())"
-                    inputTrack="ExchangeDrawer-namespaceSort"
-                    (action)="toggleSort(NAMESPACE, namespaceSort())"
-                  />
-                }
-                <ds-icon-button
-                  icon="download"
-                  variant="default"
-                  title="Download all namespace files"
-                  (action)="downloadAllRequested.emit(NAMESPACE)"
+              @if (namespaceMenuItems().length > 0) {
+                <ds-kebab-menu
+                  [items]="namespaceMenuItems()"
+                  label="Namespace files actions"
+                  trackId="ExchangeDrawer-namespaceMenu"
+                  (itemSelected)="onSectionMenuAction(NAMESPACE, $event)"
                 />
               }
             </div>
           </div>
 
-          <div class="exchange-drawer__section-body">
+          <div
+            class="exchange-drawer__section-body"
+            [agentosExchangeDropTarget]="namespaceBodyTarget()"
+            [canWrite]="canWriteNamespace()"
+            (moveDropped)="onMoveDropped($event)"
+            (filesDropped)="onFilesDropped($event)"
+          >
             @switch (namespaceStatus()) {
               @case ('loading') {
                 <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading namespace files" /></div>
@@ -242,6 +315,9 @@
                 </div>
               }
               @default {
+                @if (nameForm()?.scope === NAMESPACE) {
+                  <ng-container [ngTemplateOutlet]="nameFormTpl" />
+                }
                 @if (showNamespaceFilter()) {
                   <ng-container
                     [ngTemplateOutlet]="filterField"
@@ -266,14 +342,27 @@
                   @if (namespaceBreadcrumb().length > 0 || namespaceFolders().length > 0) {
                     <agentos-exchange-folder-nav
                       [breadcrumb]="namespaceBreadcrumb()"
+                      [scope]="NAMESPACE"
+                      [canWrite]="canWriteNamespace()"
                       (navigated)="onFolderOpen(NAMESPACE, $event)"
+                      (moveDropped)="onMoveDropped($event)"
+                      (filesDropped)="onFilesDropped($event)"
                     />
                   }
 
                   @if (namespaceFolders().length > 0) {
                     <ul class="exchange-drawer__folders" role="list">
                       @for (folder of namespaceFolders(); track folder.path) {
-                        <li role="listitem">
+                        <li
+                          role="listitem"
+                          class="exchange-drawer__folder-row"
+                          [agentosExchangeDraggable]="folderSource(NAMESPACE, folder.path)"
+                          [agentosExchangeDropTarget]="folderTarget(NAMESPACE, folder.path)"
+                          [canWrite]="canWriteNamespace()"
+                          (dragRefused)="dragRefused.emit($event)"
+                          (moveDropped)="onMoveDropped($event)"
+                          (filesDropped)="onFilesDropped($event)"
+                        >
                           <button
                             type="button"
                             class="exchange-drawer__folder"
@@ -288,6 +377,15 @@
                               >chevron_right</span
                             >
                           </button>
+                          @if (canWriteNamespace()) {
+                            <ds-kebab-menu
+                              class="exchange-drawer__folder-menu"
+                              [items]="folderMenuItems(NAMESPACE, folder.path)"
+                              [label]="'Actions for folder ' + folder.name"
+                              [trackId]="'ExchangeDrawer-folderMenu_NAMESPACE:' + folder.path"
+                              (itemSelected)="onFolderMenuAction(NAMESPACE, folder.path, $event)"
+                            />
+                          }
                         </li>
                       }
                     </ul>
@@ -297,7 +395,11 @@
                     <ds-empty-state
                       icon="folder_shared"
                       title="No namespace files"
-                      [hint]="canWriteNamespace() ? 'Upload a file to share it across this namespace.' : undefined"
+                      [hint]="
+                        canWriteNamespace()
+                          ? 'Upload a file or create a folder to share across this namespace.'
+                          : undefined
+                      "
                     />
                   } @else {
                     <agentos-exchange-file-list
@@ -311,6 +413,9 @@
                       (fileSelected)="onFileSelected($event)"
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
+                      (renameRequested)="openRenameForm($event)"
+                      (moveRequested)="openMoveForm($event, false)"
+                      (dragRefused)="dragRefused.emit($event)"
                     />
                     @if (namespaceHasMore()) {
                       <button
@@ -330,7 +435,7 @@
         </section>
       }
 
-      @if (!caseSectionVisible() && !namespaceSectionVisible()) {
+      @if (!namespaceSectionVisible() && (pageMode() || !caseSectionVisible())) {
         <p class="exchange-drawer__no-access">No files available.</p>
       }
     </div>
@@ -340,7 +445,59 @@
         <button type="button" class="exchange-drawer__retry" (click)="clearReferences()">Clear</button>
       </div>
     }
-  }
+  </ng-template>
+
+  <ng-template #nameFormTpl>
+    @if (nameForm(); as form) {
+      <form class="exchange-drawer__name-form" novalidate (submit)="$event.preventDefault(); submitNameForm()">
+        @if (form.mode === 'move') {
+          <label class="exchange-drawer__name-label" for="exchange-drawer-name-input"
+            >Move {{ entryName(form.path) }} to folder:</label
+          >
+        }
+        <input
+          id="exchange-drawer-name-input"
+          class="exchange-drawer__name-input"
+          type="text"
+          autocomplete="off"
+          maxlength="255"
+          data-track="ExchangeDrawer-nameInput"
+          [attr.aria-label]="
+            form.mode === 'create'
+              ? createPlaceholder(form.scope)
+              : form.mode === 'move'
+                ? 'Move ' + entryName(form.path) + ' to folder'
+                : 'New name for ' + (form.path ?? '')
+          "
+          [attr.aria-invalid]="nameFormMessage() ? 'true' : null"
+          [placeholder]="
+            form.mode === 'create'
+              ? createPlaceholder(form.scope)
+              : form.mode === 'move'
+                ? 'Destination folder (empty = root)'
+                : 'New name'
+          "
+          [value]="form.value"
+          (input)="onNameInput($event)"
+          (keydown)="onNameKeydown($event)"
+        />
+        <button type="submit" class="exchange-drawer__retry" data-track="ExchangeDrawer-nameSave">
+          {{ form.mode === 'create' ? 'Create' : form.mode === 'move' ? 'Move' : 'Rename' }}
+        </button>
+        <button
+          type="button"
+          class="exchange-drawer__retry"
+          data-track="ExchangeDrawer-nameCancel"
+          (click)="cancelNameForm()"
+        >
+          Cancel
+        </button>
+      </form>
+      @if (nameFormMessage(); as message) {
+        <p class="exchange-drawer__name-error" role="alert">{{ message }}</p>
+      }
+    }
+  </ng-template>
 
   <ng-template #filterField let-scope="scope" let-value="value" let-status="status">
     <div class="exchange-drawer__filter">

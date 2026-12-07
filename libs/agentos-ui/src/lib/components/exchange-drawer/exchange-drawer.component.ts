@@ -4,6 +4,7 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
   ElementRef,
   inject,
   Injector,
@@ -11,6 +12,7 @@ import {
   output,
   signal,
   Signal,
+  untracked,
   viewChild,
   WritableSignal,
 } from '@angular/core'
@@ -20,21 +22,42 @@ import { deletedFilesInDirectory, indexGitChanges } from '../../services/exchang
 import { EnvironmentScope, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { ExchangeEnvironmentComponent } from '../exchange-environment/exchange-environment.component'
 import { ExchangeDirectoryEntry, ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
-import { ExchangePathSegment, ExchangeSortOrder } from '../../services/exchange-state.service'
+import { ExchangePathSegment, ExchangeSortOrder, parentEntryPath } from '../../services/exchange-state.service'
 import {
   ExchangeFileRef,
   ExchangeSaveStatus,
   ExchangeScope,
   ExchangeScopeStatus,
   ExchangeSelectionAction,
+  validateEntryName,
 } from '../../services/exchange-state.service'
-import { EmptyStateComponent, IconButtonComponent, SpinnerComponent } from '@whoz-oss/design-system'
+import {
+  EmptyStateComponent,
+  IconButtonComponent,
+  KebabMenuComponent,
+  KebabMenuItem,
+  SpinnerComponent,
+} from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
 import { ExchangeSelectionRequest } from '../../services/exchange-selection-request.service'
 import { ExchangeFileListComponent } from '../exchange-file-list/exchange-file-list.component'
 import { ExchangeFolderNavComponent } from '../exchange-folder-nav/exchange-folder-nav.component'
 import { ExchangeFileRow, ExchangeItemComponent } from '../exchange-item/exchange-item.component'
 import { FilteredFileTree } from '../../services/exchange-file-filter.utils'
+import {
+  dropVerdict,
+  ExchangeDragSource,
+  ExchangeDropTarget,
+  isOsFileDrag,
+  normalizeFolderPath,
+  validateFolderPath,
+} from '../../services/exchange-drag-drop.utils'
+import { ExchangeDraggableDirective } from '../exchange-drag-drop/exchange-draggable.directive'
+import {
+  ExchangeDropTargetDirective,
+  ExchangeFilesDrop,
+  ExchangeMoveDrop,
+} from '../exchange-drag-drop/exchange-drop-target.directive'
 
 export type ExchangeManifestStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -42,6 +65,21 @@ export type ExchangeManifestStatus = 'idle' | 'loading' | 'ready' | 'error'
 export interface ExchangeReferenceToggle {
   ref: ExchangeFileRef
   referenced: boolean
+}
+
+/** The inline form that asks for the name of a new folder, the new name of an item, or where to move it. */
+interface ExchangeNameForm {
+  scope: ExchangeScope
+  mode: 'create' | 'rename' | 'move'
+  /** Path of the item being renamed or moved. */
+  path?: string
+  /** The item being moved is a folder. */
+  directory?: boolean
+  value: string
+  /** Local validation message. */
+  error: string | null
+  /** The name last sent to the parent: the server's answer applies to that name only. */
+  submitted?: string
 }
 
 /**
@@ -52,7 +90,8 @@ export interface ExchangeReferenceToggle {
  *   - Namespace files — read + (when canWriteNamespace, i.e. namespace admin) upload / delete.
  *
  * Selecting a file swaps the list for the content viewer (narrow drawer); the viewer's back
- * button returns to the lists. A section is hidden entirely when not visible (forbidden →
+ * button returns to the lists. In `page` mode (namespace settings) the lists and the viewer sit side by side, with no
+ * header and no case section. A section is hidden entirely when not visible (forbidden →
  * zero disclosure). Per-section states: loading / preparing (spinner and explanation) / error (retry banner) / empty
  * (empty-state) / ready (list).
  *
@@ -64,12 +103,15 @@ export interface ExchangeReferenceToggle {
   imports: [
     ExchangeEnvironmentComponent,
     IconButtonComponent,
+    KebabMenuComponent,
     SpinnerComponent,
     EmptyStateComponent,
     ExchangeFileListComponent,
     ExchangeFolderNavComponent,
     ExchangeContentViewerComponent,
     ExchangeItemComponent,
+    ExchangeDraggableDirective,
+    ExchangeDropTargetDirective,
     NgTemplateOutlet,
   ],
   templateUrl: './exchange-drawer.component.html',
@@ -77,6 +119,12 @@ export interface ExchangeReferenceToggle {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ExchangeDrawerComponent {
+  /**
+   * 'drawer' (default): narrow panel, both scopes, the viewer replaces the lists. 'page': namespace only, no header,
+   * lists and viewer side by side, no selection composer (no case to receive it).
+   */
+  readonly mode = input<'drawer' | 'page'>('drawer')
+  protected readonly pageMode = computed(() => this.mode() === 'page')
   readonly caseId = input<string | null>(null)
   readonly environmentActive = input(false)
   // ── Case scope ──────────────────────────────────────────────────────────────
@@ -124,6 +172,10 @@ export class ExchangeDrawerComponent {
   readonly namespaceId = input<string>('')
   /** The agent request about the open file, if any. */
   readonly request = input<ExchangeSelectionRequest | null>(null)
+  /** Why the last create / rename was refused (the server's answer), shown in the open name form. */
+  readonly nameFormError = input<string | null>(null)
+  /** Bumped by the parent when a create / rename went through: the name form closes. */
+  readonly nameFormClosedSeq = input<number>(0)
 
   readonly fileSelected = output<ExchangeFileRef>()
   readonly referenceToggled = output<ExchangeReferenceToggle>()
@@ -141,10 +193,20 @@ export class ExchangeDrawerComponent {
   readonly loadMoreRequested = output<ExchangeScope>()
   /** The user switched the order of a section's listing. */
   readonly sortChanged = output<{ scope: ExchangeScope; sort: ExchangeSortOrder }>()
-  readonly uploadRequested = output<{ scope: ExchangeScope; files: File[] }>()
+  readonly uploadRequested = output<{ scope: ExchangeScope; files: File[]; directory?: string }>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
   readonly deleteRequested = output<ExchangeFileRef>()
+  /** A new folder was named, in the folder being browsed of [scope]. */
+  readonly folderCreateRequested = output<{ scope: ExchangeScope; name: string }>()
+  /** A file or folder was given a new name (same parent). */
+  readonly renameRequested = output<{ ref: ExchangeFileRef; newName: string }>()
+  /** An item was dropped on a folder, or given a destination folder in the "Move to…" form. */
+  readonly moveRequested = output<{ ref: ExchangeFileRef; toDirectory: string; source: 'drag' | 'form' }>()
+  /** A drag of an item ended on a target that refused it: the reason. */
+  readonly dragRefused = output<string>()
+  /** The delete button of a folder was pressed: the parent confirms it with the user. */
+  readonly folderDeleteRequested = output<ExchangeFileRef>()
   readonly retryRequested = output<void>()
   readonly filterChanged = output<{ scope: ExchangeScope; query: string }>()
   readonly filterRetry = output<ExchangeScope>()
@@ -195,6 +257,277 @@ export class ExchangeDrawerComponent {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.timers.forEach((timer) => clearTimeout(timer)))
+    // The parent bumps the counter when its create / rename succeeded.
+    effect(() => {
+      if (this.nameFormClosedSeq() > 0) untracked(() => this.nameForm.set(null))
+    })
+    // Another section's form, or one left behind by a scope that became read-only, must not stay open.
+    effect(() => {
+      const form = this.nameForm()
+      if (!form) return
+      const canWrite = form.scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+      if (!canWrite) untracked(() => this.nameForm.set(null))
+    })
+  }
+
+  // ── Name form (new folder, rename) ────────────────────────────────────────────
+  protected readonly nameForm = signal<ExchangeNameForm | null>(null)
+  /** Local message first, then what the server answered about the name as it was sent. */
+  protected readonly nameFormMessage = computed(() => {
+    const form = this.nameForm()
+    if (!form) return null
+    return form.error ?? (form.submitted === form.value ? this.nameFormError() : null)
+  })
+
+  protected openCreateForm(scope: ExchangeScope): void {
+    this.nameForm.set({ scope, mode: 'create', value: '', error: null })
+    this.focusNameInput()
+  }
+
+  protected openRenameForm(ref: ExchangeFileRef): void {
+    const name = ref.path.split('/').pop() ?? ref.path
+    this.nameForm.set({ scope: ref.scope, mode: 'rename', path: ref.path, value: name, error: null })
+    this.focusNameInput()
+  }
+
+  protected openMoveForm(ref: ExchangeFileRef, directory: boolean): void {
+    this.nameForm.set({
+      scope: ref.scope,
+      mode: 'move',
+      path: ref.path,
+      directory,
+      value: parentEntryPath(ref.path),
+      error: null,
+    })
+    this.focusNameInput()
+  }
+
+  protected onNameInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value
+    this.nameForm.update((form) => (form ? { ...form, value, error: null } : form))
+  }
+
+  protected onNameKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      this.submitNameForm()
+    } else if (event.key === 'Escape') {
+      // The panel closes on Escape: this one only cancels the form.
+      event.stopPropagation()
+      event.preventDefault()
+      this.cancelNameForm()
+    }
+  }
+
+  protected submitNameForm(): void {
+    const form = this.nameForm()
+    if (!form) return
+    if (form.mode === 'move') {
+      this.submitMoveForm(form)
+      return
+    }
+    const error = validateEntryName(form.value)
+    if (error) {
+      this.nameForm.set({ ...form, error })
+      return
+    }
+    const name = form.value.trim()
+    if (form.mode === 'create') {
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.folderCreateRequested.emit({ scope: form.scope, name })
+    } else if (form.path !== undefined) {
+      // Same name: nothing to change.
+      if (name === (form.path.split('/').pop() ?? form.path)) {
+        this.nameForm.set(null)
+        return
+      }
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.renameRequested.emit({ ref: { scope: form.scope, path: form.path }, newName: name })
+    }
+  }
+
+  /** The destination typed in the "Move to…" form: checked here as it is for a drop, then sent to the parent. */
+  private submitMoveForm(form: ExchangeNameForm): void {
+    if (form.path === undefined) return
+    const error = validateFolderPath(form.value)
+    if (error) {
+      this.nameForm.set({ ...form, error })
+      return
+    }
+    const toDirectory = normalizeFolderPath(form.value)
+    const verdict = dropVerdict(
+      { scope: form.scope, path: form.path, directory: !!form.directory },
+      { scope: form.scope, folderPath: toDirectory }
+    )
+    if (verdict.kind === 'noop') {
+      this.nameForm.set(null)
+    } else if (verdict.kind === 'refused') {
+      this.nameForm.set({ ...form, error: verdict.reason })
+    } else {
+      this.nameForm.set({ ...form, submitted: form.value })
+      this.moveRequested.emit({
+        ref: { scope: form.scope, path: form.path },
+        toDirectory,
+        source: 'form',
+      })
+    }
+  }
+
+  protected cancelNameForm(): void {
+    this.nameForm.set(null)
+  }
+
+  private focusNameInput(): void {
+    // The menu that opened the form gives focus back to its trigger as it closes, which can land after the
+    // render: the focus is deferred once more so that the name input keeps it.
+    afterNextRender(
+      () => {
+        setTimeout(() => {
+          const input = this.host.nativeElement.querySelector<HTMLInputElement>('.exchange-drawer__name-input')
+          input?.focus()
+          input?.select()
+        }, 0)
+      },
+      { injector: this.injector }
+    )
+  }
+
+  protected onFolderRename(scope: ExchangeScope, path: string): void {
+    this.openRenameForm({ scope, path })
+  }
+
+  protected onFolderDelete(scope: ExchangeScope, path: string): void {
+    this.folderDeleteRequested.emit({ scope, path })
+  }
+
+  protected onFolderMove(scope: ExchangeScope, path: string): void {
+    this.openMoveForm({ scope, path }, true)
+  }
+
+  /** The menu of a folder row (writers only): move, rename, delete. The tracks are those of the former buttons. */
+  protected folderMenuItems(scope: ExchangeScope, path: string): KebabMenuItem[] {
+    const track = (action: string) => `ExchangeDrawer-${action}_${scope}:${path}`
+    return [
+      { key: 'move', label: 'Move to folder…', icon: 'drive_file_move', track: track('folderMove') },
+      { key: 'rename', label: 'Rename', icon: 'drive_file_rename_outline', track: track('folderRename') },
+      { key: 'sep', label: '', variant: 'separator' },
+      { key: 'delete', label: 'Delete', icon: 'delete', variant: 'danger', track: track('folderDelete') },
+    ]
+  }
+
+  protected onFolderMenuAction(scope: ExchangeScope, path: string, key: string): void {
+    switch (key) {
+      case 'move':
+        this.onFolderMove(scope, path)
+        break
+      case 'rename':
+        this.onFolderRename(scope, path)
+        break
+      case 'delete':
+        this.onFolderDelete(scope, path)
+        break
+    }
+  }
+
+  /** Create folder (writers) and Download all (a scope with something in it), behind the section's menu. */
+  protected readonly caseMenuItems = computed(() =>
+    this.sectionMenuItems(
+      'case',
+      this.canWriteCase(),
+      this.caseFiles().length > 0 || this.caseFolders().length > 0 || this.caseBreadcrumb().length > 0
+    )
+  )
+  protected readonly namespaceMenuItems = computed(() =>
+    this.sectionMenuItems(
+      'namespace',
+      this.canWriteNamespace(),
+      this.namespaceFiles().length > 0 || this.namespaceFolders().length > 0 || this.namespaceBreadcrumb().length > 0
+    )
+  )
+
+  private sectionMenuItems(prefix: 'case' | 'namespace', canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
+    const items: KebabMenuItem[] = []
+    if (canWrite) {
+      items.push({
+        key: 'create',
+        label: 'Create folder',
+        icon: 'create_new_folder',
+        track: `ExchangeDrawer-${prefix}NewFolder`,
+      })
+    }
+    if (hasContent) {
+      items.push({
+        key: 'downloadAll',
+        label: 'Download all',
+        icon: 'download',
+        track: `ExchangeDrawer-${prefix}DownloadAll`,
+      })
+    }
+    return items
+  }
+
+  protected onSectionMenuAction(scope: ExchangeScope, key: string): void {
+    if (key === 'create') this.openCreateForm(scope)
+    else if (key === 'downloadAll') this.downloadAllRequested.emit(scope)
+  }
+
+  /** Last segment of a path: the name shown in the move form. */
+  protected entryName(path: string | undefined): string {
+    return path?.split('/').pop() ?? path ?? ''
+  }
+
+  /** Says where a new folder goes: the folder being browsed, or the root. */
+  protected createPlaceholder(scope: ExchangeScope): string {
+    const directory = (scope === this.CASE ? this.caseBreadcrumb() : this.namespaceBreadcrumb()).at(-1)?.path
+    return directory ? `New folder in ${directory}` : 'New folder at root'
+  }
+
+  // ── Drag & drop ────────────────────────────────────────────────────────────────
+  /** What a folder row is dragged as: null for a reader. */
+  protected folderSource(scope: ExchangeScope, path: string): ExchangeDragSource | null {
+    const canWrite = scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+    return canWrite ? { scope, path, directory: true } : null
+  }
+
+  /** The folder row [path] takes drops. */
+  protected folderTarget(scope: ExchangeScope, path: string): ExchangeDropTarget {
+    return { scope, folderPath: path }
+  }
+
+  /** The listing of a section takes drops into the folder being browsed, unless it shows no listing. */
+  protected readonly caseBodyTarget = computed<ExchangeDropTarget | null>(() =>
+    this.caseStatus() === 'ready' && !this.caseQuery()
+      ? { scope: this.CASE, folderPath: this.caseBreadcrumb().at(-1)?.path ?? '' }
+      : null
+  )
+  protected readonly namespaceBodyTarget = computed<ExchangeDropTarget | null>(() =>
+    this.namespaceStatus() === 'ready' && !this.namespaceQuery()
+      ? { scope: this.NAMESPACE, folderPath: this.namespaceBreadcrumb().at(-1)?.path ?? '' }
+      : null
+  )
+
+  protected onMoveDropped(event: ExchangeMoveDrop): void {
+    this.moveRequested.emit({
+      ref: { scope: event.source.scope, path: event.source.path },
+      toDirectory: event.toDirectory,
+      source: 'drag',
+    })
+  }
+
+  protected onFilesDropped(event: ExchangeFilesDrop): void {
+    this.uploadRequested.emit({ scope: event.scope, files: event.files, directory: event.directory })
+  }
+
+  /**
+   * Files dropped on no folder of the drawer (its header, for instance) must not make the browser open them: the
+   * drag is not accepted (no preventDefault), so the cursor says no-drop and nothing is dropped.
+   */
+  protected onStrayDragOver(event: DragEvent): void {
+    if (event.dataTransfer && isOsFileDrag(event.dataTransfer.types)) event.dataTransfer.dropEffect = 'none'
+  }
+
+  protected onStrayDrop(event: DragEvent): void {
+    if (isOsFileDrag(event.dataTransfer?.types)) event.preventDefault()
   }
 
   private tree(

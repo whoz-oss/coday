@@ -50,6 +50,7 @@ internal fun agentFileModel(
         entity.resolvedExecutionMode.takeIf { it != ExecutionMode.SIMPLE }?.let { put("executionMode", it.name) }
         entity.integrations?.takeIf { it.isNotEmpty() }?.let { put("integrations", it) }
         entity.subAgents?.takeIf { it.isNotEmpty() }?.let { put("subAgents", it) }
+        entity.delegationModels?.takeIf { it.isNotEmpty() }?.let { put("delegationModels", it) }
         entity.delegationTimeoutSeconds?.let { put("delegationTimeoutSeconds", it) }
         entity.docs?.takeIf { it.isNotEmpty() }?.let { docs ->
             put("docs", if (fileDirectory == null) docs else docs.map { relativeDoc(it, fileDirectory) })
@@ -90,7 +91,8 @@ private fun relativeDoc(
  *
  * `parameters` is a JSON tree the YAML mapper writes natively. When [configPath] is given (the model is
  * rendered for a namespace), every occurrence of it goes back to the `{{NAMESPACE_CONFIG_PATH}}` token
- * the repository substitutes at load time. `autoGrant` is only written when set: `false` is the default.
+ * a run resolves, so a database copy that spells the path out compares equal to a file that uses the
+ * token, and is written back with it. `autoGrant` is only written when set: `false` is the default.
  */
 internal fun integrationFileModel(
     entity: IntegrationConfig,

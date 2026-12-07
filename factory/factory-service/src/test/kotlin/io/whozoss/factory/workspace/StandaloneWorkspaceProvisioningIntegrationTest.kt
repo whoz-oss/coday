@@ -328,6 +328,40 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         verify(exactly = 2) { proxy.ensureRunRootCase(any(), any(), any(), any()) }
     }
 
+    @Test fun `READY replay accepts an existing branch forked before the adopted baseline but refuses foreign history`() {
+        git("init", "-b", "main")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "fork")
+        git("branch", "work/forge/1948-x")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "advance")
+        val base = git("rev-parse", "HEAD")
+        val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        val timing = object : RunProvisioningTiming(1000, 1) {
+            override fun nanoTime() = 0L
+            override fun pause(milliseconds: Long) = Unit
+        }
+        val service = StandaloneWorkspaceProvisioningService(environments, proxy, transactions, timing, WorkspaceProperties(), singleProbe = false)
+        service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice")
+        val adopted = environments.findLatestByWorkflowId(scope, "workflow")!!
+        assertThat(adopted.baseCommit).isEqualTo(base)
+        assertThat(adopted.lifecycleState).isEqualTo(WorkEnvironmentState.READY)
+
+        git("switch", "work/forge/1948-x")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "agent work")
+        service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice")
+        assertThat(environments.findLatestByWorkflowId(scope, "workflow")).isEqualTo(adopted)
+
+        git("switch", "--orphan", "foreign")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "unrelated")
+        assertThatThrownBy { service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice") }
+            .isInstanceOf(TerminalWorkspaceAdoptionException::class.java).hasMessageContaining("diverged from adopted baseline")
+        val afterRefusal = environments.findLatestByWorkflowId(scope, "workflow")!!
+        assertThat(afterRefusal).isEqualTo(adopted)
+        assertThat(afterRefusal.lifecycleState).isEqualTo(WorkEnvironmentState.READY)
+        assertThat(afterRefusal.provisioningFailure).isNull()
+    }
+
     @Test fun `existing foreign environment is never overwritten and missing actor never calls AgentOS`() {
         val foreign = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
             "foreign", "workflow", "workflow", "ns", "wrong-root", root.toString(), "main", "main", root.toString(),
@@ -362,6 +396,29 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         ancestryExit = 128
         assertThatThrownBy { adoption.awaitReady(scope, reserved, "alice", inspectGit = true) }
             .isNotInstanceOf(TerminalWorkspaceAdoptionException::class.java).hasMessageContaining("inspection unavailable")
+        assertThat(environments.findByEnvironmentId(scope, "intent")).isEqualTo(reserved)
+    }
+
+    @Test fun `persisted baseline inspection distinguishes unrelated history from Git failure`() {
+        val reserved = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
+            "intent", "wf", "wf", "ns", "case", root.toString(), "main", "main", root.toString(),
+            baseCommit = "b".repeat(40), lifecycleState = WorkEnvironmentState.READY, createdBy = "alice"))
+        java.nio.file.Files.createFile(root.resolve(".git"))
+        val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns mapOf("equipped" to true,
+            "status" to "READY", "path" to root.toString())
+        var historyExit = 1
+        val runner = io.whozoss.factory.environment.port.GitCommandRunner { _, args ->
+            io.whozoss.factory.environment.port.GitCommandResult(
+                if (args.first() == "merge-base" && "--is-ancestor" !in args) historyExit else 0,
+                if ("--show-toplevel" in args) root.toString() else "a".repeat(40), "")
+        }
+        val adoption = RootCaseWorkspaceAdoption(environments, proxy, transactions, RunProvisioningTiming(0, 1), runner)
+        assertThatThrownBy { adoption.awaitReady(scope, reserved, "alice", inspectGit = true) }
+            .isInstanceOf(TerminalWorkspaceAdoptionException::class.java).hasMessageContaining("diverged from adopted baseline")
+        historyExit = 128
+        assertThatThrownBy { adoption.awaitReady(scope, reserved, "alice", inspectGit = true) }
+            .isInstanceOf(WorkspaceAdoptionUnavailableException::class.java).hasMessageContaining("inspection unavailable")
         assertThat(environments.findByEnvironmentId(scope, "intent")).isEqualTo(reserved)
     }
 

@@ -6,6 +6,7 @@ import org.springframework.core.ParameterizedTypeReference
 import org.springframework.http.MediaType
 import org.springframework.web.client.HttpClientErrorException
 import org.springframework.web.client.RestClient
+import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
 
 /** Thrown by [AgentOsExecutionAdapter.startTurn] when the case is not quiescent. */
@@ -122,6 +123,8 @@ class DefaultAgentOsExecutionAdapter(
         binding.title?.takeIf { it.isNotBlank() }?.let { body["title"] = it }
         body["id"] = binding.caseId
         if (!binding.parentCaseId.isNullOrBlank()) body["parentCaseId"] = binding.parentCaseId
+        // Optional model override: sent only when declared, so a step without one posts exactly the historical body.
+        if (!binding.modelName.isNullOrBlank()) body["modelName"] = binding.modelName
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)
@@ -203,8 +206,45 @@ class DefaultAgentOsExecutionAdapter(
         )
         executions[binding.attemptId] = record
         registry.register(record.toBinding(binding.attemptId))
+        renameIfFactoryTitled(binding, remote)
         logger.info { "Recovered existing AgentOS case ${binding.caseId} for attempt ${binding.attemptId} (cold cache)" }
         return CaseHandle(binding.caseId, record.namespaceId, recovered = true)
+    }
+
+    /**
+     * Best-effort rename of a reused sub-case to the title of its new attempt (`<step>` then `<step> #N`).
+     *
+     * Only a sub-case (non-blank parent) carrying a [TrustedCaseBinding.stepTitleBase] is concerned, and only when
+     * its current title is exactly the base or `<base> #<digits>`: a title changed by hand, or any other title, is
+     * never touched. A failure is logged and never fails nor delays the turn; only a thread interruption propagates.
+     */
+    private fun renameIfFactoryTitled(binding: TrustedCaseBinding, remote: Map<String, Any?>) {
+        val base = binding.stepTitleBase?.takeIf { it.isNotBlank() } ?: return
+        val target = binding.title?.takeIf { it.isNotBlank() } ?: return
+        if (binding.parentCaseId.isNullOrBlank()) return
+        val current = remote["title"] as? String ?: return
+        val factoryTitled = current == base || Regex("^" + Regex.escape(base) + " #\\d+$").matches(current)
+        if (!factoryTitled || current == target) return
+        try {
+            val spec = client.put()
+                .uri("/api/cases/${binding.caseId}")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(
+                    mapOf(
+                        "namespaceId" to ((remote["namespaceId"] as? String)?.takeIf { it.isNotBlank() } ?: binding.namespaceId),
+                        "title" to target,
+                    ),
+                )
+            if (!binding.externalUserId.isNullOrBlank()) spec.header("X-External-User-Id", binding.externalUserId)
+            spec.retrieve().toBodilessEntity()
+        } catch (e: Exception) {
+            if (isThreadInterruption(e)) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            logger.warn { "AgentOS rename of case ${binding.caseId} to a new attempt title failed (${describeFailure(e)})" }
+            logger.debug(e) { "AgentOS rename of case ${binding.caseId} failed" }
+        }
     }
 
     /** `GET /api/cases/{caseId}`; `null` when AgentOS reports the case does not exist (404). */
@@ -256,6 +296,7 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
+        onPauseResumed: (CaseEventView) -> Unit,
     ): AgentOsExecutionVerdict {
         val caseId = turn.caseId
         val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == caseId }
@@ -273,6 +314,7 @@ class DefaultAgentOsExecutionAdapter(
             onEvent = { event -> observeModel(turn, listOf(event)) },
             onIntermediateVerdict = onIntermediateVerdict,
             onAnswerObserved = onAnswerObserved,
+            onPauseResumed = onPauseResumed,
         )
         when (verdict) {
             is AgentOsExecutionVerdict.WaitingHuman -> registry.markState(caseId, ActiveCaseState.WAITING_HUMAN)
@@ -320,14 +362,40 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
+        onPauseResumed: (CaseEventView) -> Unit,
     ): AgentOsObservationResult {
-        val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved)
+        val verdict = observeTurn(turn, timeoutMs, onIntermediateVerdict, onAnswerObserved, onPauseResumed)
         val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
             ?: modelBaseline(turn) ?: turn.baseline
-        val events = persistedEvents(turn.caseId)
+        // Only the AgentOS history read is tolerated: a transport failure keeps the observed verdict without proof.
+        // An interruption is never swallowed, and a persistence failure of the model observer propagates as before.
+        val events = try {
+            persistedEvents(turn.caseId)
+        } catch (e: RestClientException) {
+            if (isThreadInterruption(e)) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            logger.warn {
+                "AgentOS history unavailable after observing case ${turn.caseId} (${describeFailure(e)}); " +
+                    "keeping the observed verdict without runtime proof"
+            }
+            return AgentOsObservationResult(verdict, null)
+        }
         observeModel(turn, events)
         val derived = VerdictDeriver.deriveWithProof(events, contextFor(turn.caseId), turn.attemptId, baseline)
         return AgentOsObservationResult(verdict, derived.runtimeProof)
+    }
+
+    override fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? {
+        val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
+            ?: modelBaseline(turn)
+            ?: turn.baseline.takeIf { it.isPositioned() }
+            ?: return null
+        if (!baseline.isPositioned()) return null
+        val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == turn.caseId }
+        return listEvents(turn.caseId, record?.externalUserId)
+            .filter { it.caseId == turn.caseId && !it.isTransient() && !EventCheckpoint.covers(baseline, it) }
     }
 
     override fun reconcileResult(turn: TurnToken): AgentOsObservationResult {
@@ -438,7 +506,8 @@ class DefaultAgentOsExecutionAdapter(
         caseId: String,
         attemptId: String,
         timeoutMs: Long,
-    ): AgentOsExecutionVerdict = observeTurn(caseId, attemptId, timeoutMs, { }, { })
+    ): AgentOsExecutionVerdict =
+        observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, { }, { }, { })
 
     override fun observeTurn(
         caseId: String,
@@ -446,10 +515,24 @@ class DefaultAgentOsExecutionAdapter(
         timeoutMs: Long,
         onIntermediateVerdict: (AgentOsExecutionVerdict.WaitingHuman) -> Unit,
         onAnswerObserved: (CaseEventView) -> Unit,
-    ): AgentOsExecutionVerdict = observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, onIntermediateVerdict, onAnswerObserved)
+    ): AgentOsExecutionVerdict =
+        observeTurn(TurnToken.unbaselined(caseId, attemptId), timeoutMs, onIntermediateVerdict, onAnswerObserved, { })
 
     override fun reconcile(caseId: String): AgentOsExecutionVerdict =
         reconcile(TurnToken.unbaselined(caseId, attemptId = ""))
+
+    override fun postContinuation(caseId: String, content: String, actingUserId: String) {
+        require(content.isNotBlank()) { "content must not be blank" }
+        require(content.length <= MAX_ANSWER_LENGTH) { "content must contain at most $MAX_ANSWER_LENGTH characters" }
+        require(actingUserId.isNotBlank()) { "actingUserId must not be blank" }
+        client.post()
+            .uri("/api/cases/$caseId/messages")
+            .contentType(MediaType.APPLICATION_JSON)
+            .header("X-External-User-Id", actingUserId)
+            .body(mapOf("content" to content))
+            .retrieve()
+            .toBodilessEntity()
+    }
 
     @Deprecated("Authenticated answers must supply answeringUserId")
     override fun answerQuestion(caseId: String, questionEventId: String, answer: String, attemptId: String) {

@@ -16,6 +16,9 @@
         {{ runCount() }} run{{ runCount() === 1 ? '' : 's' }}
       </span>
       <span class="cost" [attr.aria-label]="'Workstream cost'">{{ totalCost() | usd: 2 : unknownCostCount() }}</span>
+      <span class="tokens" [attr.aria-label]="'Workstream tokens'">
+        {{ totalTokens() | tokens: unknownTokenCount() }} tokens
+      </span>
     </div>
   </header>
 

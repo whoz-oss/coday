@@ -41,10 +41,10 @@ object WorkflowStatuses {
     const val SKIPPED = "skipped"
 
     /**
-     * Lot E: a step whose authoritative result was `NEEDS_RESEARCH`. The step is
-     * BLOCKED (its dependants are not launched) but the status is NOT terminal
-     * and NEVER sealed as [FAILED]: the engine routes a Searcher attempt then
-     * re-arms the step as a brand-new attempt.
+     * A step whose authoritative result was `NEEDS_RESEARCH`. The step is BLOCKED (its dependants are not
+     * launched) but the status is NOT terminal and NEVER sealed as [FAILED]. Factory spawns no undeclared agent:
+     * the proof is preserved, then either the definition's `outcomeTransitions.needsResearch.return` replays an
+     * upstream region, or the step waits for the governed human `resume_research`.
      */
     const val NEEDS_RESEARCH = "needs_research"
 
@@ -98,14 +98,32 @@ object WorkflowStatuses {
     fun isTerminal(status: String?): Boolean = status != null && status in TERMINAL
 }
 
-/** Responsibility of a workflow step (`kind` + optional display `name`). */
+/**
+ * Responsibility of a workflow step (`kind` + optional display `name`).
+ *
+ * [model] is an optional AgentOS model override, meaningful on `agent` steps only. It is serialized only when
+ * declared, so a definition without it keeps its historical canonical hash.
+ */
 data class WorkflowStepResponsibility(
     val kind: ResponsibilityKind,
     val name: String? = null,
+    val model: String? = null,
 ) {
     fun toJson(): Map<String, Any?> = buildMap {
         put("kind", kind.wire)
         if (name != null) put("name", name)
+        if (model != null) put("model", model)
+    }
+
+    companion object {
+        /** Reads trusted, already validated persisted data. */
+        fun fromJson(raw: Map<*, *>?): WorkflowStepResponsibility? = raw?.let {
+            WorkflowStepResponsibility(
+                ResponsibilityKind.fromWire(it["kind"] as? String) ?: ResponsibilityKind.AGENT,
+                it["name"] as? String,
+                it["model"] as? String,
+            )
+        }
     }
 }
 
@@ -120,7 +138,25 @@ data class WorkflowStepDefinition(
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
     val outcomeTransitions: OutcomeTransitions? = null,
-)
+) {
+    companion object {
+        /** Rebuilds a step from an already validated projection. */
+        fun fromProjection(raw: Map<*, *>): WorkflowStepDefinition? {
+            val id = raw["id"] as? String ?: return null
+            return WorkflowStepDefinition(
+                id = id,
+                name = raw["name"] as? String ?: id,
+                responsibility = WorkflowStepResponsibility.fromJson(raw["responsibility"] as? Map<*, *>)
+                    ?: WorkflowStepResponsibility(ResponsibilityKind.AGENT),
+                dependsOn = (raw["dependsOn"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                contract = WorkflowStepContract.fromJson(raw),
+                decision = WorkflowDecision.parse(raw["decision"]),
+                join = raw["join"] as? String,
+                outcomeTransitions = OutcomeTransitions.parse(raw["outcomeTransitions"]),
+            )
+        }
+    }
+}
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
 data class WorkflowStepContract(
@@ -175,6 +211,15 @@ fun executionPolicyOf(definition: Map<String, Any?>): WorkflowExecutionPolicy? {
     return WorkflowExecutionPolicy(plugin)
 }
 
+/**
+ * Lifecycle status of a registered workflow definition. A definition is `ACTIVE` by default; deleting it archives it
+ * (`DEPRECATED`): it stays readable by type/version for historical runs but can no longer start a new run.
+ */
+object WorkflowDefinitionStatuses {
+    const val ACTIVE = "ACTIVE"
+    const val DEPRECATED = "DEPRECATED"
+}
+
 /** A validated workflow definition aggregate as persisted. */
 data class WorkflowDefinitionRecord(
     val workflowType: String,
@@ -184,6 +229,10 @@ data class WorkflowDefinitionRecord(
     val schemaVersion: String = WORKFLOW_DEFINITION_SCHEMA_VERSION,
     /** Optional execution-plugin selection of the definition (Factory Forge). */
     val executionPolicy: WorkflowExecutionPolicy? = null,
+    /** Lifecycle status; defaults to [WorkflowDefinitionStatuses.ACTIVE]. Not part of the definition hash. */
+    val status: String = WorkflowDefinitionStatuses.ACTIVE,
+    /** When the definition was archived, if it is. */
+    val deprecatedAt: Instant? = null,
 ) {
     /** The optional execution block as a normalized definition fragment. */
     val execution: Map<String, Any?>?
@@ -227,6 +276,14 @@ data class WorkflowStartCommand(
     val definitionHash: String? = null,
     /** Null denotes a workflow created before explicit title tracking. */
     val caseTitleExplicit: Boolean? = null,
+    /**
+     * Raw create-run parameters. `WorkflowService.start` validates them against the pinned definition and replaces
+     * them by the normalized values WITHOUT `ticket` (carried by [ticket]) before hashing and persistence.
+     * `null` = caller without declared-input validation (compatibility start, parent Run fragments).
+     */
+    val launchInputs: Map<String, Any?>? = null,
+    /** `{ sourceWorkflowId, requestHash }` of a relaunch; null for every other start. */
+    val relaunchOrigin: Map<String, Any?>? = null,
 )
 
 /** The trusted controlling runtime of a governed workflow. */
@@ -313,6 +370,11 @@ data class WorkflowProjectionRecord(
      * (e.g. older code paths before this field was added to the domain).
      */
     val createdAt: Instant? = null,
+    /**
+     * Human-chosen run name (rename). Kept apart from [projection] so a sequencer re-publication never wipes it and
+     * the governed instance revision is never touched; when set it overrides `projection.title` in snapshots.
+     */
+    val displayTitle: String? = null,
 )
 
 /** A validated `POST /transitions` / `POST /code-transitions` request. */

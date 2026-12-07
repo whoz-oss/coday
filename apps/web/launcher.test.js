@@ -1,17 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve } from 'path';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { createRequire } from 'module';
+import { tmpdir } from 'os';
+import { dirname, join, resolve } from 'path';
 import {
   chooseMode,
   nxArgs,
   nxEnv,
   parseWorkspaceDir,
+  pinNx,
   resolveConfigDir,
   serverArgs,
   shouldRunDoctor,
   wantsDoctorOnly,
   withoutCommand,
 } from './launcher.js';
+
+/** A temp runtime workspace (with a package.json, the anchor of `createRequire`), removed after the test. */
+function tempWorkspace(t) {
+  const ws = mkdtempSync(join(tmpdir(), 'coday-pin-nx-'));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  writeFileSync(join(ws, 'package.json'), '{"name":"coday-runtime","private":true}');
+  return ws;
+}
+
+/** A fake `nx` package directory, standing for a bundled Nx at some dlx cache path. */
+function fakeNxPackage(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'coday-fake-nx-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'package.json'), '{"name":"nx"}');
+  return dir;
+}
 
 test('interactive terminal runs through nx', () => {
   assert.equal(chooseMode({ argv: [], env: {}, isTTY: true }).mode, 'nx');
@@ -111,4 +131,50 @@ test('nx env: no daemon, no cloud, no cache, state kept under configDir', () => 
   assert.equal(env.NX_SKIP_NX_CACHE, 'true');
   assert.equal(env.PATH, '/bin');
   assert.ok(env.NX_WORKSPACE_DATA_DIRECTORY.startsWith('/cfg'));
+});
+
+test('the runtime workspace resolves the launcher own Nx, not one found above it (#1605)', (t) => {
+  const ws = tempWorkspace(t);
+  const launcherRequire = createRequire(import.meta.url);
+  const ownNxBin = launcherRequire.resolve('nx/bin/nx.js');
+  const nxPackageDir = dirname(launcherRequire.resolve('nx/package.json'));
+
+  assert.equal(pinNx(ws, nxPackageDir), 'created');
+
+  // Exactly what Nx's resolveNx(workspace) does to find the Nx of a workspace.
+  assert.equal(createRequire(join(ws, 'package.json')).resolve('nx/bin/nx.js'), ownNxBin);
+  assert.ok(lstatSync(join(ws, 'node_modules', 'nx')).isSymbolicLink());
+});
+
+test('the Nx link is recreated on every launch when it points elsewhere (the dlx cache path changes)', (t) => {
+  const ws = tempWorkspace(t);
+  const previous = fakeNxPackage(t);
+  const current = fakeNxPackage(t);
+  const link = join(ws, 'node_modules', 'nx');
+
+  assert.equal(pinNx(ws, previous), 'created');
+  assert.equal(realpathSync(link), realpathSync(previous));
+
+  assert.equal(pinNx(ws, current), 'created');
+  assert.equal(realpathSync(link), realpathSync(current));
+});
+
+test('pinning twice with the same Nx changes nothing', (t) => {
+  const ws = tempWorkspace(t);
+  const nx = fakeNxPackage(t);
+
+  assert.equal(pinNx(ws, nx), 'created');
+  assert.equal(pinNx(ws, nx), 'unchanged');
+  assert.equal(realpathSync(join(ws, 'node_modules', 'nx')), realpathSync(nx));
+});
+
+test('a real directory at node_modules/nx is never deleted: pinning refuses and the caller warns', (t) => {
+  const ws = tempWorkspace(t);
+  const real = join(ws, 'node_modules', 'nx');
+  mkdirSync(real, { recursive: true });
+  const marker = join(real, 'marker.txt');
+  writeFileSync(marker, 'mine');
+
+  assert.throws(() => pinNx(ws, fakeNxPackage(t)), /not a link/);
+  assert.ok(existsSync(marker));
 });

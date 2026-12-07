@@ -3,6 +3,7 @@ package io.whozoss.agentos.scheduledPrompt
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.OverlayScopeAuthorizer
@@ -12,12 +13,14 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.RecurrenceDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptApi
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptEffectiveRequest
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptRunDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptSearchRequest
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
 import jakarta.validation.Valid
 import mu.KLogging
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.security.access.prepost.PreAuthorize
@@ -86,6 +89,8 @@ class ScheduledPromptController(
     private val userService: UserService,
     private val permissionService: PermissionService,
     private val overlayScopeAuthorizer: OverlayScopeAuthorizer,
+    /** Absent when the scheduler is disabled on the instance (`agentos.prompt.scheduler.enabled`). */
+    private val manualTrigger: ObjectProvider<ScheduledPromptManualTrigger>,
 ) : ScheduledPromptApi {
 
     private val crud =
@@ -179,6 +184,7 @@ class ScheduledPromptController(
             recurrence = resource.recurrence.toDomain(),
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
+            worktree = resource.worktree,
             nextRunAt = java.time.Instant.EPOCH,
             externalMetadata = resource.externalMetadata,
         )
@@ -233,6 +239,25 @@ class ScheduledPromptController(
     }
 
     // -------------------------------------------------------------------------
+    // Run now
+    // -------------------------------------------------------------------------
+
+    /**
+     * Start one run immediately, outside the schedule. Additive endpoint: deliberately not part of
+     * [ScheduledPromptApi], whose implementations live in external Feign consumers.
+     */
+    @PostMapping("/{id}/run")
+    @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
+    @HideOnAccessDenied
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(summary = "Start one run of a scheduled prompt now, outside its schedule")
+    fun runNow(@PathVariable id: UUID): ScheduledPromptRunDto {
+        val trigger = manualTrigger.ifAvailable
+            ?: throw ConflictException("The scheduler is disabled on this instance")
+        return trigger.runNow(id).toDto()
+    }
+
+    // -------------------------------------------------------------------------
     // Mapping helpers
     // -------------------------------------------------------------------------
 
@@ -243,6 +268,7 @@ class ScheduledPromptController(
             recurrence = resource.recurrence.toDomain(),
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
+            worktree = resource.worktree,
             externalMetadata = resource.externalMetadata,
         )
 
@@ -256,6 +282,7 @@ class ScheduledPromptController(
 internal fun RecurrenceDto.toDomain(): Recurrence = Recurrence(
     unit = unit,
     days = days,
+    interval = interval,
     timeUtc = timeUtc,
 )
 
@@ -265,6 +292,15 @@ internal fun PlanningDto.toDomain(): Planning = Planning(
     endDate = endDate,
     maxOccurrenceCount = maxOccurrenceCount,
 )
+
+internal fun ScheduledPromptRun.toDto(): ScheduledPromptRunDto =
+    ScheduledPromptRunDto(
+        id = id,
+        scheduledPromptId = scheduledPromptId,
+        scheduledFor = scheduledFor,
+        status = status.name,
+        trigger = trigger.name,
+    )
 
 internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPromptDto =
     ScheduledPromptDto(
@@ -278,6 +314,7 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
         recurrence = RecurrenceDto(
             unit = entity.recurrence.unit,
             days = entity.recurrence.days,
+            interval = entity.recurrence.interval,
             timeUtc = entity.recurrence.timeUtc,
         ),
         planning = PlanningDto(
@@ -287,6 +324,7 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
             maxOccurrenceCount = entity.planning.maxOccurrenceCount,
         ),
         enabled = entity.enabled,
+        worktree = entity.worktree,
         nextRunAt = entity.nextRunAt,
         lastRunAt = entity.lastRunAt,
         createdBy = entity.metadata.createdBy,

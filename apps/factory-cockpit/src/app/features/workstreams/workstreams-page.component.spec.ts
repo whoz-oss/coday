@@ -14,9 +14,11 @@ import {
   WorkstreamView,
 } from '../../core/models'
 import { ConfirmDialogComponent } from '../admin/confirm-dialog.component'
+import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamsPageComponent } from './workstreams-page.component'
 
 interface StoreStub {
+  runs: WritableSignal<FactoryRun[]>
   selectedNamespaceId: WritableSignal<string | null>
   namespaceOptions: WritableSignal<Array<{ namespaceId?: string; id?: string; name?: string }>>
   namespaceOptionsLoading: WritableSignal<boolean>
@@ -42,6 +44,7 @@ function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
   const id = overrides.id ?? 'wf-1'
   return {
     id,
+    governed: true,
     title: `Run ${id}`,
     project: 'ns-1',
     namespaceId: 'ns-1',
@@ -83,6 +86,7 @@ function createStore(
     ? ({ id: sessionId, activeAttemptId: overrides.activeAttemptId } as SessionDetail)
     : undefined
   return {
+    runs: signal((overrides.workstreams ?? []).flatMap((group) => group.runs)),
     selectedNamespaceId: signal<string | null>('ns-1'),
     namespaceOptions: signal([{ namespaceId: 'ns-1', name: 'Namespace 1' }]),
     namespaceOptionsLoading: signal(false),
@@ -91,7 +95,16 @@ function createStore(
     workstreamMappingMissing: signal(false),
     overviewError: signal(null),
     selectNamespace: jest.fn(),
-    costs: signal<CostSummary>(overrides.costs ?? { active: 0, workflowsUsd: 0, totalUsd: 0, unknownCostCount: 0 }),
+    costs: signal<CostSummary>(
+      overrides.costs ?? {
+        active: 0,
+        workflowsUsd: 0,
+        totalUsd: 0,
+        unknownCostCount: 0,
+        totalTokens: 0,
+        unknownTokenCount: 0,
+      }
+    ),
     workstreams: signal<WorkstreamView[]>(overrides.workstreams ?? []),
     recentTasks: signal<RecentTask[]>(overrides.recentTasks ?? []),
     showDestroyed: signal(false),
@@ -147,7 +160,7 @@ describe('WorkstreamsPageComponent', () => {
   it('renders the real cost KPIs and one workstream card per workstream', async () => {
     const { host } = await setup(
       createStore({
-        costs: { active: 2, workflowsUsd: 3, totalUsd: 3, unknownCostCount: 0 },
+        costs: { active: 2, workflowsUsd: 3, totalUsd: 3, unknownCostCount: 0, totalTokens: 0, unknownTokenCount: 0 },
         workstreams: [
           createWorkstream('ns-a', [createRun({ id: 'wf-a', namespaceId: 'ns-a' })], 'Alpha'),
           createWorkstream('ns-b', [createRun({ id: 'wf-b', namespaceId: 'ns-b' })], 'Beta'),
@@ -161,6 +174,27 @@ describe('WorkstreamsPageComponent', () => {
     const values = Array.from(host.querySelectorAll('.kpi-value')).map((el) => el.textContent?.trim())
     expect(values).toContain('2')
     expect(values).toContain('$3.00')
+  })
+
+  it('renders the total tokens KPI from the aggregated costs', async () => {
+    const { host } = await setup(
+      createStore({
+        costs: {
+          active: 1,
+          workflowsUsd: 1,
+          totalUsd: 1,
+          unknownCostCount: 0,
+          totalTokens: 606_500,
+          unknownTokenCount: 0,
+        },
+        workstreams: [createWorkstream('ns-a', [createRun({ id: 'wf-a', namespaceId: 'ns-a' })], 'Alpha')],
+      })
+    )
+
+    const labels = Array.from(host.querySelectorAll('.kpi')).map((el) => el.querySelector('h2')?.textContent?.trim())
+    expect(labels).toContain('Total tokens')
+    const values = Array.from(host.querySelectorAll('.kpi-value')).map((el) => el.textContent?.trim())
+    expect(values).toContain('606.5k')
   })
 
   it('keeps the header launch entry point without rendering the secondary launch and recent tasks panels', async () => {
@@ -192,6 +226,17 @@ describe('WorkstreamsPageComponent', () => {
 
     expect(store.stop).toHaveBeenCalledWith('wf-b')
     expect(store.stop).not.toHaveBeenCalledWith('Shared title')
+  })
+
+  it('opens relaunch for the selected run without navigating', async () => {
+    const run = createRun()
+    const store = createStore({ workstreams: [createWorkstream('ns-1', [run])] })
+    const { host, dialog } = await setup(store)
+    host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
+    expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, {
+      width: '560px',
+      data: { workflowId: run.id, namespaceId: run.namespaceId },
+    })
   })
 
   describe('lifecycle actions', () => {
@@ -321,7 +366,14 @@ describe('WorkstreamsPageComponent', () => {
     })
 
     it('selecting a status chip renders only the matching runs and hides workstreams without any', async () => {
-      const costs = { active: 5, workflowsUsd: 7.5, totalUsd: 7.5, unknownCostCount: 0 }
+      const costs = {
+        active: 5,
+        workflowsUsd: 7.5,
+        totalUsd: 7.5,
+        unknownCostCount: 0,
+        totalTokens: 0,
+        unknownTokenCount: 0,
+      }
       const { host } = await setup(createStore({ workstreams: twoWorkstreams(), costs }))
       const kpisBefore = kpiValues(host)
 
@@ -378,6 +430,18 @@ describe('WorkstreamsPageComponent', () => {
       expect(internals().activeStatus()).toBe('all')
       expect(runIds(host).sort()).toEqual(['run-gone', 'run-running'])
     })
+  })
+
+  it('remembers the workstream picked in the selector, and forgets it for All workstreams', async () => {
+    const store = createStore()
+    await setup(store)
+    const page = fixture.componentInstance as unknown as { selectNamespace(id: string): void }
+
+    page.selectNamespace('ns-9')
+    expect(store.selectNamespace).toHaveBeenLastCalledWith('ns-9', { remember: true })
+
+    page.selectNamespace('')
+    expect(store.selectNamespace).toHaveBeenLastCalledWith(null, { remember: true })
   })
 
   it('sets the Workstreams breadcrumb pointing at /workstreams', async () => {

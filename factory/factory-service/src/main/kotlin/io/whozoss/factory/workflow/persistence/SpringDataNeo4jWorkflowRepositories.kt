@@ -180,6 +180,24 @@ interface SpringDataNeo4jWorkflowProjectionRepository : Neo4jRepository<Workflow
         @Param("toState") toState: String,
         @Param("updatedAt") updatedAt: Instant,
     ): Long
+
+    /**
+     * Sets the human-chosen display title of an `active` projection (rename). Never touches the revision or the
+     * projection document, so the sequencer's optimistic locking is unaffected. Returns the nodes updated (0 or 1).
+     */
+    @Query(
+        """
+        MATCH (p:WorkflowProjection {id: ${'$'}id})
+        WHERE p.lifecycleState = 'active'
+        SET p.displayTitle = ${'$'}title, p.updatedAt = ${'$'}updatedAt
+        RETURN count(p) AS updated
+        """,
+    )
+    fun casUpdateDisplayTitle(
+        @Param("id") id: String,
+        @Param("title") title: String,
+        @Param("updatedAt") updatedAt: Instant,
+    ): Long
 }
 
 interface SpringDataNeo4jWorkflowStepStateRepository : Neo4jRepository<WorkflowStepStateNode, String> {
@@ -217,6 +235,33 @@ interface SpringDataNeo4jWorkflowStepStateRepository : Neo4jRepository<WorkflowS
         @Param("status") status: String,
         @Param("limit") limit: Int,
     ): List<WorkflowStepStateNode>
+
+    /**
+     * Locks the node BEFORE testing the revision and the status, so a concurrent claim cannot be overwritten: the
+     * predicate is evaluated under the write lock, on the latest committed value. The revision is incremented in the
+     * database. `casLockedAt` is a technical property that nothing reads.
+     */
+    @Query(
+        """
+        MATCH (s:WorkflowStepState {id: ${'$'}id})
+        SET s.casLockedAt = ${'$'}updatedAt
+        WITH s
+        WHERE s.revision = ${'$'}expectedRevision AND s.status IN ${'$'}expectedStatuses
+        SET s.status = ${'$'}status,
+            s.payload = ${'$'}payload,
+            s.revision = s.revision + 1,
+            s.updatedAt = ${'$'}updatedAt
+        RETURN count(s) AS updated
+        """,
+    )
+    fun replaceIfUnchanged(
+        @Param("id") id: String,
+        @Param("expectedRevision") expectedRevision: Int,
+        @Param("expectedStatuses") expectedStatuses: List<String>,
+        @Param("status") status: String,
+        @Param("payload") payload: String,
+        @Param("updatedAt") updatedAt: Instant,
+    ): Long
 
     /** Compare-and-swaps a step status at [expectedRevision], incrementing it. */
     @Query(

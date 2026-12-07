@@ -62,6 +62,15 @@ export const AGENTOS_ROUTES: Route[] = [
               ),
             children: [
               { path: '', redirectTo: 'users', pathMatch: 'full' },
+              // --- Admin: Notifications (channels, types, defaults) ---
+              {
+                path: 'notifications',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/admin-notifications/admin-notifications.component').then(
+                    (m) => m.AdminNotificationsComponent
+                  ),
+              },
               // --- Admin: Effective configuration (read-only) ---
               {
                 path: 'configuration',
@@ -315,6 +324,14 @@ export const AGENTOS_ROUTES: Route[] = [
           },
           // --- User profile ---
           {
+            path: 'notifications',
+            canActivate: [agentosReadyGuard],
+            loadComponent: () =>
+              import('./components/notification-preferences/notification-preferences.component').then(
+                (m) => m.NotificationPreferencesComponent
+              ),
+          },
+          {
             path: 'me',
             canActivate: [agentosReadyGuard],
             loadComponent: () =>
@@ -344,6 +361,15 @@ export const AGENTOS_ROUTES: Route[] = [
                 canActivate: [agentosReadyGuard],
                 loadComponent: () =>
                   import('./components/namespace-form/namespace-form.component').then((m) => m.NamespaceFormComponent),
+              },
+              // --- Namespace files (full-page document space) ---
+              {
+                path: 'files',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/namespace-files/namespace-files.component').then(
+                    (m) => m.NamespaceFilesComponent
+                  ),
               },
               // --- Auth Settings ---
               {

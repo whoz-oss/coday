@@ -1,0 +1,62 @@
+<div class="model-effort" role="dialog" aria-label="Model and reasoning effort" [id]="dialogId()">
+  <div class="model-effort__search-box">
+    <span class="material-icons model-effort__search-icon" aria-hidden="true">search</span>
+    <input
+      #search
+      type="text"
+      class="model-effort__search"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded="true"
+      aria-label="Search a model"
+      autocomplete="off"
+      spellcheck="false"
+      [attr.aria-controls]="listboxId()"
+      [attr.aria-activedescendant]="activeOptionId()"
+      [placeholder]="placeholder()"
+      [value]="query()"
+      (input)="onInput($event)"
+      (keydown)="onSearchKeydown($event)"
+    />
+  </div>
+  @if (items().length > 0) {
+    <ds-option-list
+      label="AI model"
+      [idPrefix]="idPrefix() + '-models'"
+      [options]="items()"
+      [selected]="model()"
+      [compareWith]="sameModel"
+      [(active)]="active"
+      (optionSelected)="pick($event)"
+    />
+  } @else {
+    <p class="model-effort__empty" role="status">No model matches</p>
+  }
+  <div class="model-effort__effort" [class.model-effort__effort--disabled]="effortDisabled()">
+    <div class="model-effort__effort-head">
+      <span class="model-effort__effort-name">Effort</span>
+      <span class="model-effort__level">{{ level() }}</span>
+    </div>
+    <ds-slider
+      class="model-effort__slider"
+      label="Reasoning effort"
+      unsetText="default"
+      [steps]="steps"
+      [value]="effort()"
+      [disabled]="effortDisabled()"
+      (valueChange)="effortChange.emit($event)"
+    />
+    <div class="model-effort__scale" aria-hidden="true">
+      <span>{{ steps[0]?.label }}</span>
+      <span>{{ steps[steps.length - 1]?.label }}</span>
+    </div>
+    <!-- After the slider in the DOM (Tab goes list, slider, reset), shown in the head row by the grid. -->
+    <ds-icon-button
+      class="model-effort__reset"
+      icon="restart_alt"
+      title="Reset effort to default"
+      [disabled]="effort() === null || effortDisabled()"
+      (action)="effortChange.emit(null)"
+    />
+  </div>
+</div>

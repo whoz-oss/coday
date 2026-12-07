@@ -82,6 +82,8 @@ class ErrorEventNode(
     modified: Instant = Instant.now(),
     modifiedBy: String? = null,
     removed: Boolean? = null,
+    val errorCode: String? = null,
+    val httpStatus: Int? = null,
 ) : CaseEventNode(id, caseId, namespaceId, timestamp, created, createdBy, modified, modifiedBy, removed)
 
 @Node("AgentSelectedEvent")
@@ -195,6 +197,14 @@ class ToolRequestEventNode(
      * compatibility with existing nodes that pre-date this field.
      */
     val enrichmentPhasesJson: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.roundId]; null on nodes that pre-date it. */
+    val roundId: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.roundText]; null on nodes that pre-date it. */
+    val roundText: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.providerCallId]; null on nodes that pre-date it. */
+    val providerCallId: String? = null,
+    /** See [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.agentId]; null on nodes that pre-date it. */
+    val agentId: String? = null,
     created: Instant = Instant.now(),
     createdBy: String? = null,
     modified: Instant = Instant.now(),

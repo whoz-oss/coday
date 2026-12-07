@@ -2,9 +2,7 @@
   <header class="page-head">
     <div class="titles">
       <h1>Launch a run</h1>
-      <p class="sf-muted">
-        Creates and durably submits a real workflow. Factory assigns identity and execution context.
-      </p>
+      <p class="sf-muted">Starts a run of the selected workflow in the current workstream.</p>
     </div>
   </header>
 
@@ -35,74 +33,101 @@
 
   <form class="sf-panel launch-form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
     <mat-form-field appearance="outline" class="field">
-      <mat-label>Workflow definition</mat-label>
-      <mat-select formControlName="definitionKey" data-launch-workflow-type="true">
-        @for (definition of definitions(); track definitionKey(definition)) {
-          <mat-option [value]="definitionKey(definition)"
-            >{{ definition.workflowType }}&#64;{{ definition.version }} ·
-            {{ definition.definitionHash?.slice(0, 12) }}</mat-option
-          >
+      <mat-label>Workflow</mat-label>
+      <mat-select
+        formControlName="workflowType"
+        (selectionChange)="onWorkflowChange()"
+        data-launch-workflow-type="true"
+      >
+        @for (workflow of workflows(); track workflow.workflowType) {
+          <mat-option [value]="workflow.workflowType">{{ workflow.workflowType }}</mat-option>
         }
       </mat-select>
-      @if (form.controls.definitionKey.hasError('required')) {
-        <mat-error>Workflow definition is required.</mat-error>
+      @if (form.controls.workflowType.hasError('required')) {
+        <mat-error>Workflow is required.</mat-error>
       }
-      <mat-hint>{{
+      <mat-hint data-launch-version-summary="true">{{
         definitionsLoading()
-          ? 'Loading definitions…'
-          : definitions().length
-            ? 'Choose an exact version. No automatic latest selection.'
-            : 'No workflow version is available.'
+          ? 'Loading workflows…'
+          : workflows().length === 0
+            ? 'No workflow is available.'
+            : versionSummary()
       }}</mat-hint>
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="field">
-      <mat-label>AgentOS namespace</mat-label>
-      <mat-select formControlName="namespaceId" data-launch-namespace="true">
-        @for (namespace of namespaces(); track namespace.id) {
-          <mat-option [value]="namespace.id">{{ namespace.name }}</mat-option>
+    @if (canChangeVersion()) {
+      <div class="version">
+        <button
+          mat-button
+          type="button"
+          class="sf-secondary"
+          [attr.aria-expanded]="showVersions()"
+          (click)="toggleVersions()"
+          data-launch-change-version="true"
+        >
+          {{ showVersions() ? 'Use the latest version' : 'Change version' }}
+        </button>
+        @if (showVersions()) {
+          <mat-form-field appearance="outline" class="field" subscriptSizing="dynamic">
+            <mat-label>Version</mat-label>
+            <mat-select formControlName="version" data-launch-version="true">
+              @for (definition of selectedWorkflow()?.versions ?? []; track definition.version; let first = $first) {
+                <mat-option [value]="first ? '' : definition.version"
+                  >{{ definition.version }}{{ first ? ' (latest)' : '' }}</mat-option
+                >
+              }
+            </mat-select>
+          </mat-form-field>
         }
-      </mat-select>
-      @if (form.controls.namespaceId.hasError('required')) {
-        <mat-error>An accessible namespace is required.</mat-error>
-      }
-      @if (selectedNamespace(); as namespace) {
-        <mat-hint>Namespace id: {{ namespace.id }}</mat-hint>
-      } @else if (launchTargetsLoading()) {
-        <mat-hint data-launch-targets-loading="true">Loading namespaces…</mat-hint>
-      } @else if (!launchTargetsError() && namespaces().length === 0) {
-        <mat-hint data-launch-targets-empty="true">No AgentOS namespace is available.</mat-hint>
-      }
-    </mat-form-field>
+      </div>
+    }
 
-    <mat-form-field appearance="outline" class="field field--wide">
-      <mat-label>Title (optional)</mat-label>
-      <input
-        matInput
-        formControlName="title"
-        maxlength="200"
-        placeholder="Readable run title"
-        data-launch-title="true"
-      />
-      <mat-hint
-        >If omitted, the case title starts with the ticket or issue reference and a short instruction excerpt when
-        available.</mat-hint
-      >
-    </mat-form-field>
+    @if (showNamespaceField()) {
+      <mat-form-field appearance="outline" class="field">
+        <mat-label>Workstream</mat-label>
+        <mat-select formControlName="namespaceId" data-launch-namespace="true">
+          @for (namespace of namespaces(); track namespace.id) {
+            <mat-option [value]="namespace.id">{{ namespace.name }}</mat-option>
+          }
+        </mat-select>
+        @if (form.controls.namespaceId.hasError('required')) {
+          <mat-error>A workstream is required.</mat-error>
+        }
+      </mat-form-field>
+    }
+    @if (launchTargetsLoading()) {
+      <p class="sf-muted status" data-launch-targets-loading="true">Loading workstreams…</p>
+    } @else if (!launchTargetsError() && namespaces().length === 0) {
+      <p class="sf-muted status" data-launch-targets-empty="true">No workstream is available.</p>
+    }
 
-    <mat-form-field appearance="outline" class="field">
-      <mat-label>Ticket / Issue (optional)</mat-label>
-      <input
-        matInput
-        class="sf-mono"
-        formControlName="ticket"
-        placeholder="ABC-123, #123 or owner/repo#123"
-        data-launch-ticket="true"
-      />
-      @if (form.controls.ticket.hasError('maxlength')) {
-        <mat-error>The ticket / issue reference must not exceed 64 characters.</mat-error>
-      }
-    </mat-form-field>
+    @for (input of selectedInputs().inputs; track input.name) {
+      <mat-form-field appearance="outline" class="field">
+        <mat-label>{{ input.label }}{{ input.required ? '' : ' (optional)' }}</mat-label>
+        <input
+          matInput
+          [class.sf-mono]="input.type !== 'text'"
+          [formControl]="inputControl(input.name)"
+          [attr.inputmode]="input.type === 'integer' ? 'numeric' : null"
+          [attr.data-launch-input]="input.name"
+          [required]="!!input.required"
+        />
+        @if (input.help) {
+          <mat-hint>{{ input.help }}</mat-hint>
+        }
+        @if (inputControl(input.name).hasError('required')) {
+          <mat-error>{{ input.label }} is required.</mat-error>
+        } @else if (inputControl(input.name).hasError('pattern')) {
+          <mat-error>{{
+            input.type === 'integer'
+              ? 'Enter a positive whole number, e.g. 1912.'
+              : 'Use ABC-123, #123 or owner/repo#123.'
+          }}</mat-error>
+        } @else if (inputControl(input.name).hasError('maxlength')) {
+          <mat-error>{{ input.label }} is too long.</mat-error>
+        }
+      </mat-form-field>
+    }
 
     <mat-form-field appearance="outline" class="field field--wide">
       <mat-label>What would you like to do? (optional)</mat-label>
@@ -132,8 +157,9 @@
           submitting() ||
           definitionsLoading() ||
           !!definitionsError() ||
-          definitions().length === 0 ||
+          workflows().length === 0 ||
           form.invalid ||
+          inputsGroup().invalid ||
           launchTargetsLoading() ||
           !!launchTargetsError() ||
           namespaces().length === 0

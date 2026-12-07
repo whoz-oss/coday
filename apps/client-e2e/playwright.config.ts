@@ -39,14 +39,12 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   /* Run your local dev server before starting the tests */
-  webServer: process.env['BASE_URL']
-    ? undefined
-    : {
-        command: 'pnpm nx run client:serve',
-        url: devClientUrl,
-        reuseExistingServer: true,
-        cwd: workspaceRoot,
-      },
+  webServer: process.env['BASE_URL'] ? undefined : {
+    command: 'pnpm nx run client:serve',
+    url: devClientUrl,
+    reuseExistingServer: true,
+    cwd: workspaceRoot,
+  },
   projects: [
     {
       name: 'chromium',

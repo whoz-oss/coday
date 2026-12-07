@@ -1,0 +1,121 @@
+@use 'libs/design-system/src/styles/scale' as t;
+
+:host {
+  display: block;
+}
+
+.model-effort {
+  box-sizing: border-box;
+  width: min(20rem, 100%);
+  max-width: 100%;
+  padding: 0.5rem 0 0.5rem;
+  color: var(--color-text);
+  font-family: var(--font-body);
+}
+
+.model-effort__search-box {
+  position: relative;
+  margin: 0 0.75rem 0.5rem;
+}
+
+.model-effort__search-icon {
+  position: absolute;
+  top: 50%;
+  left: 0.5rem;
+  transform: translateY(-50%);
+  font-size: 18px;
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+// The field: full width, 40px tall, the accent on focus.
+.model-effort__search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0 0.75rem 0 2rem;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: t.$text-body;
+
+  &::placeholder {
+    color: var(--color-text-secondary);
+    opacity: 1;
+  }
+
+  &:focus,
+  &:focus-visible {
+    outline: none;
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-accent);
+  }
+}
+
+.model-effort__empty {
+  margin: 0;
+  padding: 0.75rem;
+  color: var(--color-text-secondary);
+  font-size: t.$text-body;
+  text-align: center;
+}
+
+// The effort block, under the list: the head (name, level) and the reset share the first row; the reset follows the
+// slider in the DOM so that Tab reaches the slider first.
+.model-effort__effort {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'head reset'
+    'slider slider'
+    'scale scale';
+  align-items: center;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem 0;
+  border-top: 1px solid var(--color-divider);
+
+  &--disabled {
+    opacity: 0.4;
+  }
+}
+
+.model-effort__effort-head {
+  grid-area: head;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.model-effort__effort-name {
+  color: var(--color-text-secondary);
+  font-size: t.$text-body;
+}
+
+// The effort in use, in the accent colour: it is what the slider sets.
+.model-effort__level {
+  color: var(--color-accent);
+  font-size: t.$text-heading;
+  font-weight: 600;
+}
+
+.model-effort__reset {
+  grid-area: reset;
+}
+
+.model-effort__slider {
+  grid-area: slider;
+  margin-top: 0.25rem;
+}
+
+.model-effort__scale {
+  grid-area: scale;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 0.25rem;
+  color: var(--color-text-secondary);
+  font-size: t.$text-micro;
+}

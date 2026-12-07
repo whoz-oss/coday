@@ -30,4 +30,10 @@ interface CaseEventList {
      * @return The number of events removed, 0 (nothing changed) when the event is absent.
      */
     fun removeFrom(eventId: UUID): Int
+
+    /**
+     * Remove the events [eventIds], wherever they stand (single message deletion).
+     * @return The number of events removed, 0 (nothing changed) when none is present.
+     */
+    fun removeAll(eventIds: Collection<UUID>): Int
 }

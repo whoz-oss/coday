@@ -15,12 +15,27 @@ export { setupEnv } from './lib/env-setup'
 
 // Server lifecycle
 export type { ServerConfig } from './lib/server-lifecycle'
-export { startCodayServer, stopCodayServer, isServerResponsive } from './lib/server-lifecycle'
+export { startCodayServer, stopCodayServer, isServerResponsive, buildSpawnSpec } from './lib/server-lifecycle'
 export { resolveCodayWebSpec } from './lib/coday-web-spec'
+export type { LaunchCommand, LaunchCommandInput } from './lib/launch-command'
+export { resolveLaunchCommand } from './lib/launch-command'
+
+// Update check
+export type { UpdateChannel, AvailableUpdate, GitHubRelease, ReleaseAsset } from './lib/update-check'
+export {
+  RELEASES_API_URL,
+  parseUpdateChannel,
+  installerAssetName,
+  selectLatestUpdate,
+  checkForUpdate,
+  downloadInstaller,
+} from './lib/update-check'
 
 // Window management
-export type { MainWindowConfig } from './lib/window-manager'
+export type { MainWindowConfig, MainWindowChrome } from './lib/window-manager'
 export {
+  mainWindowChrome,
+  TRAFFIC_LIGHT_POSITION,
   createLoadingWindow,
   createMainWindow,
   showErrorDialog,

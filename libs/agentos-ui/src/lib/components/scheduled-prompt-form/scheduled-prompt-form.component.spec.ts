@@ -38,6 +38,10 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
         promptContent: { setValue: (v: string) => void }
         unit: { setValue: (v: SchedulerUnit) => void }
         days: { value: DayOfWeek[]; setValue: (v: DayOfWeek[]) => void }
+        interval: { value: number; setValue: (v: number) => void }
+        timeUtc: { setValue: (v: string) => void }
+        startDate: { setValue: (v: string) => void }
+        worktree: { value: boolean; setValue: (v: boolean) => void }
       }
     }
     submit: () => void
@@ -51,13 +55,14 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     name: 'Weekly report',
     agentConfigId: 'agent-1',
     promptContent: 'Report',
-    recurrence: { unit: SchedulerUnit.WEEK, days: [], timeUtc: '09:00' },
+    recurrence: { unit: SchedulerUnit.WEEK, days: [], interval: 1, timeUtc: '09:00' },
     planning: { startDate: '2026-06-02', endType: SchedulerEndType.NEVER },
     enabled: true,
+    worktree: false,
     removed: false,
   }
 
-  function setup(scheduledPromptId: string | null = null): void {
+  function setup(scheduledPromptId: string | null = null, platformMode = false): void {
     TestBed.configureTestingModule({
       imports: [ScheduledPromptFormComponent],
       providers: [
@@ -65,14 +70,17 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
           provide: ActivatedRoute,
           useValue: {
             snapshot: {
-              params: { namespaceId: 'ns-1' },
+              params: platformMode ? {} : { namespaceId: 'ns-1' },
               paramMap: { get: (key: string) => (key === 'scheduledPromptId' ? scheduledPromptId : null) },
             },
           },
         },
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: ScheduledPromptStateService, useValue: state },
-        { provide: AgentConfigControllerService, useValue: { listByParentAgentConfig: () => of([]) } },
+        {
+          provide: AgentConfigControllerService,
+          useValue: { listByParentAgentConfig: () => of([]), listPlatformAgentsAgentConfig: () => of([]) },
+        },
       ],
     })
     fixture = TestBed.createComponent(ScheduledPromptFormComponent)
@@ -158,6 +166,223 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
     })
   })
 
+  describe('recurrence units and interval', () => {
+    const intervalInput = (): HTMLInputElement | null => root().querySelector('#sp-interval')
+    const daysFilter = (): boolean => root().textContent?.includes('Days of week') ?? false
+
+    function fillRequiredFields(): void {
+      const { name, agentConfigId, promptContent } = internals().form.controls
+      name.setValue('Frequent')
+      agentConfigId.setValue('agent-1')
+      promptContent.setValue('Hello')
+    }
+
+    it('offers minutes, hours, days, weeks and months', () => {
+      setup()
+      fixture.detectChanges()
+
+      const options = Array.from(root().querySelectorAll('#sp-unit option')).map((o) => o.textContent?.trim())
+      expect(options).toEqual(['Minute(s)', 'Hour(s)', 'Day(s)', 'Week(s)', 'Month(s)'])
+    })
+
+    it('shows the interval and hides the days filter for MINUTE', () => {
+      setup()
+      internals().form.controls.unit.setValue(SchedulerUnit.MINUTE)
+      fixture.detectChanges()
+
+      expect(intervalInput()).not.toBeNull()
+      expect(daysFilter()).toBe(false)
+    })
+
+    it('does not show the interval for WEEK and MONTH', () => {
+      setup()
+      fixture.detectChanges()
+      expect(intervalInput()).toBeNull()
+      expect(daysFilter()).toBe(true)
+    })
+
+    it.each([
+      [SchedulerUnit.MINUTE, 0],
+      [SchedulerUnit.MINUTE, 60],
+      [SchedulerUnit.HOUR, 24],
+      [SchedulerUnit.DAY, 32],
+    ])('rejects an interval out of range for %s (%i)', (unit, interval) => {
+      setup()
+      fixture.detectChanges()
+      internals().form.controls.unit.setValue(unit)
+      internals().form.controls.interval.setValue(interval)
+
+      expect(internals().form.hasError('intervalOutOfRange')).toBe(true)
+      expect(internals().form.invalid).toBe(true)
+    })
+
+    it.each([
+      [SchedulerUnit.MINUTE, 1],
+      [SchedulerUnit.MINUTE, 59],
+      [SchedulerUnit.HOUR, 23],
+      [SchedulerUnit.DAY, 31],
+    ])('accepts an interval in range for %s (%i)', (unit, interval) => {
+      setup()
+      fixture.detectChanges()
+      internals().form.controls.unit.setValue(unit)
+      internals().form.controls.interval.setValue(interval)
+
+      expect(internals().form.hasError('intervalOutOfRange')).toBe(false)
+    })
+
+    it('sends the interval of a MINUTE prompt, with no days', () => {
+      setup()
+      fixture.detectChanges()
+      fillRequiredFields()
+      internals().form.controls.unit.setValue(SchedulerUnit.MINUTE)
+      internals().form.controls.interval.setValue(15)
+
+      internals().submit()
+
+      const { recurrence } = state.create.mock.calls[0][0]
+      expect(recurrence.unit).toBe(SchedulerUnit.MINUTE)
+      expect(recurrence.interval).toBe(15)
+      expect(recurrence.days).toEqual([])
+    })
+
+    it('sends interval 1 for a WEEK prompt even if another value was typed before', () => {
+      setup()
+      fixture.detectChanges()
+      fillRequiredFields()
+      internals().form.controls.unit.setValue(SchedulerUnit.HOUR)
+      internals().form.controls.interval.setValue(5)
+      internals().form.controls.unit.setValue(SchedulerUnit.WEEK)
+
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].recurrence.interval).toBe(1)
+    })
+
+    it('hydrates the interval of a stored prompt', () => {
+      state.getById.mockReturnValue(
+        of({
+          ...weekPromptWithoutDays,
+          recurrence: { unit: SchedulerUnit.HOUR, days: [], interval: 2, timeUtc: '09:00' },
+        })
+      )
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.interval.value).toBe(2)
+      expect(intervalInput()).not.toBeNull()
+    })
+
+    it('reads a stored prompt without an interval as 1', () => {
+      const legacy = {
+        ...weekPromptWithoutDays,
+        recurrence: { unit: SchedulerUnit.WEEK, days: [DayOfWeek.MONDAY], timeUtc: '09:00' },
+      }
+      state.getById.mockReturnValue(of(legacy))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.interval.value).toBe(1)
+    })
+  })
+
+  describe('local time hint', () => {
+    it('shows what the UTC time is in the time zone of the browser', () => {
+      setup()
+      internals().form.controls.timeUtc.setValue('14:30')
+      fixture.detectChanges()
+
+      const hint = root().querySelector('[data-testid="local-time-hint"]')
+      expect(hint?.textContent).toMatch(/^\d{2}:\d{2} in your time zone \(.+\)$/)
+    })
+
+    it('follows the time typed', () => {
+      setup()
+      fixture.detectChanges()
+      const before = root().querySelector('[data-testid="local-time-hint"]')?.textContent
+
+      internals().form.controls.timeUtc.setValue('21:15')
+      fixture.detectChanges()
+      const after = root().querySelector('[data-testid="local-time-hint"]')?.textContent
+
+      expect(before).toBeTruthy()
+      expect(after).toBeTruthy()
+      expect(after).not.toBe(before)
+    })
+  })
+
+  describe('Git worktree option', () => {
+    const worktreeCheckbox = (): HTMLInputElement | undefined =>
+      Array.from(root().querySelectorAll('label'))
+        .find((label) => label.textContent?.includes('Create a Git worktree'))
+        ?.querySelector('input[type="checkbox"]') ?? undefined
+
+    function fillRequiredFields(): void {
+      const { name, agentConfigId, promptContent } = internals().form.controls
+      name.setValue('Nightly')
+      agentConfigId.setValue('agent-1')
+      promptContent.setValue('Hello')
+    }
+
+    it('shows the option unchecked by default and sends worktree: false', () => {
+      setup()
+      fixture.detectChanges()
+
+      const checkbox = worktreeCheckbox()
+      expect(checkbox).toBeDefined()
+      expect(checkbox?.checked).toBe(false)
+
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create).toHaveBeenCalledTimes(1)
+      expect(state.create.mock.calls[0][0].worktree).toBe(false)
+    })
+
+    it('sends worktree: true once the option is checked', () => {
+      setup()
+      fixture.detectChanges()
+
+      internals().form.controls.worktree.setValue(true)
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].worktree).toBe(true)
+    })
+
+    it('hydrates the option from a stored prompt that asks for a worktree', () => {
+      state.getById.mockReturnValue(of({ ...weekPromptWithoutDays, worktree: true }))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.worktree.value).toBe(true)
+      expect(worktreeCheckbox()?.checked).toBe(true)
+    })
+
+    it('reads a stored prompt without the field as no worktree', () => {
+      const legacy: Partial<ScheduledPrompt> = { ...weekPromptWithoutDays }
+      delete legacy.worktree
+      state.getById.mockReturnValue(of(legacy))
+      setup('sp-1')
+      fixture.detectChanges()
+
+      expect(internals().form.controls.worktree.value).toBe(false)
+      expect(worktreeCheckbox()?.checked).toBe(false)
+    })
+
+    it('does not offer the option for a platform-scope prompt, and sends worktree: false', () => {
+      setup(null, true)
+      fixture.detectChanges()
+
+      expect(worktreeCheckbox()).toBeUndefined()
+
+      internals().form.controls.worktree.setValue(true)
+      fillRequiredFields()
+      internals().submit()
+
+      expect(state.create.mock.calls[0][0].worktree).toBe(false)
+    })
+  })
+
   describe('edit mode', () => {
     it('opens a legacy WEEK prompt saved without days with its start date weekday checked', () => {
       state.getById.mockReturnValue(of(weekPromptWithoutDays))
@@ -172,7 +397,12 @@ describe('ScheduledPromptFormComponent (days of week)', () => {
       state.getById.mockReturnValue(
         of({
           ...weekPromptWithoutDays,
-          recurrence: { unit: SchedulerUnit.WEEK, days: [DayOfWeek.MONDAY, DayOfWeek.THURSDAY], timeUtc: '09:00' },
+          recurrence: {
+            unit: SchedulerUnit.WEEK,
+            days: [DayOfWeek.MONDAY, DayOfWeek.THURSDAY],
+            interval: 1,
+            timeUtc: '09:00',
+          },
         })
       )
       setup('sp-1')

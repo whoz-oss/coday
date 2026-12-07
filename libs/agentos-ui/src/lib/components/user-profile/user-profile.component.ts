@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms'
+import { RouterLink } from '@angular/router'
 import { DisclosureComponent, DS_PAGE_KIT, SegmentedComponent } from '@whoz-oss/design-system'
 import { PromptCacheTtl } from '@whoz-oss/agentos-api-client'
 import { combineLatest, map } from 'rxjs'
@@ -48,7 +49,7 @@ interface UserGlobalRecap {
  */
 @Component({
   selector: 'agentos-user-profile',
-  imports: [ReactiveFormsModule, DS_PAGE_KIT, SegmentedComponent, DisclosureComponent],
+  imports: [ReactiveFormsModule, DS_PAGE_KIT, SegmentedComponent, DisclosureComponent, RouterLink],
   templateUrl: './user-profile.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -106,6 +107,13 @@ export class UserProfileComponent implements OnInit {
   protected readonly enterKeyOptions: ReadonlyArray<{ value: EnterKeyBehavior; label: string }> = [
     { value: 'send', label: 'Send' },
     { value: 'newline', label: 'New line' },
+  ]
+
+  /** Every namespace at once in the desktop sidebar, reflected in the Sidebar section. */
+  protected readonly allNamespacesInSidebar = this.preferencesPort.allNamespacesInSidebar
+  protected readonly allNamespacesOptions: ReadonlyArray<{ value: boolean; label: string }> = [
+    { value: false, label: 'Menu' },
+    { value: true, label: 'All at once' },
   ]
 
   /** Technical logs visibility in the case chat, reflected in the Case chat section. */
@@ -266,6 +274,10 @@ export class UserProfileComponent implements OnInit {
 
   protected setShowTechnical(value: boolean): void {
     this.preferencesPort.setShowTechnical(value)
+  }
+
+  protected setAllNamespacesInSidebar(value: boolean): void {
+    this.preferencesPort.setAllNamespacesInSidebar(value)
   }
 
   protected save(): void {

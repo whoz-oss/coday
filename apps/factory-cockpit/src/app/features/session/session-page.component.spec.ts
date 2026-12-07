@@ -1,6 +1,7 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, Router, provideRouter } from '@angular/router'
+import { MatDialog } from '@angular/material/dialog'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import { AgentQuestion, FactoryRun, SessionDetail } from '../../core/models'
@@ -22,6 +23,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
   const runWithNs = (namespaceId: string): FactoryRun =>
     ({
       id: 'wf-1',
+      governed: true,
       namespaceId,
       title: 'Test run',
       project: namespaceId,
@@ -91,6 +93,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const store = makeStore(runs, session)
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
         SessionPageState,
         { provide: FactoryStore, useValue: store },
         {
@@ -111,6 +114,104 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
   }
 
   afterEach(() => TestBed.resetTestingModule())
+
+  it('navigates to the new run after relaunch succeeds', () => {
+    const component = makeComponent('wf-1', [runWithNs('ns-1')], sessionBase())
+    const dialog = TestBed.inject(MatDialog)
+    const router = TestBed.inject(Router)
+    const open = jest
+      .spyOn(dialog, 'open')
+      .mockReturnValue({ afterClosed: () => of({ workflowId: 'new', namespaceId: 'ns-1' }) } as never)
+    const navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true)
+    component['openRelaunch'](runWithNs('ns-1'))
+    expect(open).toHaveBeenCalledWith(expect.anything(), {
+      width: '560px',
+      data: { workflowId: 'wf-1', namespaceId: 'ns-1' },
+    })
+    expect(navigate).toHaveBeenCalledWith(['/sessions', 'new'], { queryParams: { namespaceId: 'ns-1' } })
+  })
+
+  it.each([
+    ['declarative', { governed: false }],
+    ['fragment', { governed: true, parentRunId: 'parent' }],
+  ])('hides relaunch on a %s run', (_label, overrides) => {
+    const run = { ...runWithNs('ns-1'), ...overrides }
+    const store = {
+      ...makeStore([run], sessionBase()),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+        },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-session-relaunch]')).toBeNull()
+  })
+
+  it('renders the routing and correction panels with the padded panel layout', () => {
+    const session = sessionBase()
+    session.routingSteps = [
+      { id: 'design', name: 'Design' },
+      { id: 'build', name: 'Build', dependsOn: ['design'], outcomeTransitions: { fail: { action: 'return', target: 'design' } } },
+    ]
+    session.correction = {
+      cycleId: 'c', cycleNumber: 1, maxCycles: 2, status: 'running',
+      triggeringStepId: 'build', returnTargetStepId: 'design',
+    }
+    const store = {
+      ...makeStore([runWithNs('ns-1')], session),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        { provide: ActivatedRoute, useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) } },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    const host = fixture.nativeElement as HTMLElement
+    const routing = host.querySelector('section[aria-label="Conditional routing state"]')!
+    const correction = host.querySelector('section[aria-label="Correction cycle"]')!
+    for (const panel of [routing, correction]) {
+      expect(panel.classList.contains('sf-panel')).toBe(true)
+      expect(panel.classList.contains('flow-panel')).toBe(true)
+    }
+    expect(routing.querySelector('p')?.classList.contains('sf-muted')).toBe(true)
+    expect(routing.querySelectorAll('sf-workflow-definition-diagram [data-step-node]')).toHaveLength(2)
+  })
 
   it('returns run.namespaceId when the run is loaded — primary source', () => {
     const run = runWithNs('ns-uuid-abc')
@@ -201,6 +302,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const store = makeStore([], undefined)
     TestBed.configureTestingModule({
       providers: [
+        provideRouter([]),
         { provide: FactoryStore, useValue: store },
         {
           provide: ActivatedRoute,
@@ -221,5 +323,84 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
 
     fixture.destroy()
     expect(store.clearSessionSelection).toHaveBeenCalledWith('wf-b')
+  })
+})
+
+describe('SessionPageComponent — rename', () => {
+  function makeRenameComponent(namespaceId = 'ns-1'): {
+    component: SessionPageComponent
+    store: {
+      renameRun: jest.Mock
+      renamingRunId: ReturnType<typeof signal<string | null>>
+      renameFeedback: ReturnType<typeof signal<{ workflowId: string; message: string } | null>>
+    }
+  } {
+    const run = { id: 'wf-1', namespaceId, title: 'Old name', status: 'working' } as FactoryRun
+    const store = {
+      session: jest.fn().mockReturnValue(undefined),
+      runs: signal([run]),
+      namespaces: signal(new Map()),
+      answeringQuestionId: signal(null),
+      questionFeedback: signal(null),
+      selectSession: jest.fn(),
+      clearSessionSelection: jest.fn(),
+      renameRun: jest.fn(),
+      renamingRunId: signal<string | null>(null),
+      renameFeedback: signal<{ workflowId: string; message: string } | null>(null),
+    }
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        SessionPageState,
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map<string, string>()) },
+        },
+        { provide: ShellState, useValue: { crumbs: signal([]) } },
+      ],
+    })
+    return { component: TestBed.runInInjectionContext(() => new SessionPageComponent()), store }
+  }
+
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('opens the edit mode on the current title and cancels without saving', () => {
+    const { component, store } = makeRenameComponent()
+    component['startRename']('Old name')
+    expect(component['renaming']()).toBe(true)
+    expect(component['renameDraft']()).toBe('Old name')
+
+    component['cancelRename']()
+    expect(component['renaming']()).toBe(false)
+    expect(store.renameRun).not.toHaveBeenCalled()
+  })
+
+  it('saves the trimmed name for the run and its namespace', () => {
+    const { component, store } = makeRenameComponent('ns-9')
+    component['startRename']('Old name')
+    component['renameDraft'].set('  New name  ')
+    component['saveRename']('Old name')
+    expect(store.renameRun).toHaveBeenCalledWith('wf-1', 'New name', 'ns-9')
+  })
+
+  it('sends nothing for a blank or unchanged name, or while a rename is in flight', () => {
+    const { component, store } = makeRenameComponent()
+    component['startRename']('Old name')
+    component['saveRename']('Old name')
+    component['renameDraft'].set('   ')
+    component['saveRename']('Old name')
+    component['renameDraft'].set('Other')
+    store.renamingRunId.set('wf-1')
+    component['saveRename']('Old name')
+    expect(store.renameRun).not.toHaveBeenCalled()
+  })
+
+  it('shows only the failure of the run it displays', () => {
+    const { component, store } = makeRenameComponent()
+    store.renameFeedback.set({ workflowId: 'other', message: 'not mine' })
+    expect(component['renameError']()).toBeNull()
+    store.renameFeedback.set({ workflowId: 'wf-1', message: 'The run was removed.' })
+    expect(component['renameError']()).toBe('The run was removed.')
   })
 })

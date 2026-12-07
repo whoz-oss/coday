@@ -1,10 +1,20 @@
 :host {
+  position: relative;
   display: inline-block;
   min-width: 0;
   max-width: 100%;
 }
 
 .message-image {
+  // Over the corner of the thumbnail, outside of the button that opens it.
+  &__delete {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    background: var(--color-surface);
+    border-radius: var(--radius-md, 0);
+  }
+
   &__thumb {
     display: block;
     max-width: 100%;

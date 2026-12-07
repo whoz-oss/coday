@@ -8,11 +8,15 @@ import io.whozoss.agentos.exchange.ExchangePathRunIntegration
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.git.CaseResourceBindingService
-import io.whozoss.agentos.git.GitExchangeRootResolver
+import io.whozoss.agentos.git.CaseWorkspaceAccess
+import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.git.GitToolsRunIntegration
 import io.whozoss.agentos.integrationConfig.EnvironmentTokenRunIntegration
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
+import io.whozoss.agentos.integrationConfig.NamespaceConfigPathResolver
+import io.whozoss.agentos.integrationConfig.NamespaceConfigPathRunIntegration
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.permissions.PermissionService
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 
 /**
@@ -34,15 +38,19 @@ class RunIntegrationCustomizerOrderSpec :
                 .withBean(ExchangeStorageService::class.java, { mockk<ExchangeStorageService>() })
                 .withBean(ExchangeCapabilityService::class.java, { mockk<ExchangeCapabilityService>() })
                 .withBean(ExchangeRootResolver::class.java, { mockk<ExchangeRootResolver>() })
+                .withBean(PermissionService::class.java, { mockk<PermissionService>() })
                 .withBean(IntegrationsProperties::class.java, { IntegrationsProperties() })
+                .withBean(NamespaceConfigPathResolver::class.java, { mockk<NamespaceConfigPathResolver>() })
                 .withUserConfiguration(
-                    GitExchangeRootResolver::class.java,
+                    CaseWorkspaceResolver::class.java,
+                    CaseWorkspaceAccess::class.java,
                     GitToolsRunIntegration::class.java,
+                    NamespaceConfigPathRunIntegration::class.java,
                     ExchangePathRunIntegration::class.java,
                     EnvironmentTokenRunIntegration::class.java,
                 )
 
-        "the Git customizer runs before the exchange one, and the environment tokens last" {
+        "the Git customizer runs first, then the config path one, then the exchange one, and the environment tokens last" {
             contexts
                 .withPropertyValues("agentos.git.workspaces.enabled=true")
                 .run { context ->
@@ -54,19 +62,25 @@ class RunIntegrationCustomizerOrderSpec :
                         .toList() shouldBe
                         listOf(
                             GitToolsRunIntegration::class,
+                            NamespaceConfigPathRunIntegration::class,
                             ExchangePathRunIntegration::class,
                             EnvironmentTokenRunIntegration::class,
                         )
                 }
         }
 
-        "without Git workspaces only the exchange and environment token customizers remain" {
+        "without Git workspaces only the config path, exchange and environment token customizers remain" {
             contexts.run { context ->
                 context
                     .getBeanProvider(RunIntegrationCustomizer::class.java)
                     .orderedStream()
                     .map { it::class }
-                    .toList() shouldBe listOf(ExchangePathRunIntegration::class, EnvironmentTokenRunIntegration::class)
+                    .toList() shouldBe
+                    listOf(
+                        NamespaceConfigPathRunIntegration::class,
+                        ExchangePathRunIntegration::class,
+                        EnvironmentTokenRunIntegration::class,
+                    )
             }
         }
     })

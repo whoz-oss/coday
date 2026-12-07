@@ -37,6 +37,10 @@
     ><span
       >total <b class="total">{{ c.totalUsd | usd: 2 : c.unknownCostCount }}</b></span
     >
+    <span>&middot;</span
+    ><span [attr.title]="c.unknownTokenCount ? c.unknownTokenCount + ' run(s) with unknown tokens' : null"
+      >tokens <b>{{ c.totalTokens | tokens: c.unknownTokenCount }}</b></span
+    >
   </div>
 
   @if (!handset()) {

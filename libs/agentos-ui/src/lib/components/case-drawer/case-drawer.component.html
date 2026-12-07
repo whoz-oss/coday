@@ -23,12 +23,13 @@
         [class.case-drawer-compact__badge--error]="item.status === Status.ERROR"
         [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
         [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
+        [class.case-drawer-compact__badge--unread]="item.unread"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
         (mouseenter)="onCompactBadgeEnter($event, item)"
         (mouseleave)="onCompactBadgeLeave($event)"
       >
-        <agentos-case-status-glyph [status]="item.status" [size]="16" />
+        <agentos-case-status-glyph [status]="item.glyphStatus" [size]="16" />
       </button>
     }
   </div>
@@ -200,6 +201,7 @@
       [attr.title]="node.summary || null"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
+      [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
       <!-- Expand toggle (only when children exist) -->
       @if (node.children?.length) {
@@ -227,6 +229,9 @@
             />
           </svg>
         </button>
+        @if (showsActivity(node)) {
+          <agentos-case-status-glyph class="case-tree-node__activity" [status]="Status.RUNNING" [size]="15" />
+        }
       } @else {
         <!-- Status glyph -->
         <agentos-case-status-glyph [status]="node.status" [size]="15" />
@@ -260,7 +265,12 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name">{{ node.name }}</span>
+          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
+            node.name
+          }}</span>
+          @if (isUnread(node)) {
+            <span class="sr-only">(unread)</span>
+          }
           @if (isSearchActive() && node.summary) {
             <span class="case-tree-node__summary">{{ node.summary }}</span>
           }
@@ -281,7 +291,7 @@
         <agentos-case-git-badge [view]="workspaces()[node.id]" />
       </span>
 
-      <!-- Inline actions: star + delete (ou confirmation), visibles au hover -->
+      <!-- Inline actions: star, stop when running, delete and a kebab with the others; or a confirmation -->
       <span class="case-tree-node__actions">
         @if (expandedConfirmingKillId() === node.id) {
           <!-- Confirmation inline : fermer (stop) le case -->
@@ -327,30 +337,8 @@
             </svg>
           </button>
         } @else if (expandedConfirmingDeleteId() !== node.id) {
-          @if (node.canCreateSubCase) {
-            <button
-              type="button"
-              class="case-tree-node__action-btn"
-              title="Create sub-case"
-              (click)="subCaseCreateRequested.emit(node.id); $event.stopPropagation()"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16l4-4h4M18 14v8m-4-4h8" />
-              </svg>
-            </button>
-          }
-          <!-- Actions normales -->
-          @if (node.canStar) {
+          @let actions = rowActions(node);
+          @if (actions.bar.includes('star')) {
             <button
               type="button"
               class="case-tree-node__action-btn"
@@ -375,35 +363,12 @@
               </svg>
             </button>
           }
-          @if (node.canRename) {
-            <button
-              type="button"
-              class="case-tree-node__action-btn"
-              title="Rename case"
-              (click)="startRename(node); $event.stopPropagation()"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z" />
-              </svg>
-            </button>
-          }
-          @if (node.canDelete && node.status !== Status.KILLED && node.status !== Status.ERROR) {
+          @if (actions.bar.includes('stop')) {
             <button
               type="button"
               class="case-tree-node__action-btn case-tree-node__action-btn--danger"
               title="Stop case — terminates the agent and all running sub-cases"
-              (click)="expandedConfirmingKillId.set(node.id); $event.stopPropagation()"
+              (click)="askKill(node.id); $event.stopPropagation()"
             >
               <svg
                 width="14"
@@ -422,12 +387,12 @@
               </svg>
             </button>
           }
-          @if (node.canDelete) {
+          @if (actions.bar.includes('delete')) {
             <button
               type="button"
               class="case-tree-node__action-btn case-tree-node__action-btn--danger"
               title="Delete case"
-              (click)="expandedConfirmingDeleteId.set(node.id); $event.stopPropagation()"
+              (click)="askDelete(node.id); $event.stopPropagation()"
             >
               <svg
                 width="14"
@@ -445,6 +410,16 @@
                 <line x1="14" x2="14" y1="11" y2="17" />
               </svg>
             </button>
+          }
+          @if (actions.menu.length > 0) {
+            <ds-kebab-menu
+              class="case-tree-node__menu"
+              [items]="menuItemsFor(node)"
+              [label]="'Actions for ' + node.name"
+              [trackId]="'CaseDrawer-menu_' + node.id"
+              (itemSelected)="onMenuAction(node, $event)"
+              (closed)="onMenuClosed()"
+            />
           }
         } @else {
           <!-- Confirmation inline -->
@@ -507,3 +482,15 @@
     }
   </div>
 </ng-template>
+
+@if (mobile()) {
+  <ds-confirm-dialog
+    [open]="pendingConfirm() !== null"
+    [title]="pendingConfirmTitle()"
+    [message]="pendingConfirmMessage()"
+    [confirmLabel]="pendingConfirmLabel()"
+    cancelLabel="Cancel"
+    (confirmed)="onConfirmPending()"
+    (cancelled)="onCancelPending()"
+  />
+}

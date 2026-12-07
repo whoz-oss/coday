@@ -43,6 +43,14 @@ data class Case(
      */
     val originCaseId: UUID? = null,
     /**
+     * Id of the case this one continues ("Continue in...", [CaseContinuationService]): the conversation of that case
+     * was handed over to this one, in another namespace. Null for cases created otherwise.
+     *
+     * A trace of provenance only. Unlike [originCaseId] it is read by no rule: a continued case is a top-level case
+     * in every respect, and its agents may still start cases.
+     */
+    val continuedFromCaseId: UUID? = null,
+    /**
      * Per-case override of the run cost threshold, expressed in the platform's currency unit.
      *
      * **On a root case, `null` means "inherit from the namespace or platform default", never "no limit" or
@@ -74,7 +82,8 @@ data class Case(
      * **`null` means "use the model of each agent"** ([io.whozoss.agentos.agentConfig.AgentConfig.modelName], else the
      * namespace default). Read at the start of each agent run, never during one. Replaces the model of every agent
      * that runs in the case; a name that no longer resolves falls back to the agent's own model. The reasoning effort
-     * of the case, when set, still applies on top of the chosen model. Sub-cases do not inherit it.
+     * of the case, when set, still applies on top of the chosen model. Sub-cases do not inherit it: a sub-case gets a
+     * model only when the delegating agent passes one explicitly.
      */
     val modelName: String? = null,
     /**
@@ -89,4 +98,14 @@ data class Case(
      * rule (a new summary once enough user messages have followed). Null when there is no summary yet.
      */
     val summaryMessageCount: Int? = null,
+    /**
+     * Names of the agents invited into the case as silent observers (the "room"): they watch the discussion and
+     * raise their hand ([CaseRoomObserverService]) when they spot a risk, a contradiction or a blind spot. A name is
+     * the exact [io.whozoss.agentos.agentConfig.AgentConfig.name] of an agent deployed in the namespace of the case.
+     * Empty means nobody observes, which is the default.
+     *
+     * Written by [CaseService.setInvitedAgents] only: REST clients cannot set it through create and update, nor
+     * through `PUT /api/cases/{id}` (which keeps it as it is).
+     */
+    val invitedAgentNames: List<String> = emptyList(),
 ) : Entity

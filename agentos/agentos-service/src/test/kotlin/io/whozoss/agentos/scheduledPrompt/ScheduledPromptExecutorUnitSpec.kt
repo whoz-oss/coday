@@ -12,6 +12,7 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -57,6 +58,9 @@ import java.util.UUID
  *
  * The [InMemoryScheduledPromptUserRunRepository] is constructed with a [targetUserIdsProvider]
  * lambda to simulate the Neo4j deployment-graph traversal without touching a database.
+ *
+ * The executor always creates its Case through the two-argument `CaseService.create(case, worktree)` with
+ * an explicit Boolean (#1862), so every stub below targets that overload.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScheduledPromptExecutorUnitSpec : StringSpec() {
@@ -89,7 +93,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         lastname = "Jones",
     )
 
-    private fun makeScheduledPrompt(nsId: UUID? = namespaceId) = ScheduledPrompt(
+    private fun makeScheduledPrompt(nsId: UUID? = namespaceId, worktree: Boolean = false) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         namespaceId = nsId,
         agentConfigId = agentId,
@@ -97,6 +101,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         name = "Weekly Digest",
         recurrence = Recurrence(unit = SchedulerUnit.WEEK, timeUtc = LocalTime.of(9, 0)),
         planning = Planning(startDate = LocalDate.of(2026, 1, 1), endType = SchedulerEndType.NEVER),
+        worktree = worktree,
         nextRunAt = nowInstant,
     )
 
@@ -186,6 +191,50 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
         clock = clock,
         caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true),
     )
+
+    /** Runs one UserRun of [sp] against [caseService] and returns that UserRun as stored afterwards. */
+    private suspend fun processOneUserRun(
+        sp: ScheduledPrompt,
+        caseService: CaseService,
+        permissionService: PermissionService = mockk(relaxed = true),
+    ): ScheduledPromptUserRun {
+        val run = makeRun(sp).copy(status = RunStatus.RUNNING)
+        val runRepo = InMemoryScheduledPromptRunRepository().also { it.insert(run) }
+        val userRunRepo = makeUserRunRepo(setOf(userId1)).also {
+            it.materialize(run.id, agentId, namespaceId)
+        }
+        val userRun = userRunRepo.claimBatch(java.time.Duration.ofMinutes(30), 10).first()
+        val promptService = mockk<PromptService>().also {
+            every { it.findById(promptTemplateId) } returns makePromptTemplate()
+        }
+        val agentConfigService = mockk<AgentConfigService>().also {
+            every { it.findById(agentId) } returns makeAgentConfig()
+            it.stubDeployedAccess()
+        }
+        val userService = mockk<UserService>().also {
+            every { it.findById(userId1) } returns user1
+        }
+        executor(
+            spRepo = makeSpRepo(sp),
+            runRepo = runRepo,
+            userRunRepo = userRunRepo,
+            promptService = promptService,
+            agentConfigService = agentConfigService,
+            caseService = caseService,
+            permissionService = permissionService,
+            userService = userService,
+        ).processUserRun(userRun)
+        return userRunRepo.all().first { it.id == userRun.id }
+    }
+
+    private fun idleCaseService(): CaseService {
+        val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
+        return mockk<CaseService>(relaxed = true).also {
+            every { it.create(any(), any()) } returns createdCase
+            every { it.findActiveRuntime(caseId) } returns null
+            every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
+        }
+    }
 
     init {
 
@@ -331,7 +380,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 namespaceId = namespaceId,
             )
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                 every { it.findActiveRuntime(caseId) } returns null
             }
@@ -352,7 +401,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             ).processUserRun(userRun)
 
             val caseSlot = slot<Case>()
-            verify(exactly = 1) { caseService.create(capture(caseSlot)) }
+            verify(exactly = 1) { caseService.create(capture(caseSlot), any()) }
             caseSlot.captured.title shouldBe "Weekly Digest"
             verify(exactly = 1) {
                 permissionService.grantPermission(
@@ -375,6 +424,50 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             actorSlot.captured.id shouldBe userId1.toString()
             val text = contentSlot.captured.filterIsInstance<MessageContent.Text>().first().content
             text shouldBe "@weekly-agent Run your weekly digest report."
+        }
+
+        // -------------------------------------------------------------------------
+        // Phase B — worktree opt-in (#1862)
+        // -------------------------------------------------------------------------
+
+        "Phase B: a schedule without the worktree option creates its Case with worktree = false, never leaving it to the namespace" {
+            // Regression for #1862: the one-argument create() means worktree = null, i.e. "the namespace decides",
+            // which equipped every scheduled run in a namespace with automatic worktrees.
+            val caseService = idleCaseService()
+
+            val updated = processOneUserRun(makeScheduledPrompt(), caseService)
+
+            updated.status shouldBe UserRunStatus.DONE
+            verify(exactly = 1) { caseService.create(any(), false) }
+            verify(exactly = 0) { caseService.create(any()) }
+            verify(exactly = 0) { caseService.create(any(), true) }
+            verify(exactly = 0) { caseService.create(any(), null) }
+        }
+
+        "Phase B: a schedule with the worktree option creates its Case with worktree = true" {
+            val caseService = idleCaseService()
+
+            val updated = processOneUserRun(makeScheduledPrompt(worktree = true), caseService)
+
+            updated.status shouldBe UserRunStatus.DONE
+            verify(exactly = 1) { caseService.create(any(), true) }
+            verify(exactly = 0) { caseService.create(any(), false) }
+            verify(exactly = 0) { caseService.create(any()) }
+        }
+
+        "Phase B: a required worktree that cannot be created fails the UserRun with the reason and injects no message" {
+            val reason = "Cannot create a worktree for this case: its namespace does not create worktrees"
+            val caseService = mockk<CaseService>(relaxed = true).also {
+                every { it.create(any(), true) } throws ConflictException(reason)
+            }
+            val permissionService = mockk<PermissionService>(relaxed = true)
+
+            val updated = processOneUserRun(makeScheduledPrompt(worktree = true), caseService, permissionService)
+
+            updated.status shouldBe UserRunStatus.FAILED
+            updated.error shouldBe reason
+            verify(exactly = 0) { caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { permissionService.grantPermission(any(), any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------
@@ -479,7 +572,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 every { it.statusFlow } returns MutableStateFlow(CaseStatus.IDLE)
             }
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns runtime
             }
 
@@ -521,7 +614,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 every { it.statusFlow } returns MutableStateFlow(CaseStatus.ERROR)
             }
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns runtime
             }
 
@@ -572,7 +665,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 every { it.statusFlow } returns statusFlow
             }
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns runtime
             }
 
@@ -621,7 +714,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseSlot = slot<Case>()
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(capture(caseSlot)) } returns createdCase
+                every { it.create(capture(caseSlot), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -683,7 +776,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseSlot = slot<Case>()
             val contentSlot = slot<List<MessageContent>>()
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(capture(caseSlot)) } returns createdCase
+                every { it.create(capture(caseSlot), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -738,7 +831,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -788,7 +881,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseSlot = slot<Case>()
             val contentSlot = slot<List<MessageContent>>()
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(capture(caseSlot)) } returns createdCase
+                every { it.create(capture(caseSlot), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -846,7 +939,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -896,7 +989,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -947,7 +1040,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -1007,7 +1100,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -1249,7 +1342,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 // No active runtime → closeUserRun is called with findById result
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
@@ -1321,7 +1414,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             // Each Case immediately reaches IDLE so processUserRun marks UserRun DONE quickly.
             val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
             val caseService = mockk<CaseService>(relaxed = true).also { svc ->
-                every { svc.create(any()) } answers {
+                every { svc.create(any(), any()) } answers {
                     val id = UUID.randomUUID()
                     val flow = MutableStateFlow(CaseStatus.IDLE)
                     val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
@@ -1384,7 +1477,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
             val caseService = mockk<CaseService>(relaxed = true).also { svc ->
-                every { svc.create(any()) } answers {
+                every { svc.create(any(), any()) } answers {
                     val id = UUID.randomUUID()
                     val flow = MutableStateFlow(CaseStatus.IDLE)
                     val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
@@ -1454,7 +1547,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val runtimeMap = mutableMapOf<UUID, CaseRuntime>()
             val caseService = mockk<CaseService>(relaxed = true).also { svc ->
-                every { svc.create(any()) } answers {
+                every { svc.create(any(), any()) } answers {
                     val id = UUID.randomUUID()
                     val flow = MutableStateFlow(CaseStatus.IDLE)
                     val rt = mockk<CaseRuntime>(relaxed = true).also { every { it.statusFlow } returns flow }
@@ -1586,7 +1679,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -1661,6 +1754,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val updated = userRunRepo.all().first { it.id == userRun.id }
             updated.status shouldBe UserRunStatus.DONE
             updated.error shouldBe null
+            verify(exactly = 0) { caseService.create(any(), any()) }
             verify(exactly = 0) { caseService.create(any()) }
         }
 
@@ -1686,7 +1780,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             }
             val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
             val caseService = mockk<CaseService>(relaxed = true).also {
-                every { it.create(any()) } returns createdCase
+                every { it.create(any(), any()) } returns createdCase
                 every { it.findActiveRuntime(caseId) } returns null
                 every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
             }
@@ -1704,7 +1798,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
 
             val updated = userRunRepo.all().first { it.id == userRun.id }
             updated.status shouldBe UserRunStatus.DONE
-            verify(exactly = 1) { caseService.create(any()) }
+            verify(exactly = 1) { caseService.create(any(), false) }
         }
 
         "Phase B: agent config not found marks UserRun FAILED" {

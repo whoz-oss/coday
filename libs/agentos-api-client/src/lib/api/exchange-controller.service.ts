@@ -16,6 +16,8 @@ import { Observable } from 'rxjs'
 // @ts-ignore
 import { ExchangeDeleteResponse } from '../model/exchange-delete-response'
 // @ts-ignore
+import { ExchangeDirectoryEntry } from '../model/exchange-directory-entry'
+// @ts-ignore
 import { ExchangeDirectoryListing } from '../model/exchange-directory-listing'
 // @ts-ignore
 import { ExchangeFileContent } from '../model/exchange-file-content'
@@ -24,7 +26,13 @@ import { ExchangeFileEntry } from '../model/exchange-file-entry'
 // @ts-ignore
 import { ExchangeFileUpdateRequest } from '../model/exchange-file-update-request'
 // @ts-ignore
+import { ExchangeFolderCreateRequest } from '../model/exchange-folder-create-request'
+// @ts-ignore
+import { ExchangeFolderSummary } from '../model/exchange-folder-summary'
+// @ts-ignore
 import { ExchangeManifest } from '../model/exchange-manifest'
+// @ts-ignore
+import { ExchangeMoveRequest } from '../model/exchange-move-request'
 
 // @ts-ignore
 import { BASE_PATH } from '../variables'
@@ -236,6 +244,182 @@ export class ExchangeControllerService extends BaseService {
   }
 
   /**
+   * @param caseId
+   * @param exchangeFolderCreateRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public createCaseFolderExchange(
+    caseId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDirectoryEntry>
+  public createCaseFolderExchange(
+    caseId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDirectoryEntry>>
+  public createCaseFolderExchange(
+    caseId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDirectoryEntry>>
+  public createCaseFolderExchange(
+    caseId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (caseId === null || caseId === undefined) {
+      throw new Error('Required parameter caseId was null or undefined when calling createCaseFolderExchange.')
+    }
+    if (exchangeFolderCreateRequest === null || exchangeFolderCreateRequest === undefined) {
+      throw new Error(
+        'Required parameter exchangeFolderCreateRequest was null or undefined when calling createCaseFolderExchange.'
+      )
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/${this.configuration.encodeParam({ name: 'caseId', value: caseId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDirectoryEntry>('post', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeFolderCreateRequest,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param namespaceId
+   * @param exchangeFolderCreateRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public createNamespaceFolderExchange(
+    namespaceId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDirectoryEntry>
+  public createNamespaceFolderExchange(
+    namespaceId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDirectoryEntry>>
+  public createNamespaceFolderExchange(
+    namespaceId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDirectoryEntry>>
+  public createNamespaceFolderExchange(
+    namespaceId: string,
+    exchangeFolderCreateRequest: ExchangeFolderCreateRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (namespaceId === null || namespaceId === undefined) {
+      throw new Error(
+        'Required parameter namespaceId was null or undefined when calling createNamespaceFolderExchange.'
+      )
+    }
+    if (exchangeFolderCreateRequest === null || exchangeFolderCreateRequest === undefined) {
+      throw new Error(
+        'Required parameter exchangeFolderCreateRequest was null or undefined when calling createNamespaceFolderExchange.'
+      )
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDirectoryEntry>('post', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeFolderCreateRequest,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
    * Delete case exchange file
    * DELETE /api/cases/{caseId}/files — delete a file from the case-private exchange scope.
    * @param caseId
@@ -319,6 +503,87 @@ export class ExchangeControllerService extends BaseService {
   }
 
   /**
+   * @param caseId
+   * @param path
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public deleteCaseFolderExchange(
+    caseId: string,
+    path: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDeleteResponse>
+  public deleteCaseFolderExchange(
+    caseId: string,
+    path: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDeleteResponse>>
+  public deleteCaseFolderExchange(
+    caseId: string,
+    path: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDeleteResponse>>
+  public deleteCaseFolderExchange(
+    caseId: string,
+    path: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (caseId === null || caseId === undefined) {
+      throw new Error('Required parameter caseId was null or undefined when calling deleteCaseFolderExchange.')
+    }
+    if (path === null || path === undefined) {
+      throw new Error('Required parameter path was null or undefined when calling deleteCaseFolderExchange.')
+    }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/${this.configuration.encodeParam({ name: 'caseId', value: caseId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDeleteResponse>('delete', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      params: localVarQueryParameters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
    * Delete namespace exchange file
    * DELETE /api/namespaces/{namespaceId}/files — delete a file from the namespace-shared exchange scope.
    * @param namespaceId
@@ -388,6 +653,89 @@ export class ExchangeControllerService extends BaseService {
     }
 
     let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/files`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDeleteResponse>('delete', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      params: localVarQueryParameters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param namespaceId
+   * @param path
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public deleteNamespaceFolderExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDeleteResponse>
+  public deleteNamespaceFolderExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDeleteResponse>>
+  public deleteNamespaceFolderExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDeleteResponse>>
+  public deleteNamespaceFolderExchange(
+    namespaceId: string,
+    path: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (namespaceId === null || namespaceId === undefined) {
+      throw new Error(
+        'Required parameter namespaceId was null or undefined when calling deleteNamespaceFolderExchange.'
+      )
+    }
+    if (path === null || path === undefined) {
+      throw new Error('Required parameter path was null or undefined when calling deleteNamespaceFolderExchange.')
+    }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders`
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<ExchangeDeleteResponse>('delete', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
@@ -720,6 +1068,87 @@ export class ExchangeControllerService extends BaseService {
   }
 
   /**
+   * @param caseId
+   * @param path
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public getCaseFolderSummaryExchange(
+    caseId: string,
+    path: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeFolderSummary>
+  public getCaseFolderSummaryExchange(
+    caseId: string,
+    path: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeFolderSummary>>
+  public getCaseFolderSummaryExchange(
+    caseId: string,
+    path: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeFolderSummary>>
+  public getCaseFolderSummaryExchange(
+    caseId: string,
+    path: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (caseId === null || caseId === undefined) {
+      throw new Error('Required parameter caseId was null or undefined when calling getCaseFolderSummaryExchange.')
+    }
+    if (path === null || path === undefined) {
+      throw new Error('Required parameter path was null or undefined when calling getCaseFolderSummaryExchange.')
+    }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/${this.configuration.encodeParam({ name: 'caseId', value: caseId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders/summary`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeFolderSummary>('get', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      params: localVarQueryParameters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
    * Read namespace exchange file content
    * GET /api/namespaces/{namespaceId}/files/content — read the UTF-8 text content of a namespace exchange file.
    * @param namespaceId
@@ -868,6 +1297,261 @@ export class ExchangeControllerService extends BaseService {
     const { basePath, withCredentials } = this.configuration
     return this.httpClient.request<ExchangeManifest>('get', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param namespaceId
+   * @param path
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public getNamespaceFolderSummaryExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeFolderSummary>
+  public getNamespaceFolderSummaryExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeFolderSummary>>
+  public getNamespaceFolderSummaryExchange(
+    namespaceId: string,
+    path: string,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeFolderSummary>>
+  public getNamespaceFolderSummaryExchange(
+    namespaceId: string,
+    path: string,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (namespaceId === null || namespaceId === undefined) {
+      throw new Error(
+        'Required parameter namespaceId was null or undefined when calling getNamespaceFolderSummaryExchange.'
+      )
+    }
+    if (path === null || path === undefined) {
+      throw new Error('Required parameter path was null or undefined when calling getNamespaceFolderSummaryExchange.')
+    }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/folders/summary`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeFolderSummary>('get', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      params: localVarQueryParameters,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param caseId
+   * @param exchangeMoveRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public moveCaseFileExchange(
+    caseId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDirectoryEntry>
+  public moveCaseFileExchange(
+    caseId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDirectoryEntry>>
+  public moveCaseFileExchange(
+    caseId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDirectoryEntry>>
+  public moveCaseFileExchange(
+    caseId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (caseId === null || caseId === undefined) {
+      throw new Error('Required parameter caseId was null or undefined when calling moveCaseFileExchange.')
+    }
+    if (exchangeMoveRequest === null || exchangeMoveRequest === undefined) {
+      throw new Error('Required parameter exchangeMoveRequest was null or undefined when calling moveCaseFileExchange.')
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/cases/${this.configuration.encodeParam({ name: 'caseId', value: caseId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/files/move`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDirectoryEntry>('post', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeMoveRequest,
+      responseType: <any>responseType_,
+      ...(withCredentials ? { withCredentials } : {}),
+      headers: localVarHeaders,
+      observe: observe,
+      transferCache: localVarTransferCache,
+      reportProgress: reportProgress,
+    })
+  }
+
+  /**
+   * @param namespaceId
+   * @param exchangeMoveRequest
+   * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
+   * @param reportProgress flag to report request and response progress.
+   */
+  public moveNamespaceFileExchange(
+    namespaceId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'body',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<ExchangeDirectoryEntry>
+  public moveNamespaceFileExchange(
+    namespaceId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'response',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpResponse<ExchangeDirectoryEntry>>
+  public moveNamespaceFileExchange(
+    namespaceId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe?: 'events',
+    reportProgress?: boolean,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<HttpEvent<ExchangeDirectoryEntry>>
+  public moveNamespaceFileExchange(
+    namespaceId: string,
+    exchangeMoveRequest: ExchangeMoveRequest,
+    observe: any = 'body',
+    reportProgress: boolean = false,
+    options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
+  ): Observable<any> {
+    if (namespaceId === null || namespaceId === undefined) {
+      throw new Error('Required parameter namespaceId was null or undefined when calling moveNamespaceFileExchange.')
+    }
+    if (exchangeMoveRequest === null || exchangeMoveRequest === undefined) {
+      throw new Error(
+        'Required parameter exchangeMoveRequest was null or undefined when calling moveNamespaceFileExchange.'
+      )
+    }
+
+    let localVarHeaders = this.defaultHeaders
+
+    const localVarHttpHeaderAcceptSelected: string | undefined =
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json'])
+    if (localVarHttpHeaderAcceptSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
+    }
+
+    const localVarHttpContext: HttpContext = options?.context ?? new HttpContext()
+
+    const localVarTransferCache: boolean = options?.transferCache ?? true
+
+    // to determine the Content-Type header
+    const consumes: string[] = ['application/json']
+    const httpContentTypeSelected: string | undefined = this.configuration.selectHeaderContentType(consumes)
+    if (httpContentTypeSelected !== undefined) {
+      localVarHeaders = localVarHeaders.set('Content-Type', httpContentTypeSelected)
+    }
+
+    let responseType_: 'text' | 'json' | 'blob' = 'json'
+    if (localVarHttpHeaderAcceptSelected) {
+      if (localVarHttpHeaderAcceptSelected.startsWith('text')) {
+        responseType_ = 'text'
+      } else if (this.configuration.isJsonMime(localVarHttpHeaderAcceptSelected)) {
+        responseType_ = 'json'
+      } else {
+        responseType_ = 'blob'
+      }
+    }
+
+    let localVarPath = `/api/namespaces/${this.configuration.encodeParam({ name: 'namespaceId', value: namespaceId, in: 'path', style: 'simple', explode: false, dataType: 'string', dataFormat: 'uuid' })}/files/move`
+    const { basePath, withCredentials } = this.configuration
+    return this.httpClient.request<ExchangeDirectoryEntry>('post', `${basePath}${localVarPath}`, {
+      context: localVarHttpContext,
+      body: exchangeMoveRequest,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,
@@ -1056,12 +1740,14 @@ export class ExchangeControllerService extends BaseService {
   /**
    * @param caseId
    * @param file
+   * @param path Folder to upload into; the scope root when blank.
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public uploadCaseFileExchange(
     caseId: string,
     file: Blob,
+    path?: string,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1069,6 +1755,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadCaseFileExchange(
     caseId: string,
     file: Blob,
+    path?: string,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1076,6 +1763,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadCaseFileExchange(
     caseId: string,
     file: Blob,
+    path?: string,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1083,6 +1771,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadCaseFileExchange(
     caseId: string,
     file: Blob,
+    path?: string,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1093,6 +1782,9 @@ export class ExchangeControllerService extends BaseService {
     if (file === null || file === undefined) {
       throw new Error('Required parameter file was null or undefined when calling uploadCaseFileExchange.')
     }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -1143,6 +1835,7 @@ export class ExchangeControllerService extends BaseService {
     return this.httpClient.request<ExchangeFileEntry>('post', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
       body: localVarConvertFormParamsToString ? localVarFormParams.toString() : localVarFormParams,
+      params: localVarQueryParameters,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,
@@ -1155,12 +1848,14 @@ export class ExchangeControllerService extends BaseService {
   /**
    * @param namespaceId
    * @param file
+   * @param path Folder to upload into; the scope root when blank.
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public uploadNamespaceFileExchange(
     namespaceId: string,
     file: Blob,
+    path?: string,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1168,6 +1863,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadNamespaceFileExchange(
     namespaceId: string,
     file: Blob,
+    path?: string,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1175,6 +1871,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadNamespaceFileExchange(
     namespaceId: string,
     file: Blob,
+    path?: string,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1182,6 +1879,7 @@ export class ExchangeControllerService extends BaseService {
   public uploadNamespaceFileExchange(
     namespaceId: string,
     file: Blob,
+    path?: string,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -1192,6 +1890,9 @@ export class ExchangeControllerService extends BaseService {
     if (file === null || file === undefined) {
       throw new Error('Required parameter file was null or undefined when calling uploadNamespaceFileExchange.')
     }
+
+    let localVarQueryParameters = new HttpParams({ encoder: this.encoder })
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>path, 'path')
 
     let localVarHeaders = this.defaultHeaders
 
@@ -1242,6 +1943,7 @@ export class ExchangeControllerService extends BaseService {
     return this.httpClient.request<ExchangeFileEntry>('post', `${basePath}${localVarPath}`, {
       context: localVarHttpContext,
       body: localVarConvertFormParamsToString ? localVarFormParams.toString() : localVarFormParams,
+      params: localVarQueryParameters,
       responseType: <any>responseType_,
       ...(withCredentials ? { withCredentials } : {}),
       headers: localVarHeaders,

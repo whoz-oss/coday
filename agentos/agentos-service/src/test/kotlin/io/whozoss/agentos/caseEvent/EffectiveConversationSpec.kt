@@ -187,4 +187,68 @@ class EffectiveConversationSpec :
 
             log.effectiveConversation() shouldBeSameInstanceAs log
         }
+
+        // eventsToDeleteWith: what a hard delete of one message must take with it
+
+        "deleting a plain message removes only that message" {
+            val one = userMessage("one")
+            val two = userMessage("two")
+            val log = turn(one, "a1") + turn(two, "a2")
+
+            log.eventsToDeleteWith(one.id) shouldBe listOf(one.id)
+            log.eventsToDeleteWith(two.id) shouldBe listOf(two.id)
+        }
+
+        "deleting an agent message removes only that message" {
+            val one = userMessage("one")
+            val reply = agentMessage("a1")
+            val log = listOf(one, selected(), reply, finished())
+
+            log.eventsToDeleteWith(reply.id) shouldBe listOf(reply.id)
+        }
+
+        "deleting a re-run also removes the events it had cut out, so that they do not come back" {
+            val one = userMessage("one")
+            val two = userMessage("two")
+            val rerun = userMessage("two, edited", rerunOf = two.id)
+            val firstTurn = turn(one, "a1")
+            val cutTurn = turn(two, "a2")
+            val log = firstTurn + cutTurn + turn(rerun, "a2 edited")
+
+            val toDelete = log.eventsToDeleteWith(rerun.id)
+
+            toDelete.first() shouldBe rerun.id
+            toDelete.toSet() shouldBe setOf(rerun.id) + cutTurn.map { it.id }
+            // What is left reads as the first turn followed by the answer to the re-run, nothing of the cut turn.
+            val remaining = log.filter { it.id !in toDelete }
+            remaining.effectiveConversation().map { it.id } shouldBe remaining.map { it.id }
+            remaining.none { it.id == two.id } shouldBe true
+        }
+
+        "deleting a message before a re-run removes only that message" {
+            val one = userMessage("one")
+            val two = userMessage("two")
+            val rerun = userMessage("two, edited", rerunOf = two.id)
+            val log = turn(one, "a1") + turn(two, "a2") + turn(rerun, "a2 edited")
+
+            log.eventsToDeleteWith(one.id) shouldBe listOf(one.id)
+        }
+
+        "deleting the last of chained re-runs removes every message it had replaced, down to the first" {
+            val two = userMessage("two")
+            val first = userMessage("two, v2", rerunOf = two.id)
+            val second = userMessage("two, v3", rerunOf = first.id)
+            val firstTurn = turn(userMessage("one"), "a1")
+            val twoTurn = turn(two, "a2")
+            val firstRerunTurn = turn(first, "a2 v2")
+            val secondTurn = turn(second, "a2 v3")
+            val log = firstTurn + twoTurn + firstRerunTurn + secondTurn
+
+            val toDelete = log.eventsToDeleteWith(second.id)
+
+            toDelete.first() shouldBe second.id
+            toDelete.toSet() shouldBe setOf(second.id) + twoTurn.map { it.id } + firstRerunTurn.map { it.id }
+            // Only the message itself goes from its turn: what the agent recorded for it stays, as for any message.
+            log.filter { it.id !in toDelete }.map { it.id } shouldBe firstTurn.map { it.id } + secondTurn.drop(1).map { it.id }
+        }
     })

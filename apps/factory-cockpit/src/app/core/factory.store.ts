@@ -14,10 +14,12 @@ import {
   toArray,
   timer,
   map,
+  throwError,
 } from 'rxjs'
 import {
   FactoryApiError,
   FactoryApiService,
+  RelaunchWorkflowRunResponse,
   MAX_CUMULATIVE_USAGE_CASE_IDS,
   CumulativeUsage,
   NamespaceItem,
@@ -27,6 +29,8 @@ import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
   extractAttempts,
   mapProjectionToFactoryRun,
+  mapSnapshotToRelaunchContext,
+  RelaunchContext,
   mapProjectionToSessionDetail,
   mapSessionDetailToRunSummary,
   namespaceOf,
@@ -35,6 +39,7 @@ import {
 import {
   AgentQuestion,
   CostSummary,
+  CorrectionDecision,
   FactoryRun,
   GetActionsResponse,
   ParentRunDetail,
@@ -49,6 +54,7 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
+import { aggregateRuns } from './cost-aggregation'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -129,6 +135,17 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  private readonly subCaseRetryKeys = new Map<string, { payload: string; key: string }>()
+  readonly decidingCorrectionInteractionId = signal<string | null>(null)
+  readonly correctionDecisionFeedback = signal<StepFeedback | null>(null)
+  private readonly correctionDecisionKeys = new Map<string, { payload: string; key: string }>()
+  /** Steps whose agent continuation is in flight: the guard is per step, so another step is never blocked. */
+  readonly continuingAgentStepIds = signal<ReadonlySet<string>>(new Set())
+  readonly continueAgentFeedback = signal<StepFeedback | null>(null)
+  private readonly continueAgentKeys = new Map<string, { payload: string; key: string }>()
+  /** Run currently being renamed, and the last rename that failed (shown under the rename field). */
+  readonly renamingRunId = signal<string | null>(null)
+  readonly renameFeedback = signal<{ workflowId: string; message: string } | null>(null)
 
   /** @deprecated Use {@link runs}. Kept as an alias for compatibility. */
   readonly sandboxes = computed(() => this.runs())
@@ -187,19 +204,17 @@ export class FactoryStore implements OnDestroy {
 
   readonly costs = computed<CostSummary>(
     () => {
-      const active = this.activeRuns()
-      // Do not turn unavailable analytics into a false zero or fall back to a
-      // legacy snapshot/budget cost. A wholly empty dashboard legitimately totals 0.
-      const realCostOf = (run: FactoryRun): number | null => (run.run ? run.run.costUsd : run.costUsd)
-      const hasUnavailableAnalytics = active.some((run) => realCostOf(run) === null)
-      const hasUnknownCompleteness = active.some((run) => run.run?.unknownCostCount == null)
-      const workflowsUsd = hasUnavailableAnalytics
-        ? null
-        : active.reduce<number>((sum, run) => sum + (realCostOf(run) ?? 0), 0)
-      const unknownCostCount = hasUnknownCompleteness
-        ? null
-        : active.reduce<number>((sum, run) => sum + (run.run?.unknownCostCount ?? 0), 0)
-      return { active: active.length, workflowsUsd, totalUsd: workflowsUsd, unknownCostCount }
+      // Each run contributes its own known figure: one unavailable run is a lower bound, never a collapse of the
+      // whole dashboard into —. A wholly empty dashboard legitimately totals 0.
+      const aggregate = aggregateRuns(this.activeRuns())
+      return {
+        active: this.activeRuns().length,
+        workflowsUsd: aggregate.workflowsUsd,
+        totalUsd: aggregate.workflowsUsd,
+        unknownCostCount: aggregate.unknownCostCount,
+        totalTokens: aggregate.totalTokens,
+        unknownTokenCount: aggregate.unknownTokenCount,
+      }
     },
     { equal: sameCardData }
   )
@@ -283,8 +298,11 @@ export class FactoryStore implements OnDestroy {
     this.sse.close()
   }
 
-  selectNamespace(namespaceId: string | null): void {
+  selectNamespace(namespaceId: string | null, options: { remember?: boolean } = {}): void {
     const namespace = namespaceId?.trim() || null
+    // The Workstreams selector is the only caller that remembers the choice, so a programmatic selection
+    // (a launch, a deep link) never overwrites what the user picked.
+    if (options.remember) writeStoredNamespace(namespace)
     if (namespace === this.selectedNamespaceId()) return
     this.namespaceGeneration += 1
     this.cancelNamespaceRequests()
@@ -312,6 +330,17 @@ export class FactoryStore implements OnDestroy {
           this.namespaceOptions.set(items)
           this.applyNamespaces(items)
           this.namespaceOptionsLoading.set(false)
+          // Restore the remembered selection when it is still accessible; a stale id is forgotten.
+          // The restore is only a default: it never overrides an explicit choice, so it is skipped (and the
+          // stored value kept) when a deep link has already selected a run, whose detail request it would cancel.
+          const stored = readStoredNamespace()
+          if (stored && this.selectedNamespaceId() === null && this.selectedWorkflowId === null) {
+            if (extractNamespaceOptions(items).some((option) => option.id === stored)) {
+              this.selectNamespace(stored)
+              return
+            }
+            writeStoredNamespace(null)
+          }
           this.load()
         },
         error: (error: FactoryApiError) => this.namespaceOptionsError.set(error),
@@ -993,6 +1022,58 @@ export class FactoryStore implements OnDestroy {
       : undefined
   }
 
+  loadRelaunchContext(workflowId: string, namespaceId?: string): Observable<RelaunchContext> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api.getWorkflow(workflowId, ns).pipe(
+      map((snapshot) => {
+        const state = (snapshot as { state?: unknown } | null)?.state
+        if (state !== 'existing') {
+          const code =
+            state === 'removed' ? 'WORKFLOW_REMOVED' : state === 'purged' ? 'WORKFLOW_PURGED' : 'WORKFLOW_NOT_FOUND'
+          throw {
+            code,
+            message: 'The source run is no longer available.',
+            status: 0,
+            raw: snapshot,
+          } satisfies FactoryApiError
+        }
+        return mapSnapshotToRelaunchContext(snapshot)
+      })
+    )
+  }
+
+  relaunchRun(
+    workflowId: string,
+    payload: { title?: string; initialRequest?: string },
+    idempotencyKey: string,
+    namespaceId?: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns)
+      return throwError(
+        () =>
+          ({
+            code: 'NAMESPACE_UNAVAILABLE',
+            message: 'Namespace is unavailable.',
+            status: 0,
+            raw: null,
+          }) satisfies FactoryApiError
+      )
+    return this.api
+      .relaunchWorkflowRun(workflowId, { ...payload, namespaceId: ns }, idempotencyKey)
+      .pipe(tap(() => this.refresh()))
+  }
+
   /** Reply to a human interaction, then re-fetch the authoritative state. */
   replyInteraction(
     workflowId: string,
@@ -1038,6 +1119,71 @@ export class FactoryStore implements OnDestroy {
           if (conflict) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  /**
+   * Decide an exhausted correction budget (continue, stop or recheck CI), for an explicitly authorized action. The
+   * guidance is optional, sent only with Continue and bounded to 4000 characters. A stable idempotency key is kept
+   * for the same decision payload so a transport-ambiguous resend replays the original command.
+   */
+  decideCorrection(
+    workflowId: string,
+    intent: {
+      interactionId: string
+      stepId: string
+      expectedRevision: number
+      decision: CorrectionDecision
+      guidance?: string
+    },
+    namespaceId?: string
+  ): void {
+    if (this.decidingCorrectionInteractionId()) return
+    const ns = namespaceId?.trim() || this.namespaceFor(workflowId)
+    if (!ns) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      return
+    }
+    const guidance = (intent.guidance ?? '').trim()
+    if (guidance.length > 4000) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      return
+    }
+
+    const body = {
+      namespaceId: ns,
+      interactionId: intent.interactionId,
+      expectedRevision: intent.expectedRevision,
+      decision: intent.decision,
+      ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}),
+    }
+    const fingerprint = JSON.stringify(body)
+    const target = `${workflowId}:${intent.interactionId}`
+    const previous = this.correctionDecisionKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.correctionDecisionKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.decidingCorrectionInteractionId.set(intent.interactionId)
+    this.correctionDecisionFeedback.set(null)
+
+    this.api.decideCorrection(workflowId, body, idempotencyKey).subscribe({
+      next: () => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionFeedback.set(stepCommandFeedback(intent.stepId, error, 'decision'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
   }
 
   /**
@@ -1089,6 +1235,40 @@ export class FactoryStore implements OnDestroy {
       })
   }
 
+  /** Relaunch an eligible context-overflow step in a new sub-case. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
+    namespaceId?: string
+  ): void {
+    if (this.retryingStepId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const request = { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext }
+    const fingerprint = JSON.stringify(request)
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.subCaseRetryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateSubCaseRetryKey()
+    this.subCaseRetryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
+    this.api.retryFailedStepInSubCase(workflowId, payload.stepId, request, idempotencyKey).subscribe({
+      next: () => {
+        this.retryingStepId.set(null)
+        this.subCaseRetryKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.retryingStepId.set(null)
+        this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'sub-case retry'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
+  }
+
   /**
    * Submit additional operator context for an explicitly authorized
    * `resume_research` action. A stable idempotency key is retained for the same
@@ -1136,6 +1316,66 @@ export class FactoryStore implements OnDestroy {
           if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  /**
+   * Continue an agent paused on its iteration limit, for an explicitly authorized `continue_agent` action. The
+   * in-flight guard is per step. A stable idempotency key is kept for the same
+   * workflow/step/{namespaceId, pauseEventId, expectedRevision} fingerprint, and only reused after a transport
+   * error (no HTTP answer: the outcome is unknown). Any HTTP answer (success, 409, 400, 503…) is a definite
+   * outcome, so the key is dropped and the next click uses a fresh one.
+   */
+  continueAgent(
+    workflowId: string,
+    payload: { stepId: string; pauseEventId: string; expectedRevision: number },
+    namespaceId?: string
+  ): void {
+    if (this.continuingAgentStepIds().has(payload.stepId)) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    if (!ns) return
+
+    const fingerprint = JSON.stringify({
+      namespaceId: ns,
+      pauseEventId: payload.pauseEventId,
+      expectedRevision: payload.expectedRevision,
+    })
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.continueAgentKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateContinueAgentKey()
+    this.continueAgentKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.setContinuingAgent(payload.stepId, true)
+    if (this.continueAgentFeedback()?.stepId === payload.stepId) this.continueAgentFeedback.set(null)
+
+    this.api
+      .continueAgent(
+        workflowId,
+        payload.stepId,
+        { namespaceId: ns, pauseEventId: payload.pauseEventId, expectedRevision: payload.expectedRevision },
+        idempotencyKey
+      )
+      .subscribe({
+        next: () => {
+          this.setContinuingAgent(payload.stepId, false)
+          this.continueAgentKeys.delete(target)
+          this.refreshAfterAction(workflowId)
+        },
+        error: (error: FactoryApiError) => {
+          this.setContinuingAgent(payload.stepId, false)
+          // status 0 = transport error: the command may have been received, keep the key for the retry.
+          if (error.status !== 0) this.continueAgentKeys.delete(target)
+          this.continueAgentFeedback.set(stepCommandFeedback(payload.stepId, error, 'continuation'))
+          if (error.status === 409) this.refreshAfterAction(workflowId)
+        },
+      })
+  }
+
+  private setContinuingAgent(stepId: string, inFlight: boolean): void {
+    this.continuingAgentStepIds.update((current) => {
+      const next = new Set(current)
+      if (inFlight) next.add(stepId)
+      else next.delete(stepId)
+      return next
+    })
   }
 
   /** Cancel a durable agent attempt, then re-fetch the authoritative state. */
@@ -1210,6 +1450,29 @@ export class FactoryStore implements OnDestroy {
     this.api
       .removeWorkflow(workflowId, ns)
       .subscribe({ next: () => this.refreshAfterAction(workflowId), error: () => undefined })
+  }
+
+  /**
+   * Rename a run (display title only). On success the authoritative state is re-fetched, so the new name reaches
+   * the run list and the run view through `projection.title`; a failure is kept under the rename field.
+   */
+  renameRun(workflowId: string, title: string, namespaceId?: string): void {
+    if (this.renamingRunId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const name = title.trim()
+    if (!ns || !name) return
+    this.renamingRunId.set(workflowId)
+    this.renameFeedback.set(null)
+    this.api.renameWorkflow(workflowId, name, ns).subscribe({
+      next: () => {
+        this.renamingRunId.set(null)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.renamingRunId.set(null)
+        this.renameFeedback.set({ workflowId, message: error.message })
+      },
+    })
   }
 
   /** Restore a removed workflow, then re-fetch the authoritative state. */
@@ -1302,6 +1565,28 @@ function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
   }
 }
 
+/** localStorage key of the workstream the user picked in the Workstreams selector. */
+export const SELECTED_NAMESPACE_STORAGE_KEY = 'factory-cockpit.selected-namespace'
+
+/** The remembered workstream, or `null` when none is stored or the storage is unavailable. */
+function readStoredNamespace(): string | null {
+  try {
+    return localStorage.getItem(SELECTED_NAMESPACE_STORAGE_KEY)?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** Remembers the workstream, or forgets it for `null` ("All workstreams"). Never throws. */
+function writeStoredNamespace(namespaceId: string | null): void {
+  try {
+    if (namespaceId) localStorage.setItem(SELECTED_NAMESPACE_STORAGE_KEY, namespaceId)
+    else localStorage.removeItem(SELECTED_NAMESPACE_STORAGE_KEY)
+  } catch {
+    // localStorage unavailable or quota exceeded: the selection simply is not remembered.
+  }
+}
+
 /** Max parallel metrics reads of one {@link FactoryStore.refreshActiveUsage} pass. */
 const USAGE_REFRESH_CONCURRENCY = 4
 /** Removed runs read per {@link FactoryStore.enrichRemovedRunsUsage} batch, with this many in parallel. */
@@ -1380,6 +1665,18 @@ function generateRetryKey(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
   if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
   return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateSubCaseRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  const suffix = cryptoRef?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `sub-case-retry-${suffix}`
+}
+
+function generateContinueAgentKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
+  return `agent-continuation-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function generateResearchResumptionKey(): string {

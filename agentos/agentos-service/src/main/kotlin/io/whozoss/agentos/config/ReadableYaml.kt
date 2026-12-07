@@ -100,7 +100,7 @@ internal class ReadableYamlFactory(
 }
 
 /**
- * Builds the [ObjectMapper] used to export entities (agent configs, integration configs, prompts)
+ * Builds the [ObjectMapper] used to export entities (agent configs, integration configs, prompts, skills)
  * as human-readable YAML that re-imports to exactly the same values and types.
  *
  * - Multiline strings are written as literal block scalars (`|-`, `|`, `|+` per trailing newlines).
@@ -110,6 +110,7 @@ internal class ReadableYamlFactory(
  * - Null is a bare key (`FILES:`), distinct from an empty list (`FILES: []`) and from an absent key.
  * - Long values are not folded, list items are indented under their key, no `---` marker.
  * - Dates are written as ISO-8601 strings.
+ * - Used for the agent configs, integration configs, prompts and skills exports.
  */
 fun yamlExportObjectMapper(): ObjectMapper =
     ObjectMapper(

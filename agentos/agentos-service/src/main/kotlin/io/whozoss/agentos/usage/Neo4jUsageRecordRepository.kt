@@ -102,6 +102,9 @@ open class Neo4jUsageRecordRepository(
         return UsageCostAggregate(
             cost = (row["partialCostSum"] as Number).toDouble(),
             unknownCostCount = (row["nullCostCount"] as Number).toLong(),
+            inputCost = (row["inputCost"] as Number).toDouble(),
+            outputCost = (row["outputCost"] as Number).toDouble(),
+            cacheCost = (row["cacheCost"] as Number).toDouble(),
         )
     }
 

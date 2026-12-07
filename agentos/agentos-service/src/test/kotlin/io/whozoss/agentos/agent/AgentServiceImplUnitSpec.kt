@@ -44,6 +44,7 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.ExchangeToolGrantService
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
+import io.whozoss.agentos.exchange.ExchangeTransferTool
 import io.whozoss.agentos.exchange.ResolvedExchangeRoot
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -310,6 +311,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         every { exchangeToolGrantService.resolveCaseGrant(any()) } returns null
         every { exchangeToolGrantService.resolveNamespaceGrant(any()) } returns null
         every { exchangeToolGrantService.grantTools(any(), any(), any(), any(), any(), any()) } returns emptyList()
+        every { exchangeToolGrantService.transferDenyPatterns() } returns listOf("*.key")
 
         every { namespaceService.findById(namespaceId) } returns namespace
         every { integrationConfigService.findByParent(any()) } returns emptyList()
@@ -332,6 +334,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
             // A granted scope has a way to write unless a test says otherwise; the one that does is
             // "a scope restricted to read tools is not named as the write target" below.
             every { exchangeToolGrantService.grantsMutatingTool(any(), any()) } returns true
+            // ... and a way to remove a file, which a cross-scope move needs on its source scope.
+            every { exchangeToolGrantService.grantsRemovingTool(any(), any()) } returns true
         }
 
         // -------------------------------------------------------------------------
@@ -362,6 +366,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 every { runtime.id } returns childId
                 every { runtime.statusFlow } returns status
                 every { runtime.activityCount } returns 0L
+                every { runtime.isToolRunning } returns false
                 every { runtime.isRunning() } returns false
                 every { manager.startSubCase(any(), any(), any(), any(), any()) } returns runtime
                 every { manager.interruptCase(childId) } answers { status.value = CaseStatus.IDLE }
@@ -767,6 +772,74 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     any(),
                 )
             }
+        }
+
+        /** Names of the combined tool set that reached the shared de-dup during [block]. */
+        suspend fun combinedToolNames(block: suspend () -> Unit): List<String> {
+            val combined = mutableListOf<List<StandardTool<*>>>()
+            every { toolResolverService.dedupToolsByName(capture(combined)) } answers { firstArg() }
+            block()
+            return combined.last().map { it.name }
+        }
+
+        "both scopes writable: the transfer tool is granted" {
+            val names = combinedToolNames { agentWithBothScopes("transfer-both-agent", namespaceWrite = true) }
+
+            names shouldBe listOf(ExchangeTransferTool.TOOL_NAME)
+        }
+
+        "namespace read-only but case writable: the transfer tool is still granted" {
+            val names = combinedToolNames { agentWithBothScopes("transfer-case-writable-agent", namespaceWrite = false) }
+
+            names shouldBe listOf(ExchangeTransferTool.TOOL_NAME)
+        }
+
+        "a transfer move out of a scope whose allowlist cannot remove files is refused" {
+            // [readFile, editFiles] can write into the case scope but not empty it: a move would remove the source.
+            every {
+                exchangeToolGrantService.grantsRemovingTool(ExchangeIntegrationTypes.CASE_CONFIG_NAME, any())
+            } returns false
+            val combined = mutableListOf<List<StandardTool<*>>>()
+            every { toolResolverService.dedupToolsByName(capture(combined)) } answers { firstArg() }
+            agentWithBothScopes("transfer-not-removable-agent", namespaceWrite = true)
+            val transfer = combined.last().single { it.name == ExchangeTransferTool.TOOL_NAME } as ExchangeTransferTool
+            val toolContext = ToolContext(namespaceId, null, null, emptyList())
+
+            val move =
+                transfer.execute(
+                    ExchangeTransferTool.Input("case", "a.png", "namespace", "a.png", "move"),
+                    toolContext,
+                )
+
+            move.success shouldBe false
+            move.errorType shouldBe "SCOPE_READ_ONLY"
+            // Nothing was touched: the refusal comes before any storage call.
+            verify(exactly = 0) { exchangeStorageService.copyFile(any(), any(), any(), any()) }
+        }
+
+        "both scopes read-only: no transfer tool" {
+            every {
+                exchangeToolGrantService.grantsMutatingTool(ExchangeIntegrationTypes.CASE_CONFIG_NAME, any())
+            } returns false
+
+            val names = combinedToolNames { agentWithBothScopes("transfer-read-only-agent", namespaceWrite = false) }
+
+            names.shouldBeEmpty()
+        }
+
+        "a single scope gets no transfer tool" {
+            every { exchangeToolGrantService.resolveCaseGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeStorageService.caseRoot(namespaceId, caseId, any()) } returns Path.of("/tmp/case-only-transfer")
+            every { agentConfigService.findByName(namespaceId, "transfer-single-agent") } returns
+                agentConfig(name = "transfer-single-agent", modelName = "sonnet")
+                    .copy(integrations = mapOf("CASE_FILE_EXCHANGE" to null))
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
+            every { aiProviderService.getById(aiProviderId) } returns providerConfig()
+            every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+
+            val names = combinedToolNames { agentService.findAgentByName("transfer-single-agent", context) }
+
+            names.shouldBeEmpty()
         }
 
         "no block and no tool sentence when only the case scope is granted" {

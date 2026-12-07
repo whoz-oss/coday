@@ -82,18 +82,46 @@ sit under their owning resource:
 | `GET /api/cases/{caseId}/files/manifest` | case | Case `READ` |
 | `GET /api/cases/{caseId}/files/content?path=` | case | Case `READ` |
 | `GET /api/cases/{caseId}/files/download?path=` | case | Case `READ` |
-| `POST /api/cases/{caseId}/files` (multipart `file`) | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/files?path=` (multipart `file`) | case | Case `WRITE` |
 | `DELETE /api/cases/{caseId}/files?path=` | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/folders` (JSON `{ path }`) | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/files/move` (JSON `{ from, to }`) | case | Case `WRITE` |
+| `GET /api/cases/{caseId}/folders/summary?path=` | case | Case `READ` |
+| `DELETE /api/cases/{caseId}/folders?path=` | case | Case `WRITE` |
 | `GET /api/namespaces/{namespaceId}/files/manifest` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/content?path=` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/download?path=` | namespace | Namespace `READ` |
-| `POST /api/namespaces/{namespaceId}/files` (multipart `file`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files?path=` (multipart `file`) | namespace | Namespace `WRITE` |
 | `DELETE /api/namespaces/{namespaceId}/files?path=` | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/folders` (JSON `{ path }`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `WRITE` |
+| `GET /api/namespaces/{namespaceId}/folders/summary?path=` | namespace | Namespace `READ` |
+| `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `WRITE` |
 
 The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. Namespace writes
 (upload/delete) require Namespace `WRITE` (namespace admin / super-admin); plain members are read-only.
 Downloads emit a plain `filename="..."` for ASCII names and
 add RFC 5987 `filename*=UTF-8''...` only for non-ASCII names.
+
+### File manager routes
+
+The Files drawer organises files with a handful of routes that sit **outside** the `ExchangeApi` SDK
+interface (adding an abstract method to an interface that Feign consumers implement would break them at
+startup). They exist for both scopes and follow the same gates as the existing writes:
+
+| Route | What it does | Errors |
+|---|---|---|
+| `POST .../files?path=<dir>` | Uploads into the folder `path` (the scope root when blank). The folder must exist and is never created on the way. | 400 bad name / type / not a folder, 404 folder missing, 409 name exists |
+| `POST .../folders` | Creates one folder. Its parent must exist. | 400 bad name or reserved, 404 parent missing, 409 name exists |
+| `POST .../files/move` | Moves or renames a file or a folder (a rename is a move to the same parent). The destination's parent must exist. | 400 root / inside itself / link / protected entries / bad name, 404 source or parent missing, 409 destination exists |
+| `GET .../folders/summary?path=` | Counts what a folder holds (`files`, `directories`, the folder itself excluded), for the confirmation before a delete. Changes nothing. | 400 not a folder / root / protected entries, 404 missing or hidden |
+| `DELETE .../folders?path=` | Deletes a folder and everything in it, answering `Deleted N items`. | 400 not a folder / root / protected entries (nothing deleted), 404 missing |
+
+Every case has its **own** exchange directory, whether its family is equipped with a Git worktree or not,
+and whatever the case hierarchy is: a sub-case never sees its parent's files, and no file access depends on
+the state of a worktree or takes a family lock. The worktree of an equipped family is a separate directory
+(see [git-workspaces.md](git-workspaces.md)); only a family equipped before worktrees were moved out of the
+exchange still has one inside its root case's exchange, as `repo/`.
 
 ## Agent Tools
 
@@ -160,6 +188,41 @@ in turn round-trips the agent's own choice in both directions: a built-in key ma
 re-importing an agent keeps its exchange stance. Granted tool names follow `<configName>__<tool>`
 (for example `case-exchange__editFiles`).
 
+### File operations
+
+The file-plugin tools exist once per granted scope, named `<configName>__<tool>`. The scope-bound tools
+work inside **one** scope; `exchange__transferFile` is the only way to go from one scope to the other.
+
+| Tool | Scope | What it does | Available when |
+|---|---|---|---|
+| `listFiles`, `readFile`, `readAsImage`, `readDocument`, `readSpreadsheet`, `searchFiles` | each granted scope | Read: list, read text, look at an image, read a document or a spreadsheet, search | the scope is granted |
+| `editFiles` | each granted scope | Writes or patches **text** files | the scope is writable |
+| `moveFile` | each granted scope | Moves or renames a file or folder, binary-safe. A refusal (destination exists, source missing, protected path) is an error result | the scope is writable |
+| `copyFile` | each granted scope | Copies one file to a new path of the same scope, **byte for byte** (images, PDFs, any binary). Create-only, no directory copy | the scope is writable |
+| `remove` | each granted scope | Removes a file | the scope is writable |
+| `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output`. Without `output` the file is rewritten in place and the change cannot be undone: pass `output` to keep the original | the scope is writable |
+| `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and for a move the source scope must also leave a way to remove (`moveFile` or `remove` in the allowlist) |
+
+"Writable" folds the invoking user's right (Case `WRITE`, Namespace `WRITE`) and the agent's own tool
+allowlist, the same rule as the `## File scopes` block. Every refusal is an explicit tool error with an
+`errorType` (`DESTINATION_EXISTS`, `NOT_FOUND`, `ACCESS_DENIED`, `SCOPE_READ_ONLY`, `INVALID_INPUT`...); no
+message carries an absolute server path. The sensitive-file deny-list, the reserved entries (`.git`) and the
+path containment apply to every operation above, `exchange__transferFile` included.
+`exchange__transferFile` is built per run by the service, not by the plugin (a plugin instance only knows one
+root), and is never registered globally. Transfers between arbitrary `FILE_ACCESS` integrations (project
+folders) are not covered.
+
+### Images in HTML
+
+To put an image into an HTML report, the agent copies it next to the page (`copyFile`, or
+`exchange__transferFile` from the other scope) and references it by relative path: that works once the page
+is downloaded. The Files preview shows an HTML file in a sandboxed `srcdoc` iframe that cannot load relative
+resources, so the agent then runs `embedImages` on the page: the images become `data:` URIs and the preview
+shows them. Only `src` attributes pointing to image files (png, jpg, gif, webp, svg, bmp, ico, up to 5 MB each
+and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched. The tool's
+report never repeats a `src` in full: an existing `data:` URI is only counted (`already embedded`), any other
+reference is cut to 120 characters, and at most 50 references are listed.
+
 ### Telling the two scopes apart
 
 An agent granted **both** scopes sees two sets of file tools whose names differ only by their prefix
@@ -173,7 +236,7 @@ namespace get rewritten by a run that only meant to produce its own.
 | Carrier | Where it lands | Why |
 |---|---|---|
 | `buildBlock` | a `## File scopes` block in the agent's instructions | the advanced intention prompt explicitly orders the model to reason from `<instructions>`, and prose can afford to say what a case and a namespace are |
-| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of `editFiles`, `moveFile` and `remove` | restates the decision where the choice is actually made |
+| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of every write tool (`editFiles`, `moveFile`, `remove`, `copyFile`, `embedImages`) | restates the decision where the choice is actually made |
 
 Both carriers are written **only when both scopes are granted**, which with both platform defaults on is
 now the usual case for an agent run by a user holding Namespace `READ`: one file surface cannot be confused
@@ -211,25 +274,36 @@ instead of a path, anywhere in an integration's parameters:
 
 | Token | Resolves to | Available |
 |---|---|---|
-| `{{CASE_EXCHANGE}}` | the running case's exchange directory | only within a run (a definition preview has no case). No permission query when the run's own case owns the directory, and the owner's Case `WRITE` when it is a family's shared one, owned by another case |
+| `{{CASE_EXCHANGE}}` | the running case's own exchange directory, for its files | only within a run (a definition preview has no case). The invoking user already holds Case `WRITE` on the case to have reached this point |
 | `{{NAMESPACE_EXCHANGE}}` | the namespace's shared directory | only for a user who holds Namespace `WRITE` |
 
 ```yaml
-# BASH, running the case's own checkout
-workingDirectory: "{{CASE_EXCHANGE}}/repo"
+# BASH, working on the case's own files
+workingDirectory: "{{CASE_EXCHANGE}}"
 ```
 
 They are the upper-case spelling of the `case-exchange` / `namespace-exchange` tool prefixes on
 purpose: `{{CASE_EXCHANGE}}` designates exactly the directory the agent's own `case-exchange__*`
-tools are rooted at. They name the exchange root itself and say nothing about Git — in an equipped
-family the worktree is `repo/` underneath (see [git-workspaces.md](git-workspaces.md)), hence the
-`/repo` above. A token whose meaning changed with `agentos.git.workspaces.enabled` would be
-implicit in a way nothing else here is.
+tools are rooted at. They name an exchange and say nothing about Git: the worktree of an equipped case
+is **not** in its exchange.
+
+An integration that must run **in the code** (the build, the scripts, a `gh` that needs the checkout) uses
+`{{NAMESPACE_CONFIG_PATH}}` instead ([plugin-system.md](plugin-system.md)):
+
+```yaml
+# BASH, running in the code: the main clone without a worktree, the case worktree with one
+workingDirectory: "{{NAMESPACE_CONFIG_PATH}}"
+```
+
+It is resolved for each run, to the namespace `configPath` or, for a case whose family has a ready worktree
+that the user may write (Case `WRITE` on the root case), to the same location inside that worktree. When the
+worktree cannot serve it (not ready, directory missing, permission refused), the integration is left out of the
+run: it is never pointed at the main clone instead.
 
 Substitution is textual and positional, so a token also works mid-string (`cd
-{{CASE_EXCHANGE}}/repo && pnpm test`) and inside nested objects and arrays. Resolution is skipped
+{{CASE_EXCHANGE}}/notes && ls`) and inside nested objects and arrays. Resolution is skipped
 entirely when no integration config of the namespace carries a token, since resolving the case one
-costs a read of the case and of its family binding. The granularity is the namespace, not the agent:
+costs a read of the case. The granularity is the namespace, not the agent:
 a customizer is handed every effective config before anything is filtered by what the agent
 declares, so one token-carrying config makes every agent resolution of that namespace pay the scan
 of those parameters and one token resolution.
@@ -237,8 +311,7 @@ of those parameters and one token resolution.
 Each token asks for a permission at least as strict as the agent's own file tools on the same
 directory, because a directory handed to a shell is a write surface. `{{CASE_EXCHANGE}}`: the run's
 own directory needs no gate, since the invoking user holds Case `WRITE` on that case to have reached
-this point, but a directory owned by *another* case — a family's shared workspace — additionally
-requires that user's permission on the owner, because delegation does not confer its rights.
+this point, and no other case's directory is ever handed out.
 `{{NAMESPACE_EXCHANGE}}`: Namespace `WRITE`, which is stricter than the Namespace `READ` that gets
 the namespace file tools granted, since those tools are read-only without `WRITE` and a shell has no
 read-only mode.
@@ -263,15 +336,14 @@ its connection pool key. Each of those runs or writes somewhere nobody looks, an
 in the customizer costs no per-plugin knowledge, which is the whole reason this is a token rather
 than a rebinding of each plugin's own parameter names.
 
-A case whose workspace is still being prepared or has failed is one more unresolvable token, not an
-exception: the customizer sees every integration config of the namespace rather than the ones the
-agent declares, so raising from there would abort the resolution of every agent of that namespace,
-including one that references no integration at all.
+A token that cannot be resolved for another reason (no live case, a user without Namespace `WRITE`) is the same
+unresolvable token. The case exchange does not depend on a Git workspace, so a worktree still being prepared never
+makes it unresolvable; that only concerns `{{NAMESPACE_CONFIG_PATH}}`, whose drop for an unusable worktree follows
+the same rule and never aborts the resolution of every agent of the namespace.
 
-This shares the `{{TOKEN}}` spelling of `{{NAMESPACE_CONFIG_PATH}}`
-([plugin-system.md](plugin-system.md)) but not its lifecycle: that one is resolved once, when a
-filesystem YAML config is loaded, and only for those; these are resolved on every run, for configs
-of every origin.
+This shares the `{{TOKEN}}` spelling and the lifecycle of `{{NAMESPACE_CONFIG_PATH}}`
+([plugin-system.md](plugin-system.md)): both are resolved on every run, for configs of every
+origin, each by its own customizer.
 
 ### Environment tokens
 
@@ -333,6 +405,17 @@ is what keeps the name as written; without it Spring lower-cases the key and spl
   scope. An agent that opts out with `[]` and carries no token creates nothing.
 - **Upload allow-list**: user uploads are restricted to a configurable set of file extensions
   (`agentos.exchange.allowed-upload-extensions`); a disallowed type is rejected with 400.
+- **Names are one plain segment**: an uploaded file name, a new folder and the last segment of a move
+  destination must not be blank, `.` or `..`, hold `/`, `\` or a NUL, exceed 255 characters, or be a
+  reserved name (`.git`, any case). The error message never echoes an absolute server path.
+- **Rename never overwrites**: a move is create-only. An existing destination is a 409 and both entries are
+  left as they were; a case-only rename of the same entry on a case-insensitive filesystem is not a conflict.
+  No parent folder is created on the way.
+- **Move and delete check everything before changing anything**: a folder that holds a reserved entry at any
+  depth is refused (400), and so is a folder to move that holds a symbolic link (this service cannot reuse the
+  file tools' link projection, so it refuses rather than relocates: fail-closed). A folder to delete is walked
+  first and only then removed, so a refusal never leaves it half deleted. Links inside a deleted folder are
+  removed as links and never followed, so the target of a link pointing outside the scope is untouched.
 - **`{{NAMESPACE_EXCHANGE}}` asks for Namespace `WRITE`, and what it hands over is unguarded**:
   the rule is one query, Namespace `WRITE` on the run's namespace, and the integration is dropped
   for anyone else. It is deliberately stricter than the `READ` that gets the namespace file tools

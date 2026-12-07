@@ -1,4 +1,4 @@
-import { CostPipe, UNKNOWN_COST } from './cost.pipe'
+import { CostPipe, PLATFORM_CURRENCY, UNKNOWN_COST } from './cost.pipe'
 
 describe('CostPipe', () => {
   const pipe = new CostPipe()
@@ -64,5 +64,24 @@ describe('CostPipe', () => {
     expect(pipe.transform(0.00999)).toBe('0.01')
     expect(pipe.transform(0.0094)).toBe('0.0094')
     expect(pipe.transform(0.01)).toBe('0.01')
+  })
+
+  describe('with a currency', () => {
+    it('prints the symbol in front of the amount', () => {
+      expect(pipe.transform(0.4249, 0, PLATFORM_CURRENCY)).toBe('$0.42')
+      expect(pipe.transform(0.004, 0, PLATFORM_CURRENCY)).toBe('$0.004')
+      expect(pipe.transform(0, 0, PLATFORM_CURRENCY)).toBe('$0.00')
+    })
+
+    it('puts the lower-bound sign before the symbol', () => {
+      expect(pipe.transform(0.42, 2, PLATFORM_CURRENCY)).toBe('\u2265\u00a0$0.42')
+    })
+
+    it('keeps the bound under four decimals and the unknown cost readable', () => {
+      expect(pipe.transform(0.00004, 0, PLATFORM_CURRENCY)).toBe('< $0.0001')
+      expect(pipe.transform(0, 3, PLATFORM_CURRENCY)).toBe(UNKNOWN_COST)
+      expect(pipe.transform(null, 0, PLATFORM_CURRENCY)).toBe(UNKNOWN_COST)
+      expect(pipe.transform(Number.NaN, 0, PLATFORM_CURRENCY)).toBe(UNKNOWN_COST)
+    })
   })
 })

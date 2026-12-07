@@ -19,8 +19,13 @@ import java.util.UUID
 // Enums
 // ---------------------------------------------------------------------------
 
-/** Recurrence unit. */
-enum class SchedulerUnit { WEEK, MONTH }
+/**
+ * Recurrence unit.
+ *
+ * MINUTE, HOUR and DAY are fixed periods anchored on `startDate@timeUtc` (every N units).
+ * WEEK and MONTH follow the calendar.
+ */
+enum class SchedulerUnit { MINUTE, HOUR, DAY, WEEK, MONTH }
 
 /** Controls when a scheduled prompt stops executing. */
 enum class SchedulerEndType {
@@ -39,21 +44,36 @@ enum class SchedulerEndType {
 /**
  * Recurrence schedule: how often and at what time the scheduled prompt fires.
  *
- * [unit] is either WEEK or MONTH.
- * [days] is an optional filter on days of the week (Java [DayOfWeek]); only meaningful
- * for WEEK — ignored for MONTH. An empty list means no day filter (fires on the same
+ * [unit] is MINUTE, HOUR, DAY, WEEK or MONTH.
+ * [days] is an optional filter on days of the week (Java [DayOfWeek]); only applies
+ * to WEEK — ignored for the other units. An empty list means no day filter (fires on the same
  * day-of-week as startDate every week).
- * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson.
+ * [interval] is the number of units between two runs (see its own KDoc for the bounds).
+ * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson. For MINUTE, HOUR and
+ * DAY it is the time of the first run on startDate.
  */
 @Schema(name = "Recurrence")
 data class RecurrenceDto(
     @field:NotNull(message = "unit must not be null")
     val unit: SchedulerUnit,
     val days: List<DayOfWeek> = emptyList(),
+    /** Every N units. MINUTE 1–59, HOUR 1–23, DAY 1–31. Always 1 for WEEK and MONTH. */
+    val interval: Int = 1,
     @field:NotNull(message = "timeUtc must not be null")
     @field:JsonFormat(pattern = "HH:mm")
     val timeUtc: LocalTime,
-)
+) {
+    @get:AssertTrue(message = "interval must be 1-59 for MINUTE, 1-23 for HOUR, 1-31 for DAY and 1 for WEEK or MONTH")
+    @get:JsonIgnore
+    val isIntervalValid: Boolean
+        get() =
+            when (unit) {
+                SchedulerUnit.MINUTE -> interval in 1..59
+                SchedulerUnit.HOUR -> interval in 1..23
+                SchedulerUnit.DAY -> interval in 1..31
+                SchedulerUnit.WEEK, SchedulerUnit.MONTH -> interval == 1
+            }
+}
 
 /**
  * Planning window: when the schedule starts and when (if ever) it ends.
@@ -84,6 +104,23 @@ data class PlanningDto(
     val isMaxOccurrenceCountValidForOccurrences: Boolean
         get() = endType != SchedulerEndType.OCCURRENCES || maxOccurrenceCount != null
 }
+
+/**
+ * A run of a scheduled prompt, as returned by the "run now" endpoint.
+ *
+ * [status] is CLAIMED, SKIPPED, RUNNING, DONE or FAILED. [trigger] is SCHEDULE or MANUAL.
+ * Both are strings because the enums live in the service module.
+ */
+@Schema(name = "ScheduledPromptRun")
+data class ScheduledPromptRunDto(
+    val id: UUID,
+    val scheduledPromptId: UUID,
+    val scheduledFor: Instant,
+    /** CLAIMED, SKIPPED, RUNNING, DONE or FAILED. */
+    val status: String,
+    /** SCHEDULE or MANUAL. */
+    val trigger: String,
+)
 
 // ---------------------------------------------------------------------------
 // Root DTO
@@ -130,6 +167,11 @@ data class ScheduledPromptDto(
     @field:Valid
     val planning: PlanningDto,
     val enabled: Boolean = true,
+    /**
+     * Whether each run's case gets a Git worktree. False (default) creates an ordinary case whatever the
+     * namespace's automation is. True requires one: the run fails when none can be created.
+     */
+    val worktree: Boolean = false,
     /** Next scheduled run time (UTC). Read-only: calculated by the backend, ignored on POST/PUT. */
     val nextRunAt: Instant? = null,
     /** Last time this scheduled prompt was triggered. Read-only. Null until first run. */

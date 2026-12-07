@@ -1,5 +1,6 @@
 package io.whozoss.factory.adapter.agentos
 
+import java.io.InterruptedIOException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
@@ -7,7 +8,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.test.web.client.ExpectedCount
 import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.ResponseCreator
 import org.springframework.test.web.client.match.MockRestRequestMatchers.header
 import org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist
 import org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath
@@ -15,6 +18,7 @@ import org.springframework.test.web.client.match.MockRestRequestMatchers.request
 import org.springframework.test.web.client.response.MockRestResponseCreators.withServerError
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
+import org.springframework.web.client.ResourceAccessException
 import org.springframework.web.client.RestClient
 
 /**
@@ -47,13 +51,16 @@ class DefaultAgentOsExecutionAdapterTest {
         return DefaultAgentOsExecutionAdapter(builder, baseUrl, sseClientFactory) to server
     }
 
-    private fun sseFactory(): (String) -> AgentOsSseClient = {
+    private fun sseFactory(
+        humanWaitTimeoutMs: Long = AgentOsSseClient.DEFAULT_HUMAN_WAIT_TIMEOUT_MS,
+    ): (String) -> AgentOsSseClient = {
         AgentOsSseClient(
             baseUrl = sseServer.baseUrl,
             backoffBaseMs = 5,
             backoffMaxMs = 20,
             maxReconnects = 3,
             stallTimeoutMs = 150,
+            humanWaitTimeoutMs = humanWaitTimeoutMs,
         )
     }
 
@@ -199,6 +206,108 @@ class DefaultAgentOsExecutionAdapterTest {
         server.verify()
     }
 
+    private fun subCaseBinding(title: String, base: String? = "Step B", parent: String? = "root-1", user: String? = "actor-1") =
+        TrustedCaseBinding(
+            caseId = "case-1",
+            attemptId = "attempt-2",
+            namespaceId = "ns-1",
+            parentCaseId = parent,
+            externalUserId = user,
+            title = title,
+            stepTitleBase = base,
+        )
+
+    private fun remoteCase(title: String, parent: String = "root-1") =
+        withSuccess(
+            """{"id":"case-1","namespaceId":"ns-1","parentCaseId":"$parent","title":"$title"}""",
+            MediaType.APPLICATION_JSON,
+        )
+
+    @Test
+    fun `a reused sub-case still titled with its step name is renamed once to the new attempt title`() {
+        for (current in listOf("Step B", "Step B #2")) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase(current))
+            server.expect(requestTo("$baseUrl/api/cases/case-1"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(org.springframework.http.HttpMethod.PUT))
+                .andExpect(header("X-External-User-Id", "actor-1"))
+                .andExpect(jsonPath("$.title").value("Step B #3"))
+                .andExpect(jsonPath("$.namespaceId").value("ns-1"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
+
+            val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #3"), "wf-1", "step-b")
+
+            assertThat(handle.recovered).isTrue()
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `a reused sub-case already carrying the target title is not renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B #2"))
+
+        adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+        server.verify() // GET only: no PUT
+    }
+
+    @Test
+    fun `a sub-case renamed by hand or titled differently is never touched`() {
+        for (current in listOf("My notes", "Step B revisited", "Step B #x", "Step B #2 bis", "Other step #2")) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase(current))
+
+            adapter.createOrRecoverExecution(subCaseBinding("Step B #3"), "wf-1", "step-b")
+
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `a root binding without step title base is never renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B", parent = ""))
+
+        adapter.createOrRecoverExecution(
+            subCaseBinding("Entry", base = null, parent = null),
+            "wf-1",
+            "step-a",
+        )
+
+        server.verify()
+    }
+
+    @Test
+    fun `a rename refused or failing never fails the turn`() {
+        for (failure in listOf(withStatus(HttpStatus.FORBIDDEN), withServerError())) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B"))
+            server.expect(requestTo("$baseUrl/api/cases/case-1"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(org.springframework.http.HttpMethod.PUT))
+                .andRespond(failure)
+
+            val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+            assertThat(handle).isEqualTo(CaseHandle("case-1", "ns-1", recovered = true))
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `without a remote case the title travels in the creation POST and nothing is renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.title").value("Step B #2"))
+            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1","parentCaseId":"root-1"}""", MediaType.APPLICATION_JSON))
+
+        val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+        assertThat(handle.recovered).isFalse()
+        server.verify()
+    }
+
     @Test
     fun `parentCaseId is sent in the POST body when present`() {
         val (adapter, server) = build()
@@ -236,6 +345,32 @@ class DefaultAgentOsExecutionAdapterTest {
             TrustedCaseBinding(caseId = "case-1", attemptId = "attempt-1", namespaceId = "ns-1"),
             workflowId = "wf-1",
             stepId = "step-1",
+        )
+
+        server.verify()
+    }
+
+    @Test
+    fun `modelName is sent in the POST body only when the binding declares a model`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.modelName").value("small"))
+            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
+        server.expect(requestTo("$baseUrl/api/cases/case-2")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.modelName").doesNotExist())
+            .andRespond(withSuccess("""{"id":"case-2","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
+
+        adapter.createOrRecoverExecution(
+            TrustedCaseBinding(caseId = "case-1", attemptId = "attempt-1", namespaceId = "ns-1", modelName = "small"),
+            workflowId = "wf-1",
+            stepId = "step-1",
+        )
+        adapter.createOrRecoverExecution(
+            TrustedCaseBinding(caseId = "case-2", attemptId = "attempt-2", namespaceId = "ns-1"),
+            workflowId = "wf-1",
+            stepId = "step-2",
         )
 
         server.verify()
@@ -405,6 +540,190 @@ class DefaultAgentOsExecutionAdapterTest {
 
         adapter.startTurn("case-1", "architect", "do the thing", "user-1", "attempt-1", null)
 
+        server.verify()
+    }
+
+    /** The SSE stream of a case that hit its iteration limit and stays paused (the connection is held open). */
+    private fun enqueueIterationLimitPause() {
+        sseServer.enqueueEvents(
+            FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z"),
+            FakeAgentOsSseServer.agentFinishedEvent("limit", "case-1", "Builder", 50, "2026-01-01T00:00:01Z"),
+            FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z"),
+            holdAfterMs = 1_000,
+        )
+    }
+
+    /**
+     * Observe a real SSE iteration-limit pause that nobody resumes (short human wait), then answer the AgentOS history
+     * read that follows the observation with [history].
+     */
+    private fun observePausedCaseWithHistory(history: ResponseCreator): AgentOsObservationResult {
+        val (adapter, server) = build(sseFactory(humanWaitTimeoutMs = 100))
+        enqueueIterationLimitPause()
+        // manyTimes: a stream hiccup would add a REST catch-up read; the history read after the observation is the one under test
+        server.expect(ExpectedCount.manyTimes(), requestTo(eventsUrl)).andRespond(history)
+
+        val result = adapter.observeTurnResult(TurnToken.unbaselined("case-1", "attempt-1"), 5_000)
+
+        server.verify() // the history was read
+        return result
+    }
+
+    private fun assertPauseTimeoutKept(result: AgentOsObservationResult) {
+        assertThat(result.verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
+        val verdict = result.verdict as AgentOsExecutionVerdict.Indeterminate
+        assertThat(verdict.reason).isEqualTo(VerdictDeriver.HUMAN_WAIT_TIMEOUT)
+        assertThat(verdict.evidence["questionRef"]).isEqualTo("limit")
+        assertThat(verdict.evidence["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+        // the observed verdict can still be parked as a pause that keeps waiting
+        assertThat(VerdictDeriver.parkedPause(verdict)?.questionRef).isEqualTo("limit")
+    }
+
+    @Test
+    fun `an observed pause timeout keeps its verdict and gets a runtime proof when the history is readable`() {
+        val result = observePausedCaseWithHistory(
+            withSuccess(
+                """[
+                  {"id":"e1","type":"CaseStatusEvent","status":"RUNNING","caseId":"case-1","timestamp":"2026-01-01T00:00:00Z"},
+                  {"id":"limit","type":"AgentFinishedEvent","agentName":"Builder","maxIterationsReached":50,"caseId":"case-1","timestamp":"2026-01-01T00:00:01Z"},
+                  {"id":"e2","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:02Z"}
+                ]""",
+                MediaType.APPLICATION_JSON,
+            ),
+        )
+
+        assertPauseTimeoutKept(result)
+        assertThat(result.runtimeProof)
+            .isEqualTo(VerdictDeriver.RuntimeCaseTerminationProof("case-1", "attempt-1", "e2", "IDLE"))
+    }
+
+    @Test
+    fun `an observed pause timeout is kept without proof when the history read fails with HTTP 500`() {
+        val result = observePausedCaseWithHistory(withServerError())
+
+        assertPauseTimeoutKept(result)
+        assertThat(result.runtimeProof).isNull()
+    }
+
+    @Test
+    fun `an observed pause timeout is kept without proof when the history read fails with a ResourceAccessException`() {
+        val result = observePausedCaseWithHistory(
+            ResponseCreator { throw ResourceAccessException("connection refused", java.io.IOException("refused")) },
+        )
+
+        assertPauseTimeoutKept(result)
+        assertThat(result.runtimeProof).isNull()
+    }
+
+    @Test
+    fun `a thread interruption during the history read propagates and keeps the interrupt flag set`() {
+        try {
+            assertThatThrownBy {
+                observePausedCaseWithHistory(
+                    ResponseCreator { throw ResourceAccessException("io", InterruptedIOException()) },
+                )
+            }.isInstanceOf(ResourceAccessException::class.java)
+
+            assertThat(Thread.currentThread().isInterrupted).isTrue()
+        } finally {
+            // do not leak the interruption into the next test of this thread
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `an InterruptedException during the history read is never swallowed`() {
+        assertThatThrownBy {
+            observePausedCaseWithHistory(ResponseCreator { throw InterruptedException("stop") })
+        }.isInstanceOf(InterruptedException::class.java)
+    }
+
+    private val persistedEventsJson = """[
+      {"id":"old","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2025-12-31T23:59:59Z"},
+      {"id":"base","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:00Z"},
+      {"id":"fresh-run","type":"CaseStatusEvent","status":"RUNNING","caseId":"case-1","timestamp":"2026-01-01T00:00:01Z"},
+      {"id":"think","type":"ThinkingEvent","caseId":"case-1","timestamp":"2026-01-01T00:00:01Z"},
+      {"id":"foreign","type":"CaseStatusEvent","status":"IDLE","caseId":"case-2","timestamp":"2026-01-01T00:00:02Z"},
+      {"id":"fresh-idle","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:03Z"}
+    ]"""
+
+    @Test
+    fun `persistedTurnEvents with a positioned baseline drops the covered, transient and foreign events`() {
+        val store = HighWaterMarkStore()
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl, checkpointStore = store)
+        store.setBaseline("case-1", "attempt-1", HighWaterMark("2026-01-01T00:00:00Z", "base"))
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        val events = adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1"))
+
+        assertThat(events?.map { it.eventId }).containsExactly("fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents falls back on a positioned baseline carried by the token`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        val events = adapter.persistedTurnEvents(
+            TurnToken("case-1", "attempt-1", HighWaterMark("2026-01-01T00:00:00Z", "base")),
+        )
+
+        assertThat(events?.map { it.eventId }).containsExactly("fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents without a positioned baseline is null and reads nothing`() {
+        val store = HighWaterMarkStore()
+        val builder = RestClient.builder()
+        // no expectation: any AgentOS call would fail the test
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl, checkpointStore = store)
+        store.setBaseline("case-1", "attempt-empty", HighWaterMark(null, null))
+
+        assertThat(adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1"))).isNull()
+        // an explicitly captured but empty baseline is not positioned either: no scope, no pause
+        assertThat(adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-empty"))).isNull()
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents lets a transport failure propagate for the caller to handle`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andRespond(withServerError())
+
+        assertThatThrownBy {
+            adapter.persistedTurnEvents(TurnToken("case-1", "attempt-1", HighWaterMark("2026-01-01T00:00:00Z", "base")))
+        }.isInstanceOf(org.springframework.web.client.RestClientException::class.java)
+        server.verify()
+    }
+
+    @Test
+    fun `continuation posts an authenticated plain message`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1/messages"))
+            .andExpect(header("X-External-User-Id", "actor-1"))
+            .andExpect(headerDoesNotExist("X-External-Context-Attempt-Id"))
+            .andExpect(jsonPath("$.content").value("Continue"))
+            .andExpect(jsonPath("$.answerToEventId").doesNotExist())
+            .andRespond(withSuccess("", MediaType.APPLICATION_JSON))
+
+        adapter.postContinuation("case-1", "Continue", "actor-1")
+
+        server.verify()
+    }
+
+    @Test
+    fun `continuation refuses a blank message or a blank actor before any call`() {
+        val (adapter, server) = build()
+
+        assertThatThrownBy { adapter.postContinuation("case-1", "  ", "actor-1") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { adapter.postContinuation("case-1", "Continue", " ") }
+            .isInstanceOf(IllegalArgumentException::class.java)
         server.verify()
     }
 

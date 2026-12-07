@@ -1,9 +1,19 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
-import { AgentQuestion, AllowedAction, GetActionsResponse, ParentRunDetail, WorkflowBlocker } from './models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionDecision,
+  GetActionsResponse,
+  ParentRunDetail,
+  WorkflowBlocker,
+} from './models'
 
 export type WorkflowState = 'active' | 'removed'
+
+/** Lifecycle status of a registered workflow definition. `DEPRECATED` means archived. */
+export type WorkflowDefinitionStatus = 'ACTIVE' | 'DEPRECATED'
 
 /** Normalized error surfaced by {@link FactoryApiService}. */
 export interface FactoryApiError {
@@ -83,7 +93,22 @@ export interface WorkflowDefinition {
   workflowType?: string
   version?: string
   definitionHash?: string
+  status?: WorkflowDefinitionStatus
+  /** Full authored definition, carried by the list endpoint; its optional `inputs` drive the launch form. */
+  definition?: FullWorkflowDefinition
   [key: string]: unknown
+}
+
+/** Type of a launch input declared by a workflow definition. */
+export type WorkflowInputType = 'text' | 'integer' | 'ticket'
+
+/** One launch input declared by a workflow definition (optional top-level `inputs`). */
+export interface WorkflowInputDefinition {
+  name: string
+  label: string
+  type: WorkflowInputType
+  required?: boolean
+  help?: string
 }
 
 export interface LegacyContract {
@@ -98,12 +123,14 @@ export interface LegacyContract {
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
+  /** Agent steps only: `return` replays an upstream step on an accepted agent NEEDS_RESEARCH, `block` parks it for a human. */
+  needsResearch?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
 }
 
 export interface FullWorkflowStep {
   id: string
   name: string
-  responsibility?: { kind?: string; name?: string }
+  responsibility?: { kind?: string; name?: string; model?: string }
   dependsOn?: string[]
   decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
   join?: string
@@ -124,7 +151,17 @@ export interface FullWorkflowDefinition {
   version?: string
   title?: string
   trustedExecution?: boolean
+  /**
+   * Launch inputs of the definition. Absent means the legacy contract (one optional free-text `ticket`); an empty
+   * array means the definition accepts no input.
+   */
+  inputs?: WorkflowInputDefinition[]
   steps?: FullWorkflowStep[]
+  /**
+   * Read-only registry status attached from the backend wrapper. Never part of an authored payload, so it is
+   * stripped before any save. Absent means the definition is active.
+   */
+  registryStatus?: WorkflowDefinitionStatus
   [key: string]: unknown
 }
 
@@ -189,7 +226,7 @@ export interface CreateWorkflowRunRequest {
   definitionHash?: string
   title?: string
   initialRequest?: string
-  parameters?: { ticket?: string }
+  parameters?: Record<string, string | number>
 }
 
 /** Honest durable creation/submission result returned by Factory. */
@@ -203,6 +240,36 @@ export interface CreateWorkflowRunResponse {
   submissionStatus: string
   status: string
   revision: number
+}
+
+export interface RelaunchWorkflowRunRequest {
+  namespaceId: string
+  title?: string
+  initialRequest?: string
+}
+export interface RelaunchWorkflowRunResponse extends CreateWorkflowRunResponse {
+  sourceWorkflowId: string
+  namespaceId: string
+}
+
+export interface CorrectionDecisionRequest {
+  namespaceId: string
+  interactionId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
+
+export interface CorrectionDecisionResponse {
+  workflowId: string
+  interactionId: string
+  decision: CorrectionDecision
+  evidenceId: string
+  revision: number
+  status: string
+  idempotent: boolean
+  submissionId?: string
+  queued?: boolean
 }
 
 /** Body of a governed research-resumption command. */
@@ -223,6 +290,30 @@ export interface ResearchResumptionResponse {
   queued: boolean
 }
 
+/**
+ * Body of a governed agent-continuation command. `pauseEventId` and `expectedRevision` come from the backend
+ * `continue_agent` allowed action. `message` is optional (the backend defaults to "Continue", 2000 characters max).
+ */
+export interface ContinueAgentRequest {
+  namespaceId: string
+  pauseEventId: string
+  expectedRevision: number
+  message?: string
+}
+
+/**
+ * Answer of an agent continuation: 202 `accepted`, or 200 for an idempotent replay (`accepted`) or a pause that was
+ * already continued (`already_continued`).
+ */
+export interface ContinueAgentResponse {
+  workflowId: string
+  stepId: string
+  attemptId: string
+  pauseEventId: string
+  status: string
+  idempotent: boolean
+}
+
 /** Body of a governed failed-step retry command. `additionalContext` is optional (0 to 4000 characters). */
 export interface FailedStepRetryRequest {
   namespaceId: string
@@ -234,13 +325,25 @@ export interface FailedStepRetryRequest {
 export interface FailedStepRetryResponse {
   workflowId: string
   stepId: string
-  attemptId: string
-  previousAttemptId: string
-  attemptNumber: number
+  stepKind?: 'agent' | 'code'
+  previousFailureCode?: string
+  attemptId?: string
+  previousAttemptId?: string
+  attemptNumber?: number
   revision: number
   idempotent: boolean
   submissionId: string
   queued: boolean
+  executionId?: string
+}
+
+export interface SubCaseRetryResponse extends FailedStepRetryResponse {
+  attemptId: string
+  previousAttemptId: string
+  attemptNumber: number
+  caseId: string
+  previousCaseId: string
+  rootCaseId: string
 }
 
 /** @deprecated Compatibility request for callers still using the old start route. */
@@ -469,6 +572,21 @@ export class FactoryApiService {
     )
   }
 
+  relaunchWorkflowRun(
+    workflowId: string,
+    payload: RelaunchWorkflowRunRequest,
+    idempotencyKey: string
+  ): Observable<RelaunchWorkflowRunResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<RelaunchWorkflowRunResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/relaunch`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /**
    * POST `/api/factory/workflows/:id/interactions/:interactionId/reply`.
    * `actionId` and `expectedRevision` come from the backend `reply` allowed
@@ -534,6 +652,21 @@ export class FactoryApiService {
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
   }
 
+  decideCorrection(
+    workflowId: string,
+    payload: CorrectionDecisionRequest,
+    idempotencyKey: string
+  ): Observable<CorrectionDecisionResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<CorrectionDecisionResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/correction-decisions`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /**
    * POST `/api/factory/workflows/:workflowId/steps/:stepId/research-resumptions`.
    * Starts a new attempt of the same step after the operator supplies information
@@ -577,6 +710,44 @@ export class FactoryApiService {
     )
   }
 
+  /** Reruns a context-overflow failure in a fresh sub-case of the same root. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    stepId: string,
+    payload: FailedStepRetryRequest,
+    idempotencyKey: string
+  ): Observable<SubCaseRetryResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<SubCaseRetryResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/sub-case-retries`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
+  /**
+   * POST `/api/factory/workflows/:workflowId/steps/:stepId/agent-continuations`.
+   * Posts one "Continue" to an agent paused on its iteration limit. The idempotency key is caller-owned so an
+   * ambiguous transport failure can be retried without a second message to the agent.
+   */
+  continueAgent(
+    workflowId: string,
+    stepId: string,
+    payload: ContinueAgentRequest,
+    idempotencyKey: string
+  ): Observable<ContinueAgentResponse> {
+    const namespaceId = requireNamespaceId(payload.namespaceId)
+    return this.post<ContinueAgentResponse>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/agent-continuations`,
+      { ...payload, namespaceId },
+      namespaceId,
+      undefined,
+      idempotencyKey
+    )
+  }
+
   /** POST `/api/factory/workflows/:id/attempts/:attemptId/cancel`. */
   cancelAttempt(
     workflowId: string,
@@ -612,6 +783,23 @@ export class FactoryApiService {
   /** DELETE `/api/factory/workflows/:id` — soft-removes a workflow. */
   removeWorkflow(workflowId: string, namespaceId?: string): Observable<unknown> {
     return this.delete<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}`, namespaceId)
+  }
+
+  /**
+   * PUT `/api/factory/workflows/:id/title` — renames a run (display title only; the governed instance is untouched).
+   * The new name is read back through `projection.title` of every snapshot.
+   */
+  renameWorkflow(
+    workflowId: string,
+    title: string,
+    namespaceId: string
+  ): Observable<{ workflowId: string; namespaceId: string; title: string }> {
+    const namespace = requireNamespaceId(namespaceId)
+    return this.put<{ workflowId: string; namespaceId: string; title: string }>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/title`,
+      { namespaceId: namespace, title },
+      namespace
+    )
   }
 
   /** POST `/api/factory/workflows/:id/restore` — restores a removed workflow. */
@@ -693,9 +881,16 @@ export class FactoryApiService {
     )
   }
 
-  /** GET `/api/factory/workflow-definitions[?namespaceId=…]`. */
-  getWorkflowDefinitions(namespaceId?: string): Observable<unknown> {
-    return this.request<unknown>('/api/factory/workflow-definitions', {}, namespaceId)
+  /**
+   * GET `/api/factory/workflow-definitions[?includeDeprecated=true][&namespaceId=…]`. Archived definitions are
+   * excluded by the backend unless `includeDeprecated` is true.
+   */
+  getWorkflowDefinitions(namespaceId?: string, includeDeprecated = false): Observable<unknown> {
+    return this.request<unknown>(
+      '/api/factory/workflow-definitions',
+      includeDeprecated ? { includeDeprecated: 'true' } : {},
+      namespaceId
+    )
   }
 
   /**
@@ -813,12 +1008,18 @@ export class FactoryApiService {
     )
   }
 
-  /** Issue a PUT request and unwrap the response. Mirrors {@link post} without the namespace scoping. */
-  private put<T>(path: string, body: unknown): Observable<T> {
-    const headers = new HttpHeaders()
+  /** Issue a PUT request and unwrap the response. Mirrors {@link post}; the namespace scoping is optional. */
+  private put<T>(path: string, body: unknown, namespaceId?: string): Observable<T> {
+    let params = new HttpParams()
+    let headers = new HttpHeaders()
       .set('X-Correlation-Id', generateCorrelationId())
       .set('Content-Type', 'application/json')
-    return this.http.put<unknown>(path, body, { headers }).pipe(
+    const namespace = namespaceId?.trim()
+    if (namespace) {
+      headers = headers.set('X-Namespace-Id', namespace)
+      params = params.set('namespaceId', namespace)
+    }
+    return this.http.put<unknown>(path, body, { params, headers }).pipe(
       map((payload) => (isEnvelope(payload) ? (payload.data as T) : (payload as T))),
       catchError((error: unknown) => throwError(() => normalizeError(error)))
     )
@@ -926,11 +1127,15 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
     const response = normalized as {
       definition: FullWorkflowDefinition
       legacyContracts?: Record<string, LegacyContract>
+      status?: unknown
     }
     const definition = response.definition
     if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
+    const registryStatus =
+      response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
     return {
       ...definition,
+      ...(registryStatus ? { registryStatus } : {}),
       steps: Array.isArray(definition.steps)
         ? definition.steps.map((step) => {
             const legacyContract = response.legacyContracts?.[step.id]

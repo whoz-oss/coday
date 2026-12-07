@@ -14,6 +14,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -97,6 +98,7 @@ class CaseEventNodeMapper(
             // storeEvent() in CaseServiceImpl skips TransientCaseEvent instances, so this
             // branch is a programming-error guard rather than a reachable path.
             is CaseUpdatedEvent -> error("CaseUpdatedEvent is transient and must not be persisted")
+            is MessageDeletedEvent -> error("MessageDeletedEvent is transient and must not be persisted")
         }
 
     fun withRemoved(
@@ -146,6 +148,8 @@ class CaseEventNodeMapper(
                     node.modified,
                     node.modifiedBy,
                     removed,
+                    node.errorCode,
+                    node.httpStatus,
                 )
             }
 
@@ -246,6 +250,10 @@ class CaseEventNodeMapper(
                     node.toolName,
                     node.args,
                     node.enrichmentPhasesJson,
+                    node.roundId,
+                    node.roundText,
+                    node.providerCallId,
+                    node.agentId,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -444,6 +452,8 @@ class CaseEventNodeMapper(
             caseId = UUID.fromString(n.caseId),
             timestamp = n.timestamp,
             message = n.message,
+            errorCode = n.errorCode,
+            httpStatus = n.httpStatus,
         )
 
     private fun toDomain(n: AgentSelectedEventNode) =
@@ -524,6 +534,10 @@ class CaseEventNodeMapper(
             toolName = n.toolName,
             args = n.args,
             enrichmentPhases = n.enrichmentPhasesJson?.let { serializer.deserializeEnrichmentPhases(it) },
+            roundId = n.roundId,
+            roundText = n.roundText,
+            providerCallId = n.providerCallId,
+            agentId = n.agentId?.let(UUID::fromString),
         )
 
     private fun toDomain(n: ToolResponseEventNode) =
@@ -687,6 +701,8 @@ class CaseEventNodeMapper(
             modified = e.metadata.modified,
             modifiedBy = e.metadata.modifiedBy,
             removed = e.metadata.removed.takeIf { it },
+            errorCode = e.errorCode,
+            httpStatus = e.httpStatus,
         )
 
     private fun fromDomain(e: AgentSelectedEvent) =
@@ -782,6 +798,10 @@ class CaseEventNodeMapper(
             toolName = e.toolName,
             args = e.args,
             enrichmentPhasesJson = e.enrichmentPhases?.let { serializer.serializeEnrichmentPhases(it) },
+            roundId = e.roundId,
+            roundText = e.roundText,
+            providerCallId = e.providerCallId,
+            agentId = e.agentId?.toString(),
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

@@ -64,7 +64,7 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
         val mockChatClient = mockk<ChatClient>(relaxed = true)
         val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
         every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
-        every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(any<List<ToolCallback>>()).stream() } returns mockStreamSpec
+        every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(any<List<ToolCallback>>()).toolContext(any()).stream() } returns mockStreamSpec
         every { mockStreamSpec.chatResponse() } returns Flux.error(error)
         return mockChatClient
     }
@@ -115,7 +115,9 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
         // Must emit ErrorEvent (not WarnEvent) so the case lifecycle terminates correctly
         val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
         errorEvent shouldNotBe null
-        errorEvent!!.message shouldContain "AI provider"
+        errorEvent!!.errorCode shouldBe "PROVIDER_CLIENT_ERROR"
+        errorEvent.httpStatus shouldBe 400
+        errorEvent.message shouldContain "AI provider"
         errorEvent.message shouldContain "400 BAD_REQUEST"
         errorEvent.message shouldNotContain body
         errorEvent.message shouldNotContain "tools.9.custom.name"
@@ -184,6 +186,8 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
         val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
         errorEvent shouldNotBe null
         errorEvent!!.message shouldContain "AI provider"
+        errorEvent.errorCode shouldBe "PROVIDER_SERVER_ERROR"
+        errorEvent.httpStatus shouldBe 503
         errorEvent.message shouldContain "transient error"
         errorEvent.message shouldContain "503 SERVICE_UNAVAILABLE"
         errorEvent.message shouldNotContain body

@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   HostListener,
+  computed,
   effect,
   inject,
   signal,
@@ -55,6 +56,8 @@ export class WorkflowDetailPageComponent {
   private readonly destroyRef = inject(DestroyRef)
   protected readonly deleting = signal(false)
   protected readonly deleteError = signal<string | null>(null)
+  /** True when the registry marks this version archived (`DEPRECATED`): read-only, unavailable for new runs. */
+  protected readonly archived = computed(() => this.state.definition()?.registryStatus === 'DEPRECATED')
 
   protected deleteWorkflow(): void {
     const definition = this.state.definition()
@@ -66,8 +69,8 @@ export class WorkflowDetailPageComponent {
       title: 'Delete workflow',
       detail: `${definition.title || workflowType} · ${workflowType}@${version}`,
       message:
-        'Permanently delete this registered version? It will no longer be available for new runs. Runs are not deleted or changed. Deletion is refused if any active or historical run pins this version, including archived or purged runs.',
-      confirmLabel: 'Delete workflow',
+        'Archive this registered version? It will be hidden from the Workflows list by default and can no longer be selected for new runs. Existing runs, including completed, failed, cancelled and destroyed ones, are not deleted or changed and stay readable. Archiving is refused while an active workflow uses this version or an active parent Run may use it from its frozen catalog. To use it again, edit it and save a new version.',
+      confirmLabel: 'Archive workflow',
       destructive: true,
     }
     this.dialog
@@ -110,6 +113,12 @@ export class WorkflowDetailPageComponent {
   }
   protected readonly backLink = ['/workflows']
   protected readonly formatJson = formatJson
+  protected readonly authoredDefinition = computed(() => {
+    const definition = this.state.definition()
+    if (!definition) return null
+    const { registryStatus: _registryStatus, ...authored } = definition
+    return { ...authored, steps: authored.steps?.map(({ legacyContract: _legacyContract, ...step }) => step) }
+  })
   protected readonly legacyAdoption = legacyAdoption
   protected readonly codeVerificationPreset = codeVerificationPreset
   protected readonly workflowType: string

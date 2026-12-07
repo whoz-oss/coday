@@ -62,7 +62,7 @@ data class HttpApiConfig(
  * @property url https URL of the document, fetched and refreshed every [refreshMinutes].
  * @property inline The document text itself (JSON or YAML).
  * @property file Absolute path of a `.json`, `.yaml` or `.yml` document on the service host, reloaded when the
- *   file changes. The service substitutes `{{NAMESPACE_CONFIG_PATH}}` in filesystem configs before parsing.
+ *   file changes. The service substitutes `{{NAMESPACE_CONFIG_PATH}}` at run time, in configs of every origin, before parsing.
  * @property refreshMinutes Re-fetch interval for a [url] document; 0 keeps the first fetched document until the
  *   service restarts or the config changes.
  * @property maxBytes Maximum accepted document size, at least [MIN_MAX_BYTES].

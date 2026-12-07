@@ -74,6 +74,23 @@ class CodayAgentSeederSpec :
                 )
         }
 
+        "delegates to the agents it can reach, and its instructions send wide searches to Searcher" {
+            val f = Fixture()
+            f.ownsNothing()
+            val created = slot<AgentConfig>()
+            every { f.agents.create(capture(created)) } answers { created.captured }
+
+            f.seeder.ensureIn(namespaceId)
+
+            created.captured.subAgents shouldBe listOf("*")
+            val instructions = created.captured.instructions!!
+            instructions shouldContain "DELEGATE__delegate"
+            instructions shouldContain "`Searcher`"
+            instructions shouldContain "stands alone"
+            instructions shouldContain "Do not hand over the understanding"
+            instructions shouldContain "tell the user that something was changed, check it"
+        }
+
         "the contract names stay stable" {
             CodayAgentSeeder.AGENT_NAME shouldBe "Coday"
             ConfigAgentIntegration.TYPE shouldBe "AGENTOS_CONFIG"
@@ -96,6 +113,20 @@ class CodayAgentSeederSpec :
             instructions shouldContain "AI_PROVIDER"
             instructions shouldContain "personal scope"
             instructions shouldContain "namespace-exchange"
+        }
+
+        "ships instructions that explain agent vs skill: a skill brings no integration and shared methods go in skills" {
+            val f = Fixture()
+            f.ownsNothing()
+            val created = slot<AgentConfig>()
+            every { f.agents.create(capture(created)) } answers { created.captured }
+
+            f.seeder.ensureIn(namespaceId)
+
+            val instructions = created.captured.instructions!!
+            instructions shouldContain "Agent or skill?"
+            instructions shouldContain "no integration, tool or credential of its own"
+            instructions shouldContain "several agents"
         }
 
         "declares existence, not content: an agent the namespace already owns is returned untouched" {

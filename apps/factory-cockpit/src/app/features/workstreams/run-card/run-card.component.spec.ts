@@ -7,6 +7,7 @@ import { RunCardComponent } from './run-card.component'
 import { of } from 'rxjs'
 
 const run: FactoryRun = {
+  governed: true,
   id: 'wf-1',
   title: 'wf-1',
   project: 'ns-1',
@@ -101,6 +102,20 @@ describe('RunCardComponent', () => {
     expect(host.textContent).toContain('ABC-1')
     expect(host.textContent).toContain('adw_simple_sdlc')
     expect(host.textContent).toContain('$1.5000')
+  })
+
+  it('shows the exhausted budget in place of the reply notice', async () => {
+    await setup()
+    const host = render({
+      ...run,
+      run: {
+        ...run.run!,
+        waitingHuman: true,
+        correctionExhausted: { cycleNumber: 2, maxCycles: 2, triggeringStepId: 'review' },
+      },
+    })
+    expect(host.textContent).toContain('Budget exhausted (2/2)')
+    expect(host.textContent).not.toContain('Waiting for reply')
   })
 
   it('renders the failure reason of a pre-check refused run only when one is set', async () => {
@@ -203,6 +218,19 @@ describe('RunCardComponent', () => {
       const link = host.querySelector<HTMLAnchorElement>('a[href*="agentos"][href*="case-7"]')
       expect(link?.getAttribute('href')).toBe('/agentos/home?case=case-7')
     })
+  })
+
+  it('offers relaunch only on standalone active cards and keeps Remove last', async () => {
+    await setup()
+    const actions: string[] = []
+    fixture.componentInstance.action.subscribe((action) => actions.push(action))
+    const host = render()
+    host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
+    expect(actions).toEqual(['relaunch'])
+    expect(host.querySelector('.actions .sf-spacer')?.nextElementSibling?.textContent).toContain('Remove')
+    expect(render({ ...run, governed: false }).querySelector('[data-run-relaunch]')).toBeNull()
+    expect(render({ ...run, parentRunId: 'parent' }).querySelector('[data-run-relaunch]')).toBeNull()
+    expect(render({ ...run, status: 'destroyed' }).querySelector('[data-run-relaunch]')).toBeNull()
   })
 
   describe('lifecycle actions', () => {

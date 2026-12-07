@@ -1,6 +1,33 @@
 import type { BrowserWindow as BrowserWindowType, IpcMainInvokeEvent } from 'electron'
 import { log } from './logger'
 
+/**
+ * Position of the macOS traffic lights (close / minimise / zoom) in the frameless main window.
+ * The desktop stylesheet (apps/desktop/src/desktop.css) reserves room for them: if you change this,
+ * change the insets there too.
+ */
+export const TRAFFIC_LIGHT_POSITION = { x: 14, y: 13 }
+
+export interface MainWindowChrome {
+  /** Extra BrowserWindow options merged into the main window options. */
+  windowOptions: { titleBarStyle?: 'hidden'; trafficLightPosition?: { x: number; y: number } }
+  /** Classes the app adds to document.body on every load (the CSS hooks of desktop.css). */
+  bodyClasses: string[]
+}
+
+/**
+ * Decide the window chrome. Frameless only on macOS: other platforms keep their native frame.
+ */
+export function mainWindowChrome(platform: NodeJS.Platform, frameless: boolean): MainWindowChrome {
+  if (frameless && platform === 'darwin') {
+    return {
+      windowOptions: { titleBarStyle: 'hidden', trafficLightPosition: TRAFFIC_LIGHT_POSITION },
+      bodyClasses: ['desktop', 'desktop-frameless'],
+    }
+  }
+  return { windowOptions: {}, bodyClasses: ['desktop'] }
+}
+
 export interface MainWindowConfig {
   BrowserWindow: typeof import('electron').BrowserWindow
   ipcMain: typeof import('electron').ipcMain
@@ -8,6 +35,8 @@ export interface MainWindowConfig {
   iconPath: string
   preloadPath: string
   title: string
+  /** Hide the native title bar on macOS, see `mainWindowChrome`. Default false. */
+  frameless?: boolean
   /** Optional hook called after the window is created (e.g. for CSS injection) */
   onWindowCreated?: (win: BrowserWindowType) => void
 }
@@ -54,6 +83,7 @@ export function createMainWindow(
   const { BrowserWindow, serverUrl, iconPath, preloadPath, title, onWindowCreated } = config
 
   // Size the window to ~85% of the available work area, with sensible min/max bounds
+  const chrome = mainWindowChrome(process.platform, !!config.frameless)
   const { screen } = require('electron') as typeof import('electron')
   const { width: screenW, height: screenH } = screen.getPrimaryDisplay().workAreaSize
   const winWidth = Math.min(Math.max(Math.round(screenW * 0.85), 1024), 1800)
@@ -71,6 +101,7 @@ export function createMainWindow(
       webSecurity: true,
     },
     title,
+    ...chrome.windowOptions,
     show: false,
   })
 

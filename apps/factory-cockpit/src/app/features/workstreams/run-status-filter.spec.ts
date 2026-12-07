@@ -4,6 +4,7 @@ import { runStatusKey } from './run-status-filter'
 function run(status: FactoryRun['status'], cardState?: NonNullable<FactoryRun['run']>['cardState']): FactoryRun {
   return {
     id: 'wf-1',
+    governed: true,
     title: 'Run',
     project: 'ns',
     status,
