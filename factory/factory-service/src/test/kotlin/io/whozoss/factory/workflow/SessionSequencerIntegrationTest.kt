@@ -844,6 +844,25 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `remote binding permission follows effective verification rather than declared name`() {
+        listOf("github-pr-checks" to "build", "build" to "github-pr-checks").forEachIndexed { index, (declared, effective) ->
+            val workflowId = "wf-remote-override-$index"
+            startSession(workflowId, workflowId, listOf(stepJson("verify", "code", declared, emptyList())))
+            val capability = mockk<CapabilityExecutionService>()
+            every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } returns effective
+            every { capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns
+                CapabilityExecution(CapabilityOutcome.CodeRefused("verify", effective, "test", "test"))
+            val resolver = mockk<io.whozoss.factory.workspace.RunWorktreeResolver>()
+            val permissions = mutableListOf<Boolean>()
+            every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), capture(permissions)) } returns
+                io.whozoss.factory.workspace.CodeWorkspaceBinding(repoRoot, "test", workflowId)
+            SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
+                runWorktreeResolver = resolver).runSession(scope, namespace, workflowId, repoRoot)
+            assertThat(permissions).containsExactly(effective == "github-pr-checks")
+        }
+    }
+
+    @Test
     fun `missing manifest refusal is durable and terminal replay does not inspect it again`() {
         val workflowId = "wf-missing-manifest-durable"
         startSession("missing-manifest-durable", workflowId, listOf(stepJson("build", "code", "build", emptyList())))
