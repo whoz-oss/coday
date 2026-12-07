@@ -9,6 +9,7 @@ import {
   input,
   model,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
@@ -42,6 +43,7 @@ import { CaseMemberStateService } from '../../services/case-member-state.service
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import { EffectiveSettingsQuery, EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
@@ -198,6 +200,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   let showUsage: WritableSignal<boolean>
   let setShowUsage: jest.Mock
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
+  /** The query the chat asked the effective settings to follow: the stand-in keeps it for the tests to read. */
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -287,6 +291,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
         { provide: AiModelStateService, useValue: aiModels },
+        {
+          provide: EffectiveSettingsStateService,
+          useValue: {
+            follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+              effectiveQuery = query
+              return signal(null)
+            }),
+          },
+        },
         { provide: CaseMemberStateService, useValue: memberState },
         {
           provide: VoiceMessageControllerService,
@@ -2418,6 +2431,132 @@ describe('CaseChatComponent — submit with attachments', () => {
       } finally {
         ref.destroy()
       }
+    })
+  })
+
+  describe('model and effort of the next message', () => {
+    const loadCase = (extra: Partial<Case> = {}): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', ...extra } as Case])
+    }
+    const selected = (id: string, agentName: string) =>
+      ({
+        id,
+        type: 'AgentSelectedEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T00:00:00Z',
+        agentId: `agent-${agentName}`,
+        agentName,
+      }) as unknown as import('@whoz-oss/agentos-api-client').CaseEvent
+
+    it('asks nothing while the case is not in the loaded list', () => {
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toBeNull()
+      ref.destroy()
+    })
+
+    it('asks for the namespace default agent in a new case, with the choices of the case', () => {
+      loadCase({ modelName: 'BIG', reasoningEffort: ReasoningEffort.HIGH })
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: 'BIG',
+        reasoningEffort: ReasoningEffort.HIGH,
+      })
+      ref.destroy()
+    })
+
+    it('sends no model nor effort when the case chose none', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: null,
+        reasoningEffort: null,
+      })
+      ref.destroy()
+    })
+
+    it('follows the agent of the last agent selection of the conversation', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      ref.instance['events'].set([selected('s-1', 'Archay'), selected('s-2', 'Sway')])
+
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows an agent typed with a leading @mention before the last selection', () => {
+      loadCase()
+      const ref = makeComponent()
+      ref.instance['events'].set([selected('s-1', 'Sway')])
+
+      ref.instance['inputValue'].set('@Archay hello')
+      expect(effectiveQuery()?.agentName).toBe('Archay')
+
+      ref.instance['inputValue'].set('hello @Archay')
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows the case when its model or effort change', () => {
+      loadCase()
+      const ref = makeComponent()
+      expect(effectiveQuery()?.modelName).toBeNull()
+
+      loadCase({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+      expect(effectiveQuery()).toEqual(
+        expect.objectContaining({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+      )
+      ref.destroy()
+    })
+
+    describe('in a shared case', () => {
+      const members = (guest = false): MemberItem[] => [
+        { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+        { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ]
+      const sharedChat = (guest = false): ComponentRef<CaseChatComponent> => {
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(guest))
+        shareCase(ref, 2)
+        return ref
+      }
+
+      it('asks nothing while no agent is addressed', () => {
+        const ref = sharedChat()
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
+
+      it('asks for the agent addressed, ignoring the last selection', () => {
+        const ref = sharedChat()
+        ref.instance['events'].set([selected('s-1', 'Archay')])
+
+        ref.instance['inputValue'].set('@code')
+        ref.instance['onAgentSelected']({ name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig)
+
+        expect(effectiveQuery()?.agentName).toBe('code-review')
+        ref.destroy()
+      })
+
+      it('asks nothing for a guest, who addresses no agent', () => {
+        const ref = sharedChat(true)
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
     })
   })
 

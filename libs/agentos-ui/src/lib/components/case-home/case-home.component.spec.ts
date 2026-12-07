@@ -6,6 +6,7 @@ import {
   EnvironmentInjector,
   input,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
@@ -14,6 +15,7 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   CaseControllerService,
   CaseWorkspaceViewStatusEnum,
+  EffectiveSettings,
   ExchangeFileEntryScopeEnum,
   IntegrationTypeControllerService,
   NamespaceGitControllerService,
@@ -25,6 +27,7 @@ import { CaseStateService } from '../../services/case-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
+import { EffectiveSettingsQuery, EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
@@ -73,6 +76,9 @@ describe('CaseHomeComponent — first message with attachments', () => {
   let queryParams$: Subject<Record<string, string>>
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   let defaultAgents: { resolve: jest.Mock }
+  /** What the chip is told the server resolved, and the query the host asked it to follow. */
+  let effectiveResult: WritableSignal<EffectiveSettings | null>
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   let calls: string[]
   let voiceApi: { postVoiceMessage: jest.Mock; capabilityVoiceMessage: jest.Mock }
   const track = { stop: jest.fn() }
@@ -116,6 +122,13 @@ describe('CaseHomeComponent — first message with attachments', () => {
     }
     track.stop.mockClear()
     defaultAgents = { resolve: jest.fn().mockReturnValue(of(null)) }
+    effectiveResult = signal<EffectiveSettings | null>(null)
+    const effectiveSettingsState = {
+      follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+        effectiveQuery = query
+        return effectiveResult
+      }),
+    }
     voiceApi = {
       postVoiceMessage: jest.fn().mockImplementation(() => {
         calls.push('post-voice')
@@ -162,6 +175,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         { provide: IntegrationTypeControllerService, useValue: integrationTypes },
         { provide: AiModelStateService, useValue: aiModels },
         { provide: DefaultAgentStateService, useValue: defaultAgents },
+        { provide: EffectiveSettingsStateService, useValue: effectiveSettingsState },
         { provide: Router, useValue: router },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParams: { ns: 'ns-1' } }, queryParams: queryParams$ } },
         { provide: ExchangeStateService, useValue: exchangeState },
@@ -1180,6 +1194,42 @@ describe('CaseHomeComponent — first message with attachments', () => {
         ref.changeDetectorRef.detectChanges()
 
         expect(chipText(host)).toBe('xhigh · BIG')
+        ref.destroy()
+      })
+
+      it('asks the server for the settings of the default agent with the held choices, and follows them', async () => {
+        const { ref } = render()
+        expect(effectiveQuery()).toEqual({ namespaceId: 'ns-1', modelName: null, reasoningEffort: null })
+
+        await submitText(ref, '/model BIG')
+        await submitText(ref, '/effort high')
+
+        expect(effectiveQuery()).toEqual({
+          namespaceId: 'ns-1',
+          modelName: 'BIG',
+          reasoningEffort: ReasoningEffort.HIGH,
+        })
+        expect(effectiveQuery()).not.toHaveProperty('agentName')
+        ref.destroy()
+      })
+
+      it('follows the namespace when the composer switches', () => {
+        const { ref } = render()
+
+        queryParams$.next({ ns: 'ns-2' })
+
+        expect(effectiveQuery()?.namespaceId).toBe('ns-2')
+        ref.destroy()
+      })
+
+      it('shows the effective model and effort of the default agent instead of the agent default', () => {
+        const { ref, host } = render()
+
+        effectiveResult.set({ agentName: 'Archay', apiModelName: 'claude-opus-4-5', effortApplies: true })
+        ref.changeDetectorRef.detectChanges()
+
+        expect(chipText(host)).toBe('auto · claude-opus-4-5')
+        expect(chip(host).title).toContain('Archay')
         ref.destroy()
       })
 

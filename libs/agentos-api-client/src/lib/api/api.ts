@@ -46,6 +46,8 @@ export * from './namespace-controller.service'
 import { NamespaceControllerService } from './namespace-controller.service'
 export * from './namespace-default-agent-controller.service'
 import { NamespaceDefaultAgentControllerService } from './namespace-default-agent-controller.service'
+export * from './namespace-effective-settings-controller.service'
+import { NamespaceEffectiveSettingsControllerService } from './namespace-effective-settings-controller.service'
 export * from './namespace-git-controller.service'
 import { NamespaceGitControllerService } from './namespace-git-controller.service'
 export * from './namespace-membership-controller.service'
@@ -107,6 +109,7 @@ export const APIS = [
   IntegrationTypeControllerService,
   NamespaceControllerService,
   NamespaceDefaultAgentControllerService,
+  NamespaceEffectiveSettingsControllerService,
   NamespaceGitControllerService,
   NamespaceMembershipControllerService,
   NamespacePermissionEndpointsService,

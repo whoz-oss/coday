@@ -95,6 +95,7 @@ import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 import { parseBtwCommand } from '../composer-autocomplete/btw-command'
@@ -307,6 +308,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly caseState = inject(CaseStateService)
   private readonly oauthService = inject(OAuthAgentosService)
   private readonly aiModels = inject(AiModelStateService)
+  private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
   private readonly userState = inject(UserStateService)
   private readonly memberState = inject(CaseMemberStateService)
   private readonly agentRoom = inject(CaseAgentRoomStateService)
@@ -2387,6 +2389,41 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** Why the model and effort chip is inert while it awaits an agent; null for a guest, who cannot address one. */
   protected readonly settingsHint = computed(() =>
     this.settingsAwaitAgent() && !this.isGuest() ? 'Address an agent with @ to change its model or effort' : null
+  )
+
+  /** The agent of the last agent selection of the conversation, which a message without mention reaches in a solo case. */
+  private readonly lastSelectedAgent = computed(
+    () =>
+      this.effectiveEvents().findLast((event): event is AgentSelectedEvent => event.type === 'AgentSelectedEvent')
+        ?.agentName ?? null
+  )
+
+  /**
+   * The agent the next message reaches, in the order of the server (`CaseServiceImpl.selectAgent`): in a room or for a
+   * guest the agent addressed, else the one a typed leading `@mention` names, else the last one selected; null when
+   * none is known, which the server reads as the namespace default agent.
+   */
+  private readonly nextAgentName = computed(() =>
+    this.roomChat() || this.isGuest()
+      ? this.addressedAgent()
+      : (leadingMentionOf(this.inputValue()) ?? this.lastSelectedAgent())
+  )
+
+  /**
+   * The model and the effort the next message will run with, as the server resolves them for that agent and the choices
+   * of the case; null while unknown, and where the chip is inert (a shared case waiting for an agent, a guest).
+   */
+  protected readonly effectiveSettings = this.effectiveSettingsState.follow(
+    computed(() => {
+      const activeCase = this.activeCase()
+      if (!activeCase || this.settingsAwaitAgent() || this.isGuest()) return null
+      return {
+        namespaceId: this.namespaceId,
+        agentName: this.nextAgentName(),
+        modelName: activeCase.modelName ?? null,
+        reasoningEffort: activeCase.reasoningEffort ?? null,
+      }
+    })
   )
 
   protected closeEffortAutocomplete(): void {
