@@ -232,4 +232,31 @@ class AgentOsClientTest {
         assertTrue(client.agents("  ", "alice").isEmpty())
         assertTrue(requests.isEmpty())
     }
+
+    @Test
+    fun `recurrence maps everyMinutes to AgentOS unit and interval`() {
+        assertEquals("MINUTE" to 15, AgentOsClient.toAgentOsRecurrence(15))
+        assertEquals("MINUTE" to 59, AgentOsClient.toAgentOsRecurrence(59))
+        assertEquals("HOUR" to 1, AgentOsClient.toAgentOsRecurrence(60))
+        assertEquals("HOUR" to 12, AgentOsClient.toAgentOsRecurrence(720))
+        assertEquals("DAY" to 1, AgentOsClient.toAgentOsRecurrence(1440))
+        assertFailsWith<IllegalArgumentException> { AgentOsClient.toAgentOsRecurrence(0) }
+        assertFailsWith<IllegalArgumentException> { AgentOsClient.toAgentOsRecurrence(90) }
+        assertFailsWith<IllegalArgumentException> { AgentOsClient.toAgentOsRecurrence(1441) }
+
+        reply = { call ->
+            when (call) {
+                "GET /api/users/me" -> me
+                "POST /api/scheduled-prompts/search" -> 200 to emptyList<Any>()
+                "POST /api/scheduled-prompts" -> 201 to mapOf("id" to "sp-1")
+                else -> 404 to null
+            }
+        }
+        client.upsert(watch, enabled = true)
+        val rec = requests.single { it.first == "POST /api/scheduled-prompts" }.second!!.path("recurrence")
+        assertEquals("MINUTE", rec.path("unit").asText())
+        assertEquals(15, rec.path("interval").asInt())
+        assertTrue(rec.path("every").isMissingNode)
+    }
 }
+

@@ -9126,12 +9126,6 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
-        every:
-          type:
-          - integer
-          - "null"
-          format: int32
-          description: Interval length for MINUTE and HOUR units
         interval:
           type: integer
           format: int32
@@ -10080,3 +10074,4 @@ components:
           type: string
           description: "Optional guidance of the person giving the floor, appended\
             \ to the message that invites the agent."
+

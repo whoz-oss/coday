@@ -27,11 +27,6 @@ import java.time.temporal.TemporalAdjusters
  * - Fires every week on the same day-of-week as `startDate`.
  * - If [Recurrence.days] is non-empty, fires on those specific days of the week instead.
  *
- * **MINUTE / HOUR** (interval units):
- * - Fires every [Recurrence.every] minutes / hours on a grid anchored at `startDate@timeUtc`
- *   (slot = anchor + k × step, k >= 0).
- * - If [Recurrence.days] is non-empty, only the slots falling on those days of the week fire.
- *
  * **MONTH**:
  * - Fires every month on the same day-of-month as `startDate`.
  * - If the target month is shorter than `startDate.dayOfMonth`, the last day of that month is used.
@@ -40,7 +35,7 @@ import java.time.temporal.TemporalAdjusters
  * **MINUTE / HOUR / DAY** (fixed periods):
  * - Slots are `anchor + k * interval * unit` for `k >= 0`, where `anchor = startDate@timeUtc`.
  * - Computed in O(1) (no loop), in UTC wall-clock arithmetic: a DAY is exactly 86 400 s.
- * - [Recurrence.days] is ignored.
+ * - If [Recurrence.days] is non-empty, only slots falling on those days of the week fire.
  *
  * The calculator is **pure** (no side effects beyond reading [clock]). [clock] is injected as a
  * Spring bean (see `ClockConfiguration`) so production code gets `Clock.systemUTC()` while tests
@@ -85,68 +80,34 @@ class NextRunCalculatorService(
      */
     private fun computeFixedPeriod(candidate: LocalDateTime, recurrence: Recurrence, planning: Planning): LocalDateTime {
         val anchor = planning.startDate.atTime(recurrence.timeUtc)
-        return when {
-            !candidate.isAfter(anchor) -> anchor
-            else -> {
-                val unitSeconds =
-                    when (recurrence.unit) {
-                        SchedulerUnit.MINUTE -> 60L
-                        SchedulerUnit.HOUR -> 3_600L
-                        SchedulerUnit.DAY -> 86_400L
-                        else -> error("Not a fixed-period unit: ${recurrence.unit}")
-                    }
-                val periodSeconds = unitSeconds * recurrence.interval.coerceAtLeast(1)
-                val elapsed = Duration.between(anchor, candidate)
+        val unitSeconds =
+            when (recurrence.unit) {
+                SchedulerUnit.MINUTE -> 60L
+                SchedulerUnit.HOUR -> 3_600L
+                SchedulerUnit.DAY -> 86_400L
+                else -> error("Not a fixed-period unit: ${recurrence.unit}")
+            }
+        val periodSeconds = unitSeconds * recurrence.interval.coerceAtLeast(1)
+
+        fun nextSlotAtOrAfter(from: LocalDateTime): LocalDateTime =
+            if (!from.isAfter(anchor)) {
+                anchor
+            } else {
+                val elapsed = Duration.between(anchor, from)
                 val elapsedSeconds = if (elapsed.nano > 0) elapsed.seconds + 1 else elapsed.seconds
                 val k = Math.floorDiv(elapsedSeconds + periodSeconds - 1, periodSeconds)
                 anchor.plusSeconds(k * periodSeconds)
             }
-        }
-    }
 
-    // -------------------------------------------------------------------------
-    // MINUTE / HOUR
-    // -------------------------------------------------------------------------
-
-    /**
-     * Interval units: the first grid slot `anchor + k × step` (k >= 0) at or after [candidate].
-     *
-     * Jumps straight to the right k by integer division (no per-slot loop, the gap between
-     * anchor and candidate is unbounded). With a day-of-week filter, a slot on an excluded day
-     * moves the search to the next midnight; at most [MAX_SEARCH_DAYS] days are searched.
-     */
-    private fun computeInterval(candidate: LocalDateTime, recurrence: Recurrence, planning: Planning): LocalDateTime {
-        val stepMinutes = intervalMinutes(recurrence)
-        val anchor = planning.startDate.atTime(recurrence.timeUtc)
         val allowedDays = recurrence.days.toSet()
-
         var from = if (candidate.isBefore(anchor)) anchor else candidate
+        if (allowedDays.isEmpty()) return nextSlotAtOrAfter(from)
         repeat(MAX_SEARCH_DAYS + 1) {
-            val slot = firstSlotAtOrAfter(anchor = anchor, stepMinutes = stepMinutes, from = from)
-            if (allowedDays.isEmpty() || slot.dayOfWeek in allowedDays) return slot
+            val slot = nextSlotAtOrAfter(from)
+            if (slot.dayOfWeek in allowedDays) return slot
             from = slot.toLocalDate().plusDays(1).atStartOfDay()
         }
-        // Fallback: unreachable with a non-empty days list (every day is reached within a week).
-        return firstSlotAtOrAfter(anchor = anchor, stepMinutes = stepMinutes, from = from)
-    }
-
-    private fun firstSlotAtOrAfter(anchor: LocalDateTime, stepMinutes: Long, from: LocalDateTime): LocalDateTime {
-        // Seconds, not minutes: `from` may carry seconds (nextAfter adds one) and must round up;
-        // a sub-second remainder rounds up to the next whole second for the same reason.
-        val fromSecond = if (from.nano > 0) from.withNano(0).plusSeconds(1) else from
-        val elapsedSeconds = ChronoUnit.SECONDS.between(anchor, fromSecond)
-        if (elapsedSeconds <= 0) return anchor
-        val stepSeconds = stepMinutes * 60
-        val steps = (elapsedSeconds + stepSeconds - 1) / stepSeconds
-        return anchor.plusMinutes(steps * stepMinutes)
-    }
-
-    private fun intervalMinutes(recurrence: Recurrence): Long {
-        val every = (recurrence.every ?: 1).coerceAtLeast(1).toLong()
-        return when (recurrence.unit) {
-            SchedulerUnit.HOUR -> every * 60
-            else -> every
-        }
+        return nextSlotAtOrAfter(from)
     }
 
     // -------------------------------------------------------------------------
@@ -304,3 +265,4 @@ class NextRunCalculatorService(
         private const val MAX_SEARCH_DAYS = 8
     }
 }
+

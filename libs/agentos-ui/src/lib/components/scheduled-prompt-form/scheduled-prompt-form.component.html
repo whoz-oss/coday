@@ -93,24 +93,6 @@
           </select>
         </ds-form-field>
 
-        @if (isInterval()) {
-          <div class="scheduled-prompt-form__field">
-            <label class="scheduled-prompt-form__label" for="sp-every"> Every <span aria-hidden="true">*</span> </label>
-            <input
-              id="sp-every"
-              class="scheduled-prompt-form__input scheduled-prompt-form__input--number"
-              [class.scheduled-prompt-form__input--invalid]="form.hasError('everyRequired') && everyControl.touched"
-              type="number"
-              min="1"
-              step="1"
-              [formControl]="everyControl"
-            />
-            @if (form.hasError('everyRequired') && everyControl.touched) {
-              <span class="scheduled-prompt-form__field-error">A whole number of at least 1 is required.</span>
-            }
-          </div>
-        }
-
         @if (showDayFilter()) {
           <ds-form-field
             label="Days of week"
@@ -153,7 +135,7 @@
         }
 
         <ds-form-field
-          [label]="isInterval() ? 'Start time (UTC)' : 'Time (UTC)'"
+          label="Time (UTC)"
           controlId="sp-time"
           required
           [hint]="timeHint()"

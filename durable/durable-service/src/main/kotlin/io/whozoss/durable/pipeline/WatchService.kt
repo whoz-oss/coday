@@ -315,7 +315,7 @@ class WatchService(
     private fun validate(input: WatchInput) {
         require(input.name.isNotBlank()) { "name is required" }
         require(input.namespaceId.isNotBlank()) { "namespaceId is required" }
-        require(input.schedule.everyMinutes in 1..1440) { "schedule.everyMinutes must be between 1 and 1440" }
+        io.whozoss.durable.agentos.AgentOsClient.toAgentOsRecurrence(input.schedule.everyMinutes)
         validateRules(input.rules)
         unsupportedActionReason(input.kind, input.actions.mode)?.let { throw IllegalArgumentException(it) }
         failureAnalysisInvalid(input.kind, input.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
@@ -424,3 +424,4 @@ class WatchService(
         fun dashboardId(input: String): String = DatadogLogsAdapter.dashboardId(input)
     }
 }
+

@@ -326,9 +326,10 @@ class AgentOsClient(
             put("name", scheduledName(watch))
             put("description", "${watch.origin?.kind?.name ?: "Source"} sweep of ${watch.origin?.title ?: watch.origin?.ref} (managed by coday-durable)")
             put("promptContent", sweepPrompt(watch))
+            val (unit, interval) = toAgentOsRecurrence(watch.schedule.everyMinutes)
             putObject("recurrence").apply {
-                put("unit", "MINUTE")
-                put("every", watch.schedule.everyMinutes)
+                put("unit", unit)
+                put("interval", interval)
                 put("timeUtc", "00:00")
                 putArray("days").apply { watch.schedule.days.forEach { add(it.name) } }
             }
@@ -360,5 +361,19 @@ class AgentOsClient(
             promptMapper.writeValueAsString(
                 mapOf("search" to mapOf("tool" to SWEEP_TOOL, "params" to mapOf("body" to mapOf("watchId" to watch.id)))),
             )
+
+        /**
+         * Maps coday-durable's `everyMinutes` (1..1440) onto AgentOS's fixed-period recurrence contract
+         * (`MINUTE` 1..59, `HOUR` 1..23, `DAY` 1..31).
+         */
+        fun toAgentOsRecurrence(everyMinutes: Int): Pair<String, Int> = when {
+            everyMinutes in 1..59 -> "MINUTE" to everyMinutes
+            everyMinutes == 1440 -> "DAY" to 1
+            everyMinutes % 60 == 0 && everyMinutes / 60 in 1..23 -> "HOUR" to (everyMinutes / 60)
+            else -> throw IllegalArgumentException(
+                "schedule.everyMinutes ($everyMinutes) must be 1..59, a multiple of 60 up to 1380 (1..23h), or 1440 (24h)",
+            )
+        }
     }
 }
+

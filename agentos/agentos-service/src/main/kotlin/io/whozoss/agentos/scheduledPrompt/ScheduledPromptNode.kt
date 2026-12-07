@@ -55,11 +55,11 @@ data class ScheduledPromptNode(
     // --- Recurrence fields (flattened) ---
     val unit: String,
     val days: List<String> = emptyList(),
-    /** Null on nodes written before the interval existed: read as 1. */
+    /** Null on nodes written before the interval existed: read as 1 (or legacy `every` if present). */
     val interval: Int? = null,
-    val timeUtc: LocalTime,
-    /** Interval length for the MINUTE / HOUR units; null for WEEK / MONTH (and for nodes written before it existed). */
+    /** Legacy interval field written before #1935; read-only fallback in [toDomain], never written. */
     val every: Int? = null,
+    val timeUtc: LocalTime,
     // --- Planning fields (flattened) ---
     val startDate: LocalDate,
     val endType: String,
@@ -100,9 +100,8 @@ data class ScheduledPromptNode(
             recurrence = Recurrence(
                 unit = SchedulerUnit.valueOf(unit),
                 days = days.map { DayOfWeek.valueOf(it) },
-                interval = interval ?: 1,
+                interval = interval ?: every ?: 1,
                 timeUtc = timeUtc,
-                every = every,
             ),
             planning = Planning(
                 startDate = startDate,
@@ -139,7 +138,6 @@ data class ScheduledPromptNode(
                 days = scheduledPrompt.recurrence.days.map { it.name },
                 interval = scheduledPrompt.recurrence.interval,
                 timeUtc = scheduledPrompt.recurrence.timeUtc,
-                every = scheduledPrompt.recurrence.every,
                 startDate = scheduledPrompt.planning.startDate,
                 endType = scheduledPrompt.planning.endType.name,
                 endDate = scheduledPrompt.planning.endDate,
@@ -159,3 +157,4 @@ data class ScheduledPromptNode(
             )
     }
 }
+

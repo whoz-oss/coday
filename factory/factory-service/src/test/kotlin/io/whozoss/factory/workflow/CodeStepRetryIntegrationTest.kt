@@ -130,7 +130,8 @@ class CodeStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflows.registerDefinition(scope, WorkflowDefinitionRecord(id, "1.0.0", hashWorkflowDefinition(valid.definition), valid.definition))
         assertThat(workflows.start(scope, namespace, WorkflowStartCommand(id, id, id),
-            ControllerExecutionInput(runtimeId = "test", kind = "agentos", agentId = "runner", namespaceId = namespace)).status).isEqualTo(201)
+            ControllerExecutionInput(runtimeId = "test", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ownerExternalUserId = TEST_USER_ID).status).isEqualTo(201)
         return SessionRunService(repository, evidence, interactions, capability, sse,
             transactionManager = transactions, clock = clock, outboxDrainService = mockk<OutboxDrainService>(relaxed = true),
             outcomeTransitionService = router)
@@ -311,3 +312,4 @@ class CodeStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat((sealed.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_SEALED")
     }
 }
+
