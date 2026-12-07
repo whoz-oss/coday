@@ -482,3 +482,15 @@
     }
   </div>
 </ng-template>
+
+@if (mobile()) {
+  <ds-confirm-dialog
+    [open]="pendingConfirm() !== null"
+    [title]="pendingConfirmTitle()"
+    [message]="pendingConfirmMessage()"
+    [confirmLabel]="pendingConfirmLabel()"
+    cancelLabel="Cancel"
+    (confirmed)="onConfirmPending()"
+    (cancelled)="onCancelPending()"
+  />
+}

@@ -470,29 +470,70 @@
 
 // ── Mobile drawer ────────────────────────────────────────────────────────────
 //
-// No hover on touch: star + kebab are always laid out and visible, after the statuses. When the row
-// is active or focused the swap rules above still hide the statuses, as on desktop. The specificity
-// of these selectors beats the default (hidden, out of flow) actions and loses to the editing rules.
+// The mobile drawer is opened only from the touch layout. Keep every row action reachable with a 44px target,
+// and keep status badges visible while the action menu is open.
 :host(.case-drawer--mobile) {
-  .case-tree-node__actions {
-    --case-actions-bleed: -16px;
+  .case-drawer-list__group-label {
+    font-size: 11px;
+  }
 
+  .case-tree-node__row {
+    min-height: 44px;
+    padding-block: 0;
+    padding-right: 0;
+    gap: 6px;
+  }
+
+  .case-tree-node__select {
+    align-self: stretch;
+  }
+
+  .case-tree-node__toggle {
+    width: 44px;
+    height: 44px;
+    margin-inline: -12px -6px;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .case-tree-node__statuses {
     position: static;
     opacity: 1;
     pointer-events: auto;
-    margin-block: var(--case-actions-bleed);
+  }
+
+  .case-tree-node__statuses:last-child {
+    margin-right: 9px;
+  }
+
+  .case-tree-node__status-label {
+    font-size: 11px;
+  }
+
+  .case-tree-node__row--editing .case-tree-node__statuses {
+    display: none;
+  }
+
+  .case-tree-node__actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    margin-block: 0;
   }
 
   .case-tree-node__action-btn {
-    @include ds.action-btn(32px);
+    @include ds.action-btn(44px);
   }
 
   .case-tree-node__menu {
-    --mat-icon-button-state-layer-size: 32px;
-    --mat-icon-button-icon-size: 20px;
+    flex: none;
+    --mat-icon-button-state-layer-size: 44px;
+    --mat-icon-button-icon-size: 22px;
   }
 
-  // The editor takes the whole row, as on desktop.
   .case-tree-node__row--editing .case-tree-node__actions {
     display: none;
   }

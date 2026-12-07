@@ -412,12 +412,14 @@ describe('CaseDrawerComponent', () => {
       expect(menu.includes('stop')).toBe(where.menu)
     })
 
-    it.each(STATUSES)('keeps only the star in the bar on mobile for a %s case', (status) => {
+    it.each(STATUSES)('puts every available action in the menu on mobile for a %s case', (status) => {
       const { bar, menu } = caseRowActions(adminNode({ status }), true)
       const ended = status === 'KILLED' || status === 'ERROR'
 
-      expect(bar).toEqual(['star'])
-      expect(menu).toEqual(ended ? ['subCase', 'rename', 'delete'] : ['subCase', 'rename', 'stop', 'delete'])
+      expect(bar).toEqual([])
+      expect(menu).toEqual(
+        ended ? ['subCase', 'star', 'rename', 'delete'] : ['subCase', 'star', 'rename', 'stop', 'delete']
+      )
     })
 
     it('offers a member the star and the sub-case entry only', () => {
@@ -550,7 +552,7 @@ describe('CaseDrawerComponent', () => {
     })
 
     describe('mobile', () => {
-      it('marks the host, and keeps only the star and the kebab on a row, running or not', () => {
+      it('marks the host and keeps one kebab trigger on a row, running or not', () => {
         const ref = makeComponentRef([IDLE, RUNNING])
         ref.setInput('mobile', true)
         render(ref)
@@ -558,20 +560,27 @@ describe('CaseDrawerComponent', () => {
         expect(host(ref).classList).toContain('case-drawer--mobile')
         for (const name of ['Idle one', 'Running one']) {
           const row = rowByName(ref, name)
-          expect(row.querySelector('[title="Add to favorites"]')).not.toBeNull()
+          expect(row.querySelector('[title="Add to favorites"]')).toBeNull()
           expect(row.querySelector(`button[title="Actions for ${name}"]`)).not.toBeNull()
           expect(row.querySelector('[title="Delete case"]')).toBeNull()
           expect(row.querySelector('[title^="Stop case"]')).toBeNull()
         }
       })
 
-      it('puts sub-case, rename, stop and delete in the menu', () => {
+      it('puts sub-case, star, rename, stop and delete in the menu', () => {
         const ref = makeComponentRef([RUNNING])
         ref.setInput('mobile', true)
         render(ref)
         const node = ref.instance['rootItems']()[0]
 
-        expect(ref.instance['menuItemsFor'](node).map((i) => i.key)).toEqual(['subCase', 'rename', 'stop', 'delete'])
+        expect(ref.instance['menuItemsFor'](node).map((i) => i.key)).toEqual([
+          'subCase',
+          'star',
+          'rename',
+          'sep',
+          'stop',
+          'delete',
+        ])
       })
 
       it('is off by default', () => {

@@ -16,7 +16,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
-import { KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 
 /**
@@ -60,7 +60,13 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
  */
 @Component({
   selector: 'agentos-case-drawer',
-  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent, KebabMenuComponent],
+  imports: [
+    NgTemplateOutlet,
+    CaseStatusGlyphComponent,
+    CaseGitBadgeComponent,
+    ConfirmDialogComponent,
+    KebabMenuComponent,
+  ],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -401,6 +407,25 @@ export class CaseDrawerComponent {
   /** Case whose rename was chosen in the kebab menu, started once the menu has closed (see [onMenuClosed]). */
   private pendingRename: CaseTreeItem | null = null
 
+  /** Stop or delete waiting for explicit confirmation from the mobile action menu. */
+  protected readonly pendingConfirm = signal<{ kind: 'stop' | 'delete'; id: string; name: string } | null>(null)
+
+  protected readonly pendingConfirmTitle = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop this case?' : 'Delete this case?'
+  )
+
+  protected readonly pendingConfirmMessage = computed(() => {
+    const pending = this.pendingConfirm()
+    if (!pending) return ''
+    return pending.kind === 'stop'
+      ? 'The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards.'
+      : `"${pending.name}" and its history will be deleted. This cannot be undone.`
+  })
+
+  protected readonly pendingConfirmLabel = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop case' : 'Delete case'
+  )
+
   /** What a row offers, from the caller's rights, the case status and the display mode. */
   protected rowActions(node: CaseTreeItem): CaseRowActions {
     return caseRowActions(node, this.mobile())
@@ -408,7 +433,27 @@ export class CaseDrawerComponent {
 
   /** Entries of the kebab menu of a row, in display order. */
   protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
-    return this.rowActions(node).menu.flatMap((action) => MENU_ITEMS[action] ?? [])
+    const actions = this.rowActions(node).menu
+    const safe = actions.filter((action) => action !== 'stop' && action !== 'delete')
+    const danger = actions.filter((action) => action === 'stop' || action === 'delete')
+    const itemFor = (action: CaseRowAction): KebabMenuItem | null => {
+      if (action === 'star') {
+        return {
+          key: 'star',
+          label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
+          icon: node.favorite ? 'star' : 'star_border',
+          track: 'CaseDrawer-star',
+        }
+      }
+      return MENU_ITEMS[action] ?? null
+    }
+    const safeItems = safe.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
+    const dangerItems = danger.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
+    const separator: KebabMenuItem[] =
+      this.mobile() && safeItems.length > 0 && dangerItems.length > 0
+        ? [{ key: 'sep', label: '', variant: 'separator' }]
+        : []
+    return [...safeItems, ...separator, ...dangerItems]
   }
 
   protected onMenuAction(node: CaseTreeItem, action: string): void {
@@ -416,16 +461,25 @@ export class CaseDrawerComponent {
       case 'subCase':
         if (node.canCreateSubCase) this.subCaseCreateRequested.emit(node.id)
         break
+      case 'star':
+        if (this.mobile() && node.canStar) this.onStarToggled(node)
+        break
       case 'rename':
         // Not started here: the menu gives the focus back to its trigger when it closes, which would
         // blur the editor at once and commit it. See [onMenuClosed].
         if (node.canRename) this.pendingRename = node
         break
       case 'stop':
-        this.askKill(node.id)
+        if (node.canDelete) {
+          if (this.mobile()) this.pendingConfirm.set({ kind: 'stop', id: node.id, name: node.name })
+          else this.askKill(node.id)
+        }
         break
       case 'delete':
-        this.askDelete(node.id)
+        if (node.canDelete) {
+          if (this.mobile()) this.pendingConfirm.set({ kind: 'delete', id: node.id, name: node.name })
+          else this.askDelete(node.id)
+        }
         break
     }
   }
@@ -452,6 +506,18 @@ export class CaseDrawerComponent {
   /** Whether a row waits for the answer to a stop or delete confirmation. */
   protected isConfirming(id: string): boolean {
     return this.expandedConfirmingKillId() === id || this.expandedConfirmingDeleteId() === id
+  }
+
+  protected onConfirmPending(): void {
+    const pending = this.pendingConfirm()
+    this.pendingConfirm.set(null)
+    if (!pending) return
+    if (pending.kind === 'stop') this.onKillRequested(pending.id)
+    else this.onDeleteRequested(pending.id)
+  }
+
+  protected onCancelPending(): void {
+    this.pendingConfirm.set(null)
   }
 
   protected onStarToggled(item: CaseListItem): void {
@@ -485,8 +551,8 @@ export interface CaseRowActions {
  * What a case row offers, from the caller's rights and the case status. The status only decides where Stop goes
  * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
  *
- * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: only the star in
- * the bar, every other action in the menu.
+ * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action in
+ * the menu so the row has one clear, consistently sized touch target.
  */
 export function caseRowActions(
   node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
@@ -500,13 +566,14 @@ export function caseRowActions(
 
   const bar: CaseRowAction[] = []
   const menu: CaseRowAction[] = []
-  if (node.canStar) bar.push('star')
   if (mobile) {
     if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canStar) menu.push('star')
     if (node.canRename) menu.push('rename')
     if (canStop) menu.push('stop')
     if (node.canDelete) menu.push('delete')
   } else {
+    if (node.canStar) bar.push('star')
     if (canStop && running) bar.push('stop')
     if (node.canDelete) bar.push('delete')
     if (node.canCreateSubCase) menu.push('subCase')
