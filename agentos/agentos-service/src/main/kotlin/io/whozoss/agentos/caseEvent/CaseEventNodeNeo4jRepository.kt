@@ -51,6 +51,27 @@ interface CaseEventNodeNeo4jRepository : Neo4jRepository<CaseEventNode, String> 
     ): List<Map<String, Any>>
 
     /**
+     * Non-removed [MessageEventNode]s of [caseIds] whose stored content contains [term] (case-insensitive,
+     * literal), newest first, at most [maxRows]. The term is a parameter, never concatenated into the query.
+     *
+     * [MessageEventNode.contentJson] is the serialised content, so the caller must filter the hits on the text
+     * it shows (keys and escapes of the JSON also match).
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (e:MessageEvent)
+            WHERE e.caseId IN $caseIds AND coalesce(e.removed, false) = false
+              AND toLower(e.contentJson) CONTAINS toLower($term)
+            RETURN e ORDER BY e.timestamp DESC, e.id DESC LIMIT $maxRows
+            """,
+    )
+    fun searchMessages(
+        @Param("caseIds") caseIds: List<String>,
+        @Param("term") term: String,
+        @Param("maxRows") maxRows: Long,
+    ): List<CaseEventNode>
+
+    /**
      * Physically remove the events [eventIds] of [caseId], with their relationships (`DETACH DELETE`).
      * An id that belongs to another case is not touched. Returns the number of nodes removed.
      *

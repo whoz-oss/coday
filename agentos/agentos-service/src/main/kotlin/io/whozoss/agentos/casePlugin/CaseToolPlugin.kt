@@ -14,7 +14,7 @@ import java.util.UUID
  * Internal Spring-managed [ToolPlugin] providing the `CASE` integration: everything an agent can do
  * with *other* cases of its namespace, and with the context of its own case.
  *
- * - [ReadCaseTool] (`ReadCase`): reads the transcript of another case.
+ * - [ReadCaseTool] (`ReadCase`): reads a bounded passage of the conversation of another case.
  * - [FreeCaseStarterTool] (`FreeCaseStarter`): starts a new, independent case with another agent, for the
  *   current user.
  * - [FreeCaseStarterForUserTool] (`FreeCaseStarterForUser`): the same, for a user named by the caller.
@@ -24,6 +24,9 @@ import java.util.UUID
  * - [CompactContextTool] (`CompactContext`): the same, replacing them by a summary written by the calling agent.
  *   Neither modifies the case history, see [io.whozoss.agentos.caseEvent.sinceContextReset].
  * - [CurrentCaseTool] (`CurrentCase`): gives the ids of the current case and of its namespace.
+ * - [ListCasesTool] (`ListCases`): lists the past cases of the user in the namespace, like `ls`.
+ * - [SearchCasesTool] (`SearchCases`): searches their messages, titles and summaries, like `grep`. With `ListCases`
+ *   and `ReadCase` (like `sed`) it lets an agent find a past conversation without knowing its id.
  *
  * Like [io.whozoss.agentos.redirect.RedirectToolPlugin], this class is NOT annotated
  * with `@Component`: it is instantiated as a `@Bean` in [CasePluginConfiguration], so that the
@@ -33,15 +36,16 @@ import java.util.UUID
  *
  * An admin creates an [io.whozoss.agentos.integrationConfig.IntegrationConfig] of type `CASE` and
  * assigns it to the relevant [io.whozoss.agentos.agentConfig.AgentConfig] via `integrations`.
- * The seven tools are provided by every config. To grant only some of them, the agent names them in its
+ * The nine tools are provided by every config. To grant only some of them, the agent names them in its
  * `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps the config to `null` receives
- * all seven.
+ * all nine.
  *
  * ## Configuration
  *
- * - `includesTechnicalEvents`: read side, shape of the transcript returned by `ReadCase`.
+ * - `includesTechnicalEvents`: read side, the ceiling of what `ReadCase` may show. `ReadCase` reads the conversation
+ *   only, unless the caller asks for the technical events and this is true.
  * - `agents` / `deniedAgents`: start side, shared by both starter tools. They have no effect on `ReadCase`,
- *   `ShareCase`, `ClearContext`, `CompactContext` or `CurrentCase`.
+ *   `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`, `ListCases` or `SearchCases`.
  *
  * Starting a case for another user is not a parameter: it is a tool of its own, which an agent has to be
  * granted, and the service additionally requires the calling user to be ADMIN of the namespace.
@@ -57,11 +61,14 @@ import java.util.UUID
  *   `CaseService -> AgentService -> ToolRegistryService -> plugins` cycle.
  * @param caseSharingService Shares the cases for [ShareCaseTool]. It injects repositories, not `CaseService`,
  *   for the same reason as the case events loader.
+ * @param caseHistoryService Lists and searches the past cases for [ListCasesTool] and [SearchCasesTool]. It injects
+ *   repositories and services, not `CaseService`, for the same reason.
  */
 class CaseToolPlugin(
     private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?) -> List<CaseEvent>?,
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
+    private val caseHistoryService: CaseHistoryService,
 ) : ToolPlugin {
     override val integrationType: String = INTEGRATION_TYPE
     override val configSchema: JsonNode = CONFIG_SCHEMA
@@ -109,6 +116,8 @@ class CaseToolPlugin(
             ClearContextTool(configName = configName),
             CompactContextTool(configName = configName),
             CurrentCaseTool(configName = configName),
+            ListCasesTool(configName = configName, caseHistoryService = caseHistoryService),
+            SearchCasesTool(configName = configName, caseHistoryService = caseHistoryService),
         )
     }
 
@@ -121,12 +130,12 @@ class CaseToolPlugin(
                 {
                   "type": "object",
                   "title": "Case Plugin Configuration",
-                  "description": "Lets an agent work with other cases of the namespace: read the transcript of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). An agent can be granted only some of the seven tools by naming them in its integrations.",
+                  "description": "Lets an agent work with other cases of the namespace: read a bounded passage of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). It can also list the user's past cases of the namespace (ListCases) and search their messages (SearchCases), to find a past conversation without knowing its id. An agent can be granted only some of the nine tools by naming them in its integrations.",
                   "properties": {
                     "includesTechnicalEvents": {
                       "type": "boolean",
                       "title": "Include Technical Events",
-                      "description": "ReadCase: when true (default), the transcript includes all event types (tool calls, agent selections, status changes, etc.). When false, only conversational events are included (messages, questions, answers, warnings, errors).",
+                      "description": "ReadCase: the ceiling of what it may show. When true (default), an agent can ask to read all event types (tool calls, agent selections, status changes, etc.) with includeTechnicalEvents; ReadCase reads the conversation only unless it asks. When false, only conversational events are ever shown (messages, questions, answers, warnings, errors).",
                       "default": true
                     },
                     "agents": {

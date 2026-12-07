@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseEvent
 
 import io.whozoss.agentos.entity.EntityRepository
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import java.time.Instant
 import java.util.UUID
 
@@ -21,6 +22,20 @@ interface CaseEventRepository : EntityRepository<CaseEvent, UUID> {
      * case's own creation timestamp for such cases.
      */
     fun findLastMessageTimestamps(caseIds: Collection<UUID>): Map<UUID, Instant>
+
+    /**
+     * Search the stored content of the non-removed [io.whozoss.agentos.sdk.caseEvent.MessageEvent]s of [caseIds]
+     * for [term], a case-insensitive literal match, newest first, at most [maxRows] of them.
+     *
+     * The match is made on the stored form of the content (serialised JSON), so the caller must check the hits
+     * against the text it shows. Tool outputs and every other event type are never searched. An empty [caseIds]
+     * or a blank [term] gives an empty list.
+     */
+    fun searchMessages(
+        caseIds: Collection<UUID>,
+        term: String,
+        maxRows: Int,
+    ): List<MessageEvent>
 
     /**
      * Soft-delete the active event [eventId] of [caseId] and every active event after it, in the order
