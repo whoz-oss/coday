@@ -710,7 +710,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           host.querySelector(`ds-icon-button[title="${title}"]`)
         // The title of the Share button is bound (it carries the member count): it is read on its native button.
         const shareButton = (host: HTMLElement): Element | null =>
-          host.querySelector('ds-icon-button button[title="Share case"]')
+          host.querySelector('ds-icon-button button[title^="Share case"]')
 
         it('hides the Share button and the Interrupt button from a guest, whose menu only holds the harmless items', () => {
           const { ref, host } = render(true)
