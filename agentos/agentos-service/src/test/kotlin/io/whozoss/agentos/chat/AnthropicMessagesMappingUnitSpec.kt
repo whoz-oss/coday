@@ -252,6 +252,10 @@ class AnthropicMessagesMappingUnitSpec :
                 json("""[{"type":"tool_result","tool_use_id":"call_1","content":"","cache_control":$ephemeral}]""")
         }
 
+        "a call without arguments has an empty input" {
+            messagesOf(toolRound("", oneCall(""))).get(1).get("content").get(0).get("input") shouldBe json("{}")
+        }
+
         "arguments that are not a JSON object, an answer cut by the token limit, are kept as text under invalid_json" {
             val cut = """{"path": "stor"""
             listOf(cut, "[1,2]", "\"text\"", "12", """{"a":1} trailing""", "null").forEach { arguments ->
@@ -813,6 +817,18 @@ class AnthropicMessagesMappingUnitSpec :
 
         "an error event without an error object is a failure of status 500" {
             shouldThrow<WireFailure> { reading("""{"type":"error"}""") }.status shouldBe 500
+        }
+
+        "an error the router reports without a type is a failure of status 500, with the error as its body" {
+            val routerError = """{"error":{"origin":"router","message":"An internal error occurred"}}"""
+
+            listOf(
+                shouldThrow<WireFailure> { reading(start(), routerError) },
+                shouldThrow<WireFailure> { MessagesReader(model, null).read(json(routerError)) },
+            ).forEach { failure ->
+                failure.status shouldBe 500
+                json(failure.body) shouldBe json(routerError).get("error")
+            }
         }
 
         "a blocking read of an error body is a failure too" {

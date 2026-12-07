@@ -222,8 +222,12 @@ internal object MessagesRequestMapper {
 
     /** `input` must be an object: arguments that are not one (an answer cut by the token limit) are kept as text. */
     private fun inputOf(arguments: String): ObjectNode =
-        runCatching { mapper.readTree(arguments) }.getOrNull() as? ObjectNode
-            ?: mapper.createObjectNode().put("invalid_json", arguments)
+        when {
+            arguments.isBlank() -> mapper.createObjectNode()
+            else ->
+                runCatching { mapper.readTree(arguments) }.getOrNull() as? ObjectNode
+                    ?: mapper.createObjectNode().put("invalid_json", arguments)
+        }
 
     private fun toolResults(message: ToolResponseMessage): List<JsonNode> =
         message.responses.map {
@@ -318,7 +322,7 @@ internal class MessagesReader(
     override val text: String get() = streamed.toString()
 
     override fun read(response: JsonNode): ChatResponse {
-        if (response.path("type").asText() == "error") throw failure(response.path("error"))
+        if (response.path("type").asText() == "error" || response.path("error").isObject) throw failure(response.path("error"))
         val content = response.path("content").map(::blockOf)
         val stopReason = response.path("stop_reason").asText("")
         return toChatResponse(response, content, stopReason, response.path("usage"), EMPTY, textOf(content))
@@ -356,8 +360,9 @@ internal class MessagesReader(
                 throw failure(event.path("error").takeIf { it.isObject } ?: event)
             }
 
-            // `ping` and `content_block_stop` carry nothing to forward.
+            // `ping` and `content_block_stop` carry nothing to forward. A router may report its own errors without a type.
             else -> {
+                if (event.path("error").isObject && !event.has("type")) throw failure(event.path("error"))
                 null
             }
         }
