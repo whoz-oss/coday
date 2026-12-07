@@ -260,12 +260,17 @@
   }
 
   // Toggle button for parent cases with children
-  &__toggle {
-    @include ds.button-reset;
-
+  // Toggle of a parent, or the empty slot of a leaf: same box, so titles at one depth start at the same x.
+  &__toggle,
+  &__toggle-slot {
     flex: none;
     width: 20px;
     height: 20px;
+  }
+
+  &__toggle {
+    @include ds.button-reset;
+
     display: grid;
     place-items: center;
     color: var(--color-neutral-500);
@@ -304,7 +309,6 @@
 
   // Case title text
   &__name {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -325,10 +329,6 @@
     gap: 6px;
     flex: none;
     transition: opacity 0.12s;
-  }
-
-  &__status-label {
-    @include ds.status-tag;
   }
 
   // Hide statuses on hover / focus / active / confirming / menu open — actions take over
@@ -488,15 +488,16 @@
     align-self: stretch;
   }
 
-  .case-tree-node__toggle {
+  .case-tree-node__toggle,
+  .case-tree-node__toggle-slot {
     width: 44px;
     height: 44px;
     margin-inline: -12px -6px;
+  }
 
-    svg {
-      width: 16px;
-      height: 16px;
-    }
+  .case-tree-node__toggle svg {
+    width: 16px;
+    height: 16px;
   }
 
   .case-tree-node__statuses {
@@ -507,10 +508,6 @@
 
   .case-tree-node__statuses:last-child {
     margin-right: 9px;
-  }
-
-  .case-tree-node__status-label {
-    font-size: 11px;
   }
 
   .case-tree-node__row--editing .case-tree-node__statuses {

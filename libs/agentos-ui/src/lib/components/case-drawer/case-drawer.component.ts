@@ -529,8 +529,8 @@ export class CaseDrawerComponent {
   // Exposed to the template for use in @switch / [class] bindings
   protected readonly Status = CaseStatusEventStatusEnum
 
-  /** Exposed to the template: whether a parent row shows the running spinner. */
-  protected readonly showsActivity = showsActivity
+  /** Exposed to the template: the status the glyph of an expanded-list row shows. */
+  protected readonly rowGlyphStatus = rowGlyphStatus
 }
 
 /** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
@@ -598,6 +598,15 @@ const MENU_ITEMS: Partial<Record<CaseRowAction, KebabMenuItem>> = {
 export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): string {
   const ended = node.status === CaseStatusEventStatusEnum.ERROR || node.status === CaseStatusEventStatusEnum.KILLED
   return !ended && showsActivity(node) ? CaseStatusEventStatusEnum.RUNNING : node.status
+}
+
+/**
+ * Status the glyph of an expanded-list row shows. A leaf shows its own status. A parent shows the status of its
+ * family, the compact rail rule: RUNNING while a case below it runs, unless the parent itself ended in ERROR or
+ * KILLED (those stay visible).
+ */
+export function rowGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>): string {
+  return node.children.length ? compactGlyphStatus(node) : node.status
 }
 
 /** Longest title a user may set, matching the legacy thread rename input. */
