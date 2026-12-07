@@ -260,6 +260,9 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
             val binding = firstArg<TrustedCaseBinding>()
             assertThat(binding.caseId).isEqualTo(child)
             assertThat(binding.parentCaseId).isEqualTo(root)
+            // #1954 R3/R5: the new sub-case is created with its numbered title and the base that gates a later rename.
+            assertThat(binding.title).isEqualTo("Step A #2")
+            assertThat(binding.stepTitleBase).isEqualTo("Step A")
             assertThat(binding.externalUserId).isEqualTo(TEST_USER_ID)
             assertThat(occupation().status).isEqualTo(WorktreeExecutionOccupancyStatus.ACTIVE)
             assertThat(occupation().generation).isEqualTo(2L)
@@ -330,6 +333,9 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(occupation().status).isEqualTo(WorktreeExecutionOccupancyStatus.RELEASED)
         assertThat(occupation().generation).isEqualTo(2L)
         verify(exactly = 1) { adapter.createOrRecoverExecution(any(), any(), any()) }
+        // The predecessor case is never bound again, so it can never be renamed (the adapter only renames the
+        // case of a binding that carries a stepTitleBase, see DefaultAgentOsExecutionAdapterTest).
+        verify(exactly = 0) { adapter.createOrRecoverExecution(match { it.caseId == root }, any(), any()) }
     }
 
     @Test

@@ -83,8 +83,10 @@ class CreateWorkflowRunService(
                 )
             }
         }
-        // Without an explicit title: ticket reference first, then an excerpt of the instruction, else the workflow type.
-        val title = explicitTitle ?: rootCaseTitle(ticket, null, initialRequest) ?: readableFallback(workflowType)
+        // Without an explicit title: ticket reference first, then an excerpt of the instruction. When there is nothing
+        // at all the title stays blank here and WorkflowService.start names the run after its entry step (or its type)
+        // once the pinned definition is known.
+        val title = explicitTitle ?: rootCaseTitle(ticket, null, initialRequest).orEmpty()
         val result = workflowService.start(
             scope,
             namespaceId,
@@ -121,11 +123,13 @@ class CreateWorkflowRunService(
         )
         @Suppress("UNCHECKED_CAST")
         val data = result.data as Map<String, Any?>
+        // The effective persisted title (a fallback may have been resolved by the start use case).
+        val effectiveTitle = ((data["instance"] as? Map<*, *>)?.get("title") as? String)?.takeIf { it.isNotBlank() } ?: title
         return WorkflowHttpResult(
             result.status,
             data + mapOf(
                 "workflowId" to workflowId,
-                "title" to title,
+                "title" to effectiveTitle,
                 "created" to (data["created"] ?: false),
                 "queued" to (data["queued"] ?: false),
                 "idempotent" to (data["idempotent"] ?: false),
@@ -136,11 +140,6 @@ class CreateWorkflowRunService(
             ),
         )
     }
-
-    private fun readableFallback(workflowType: String): String =
-        workflowType.replace('-', ' ').replace('_', ' ').trim()
-            .ifBlank { "workflow run" }
-            .replaceFirstChar { it.uppercase() }
 
     companion object {
         internal const val TITLE_MAX = 200

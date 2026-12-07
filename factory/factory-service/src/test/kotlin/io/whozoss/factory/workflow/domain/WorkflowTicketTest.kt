@@ -21,15 +21,38 @@ class WorkflowTicketTest {
     }
 
     @Test
-    fun `blank or unrecognized values give no reference`() {
+    fun `blank values give no reference`() {
         assertThat(WorkflowTicket.displayReference(null)).isNull()
         assertThat(WorkflowTicket.displayReference("   ")).isNull()
-        assertThat(WorkflowTicket.displayReference("abc_slug")).isNull()
-        assertThat(WorkflowTicket.displayReference("0")).isNull()
-        assertThat(WorkflowTicket.displayReference("x_AB-12")).isNull()
-        assertThat(WorkflowTicket.displayReference("a.AB-12")).isNull()
-        assertThat(WorkflowTicket.displayReference("AB-0")).isNull()
-        assertThat(WorkflowTicket.displayReference("https://github.com/owner/repo/issues/abc")).isNull()
+    }
+
+    @Test
+    fun `unrecognized values are kept as typed instead of being dropped`() {
+        // Adapted (#1954 R1): these values used to give null, a typed ticket is now never dropped from a title.
+        assertThat(WorkflowTicket.displayReference("github issue 1909")).isEqualTo("github issue 1909")
+        assertThat(WorkflowTicket.displayReference("abc_slug")).isEqualTo("abc_slug")
+        assertThat(WorkflowTicket.displayReference("0")).isEqualTo("0")
+        assertThat(WorkflowTicket.displayReference("x_AB-12")).isEqualTo("x_AB-12")
+        assertThat(WorkflowTicket.displayReference("a.AB-12")).isEqualTo("a.AB-12")
+        assertThat(WorkflowTicket.displayReference("AB-0")).isEqualTo("AB-0")
+        assertThat(WorkflowTicket.displayReference("https://github.com/owner/repo/issues/abc"))
+            .isEqualTo("https://github.com/owner/repo/issues/abc")
+    }
+
+    @Test
+    fun `unrecognized values are trimmed and have their whitespace collapsed`() {
+        assertThat(WorkflowTicket.displayReference("  github \n issue\t 1909 ")).isEqualTo("github issue 1909")
+    }
+
+    @Test
+    fun `a long unrecognized value is cut to 64 characters with an ellipsis`() {
+        assertThat(WorkflowTicket.displayReference("x".repeat(64))).isEqualTo("x".repeat(64))
+        assertThat(WorkflowTicket.displayReference("x".repeat(65))).isEqualTo("x".repeat(64) + "…")
+    }
+
+    @Test
+    fun `recognized forms keep priority over the raw fallback`() {
+        assertThat(WorkflowTicket.displayReference("see WZ-35428 for details")).isEqualTo("WZ-35428")
     }
 
     @Test
@@ -37,5 +60,7 @@ class WorkflowTicketTest {
         assertThat(WorkflowTicket.branchName("#123", workflowId = "w1")).isEqualTo("work/forge/123")
         assertThat(WorkflowTicket.branchName("owner/repo#123", workflowId = "w1")).isEqualTo("work/forge/123")
         assertThat(WorkflowTicket.branchName("ABC-1", workflowId = "w1")).isEqualTo("work/forge/ABC-1")
+        // An unrecognized ticket shows in titles but never leaks into the branch name.
+        assertThat(WorkflowTicket.branchName("github issue 1909", workflowId = "w1")).isEqualTo("work/forge/w1")
     }
 }
