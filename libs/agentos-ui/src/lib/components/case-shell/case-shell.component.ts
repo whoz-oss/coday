@@ -169,20 +169,17 @@ export class CaseShellComponent {
   /** Global toggle for tool calls — visible by default and persisted in localStorage. */
   protected readonly showToolCalls = signal(localStorage.getItem(CaseShellComponent.SHOW_TOOL_CALLS_KEY) !== 'false')
 
-  /**
-   * Whether to show the namespace picker. "Shared with me" is always an entry of it, next to the namespaces, so the
-   * picker is worth showing as soon as there is a namespace: a guest of a namespace-less list is the only exception.
-   */
+  /** Whether to show the namespace picker (admin or multiple namespaces), or keep a way back from Shared with me. */
   protected readonly showNsPicker = computed(
-    () => this.isAdmin() || this.namespaces().length > 0 || this.isSharedView()
+    () => this.isAdmin() || this.namespaces().length > 1 || this.isSharedView()
   )
 
   /**
-   * "All at once": the user opted in, and there is a choice to make (same rule as the picker). The sidebar then has no
-   * namespace picker: every namespace is a section listing its cases.
+   * "All at once": the user opted in and has a namespace choice (admin or multiple namespaces). The Shared with me
+   * route can keep the picker available as a way back, but does not by itself enable this mode.
    */
   protected readonly allNamespacesMode = computed(
-    () => this.preferences.allNamespacesInSidebar() && this.showNsPicker()
+    () => this.preferences.allNamespacesInSidebar() && (this.isAdmin() || this.namespaces().length > 1)
   )
 
   /** Ids of the cases with an unread notification (their title is bold), and of the namespaces that have one. */
