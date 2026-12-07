@@ -17,20 +17,18 @@ export function searchQueryOf(raw: string): string {
 }
 
 /**
- * Whether the section of a namespace is expanded. An explicit choice of the user wins, except for the active
- * namespace, which is always expanded (the user is working in it). Without a choice: the personal, the starred and the
- * active namespaces are expanded, the others collapsed, so that a platform admin with dozens of namespaces does not
- * load them all.
+ * Whether the section of a namespace is expanded. An explicit choice of the user always wins, the active namespace
+ * included. Without a choice: the personal, the starred and the active namespaces are expanded, the others collapsed,
+ * so that a platform admin with dozens of namespaces does not load them all.
  */
 export function isSectionExpanded(
   namespace: NamespaceListItem,
   activeId: string | null,
   overrides: Readonly<Record<string, boolean>>
 ): boolean {
-  if (namespace.id === activeId) return true
   const chosen = overrides[namespace.id]
   if (chosen !== undefined) return chosen
-  return namespace.personal === true || namespace.favorite === true
+  return namespace.id === activeId || namespace.personal === true || namespace.favorite === true
 }
 
 /**

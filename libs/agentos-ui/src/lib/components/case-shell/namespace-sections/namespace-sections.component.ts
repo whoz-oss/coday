@@ -14,7 +14,7 @@ export interface NamespaceSectionView {
   /** A divider is drawn above: this section opens a new group (personal / starred / others). */
   separatorBefore: boolean
   expanded: boolean
-  /** The namespace of the URL (`?ns`): marked, and always expanded. */
+  /** The namespace of the URL (`?ns`): marked (accent border and name, tinted header when collapsed). */
   active: boolean
   /** Null: not loaded (collapsed, or first load in flight). */
   cases: Case[] | null

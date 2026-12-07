@@ -120,6 +120,43 @@ describe('NamespaceSectionsComponent', () => {
       expect(all(el, '.namespace-section--active')).toHaveLength(1)
     })
 
+    it('tints the header of the active section only while it is collapsed', () => {
+      const tinted = (el: HTMLElement): boolean[] =>
+        all(el, 'section.namespace-section').map((item) =>
+          item.classList.contains('namespace-section--active-collapsed')
+        )
+      const toggles = (el: HTMLElement): HTMLButtonElement[] => all<HTMLButtonElement>(el, '.namespace-section__toggle')
+
+      let el = render([
+        view(ns('a', 'Alpha'), { active: true, expanded: false, cases: [] }),
+        view(ns('b', 'Bravo'), { active: false, expanded: false }),
+      ])
+      expect(tinted(el)).toEqual([true, false])
+      expect(toggles(el)[0].getAttribute('aria-current')).toBe('true')
+
+      TestBed.resetTestingModule()
+      el = render([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] }),
+        view(ns('b', 'Bravo'), { active: false, expanded: false }),
+      ])
+      expect(tinted(el)).toEqual([false, false])
+      expect(toggles(el)[0].getAttribute('aria-current')).toBe('true')
+    })
+
+    it('keeps the count and the running dot on a collapsed active section', () => {
+      const el = render([
+        view(ns('a', 'Alpha'), {
+          active: true,
+          expanded: false,
+          cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING }), caseWith('c-2')],
+        }),
+      ])
+
+      expect(el.querySelector('.namespace-section__count')?.textContent?.trim()).toBe('2')
+      expect(all(el, '.namespace-section__running')).toHaveLength(1)
+      expect(all(el, '.namespace-section__body')).toHaveLength(0)
+    })
+
     it('shows the count of root cases once loaded, and nothing before', () => {
       const el = render([
         view(ns('a', 'Alpha'), {

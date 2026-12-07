@@ -564,8 +564,7 @@ export class CaseShellComponent {
 
     switch (action.kind) {
       case 'toggle':
-        // The namespace the user works in stays open.
-        if (isActive || !namespace) return
+        if (!namespace) return
         this.sectionsState.setExpanded(
           namespaceId,
           !isSectionExpanded(namespace, this.namespaceId(), this.sectionsState.overrides())
