@@ -157,6 +157,8 @@ A service whose endpoint the connection policy lists in `service-endpoints` is c
 
 The shipped policy keeps every service on REST; the MCP endpoints are commented out in `application.yml`.
 
+**Before enabling an endpoint**, in the Google Cloud project of the OAuth client: enable the MCP service (`drivemcp.googleapis.com`, `calendarmcp.googleapis.com`, `gmailmcp.googleapis.com`), and tick **Use this client for an AI-powered agent** on the client (Google Auth Platform > Clients). Without that box, the MCP servers refuse the token with `UPSTREAM_ERROR (HTTP 401)` while the REST APIs still accept it. Reconnect the account in AgentOS after changing the client, so the token is issued anew.
+
 ### Infrastructure rationale
 
 The plugin depends on the deployed `agentos-http-plugin` through PF4J `Plugin-Dependencies` and Gradle `compileOnly`. It reuses the public `net.HttpClientHolder`, `OutboundUrlPolicy` and `BoundedBodyReader` primitives, not the OpenAPI tool/catalogue/cache/auth/response-shaping pipeline. This avoids copying the HTTP transport or introducing an unconstrained generic proxy. Jackson, OkHttp, Kotlin, SDK and PF4J remain host-provided; klogger follows existing plugin packaging. Deploy both plugin JARs together. Missing HTTP dependency is a PF4J load failure, not an insecure fallback.
