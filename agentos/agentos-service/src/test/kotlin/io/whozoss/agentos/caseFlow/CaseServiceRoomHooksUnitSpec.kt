@@ -84,7 +84,8 @@ class CaseServiceRoomHooksUnitSpec :
                             ),
                     )
                 val text = message.content.filterIsInstance<MessageContent.Text>().single().content
-                text shouldBe "@qa Raise-hand point: No rollback plan\nBe brief"
+                // The reason, written by the observer, stays out of the caller's words.
+                text shouldBe "@qa ${CaseServiceImpl.FLOOR_GIVEN_TEXT}\nBe brief"
                 f.registry.list(f.case.id) shouldBe emptyList()
                 f.registry.dismissedOf(f.case.id) shouldBe emptyList()
                 // The turn ran: its end woke the observer, which must not let the agent react to itself.
@@ -298,6 +299,25 @@ class CaseServiceRoomHooksUnitSpec :
 
                 verify(exactly = 1) { f.observer.cancel(f.case.id) }
                 f.registry.list(f.case.id) shouldBe emptyList()
+            } finally {
+                f.service.shutdown()
+            }
+        }
+
+        "deleting a message lowers the hands and stops the observer, but keeps the dismissed points" {
+            val f = RoomFixture(invited = listOf("qa", "architect"))
+            try {
+                f.awaitIdleAfter { f.service.addMessage(f.case.id, f.actor, listOf(MessageContent.Text("hello"))) }
+                f.raiseHand("architect", "Declined point")
+                f.registry.dismiss(f.case.id, "architect")
+                f.raiseHand("qa", "Point about hello")
+                clearMocks(f.observer)
+
+                f.service.deleteMessage(f.case.id, f.userMessages().first().id, f.actor.id)
+
+                verify(exactly = 1) { f.observer.cancel(f.case.id) }
+                f.registry.list(f.case.id) shouldBe emptyList()
+                f.registry.dismissedOf(f.case.id).map { it.agentName } shouldBe listOf("architect")
             } finally {
                 f.service.shutdown()
             }

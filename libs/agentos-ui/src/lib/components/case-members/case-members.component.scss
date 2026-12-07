@@ -129,6 +129,13 @@
   white-space: nowrap;
 }
 
+.case-members__agent-warning {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+
 .case-members__member-role {
   flex-shrink: 0;
   padding: 0.2rem 2.25rem 0.2rem 0.4rem; // right padding clears the arrow of select.ds-control
