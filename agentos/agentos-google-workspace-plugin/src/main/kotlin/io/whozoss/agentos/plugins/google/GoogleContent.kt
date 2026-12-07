@@ -58,6 +58,14 @@ internal object GoogleContent {
 
     fun extension(mimeType: String): String? = EXTENSIONS[mimeType.lowercase()]
 
+    /** The MIME type of a file name by its extension (the first type of [EXTENSIONS] that uses it), null when unknown. */
+    fun mimeTypeOf(name: String): String? {
+        val dot = name.lastIndexOf('.')
+        if (dot < 0) return null
+        val extension = name.substring(dot).lowercase()
+        return EXTENSIONS.entries.firstOrNull { it.value == extension }?.key
+    }
+
     /** True when content of this type is text an agent can read; blank is treated as text, as the HTTP plugin does. */
     fun isTextual(contentType: String?): Boolean {
         val mediaType = contentType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return true

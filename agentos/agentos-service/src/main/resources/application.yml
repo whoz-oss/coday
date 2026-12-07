@@ -122,12 +122,16 @@ agentos:
         # GMAIL_DRAFTS needs gmail.compose, which also lets an application SEND mail at Google's side: the plugin has
         # no send route, but bind an Auth Setting requesting it only to agents with no other network access (HTTP_API,
         # MCP, BASH...), and use a separate Auth Setting from the read-only one.
+        # DRIVE_WRITE needs drive.file: Google lets it create files and change only the files this application created,
+        # never a file written by a person; the plugin narrows it to the writable drives and to the files the same
+        # integration uploaded. Bind it with drive.readonly in an Auth Setting of its own (e.g. GOOGLE_DRIVE_RW).
         service-scopes:
           DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
           CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
           GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
           GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose"]
           CALENDAR_WRITE: ["https://www.googleapis.com/auth/calendar.events"]
+          DRIVE_WRITE: ["https://www.googleapis.com/auth/drive.file"]
         resource-origins:
           - "https://www.googleapis.com"
   usage:

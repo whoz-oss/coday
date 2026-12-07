@@ -12,8 +12,17 @@ class GoogleWorkspacePlugin : Plugin() {
     override fun stop() { GoogleNetwork.stop() }
 }
 
-/** The only two methods the plugin knows. A POST exists for the two write routes only (see [GoogleHttpTransport]). */
-enum class GoogleMethod { GET, POST }
+/**
+ * The only methods the plugin knows. A POST exists for the two JSON write routes and the Drive upload, a PATCH for the
+ * Drive content update only (see [GoogleHttpTransport]).
+ */
+enum class GoogleMethod { GET, POST, PATCH }
+
+/**
+ * A `multipart/related` body the plugin built itself ([GoogleDriveWriter.multipart]): its JSON metadata part, then the
+ * bytes of the file. Never text given by an agent as such.
+ */
+class GoogleUpload(val contentType: String, val bytes: ByteArray)
 
 /**
  * A curated request; no caller-controlled origin, headers, method or body: the plugin builds every one of them.
@@ -21,6 +30,7 @@ enum class GoogleMethod { GET, POST }
  * [content] marks a request for the content of a file (export, `alt=media`): any content type is accepted and the
  * body may be as large as [maxBytes]. A metadata request accepts JSON only, capped at [METADATA_MAX_BYTES].
  * [jsonBody] is the JSON the plugin serialized for a [GoogleMethod.POST], never text given by an agent as such.
+ * [upload] is the multipart body of a Drive upload or update; a request carries one of the two bodies at most.
  */
 data class GoogleRequest(
     val path: String,
@@ -29,10 +39,13 @@ data class GoogleRequest(
     val maxBytes: Long = METADATA_MAX_BYTES,
     val method: GoogleMethod = GoogleMethod.GET,
     val jsonBody: String? = null,
+    val upload: GoogleUpload? = null,
 ) {
     companion object {
         const val METADATA_MAX_BYTES = 262144L
         const val MAX_REQUEST_BODY_BYTES = 262144
+        /** The largest file of an upload ([GooglePolicy.MAX_UPLOAD_BYTES]) and room for its metadata part. */
+        const val MAX_UPLOAD_REQUEST_BYTES = 5 * 1024 * 1024 + 262144
     }
 }
 
@@ -74,6 +87,10 @@ internal fun requireGoverned(condition: Boolean, code: String = "POLICY_DENIED",
  * The write services are services of their own, so that a read-only Auth Setting never receives them: the host
  * offers a service only when the bound setting requests all of its scopes. [section] is the configuration section
  * that enables it.
+ *
+ * [DRIVE_WRITE] needs `drive.file`: Google lets it create files and then read and change only the files the
+ * application created (or a user opened with it), never a file written by a person. The plugin narrows it further to
+ * the writable drives of the configuration and to the files uploaded by the same integration (see [GoogleDriveWriter]).
  */
 internal enum class GoogleService(val label: String, val section: String, val requiredScopes: Set<String>, val writes: Boolean = false) {
     DRIVE("Drive", "drive", setOf("https://www.googleapis.com/auth/drive.readonly")),
@@ -83,6 +100,8 @@ internal enum class GoogleService(val label: String, val section: String, val re
     GMAIL_DRAFTS("Gmail drafts", "gmailDrafts", setOf("https://www.googleapis.com/auth/gmail.compose"), writes = true),
     // events.insert, and the event list of the primary calendar for the connected account check.
     CALENDAR_WRITE("Calendar events", "calendarWrite", setOf("https://www.googleapis.com/auth/calendar.events"), writes = true),
+    // files.create and files.update (multipart upload) on the files this application created.
+    DRIVE_WRITE("Drive uploads", "driveWrite", setOf("https://www.googleapis.com/auth/drive.file"), writes = true),
 }
 
 @Extension
@@ -156,9 +175,10 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
             "Writes are limited to " + writes.joinToString(" and ") {
                 when (it) {
                     GoogleService.GMAIL_DRAFTS -> "creating Gmail drafts (never sent: a person sends them from Gmail)"
+                    GoogleService.DRIVE_WRITE -> "uploading files to the writable drives and replacing the content of the files this integration uploaded"
                     else -> "creating Calendar events that invite only people of the allowed domains"
                 }
-            } + ". No update, delete, send or arbitrary HTTP call."
+            } + ". Nothing else is written: no delete, move, share, send or arbitrary HTTP call."
         }
         return "Google Workspace (${services.joinToString(", ") { it.label }}): $access. Default deny: only what the " +
             "configuration allows is visible. " +
@@ -179,22 +199,51 @@ internal enum class GoogleOperation(val service: GoogleService, val suffix: Stri
     GMAIL_DRAFT_CREATE(GoogleService.GMAIL_DRAFTS, "gmail_draft_create", setOf("to", "cc", "subject", "body"), setOf("to", "subject", "body")),
     CALENDAR_EVENT_CREATE(GoogleService.CALENDAR_WRITE, "calendar_event_create",
         setOf("calendarId", "summary", "description", "location", "start", "end", "timeZone", "attendees"), setOf("calendarId", "summary", "start", "end")),
+    DRIVE_UPLOAD(GoogleService.DRIVE_WRITE, "drive_upload", setOf("name", "source", "content", "mimeType", "folderId", "driveId"), setOf("name")),
+    DRIVE_UPDATE(GoogleService.DRIVE_WRITE, "drive_update", setOf("fileId", "source", "content", "name"), setOf("fileId")),
 }
 
 internal class GoogleTool(
-    prefix: String,
+    /** The name of the integration: the prefix of the tools, and half of the mark of the files it uploads. */
+    private val prefix: String,
     private val operation: GoogleOperation,
     private val policy: GooglePolicy,
     private val binding: ToolContext?,
     private val transport: (String) -> GoogleTransport,
 ) : StandardTool<JsonNode> {
     override val name = "${prefix}__${operation.suffix}"
+    private val editableNote = if (policy.driveWriteEnabled) " editable: true marks the files drive_update may change." else ""
+
+    /** Where drive_upload puts a file, as the tool description tells it. */
+    private fun destinations(): String {
+        val shared = policy.writableDrives.sorted()
+        return "Destination: folderId (a folder of a drive the agent may write to)" +
+            (if (shared.isNotEmpty()) " or driveId (a writable shared drive: ${shared.joinToString(", ")})" else "") +
+            "; without either: " + when {
+                policy.writeMyDrive -> "the My Drive of the connected account"
+                shared.size == 1 -> "the shared drive ${shared.single()}"
+                else -> "refused, name one"
+            } + "."
+    }
+
     override val description = when (operation) {
         GoogleOperation.DRIVE_LIST ->
             "List the Google Drive files this integration allows, by keyword in the name or the content (query), by content only (fullText), by exact MIME type " +
                 "(mimeType, e.g. application/pdf or application/vnd.google-apps.spreadsheet) and/or inside one folder (folderId). " +
-                "Returns id, name, mimeType, size, modifiedTime and webViewLink. A list that hits a limit fails as a whole: narrow it."
-        GoogleOperation.DRIVE_METADATA -> "Metadata of one allowed Google Drive file: id, name, mimeType, size, modifiedTime, webViewLink."
+                "Returns id, name, mimeType, size, modifiedTime and webViewLink. A list that hits a limit fails as a whole: narrow it." + editableNote
+        GoogleOperation.DRIVE_METADATA -> "Metadata of one allowed Google Drive file: id, name, mimeType, size, modifiedTime, webViewLink." + editableNote
+        GoogleOperation.DRIVE_UPLOAD ->
+            "Upload a NEW file to Google Drive, stored as it is (never converted to a Google Doc, Sheet or Slides). name is its name in Drive. " +
+                "Give its content either as source, " +
+                (if (policy.downloadDirectory != null) "the path of a file of the case exchange (e.g. reports/q3.docx: write it first with the file tools), "
+                else "(not available here: no case exchange is configured), ") +
+                "or as content, plain text. mimeType is optional, guessed from the name. " + destinations() +
+                " At most ${policy.maxUploadBytes / (1024 * 1024)} MB. Returns fileId: drive_update can later replace the content of this file. " +
+                "No delete, move or share."
+        GoogleOperation.DRIVE_UPDATE ->
+            "Replace the content of a Google Drive file uploaded by this integration (drive_list and drive_metadata mark them editable: true), " +
+                "from source or content as for drive_upload; name renames it. Any other file is refused, files written by people included. " +
+                "Google keeps the earlier revisions in the history of the file. No delete, move or share."
         GoogleOperation.DRIVE_READ ->
             "Read any allowed Google Drive file by fileId, whatever its type. Google Docs come as Markdown, Slides as plain text, " +
                 "Drawings as PNG, " +
@@ -283,10 +332,18 @@ internal class GoogleTool(
         val token = credential.data["accessToken"]
         requireGoverned(!token.isNullOrBlank() && token.length <= 8192 && token.all { it.code in 33..126 }, "AUTH_MISSING")
         val upstream = transport(offered.origin)
-        val (node, audit) = if (operation.service.writes) {
-            GoogleWriter(policy, upstream, token!!).execute(operation, args).let { it.output to it.audit }
-        } else {
-            GoogleReader(policy, upstream, token!!).execute(operation, args) to emptyMap<String, Any?>()
+        // The mark of the files this integration uploads: same namespace and same integration name, so an integration
+        // deleted and created again under its name keeps editing them, and a renamed one does not.
+        val marker = GoogleDriveWriter.marker(binding.namespaceId, prefix)
+        val (node, audit) = when {
+            operation.service == GoogleService.DRIVE_WRITE ->
+                GoogleDriveWriter(policy, upstream, token!!, marker).execute(operation, args).let { it.output to it.audit }
+            operation.service.writes -> GoogleWriter(policy, upstream, token!!).execute(operation, args).let { it.output to it.audit }
+            else -> {
+                // A read marks the files drive_update may change, only when that tool exists for this run.
+                val editMarker = marker.takeIf { policy.driveWriteEnabled && GoogleService.DRIVE_WRITE.name in offered.services }
+                GoogleReader(policy, upstream, token!!, editMarker).execute(operation, args) to emptyMap<String, Any?>()
+            }
         }
         val output = node.toString()
         requireGoverned(output.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
@@ -302,13 +359,14 @@ internal class GoogleTool(
 
     companion object {
         private val mapper = jacksonObjectMapper()
-        private val MULTILINE_KEYS = setOf("body", "description")
+        private val MULTILINE_KEYS = setOf("body", "description", "content")
         private val MULTILINE_CONTROLS = setOf('\n', '\r', '\t')
         private val LENGTHS = mapOf(
             "query" to 256, "fullText" to 256,
             "body" to GoogleWriter.MAX_BODY_CHARS, "description" to GoogleWriter.MAX_DESCRIPTION_CHARS,
             "to" to 8192, "cc" to 8192, "attendees" to 16384,
             "subject" to 900, "summary" to 1024, "location" to 1024,
+            "content" to GoogleDriveWriter.MAX_CONTENT_CHARS, "source" to GoogleDriveWriter.MAX_SOURCE_CHARS,
         )
         private fun maxLength(key: String) = LENGTHS[key] ?: 254
     }

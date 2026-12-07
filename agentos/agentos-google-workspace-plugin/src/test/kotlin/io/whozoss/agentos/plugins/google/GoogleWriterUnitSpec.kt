@@ -309,6 +309,7 @@ class GoogleWriterUnitSpec : StringSpec({
         GoogleWorkspaceToolProvider { error("No network") }.requiredServiceScopes() shouldBe mapOf(
             "DRIVE" to setOf(DRIVE), "CALENDAR" to setOf(CALENDAR), "GMAIL" to setOf(GMAIL),
             "GMAIL_DRAFTS" to setOf(COMPOSE), "CALENDAR_WRITE" to setOf(EVENTS),
+            "DRIVE_WRITE" to setOf("https://www.googleapis.com/auth/drive.file"),
         )
     }
     "the namespace description no longer says read-only once a write service is on" {

@@ -48,7 +48,7 @@ At startup `ConnectionPolicyPluginCheck` compares each policy with the loaded pl
 | a declared service the policy does not offer | warning: it will never be available |
 | the policy allows more scopes for a service than the plugin needs | warning: least privilege |
 
-A plugin that is not deployed, or an older JAR that declares nothing, is not checked. The Google Workspace plugin declares `DRIVE`, `CALENDAR`, `GMAIL`, `GMAIL_DRAFTS` and `CALENDAR_WRITE`.
+A plugin that is not deployed, or an older JAR that declares nothing, is not checked. The Google Workspace plugin declares `DRIVE`, `CALENDAR`, `GMAIL`, `GMAIL_DRAFTS`, `CALENDAR_WRITE` and `DRIVE_WRITE`.
 
 ## Effective overlays and lifecycle
 
