@@ -1161,12 +1161,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       }
       const chip = (host: HTMLElement): HTMLButtonElement =>
         host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
+      const chipText = (host: HTMLElement): string =>
+        chip(host).querySelector('.case-settings__chip-value')?.textContent?.trim() ?? ''
 
       it('shows one chip, with the agent defaults, and no select', () => {
         const { ref, host } = render()
 
         expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
-        expect(chip(host).textContent?.trim()).toBe('default · agent default')
+        expect(chipText(host)).toBe('default · agent default')
         expect(host.querySelector('select')).toBeNull()
         ref.destroy()
       })
@@ -1177,7 +1179,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         await submitText(ref, '/effort xhigh')
         ref.changeDetectorRef.detectChanges()
 
-        expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
+        expect(chipText(host)).toBe('xhigh · BIG')
         ref.destroy()
       })
 
