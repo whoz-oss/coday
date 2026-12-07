@@ -158,6 +158,16 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.shell-sidebar__ns-config-btn')).toBeNull()
     })
 
+    it('shows the logo in menu mode, and none in "All at once"', () => {
+      const ref = makeComponentRef()
+      expect(query(ref, '.shell-sidebar__top .shell-sidebar__logo')).not.toBeNull()
+
+      ref.setInput('allNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__top .shell-sidebar__logo')).toBeNull()
+    })
+
     it('hides the filter input by default and offers a closed search toggle', () => {
       const ref = makeComponentRef()
 

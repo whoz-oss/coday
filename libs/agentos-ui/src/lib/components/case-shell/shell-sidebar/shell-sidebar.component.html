@@ -11,9 +11,12 @@
     <div class="shell-sidebar__top" [class.shell-sidebar__top--wide]="effectiveWidth() >= 400">
       <!-- Row 1: Logo + Namespace picker -->
       <div class="shell-sidebar__top-row">
-        <button type="button" class="shell-sidebar__logo" title="Home" (click)="homeClicked.emit()">
-          <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img" />
-        </button>
+        <!-- "All at once" has no logo: the name and the + of each namespace section open its new case page. -->
+        @if (!allNamespaces()) {
+          <button type="button" class="shell-sidebar__logo" title="Home" (click)="homeClicked.emit()">
+            <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img" />
+          </button>
+        }
         <!-- "All at once": every namespace is a section below, so there is no picker. The search input takes its
              place: one row for the whole header. -->
         <div class="shell-sidebar__ns-wrap">
@@ -192,7 +195,7 @@
         />
       </div>
     }
-    <div class="shell-sidebar__cases-scroll">
+    <div class="shell-sidebar__cases-scroll" [class.shell-sidebar__cases-scroll--sections]="allNamespaces()">
       @if (allNamespaces()) {
         <agentos-namespace-sections
           [sections]="sections()"
@@ -204,7 +207,9 @@
           [unreadCaseIds]="unreadCaseIds()"
           [unreadNamespaceIds]="unreadNamespaceIds()"
           [searching]="searching()"
+          [hiddenNamespaces]="hiddenNamespaces()"
           (action)="sectionAction.emit($event)"
+          (moreRequested)="focusSearch()"
         />
       } @else {
         <agentos-case-drawer

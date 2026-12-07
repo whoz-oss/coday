@@ -321,6 +321,16 @@
       align-items: center;
     }
 
+    // "All at once": the namespace sections share the height (each scrolls inside its own body), so this container
+    // gives them a bounded flex column. It keeps overflow-y: auto as the fallback when more sections are expanded
+    // than fit.
+    &--sections {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding-bottom: 0;
+    }
+
     &::-webkit-scrollbar {
       width: 4px;
     }

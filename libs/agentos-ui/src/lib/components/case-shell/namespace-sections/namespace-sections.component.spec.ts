@@ -135,7 +135,7 @@ describe('NamespaceSectionsComponent', () => {
 
     it('marks the active section, and only that one', () => {
       const el = render([view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] }), view(ns('b', 'Bravo'))])
-      const [alpha, bravo] = all<HTMLButtonElement>(el, '.namespace-section__toggle')
+      const [alpha, bravo] = all<HTMLButtonElement>(el, '.namespace-section__open')
 
       expect(alpha.getAttribute('aria-current')).toBe('true')
       expect(bravo.hasAttribute('aria-current')).toBe(false)
@@ -147,7 +147,7 @@ describe('NamespaceSectionsComponent', () => {
         all(el, 'section.namespace-section').map((item) =>
           item.classList.contains('namespace-section--active-collapsed')
         )
-      const toggles = (el: HTMLElement): HTMLButtonElement[] => all<HTMLButtonElement>(el, '.namespace-section__toggle')
+      const toggles = (el: HTMLElement): HTMLButtonElement[] => all<HTMLButtonElement>(el, '.namespace-section__open')
 
       let el = render([
         view(ns('a', 'Alpha'), { active: true, expanded: false, cases: [] }),
@@ -211,7 +211,7 @@ describe('NamespaceSectionsComponent', () => {
   })
 
   describe('actions', () => {
-    it('asks to toggle on a click on the header', () => {
+    it('asks to toggle on a click on the chevron', () => {
       const el = render([view(ns('a', 'Alpha'))])
 
       el.querySelector<HTMLButtonElement>('.namespace-section__toggle')!.click()
@@ -226,6 +226,22 @@ describe('NamespaceSectionsComponent', () => {
       el.querySelector<HTMLButtonElement>('.case-tree-node__select')!.click()
 
       expect(actions).toEqual([{ kind: 'select-shared-view' }, { kind: 'select-shared-case', caseId: 'shared-1' }])
+    })
+
+    it('opens the new case page of the namespace on a click on its name', () => {
+      const el = render([view(ns('a', 'Alpha'))])
+
+      el.querySelector<HTMLButtonElement>('.namespace-section__open')!.click()
+
+      expect(actions).toEqual([{ kind: 'create', namespaceId: 'a' }])
+    })
+
+    it('always renders the + of every section, outside the hover-only actions', () => {
+      const el = render([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))])
+
+      const pluses = all<HTMLButtonElement>(el, '.namespace-section__new')
+      expect(pluses).toHaveLength(2)
+      expect(pluses.every((plus) => !plus.closest('.namespace-section__actions'))).toBe(true)
     })
 
     it('asks for a new case in that namespace', () => {
@@ -340,8 +356,9 @@ describe('NamespaceSectionsComponent', () => {
       )
 
       expect(bold).toEqual([false, true])
-      expect(all(el, '.namespace-section__toggle')[1].textContent).toContain('(unread)')
-      expect(all(el, '.namespace-section__toggle')[0].textContent).not.toContain('(unread)')
+      expect(all(el, '.namespace-section__toggle')[1].textContent).not.toContain('(unread)')
+      expect(all(el, '.namespace-section__open')[1].textContent).toContain('(unread)')
+      expect(all(el, '.namespace-section__open')[0].textContent).not.toContain('(unread)')
     })
 
     it('hands the unread cases to the case list of each section', () => {
@@ -426,6 +443,51 @@ describe('NamespaceSectionsComponent', () => {
       expect(names(el)).toEqual(['Alpha', 'Bravo'])
       const drawer = fixture.debugElement.query((node) => node.name === 'agentos-case-drawer')
       expect(drawer.componentInstance.filterQuery()).toBe('')
+    })
+  })
+
+  describe('more namespaces', () => {
+    function renderWithHidden(hidden: NamespaceListItem[], filterQuery = '', unread: string[] = []): HTMLElement {
+      fixture = TestBed.createComponent(NamespaceSectionsComponent)
+      fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'))])
+      fixture.componentRef.setInput('hiddenNamespaces', hidden)
+      fixture.componentRef.setInput('filterQuery', filterQuery)
+      fixture.componentRef.setInput('unreadNamespaceIds', new Set(unread))
+      fixture.detectChanges()
+      return fixture.nativeElement as HTMLElement
+    }
+    const more = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-sections__more')
+
+    it('counts the hidden namespaces, and asks for the search on a click', () => {
+      const el = renderWithHidden([ns('x', 'X'), ns('y', 'Y')])
+      let requested = 0
+      fixture.componentInstance.moreRequested.subscribe(() => requested++)
+
+      expect(more(el)?.textContent).toContain('2 more namespaces')
+      more(el)!.click()
+      expect(requested).toBe(1)
+    })
+
+    it('says namespace in the singular for one', () => {
+      expect(more(renderWithHidden([ns('x', 'X')]))?.textContent).toContain('1 more namespace')
+    })
+
+    it('is absent when nothing is hidden', () => {
+      expect(more(renderWithHidden([]))).toBeNull()
+    })
+
+    it('is absent while a search runs', () => {
+      expect(more(renderWithHidden([ns('x', 'X')], 'alpha'))).toBeNull()
+    })
+
+    it('shows a dot when a hidden namespace has an unread case', () => {
+      expect(
+        renderWithHidden([ns('x', 'X')], '', ['x']).querySelector('.namespace-sections__more-unread')
+      ).not.toBeNull()
+    })
+
+    it('shows no dot when the unread case is in a shown namespace', () => {
+      expect(renderWithHidden([ns('x', 'X')], '', ['a']).querySelector('.namespace-sections__more-unread')).toBeNull()
     })
   })
 })

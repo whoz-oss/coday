@@ -24,12 +24,39 @@ export const showsSharedEntry = (query: string): boolean => {
 }
 
 /**
+ * Whether the list was fetched by a platform admin. The server gives a platform admin the role SUPER-ADMIN on every
+ * namespace of the platform, and nobody else ever gets it: their list is then the whole platform, not their memberships.
+ */
+export function isPlatformAdminList(namespaces: readonly NamespaceListItem[]): boolean {
+  return namespaces.some((ns) => ns.role === 'SUPER-ADMIN')
+}
+
+/**
+ * The namespaces shown when nothing is searched, in display order: the personal namespace first, then the starred ones
+ * and the open one (so that the user always sees where they are), alphabetically. Shared by the namespace menu and the
+ * sidebar of a platform admin, so that both show the same namespaces.
+ *
+ * A user who starred nothing gets every namespace, so the list is never empty for them: their list is their
+ * memberships, short and all theirs. A platform admin never gets that fallback, since their list is the whole platform.
+ */
+export function pinnedNamespaces(
+  namespaces: readonly NamespaceListItem[],
+  selectedId: string | null
+): NamespaceListItem[] {
+  const personalItem = namespaces.find((ns) => ns.personal === true) ?? null
+  const rest = namespaces.filter((ns) => ns !== personalItem)
+  const showEverything = !namespaces.some((ns) => ns.favorite === true) && !isPlatformAdminList(namespaces)
+  const others = showEverything ? rest : rest.filter((ns) => ns.favorite === true || ns.id === selectedId)
+  return [...(personalItem ? [personalItem] : []), ...[...others].sort(compareNamespaceNames)]
+}
+
+/**
  * The ordering and filtering rule of the namespace menu.
  *
  * - the personal namespace of the caller comes first, and is never among the others;
  * - with a query: every namespace whose name contains it (case and accent insensitive), starred or not;
- * - without a query: the starred namespaces, plus the open one so that the user always sees where they are;
- *   a user who starred nothing gets every namespace, so the menu is never empty for them;
+ * - without a query: {@link pinnedNamespaces}, the starred namespaces plus the open one (a user who starred nothing,
+ *   a platform admin apart, gets every namespace);
  * - the others are in alphabetical order.
  */
 export function buildNamespaceMenu(
@@ -49,7 +76,8 @@ export function buildNamespaceMenu(
     }
   }
 
-  const anyStarred = namespaces.some((ns) => ns.favorite === true)
-  const others = anyStarred ? rest.filter((ns) => ns.favorite === true || ns.id === selectedId) : rest
-  return { personal: personalItem, others: [...others].sort(compareNamespaceNames) }
+  return {
+    personal: personalItem,
+    others: pinnedNamespaces(namespaces, selectedId).filter((ns) => ns !== personalItem),
+  }
 }

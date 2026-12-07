@@ -1310,6 +1310,69 @@ describe('CaseShellComponent', () => {
     })
   })
 
+  describe('namespace sections for a platform admin', () => {
+    const S = NamespaceListItemRoleEnum.SUPER_ADMIN
+    const platform = [
+      { id: 'ns-me', name: 'Me', role: S, personal: true },
+      { id: 'ns-a', name: 'Alpha', role: S },
+      { id: 'ns-b', name: 'Bravo', role: S, favorite: true },
+      { id: 'ns-c', name: 'Charlie', role: S },
+      { id: 'ns-d', name: 'Delta team', role: S },
+    ]
+    const sectionIds = (component: CaseShellComponent): string[] =>
+      component['sections']().map((item) => item.namespace.id)
+
+    it('gets a section for the personal, starred and open namespaces only, the others counted as hidden', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+
+      expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a'])
+      expect(component['hiddenNamespaces']().map((item) => item.id)).toEqual(['ns-c', 'ns-d'])
+    })
+
+    it('gets a section for a hidden namespace whose name is searched, and loads only what is shown', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+      sectionsMock.hold.mockClear()
+
+      component['sidebarFilter'].set('delta')
+      TestBed.flushEffects()
+
+      expect(sectionIds(component)).toContain('ns-d')
+      expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-c', expect.anything())
+    })
+
+    it('hides nothing for a regular user', () => {
+      const R = NamespaceListItemRoleEnum
+      const component = makeComponent({ ns: 'ns-a' }, [], {
+        namespaces: [
+          { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+          { id: 'ns-b', name: 'Bravo', role: R.ADMIN },
+        ],
+        allNamespaces: true,
+      })
+
+      expect(sectionIds(component)).toEqual(['ns-a', 'ns-b'])
+      expect(component['hiddenNamespaces']()).toEqual([])
+    })
+  })
+
+  describe('sidebar width', () => {
+    afterEach(() => localStorage.removeItem('agentos.sidebar.width'))
+
+    it('never starts narrower than 300px, even from an older stored width', () => {
+      localStorage.setItem('agentos.sidebar.width', '220')
+      const component = makeComponent({ ns: NS_ID })
+
+      expect(component['sidebarWidth']()).toBe(300)
+    })
+
+    it('keeps a stored width of 300px or more', () => {
+      localStorage.setItem('agentos.sidebar.width', '480')
+      const component = makeComponent({ ns: NS_ID })
+
+      expect(component['sidebarWidth']()).toBe(480)
+    })
+  })
+
   describe('unread cases', () => {
     it('starts the unread state, and hands its ids to the sidebar', () => {
       const component = makeComponent({ ns: NS_ID })

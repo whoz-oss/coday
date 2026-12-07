@@ -71,9 +71,22 @@ body.desktop-frameless:not(.desktop-fullscreen)
 
 /* Traffic-light insets. */
 
-/* Expanded sidebar: the first row moves below the lights; the strip beside them stays a drag area. */
+/* Expanded sidebar: the first row (search or namespace picker, bell, collapse) sits beside the
+   lights, in the strip the title bar left, instead of below them. The logo goes: the namespace
+   header and its + open the new case page. 12px of padding + 68px = 80px from the window edge;
+   the 34px row with 3px above is centred on the lights (y about 20px). The row stays a drag area
+   between its controls. */
 body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar__top {
-  padding-top: 40px;
+  padding-top: 3px;
+}
+
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar__top-row {
+  min-height: 34px;
+  padding-left: 68px;
+}
+
+body.desktop-frameless:not(.desktop-fullscreen) .shell-sidebar__top .shell-sidebar__logo {
+  display: none;
 }
 
 /* Compact rail: the logo sits below the lights. */
