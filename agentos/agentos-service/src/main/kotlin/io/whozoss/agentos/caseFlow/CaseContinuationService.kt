@@ -10,7 +10,7 @@ import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangeStorageService
-import io.whozoss.agentos.git.GitExchangeRoot
+import io.whozoss.agentos.git.CaseWorkspace
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -204,8 +204,9 @@ class CaseContinuationService(
             exchangeCapabilityService.requireCaseAccess(caller.id.toString(), source.id, root, Action.READ)
         }
         if (root.unavailableReason != null) throw ConflictException(FILES_UNAVAILABLE_MESSAGE)
-        // `repo/` is the Git workspace: a checkout is never copied, and not even walked.
-        val files = exchangeStorageService.listFilesForCopy(root.path, excludedTopLevel = setOf(GitExchangeRoot.REPOSITORY_DIRECTORY))
+        // A legacy family keeps its worktree as `repo/` in its root case's own exchange: a checkout is never
+        // copied, and not even walked. A new-layout worktree is outside every exchange and needs no exclusion.
+        val files = exchangeStorageService.listFilesForCopy(root.path, excludedTopLevel = setOf(CaseWorkspace.LEGACY_REPOSITORY_DIRECTORY))
         val total = files.sumOf { it.size }
         if (total > MAX_COPIED_BYTES) {
             throw UnprocessableEntityException(

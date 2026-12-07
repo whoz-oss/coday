@@ -159,6 +159,7 @@ class SchedulerScannerUnitSpec : StringSpec() {
         namespaceId: UUID? = defaultNamespaceId,
         unit: SchedulerUnit = SchedulerUnit.WEEK,
         every: Int? = null,
+        interval: Int = 1,
     ): ScheduledPrompt {
         val scheduledPrompt = ScheduledPrompt(
             metadata = EntityMetadata(id = UUID.randomUUID()),
@@ -167,6 +168,7 @@ class SchedulerScannerUnitSpec : StringSpec() {
             promptTemplateId = promptId,
             name = "sp-${UUID.randomUUID().toString().take(6)}",
             recurrence = Recurrence(unit = unit, timeUtc = timeUtc, every = every),
+            recurrence = Recurrence(unit = unit, interval = interval, timeUtc = timeUtc),
             planning = Planning(
                 startDate = startDate,
                 endType = endType,
@@ -675,6 +677,89 @@ class SchedulerScannerUnitSpec : StringSpec() {
             // tickClaim inserts run #2 (SKIPPED + this one) → total = 2 ≥ maxOccurrenceCount = 2 → disables
             scanner(scheduledPromptRepo, runRepo).tickClaim()
             scheduledPromptRepo.findById(sp.id)!!.enabled shouldBe false
+        }
+
+        // -------------------------------------------------------------------------
+        // Catch-up guard (#1935): missed slots are skipped, not replayed one per tick
+        // -------------------------------------------------------------------------
+
+        "tickClaim with a MINUTE prompt a day behind: one run for the claimed slot, nextRunAt jumps past now" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            // nextRunAt = a day before the fixed now (2026-01-01T09:00Z)
+            val slot = Instant.parse("2025-12-31T09:00:00Z")
+            val sp = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = slot,
+                startDate = LocalDate.of(2025, 12, 31),
+                timeUtc = LocalTime.of(9, 0),
+                unit = SchedulerUnit.MINUTE,
+                interval = 1,
+            )
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            runRepo.all() shouldHaveSize 1
+            runRepo.all().first().scheduledFor shouldBe slot
+            // Without the guard this would be 2025-12-31T09:01:00Z, replaying 1 440 slots one per tick.
+            scheduledPromptRepo.findById(sp.id)!!.nextRunAt shouldBe Instant.parse("2026-01-01T09:01:00Z")
+        }
+
+        "tickClaim with a MINUTE prompt on time: nextRunAt is the next slot of the period" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            val slot = Instant.parse("2026-01-01T09:00:00Z")
+            val sp = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = slot,
+                timeUtc = LocalTime.of(8, 0),
+                unit = SchedulerUnit.MINUTE,
+                interval = 15,
+            )
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            scheduledPromptRepo.findById(sp.id)!!.nextRunAt shouldBe Instant.parse("2026-01-01T09:15:00Z")
+        }
+
+        // -------------------------------------------------------------------------
+        // Manual runs never consume the occurrence quota (#1935)
+        // -------------------------------------------------------------------------
+
+        "tickClaim with OCCURRENCES: a MANUAL run does not count toward maxOccurrenceCount" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            val slot = Instant.parse("2026-01-01T08:00:00Z")
+            val sp = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = slot,
+                endType = SchedulerEndType.OCCURRENCES,
+                maxOccurrenceCount = 2,
+            )
+            runRepo.insert(ScheduledPromptRun(
+                scheduledPromptId = sp.id,
+                scheduledFor = Instant.parse("2026-01-01T07:00:00Z"),
+                status = RunStatus.DONE,
+                correlationId = "manual",
+                trigger = RunTrigger.MANUAL,
+            ))
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            // The slot was claimed (pre-check not reached) and the quota is 1 of 2: still enabled.
+            runRepo.all().filter { it.correlationId != "manual" } shouldHaveSize 1
+            scheduledPromptRepo.findById(sp.id)!!.enabled shouldBe true
+        }
+
+        "tickClaim with OCCURRENCES maxOccurrenceCount=1: a MANUAL run does not prevent the slot from being claimed" {
+            val scheduledPromptRepo = makeScheduledPromptRepo()
+            val runRepo = makeRunRepo()
+            val slot = Instant.parse("2026-01-01T08:00:00Z")
+            val sp = scheduledPromptRepo.insertScheduledPrompt(
+                nextRunAt = slot,
+                endType = SchedulerEndType.OCCURRENCES,
+                maxOccurrenceCount = 1,
+            )
+            runRepo.insert(ScheduledPromptRun(
+                scheduledPromptId = sp.id,
+                scheduledFor = Instant.parse("2026-01-01T07:00:00Z"),
+                status = RunStatus.DONE,
+                correlationId = "manual",
+                trigger = RunTrigger.MANUAL,
+            ))
+            scanner(scheduledPromptRepo, runRepo).tickClaim()
+            runRepo.all().filter { it.correlationId != "manual" } shouldHaveSize 1
         }
 
         // -------------------------------------------------------------------------

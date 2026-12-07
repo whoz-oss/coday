@@ -157,5 +157,6 @@ class CaseIntegrationConfigSeederSpec :
             "${name}__ShareCase" shouldBe ShareCaseTool.buildToolName(name)
             "${name}__ClearContext" shouldBe ClearContextTool.buildToolName(name)
             "${name}__CompactContext" shouldBe CompactContextTool.buildToolName(name)
+            "${name}__CurrentCase" shouldBe CurrentCaseTool.buildToolName(name)
         }
     })

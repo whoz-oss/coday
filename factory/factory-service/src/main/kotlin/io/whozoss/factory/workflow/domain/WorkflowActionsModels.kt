@@ -19,10 +19,15 @@ package io.whozoss.factory.workflow.domain
 object WorkflowActionTypes {
     const val REPLY = "reply"
     const val RETRY = "retry"
+    const val RETRY_IN_SUB_CASE = "retry_in_sub_case"
     const val RESUME_RESEARCH = "resume_research"
     const val CANCEL_ATTEMPT = "cancel_attempt"
+    const val CONTINUE_AGENT = "continue_agent"
     const val CONTINUE_COST = "continue_cost"
     const val STOP_COST = "stop_cost"
+    const val CONTINUE_CORRECTION = "continue_correction"
+    const val STOP_CORRECTION = "stop_correction"
+    const val RECHECK_CI = "recheck_ci"
 }
 
 /** Stable `code` values of a [WorkflowBlockerDto]. */
@@ -49,6 +54,8 @@ object WorkflowBlockerCodes {
  * to [type]:
  *  * `reply` -> [interactionId] (+ [stepId], [questionEventId] when projected),
  *  * `retry` -> [stepId],
+ *  * `continue_correction` / `stop_correction` / `recheck_ci` -> [interactionId], [stepId] and instance revision,
+ *  * `continue_agent` -> [stepId], [attemptId], [caseId], [pauseEventId], with the attempt revision,
  *  * `cancel_attempt` -> [attemptId] (+ [stepId], [caseId]),
  *  * `continue_cost` / `stop_cost` -> [caseId].
  *
@@ -65,6 +72,13 @@ data class AllowedActionDto(
     val questionEventId: String? = null,
     val expectedRevision: Int,
     val label: String? = null,
+    /**
+     * Id of the agent pause a `continue_agent` action continues (the `AgentFinishedEvent` that hit the iteration
+     * limit). The continuation command is fenced on it. Null for every other action type.
+     */
+    val pauseEventId: String? = null,
+    /** `agent` or `code` for `retry` and `retry_in_sub_case`, null otherwise. */
+    val stepKind: String? = null,
 )
 
 /**

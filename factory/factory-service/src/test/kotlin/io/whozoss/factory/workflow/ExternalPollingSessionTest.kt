@@ -217,6 +217,39 @@ class ExternalPollingSessionTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `poll timeout evidence key collision raises TRUSTED_EVIDENCE_KEY_COLLISION and falls back to in-memory FAILED`() {
+        val id = "poll-timeout-collision"
+        start(id)
+        val f = fixture()
+        every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns pending()
+        f.service.runSession(scope, namespace, id, repoRoot)
+        val polls = pollOf(id, "ci")
+        val firstPollStartedAt = polls["firstPollStartedAt"] as String
+        val deadline = Instant.parse(polls["deadlineAt"] as String)
+        val collidingKey = "poll-timeout:$id:ci:legacy:$firstPollStartedAt"
+        evidenceRepository.append(
+            scope, namespace, id,
+            io.whozoss.factory.workflow.domain.WorkflowEvidenceItem(
+                "pre-existing", namespace, id, "ci", "session-step", "failed",
+                mapOf("kind" to "factory-session-sequencer"), mapOf("code" to "OTHER"), collidingKey, null,
+            ),
+        )
+        val collidingEvidence = mockk<WorkflowEvidenceRepository>()
+        every { collidingEvidence.append(scope, namespace, id, match { it.idempotencyKey == collidingKey }) } returns
+            io.whozoss.factory.workflow.persistence.EvidenceAppendResult.Collision("IDEMPOTENCY_KEY_COLLISION")
+        val collidingService = SessionRunService(
+            workflowRepository, collidingEvidence, interactionRepository, f.capability, sseHub,
+            transactionManager = transactionManager, outboxDrainService = f.drain, clock = f.clock,
+        )
+        f.clock.now = deadline.plusSeconds(1)
+
+        // recordPollTimeout catches the TRUSTED_EVIDENCE_KEY_COLLISION inside runCatching, logs it and marks in-memory FAILED.
+        val result = collidingService.runSession(scope, namespace, id, repoRoot)
+        assertThat(result.status).isEqualTo(WorkflowStatuses.FAILED)
+        assertThat(statusOf(id, "ci")).isEqualTo(WorkflowStatuses.WAITING_EXTERNAL)
+    }
+
+    @Test
     fun `the next poll is never scheduled after the deadline`() {
         val id = "poll-deadline-cap"
         start(id)

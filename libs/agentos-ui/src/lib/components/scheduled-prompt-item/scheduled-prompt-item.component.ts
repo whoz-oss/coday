@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core'
 import { Router } from '@angular/router'
-import { formatScheduleLabel, ScheduledPrompt } from '@whoz-oss/agentos-api-client'
+import { ScheduledPrompt } from '@whoz-oss/agentos-api-client'
 import { IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { scheduleLabel } from '../../utils/schedule-label'
 
 /**
  * ScheduledPromptItemComponent — presentational component for a single scheduled prompt card.
@@ -47,10 +48,10 @@ export class ScheduledPromptItemComponent {
    *   "Every week at 09:00 UTC"
    *   "Every week (Monday, Wednesday) at 09:00 UTC"
    *   "Every month at 09:00 UTC"
-   *   "Every 15 minutes from 00:00 UTC"
+   *   "Every 15 minutes"
    */
   protected get scheduleLabel(): string {
-    return formatScheduleLabel(this.definition().recurrence)
+    return scheduleLabel(this.definition().recurrence)
   }
 
   /**

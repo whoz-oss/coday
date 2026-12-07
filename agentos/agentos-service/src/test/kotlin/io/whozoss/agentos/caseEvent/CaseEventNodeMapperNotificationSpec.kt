@@ -45,6 +45,8 @@ class CaseEventNodeMapperNotificationSpec :
                     caseId = UUID.randomUUID(),
                     timestamp = Instant.parse("2026-05-19T15:01:00Z"),
                     message = "Unrecoverable failure: connection refused",
+                    errorCode = "CONTEXT_TOO_LARGE",
+                    httpStatus = 400,
                 )
 
             val node = nodeMapper.fromDomain(original)
@@ -55,5 +57,13 @@ class CaseEventNodeMapperNotificationSpec :
             roundTripped.caseId shouldBe original.caseId
             roundTripped.timestamp shouldBe original.timestamp
             roundTripped.message shouldBe original.message
+            roundTripped.errorCode shouldBe original.errorCode
+            roundTripped.httpStatus shouldBe original.httpStatus
+            val removed = nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as ErrorEvent
+            removed.errorCode shouldBe original.errorCode
+            removed.httpStatus shouldBe original.httpStatus
+            val legacy = nodeMapper.toDomain(ErrorEventNode(original.id.toString(), original.caseId.toString(), original.namespaceId.toString(), original.timestamp, original.message)) as ErrorEvent
+            legacy.errorCode shouldBe null
+            legacy.httpStatus shouldBe null
         }
     })

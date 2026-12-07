@@ -22,21 +22,10 @@ import java.util.UUID
 /**
  * Recurrence unit.
  *
- * [MINUTE] and [HOUR] are interval units: the prompt fires every [RecurrenceDto.every]
- * minutes or hours, on a grid anchored at `startDate@timeUtc`. [WEEK] and [MONTH] are
- * calendar units: the prompt fires once per matching day at `timeUtc`.
+ * MINUTE, HOUR and DAY are fixed periods anchored on `startDate@timeUtc` (every N units).
+ * WEEK and MONTH follow the calendar.
  */
-enum class SchedulerUnit {
-    MINUTE,
-    HOUR,
-    WEEK,
-    MONTH,
-    ;
-
-    /** True for the interval units ([MINUTE], [HOUR]), which use [RecurrenceDto.every]. */
-    val isInterval: Boolean
-        get() = this == MINUTE || this == HOUR
-}
+enum class SchedulerUnit { MINUTE, HOUR, DAY, WEEK, MONTH }
 
 /** Controls when a scheduled prompt stops executing. */
 enum class SchedulerEndType {
@@ -55,21 +44,23 @@ enum class SchedulerEndType {
 /**
  * Recurrence schedule: how often and at what time the scheduled prompt fires.
  *
- * [unit] is MINUTE, HOUR, WEEK or MONTH.
- * [every] is the interval length for MINUTE and HOUR (required, >= 1): the prompt fires every
+ * [unit] is MINUTE, HOUR, DAY, WEEK or MONTH.
+ * [days] is an optional filter on days of the week (Java [DayOfWeek]); only applies
+ * to WEEK — ignored for the other units. An empty list means no day filter (fires on the same
+ * day-of-week as startDate every week).
  * [every] minutes or hours, on a grid anchored at `startDate@timeUtc`. It must be absent (or 1)
  * for WEEK and MONTH.
- * [days] is an optional filter on days of the week (Java [DayOfWeek]); meaningful for WEEK,
- * MINUTE and HOUR (an interval slot fires only on those days) — ignored for MONTH. An empty
- * list means no day filter (WEEK fires on the same day-of-week as startDate every week).
- * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson. For the interval
- * units it is the anchor of the grid (e.g. HOUR every 1 at 00:15 fires at hh:15).
+ * [interval] is the number of units between two runs (see its own KDoc for the bounds).
+ * [timeUtc] is the execution time in UTC, serialised as "HH:mm" by Jackson. For MINUTE, HOUR and
+ * DAY it is the time of the first run on startDate.
  */
 @Schema(name = "Recurrence")
 data class RecurrenceDto(
     @field:NotNull(message = "unit must not be null")
     val unit: SchedulerUnit,
     val days: List<DayOfWeek> = emptyList(),
+    /** Every N units. MINUTE 1–59, HOUR 1–23, DAY 1–31. Always 1 for WEEK and MONTH. */
+    val interval: Int = 1,
     @field:NotNull(message = "timeUtc must not be null")
     @field:JsonFormat(pattern = "HH:mm")
     val timeUtc: LocalTime,
@@ -77,10 +68,16 @@ data class RecurrenceDto(
     @field:Schema(types = ["integer", "null"], description = "Interval length for MINUTE and HOUR units")
     val every: Int? = null,
 ) {
-    @get:AssertTrue(message = "every is required (>= 1) for MINUTE and HOUR, and must be absent or 1 for WEEK and MONTH")
+    @get:AssertTrue(message = "interval must be 1-59 for MINUTE, 1-23 for HOUR, 1-31 for DAY and 1 for WEEK or MONTH")
     @get:JsonIgnore
-    val isEveryValidForUnit: Boolean
-        get() = if (unit.isInterval) every != null && every >= 1 else every == null || every == 1
+    val isIntervalValid: Boolean
+        get() =
+            when (unit) {
+                SchedulerUnit.MINUTE -> interval in 1..59
+                SchedulerUnit.HOUR -> interval in 1..23
+                SchedulerUnit.DAY -> interval in 1..31
+                SchedulerUnit.WEEK, SchedulerUnit.MONTH -> interval == 1
+            }
 }
 
 /**
@@ -112,6 +109,23 @@ data class PlanningDto(
     val isMaxOccurrenceCountValidForOccurrences: Boolean
         get() = endType != SchedulerEndType.OCCURRENCES || maxOccurrenceCount != null
 }
+
+/**
+ * A run of a scheduled prompt, as returned by the "run now" endpoint.
+ *
+ * [status] is CLAIMED, SKIPPED, RUNNING, DONE or FAILED. [trigger] is SCHEDULE or MANUAL.
+ * Both are strings because the enums live in the service module.
+ */
+@Schema(name = "ScheduledPromptRun")
+data class ScheduledPromptRunDto(
+    val id: UUID,
+    val scheduledPromptId: UUID,
+    val scheduledFor: Instant,
+    /** CLAIMED, SKIPPED, RUNNING, DONE or FAILED. */
+    val status: String,
+    /** SCHEDULE or MANUAL. */
+    val trigger: String,
+)
 
 // ---------------------------------------------------------------------------
 // Root DTO

@@ -104,6 +104,20 @@ describe('RunCardComponent', () => {
     expect(host.textContent).toContain('$1.5000')
   })
 
+  it('shows the exhausted budget in place of the reply notice', async () => {
+    await setup()
+    const host = render({
+      ...run,
+      run: {
+        ...run.run!,
+        waitingHuman: true,
+        correctionExhausted: { cycleNumber: 2, maxCycles: 2, triggeringStepId: 'review' },
+      },
+    })
+    expect(host.textContent).toContain('Budget exhausted (2/2)')
+    expect(host.textContent).not.toContain('Waiting for reply')
+  })
+
   it('renders the failure reason of a pre-check refused run only when one is set', async () => {
     await setup()
     const refused = render({

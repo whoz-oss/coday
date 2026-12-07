@@ -123,6 +123,36 @@ abstract class AbstractScheduledPromptPersistenceSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // interval (#1935)
+        // -------------------------------------------------------------------------
+
+        "a ScheduledPrompt saved with a MINUTE recurrence and interval 15 is read back unchanged" {
+            val ns = namespaceRepo.save(namespace())
+            val saved = scheduledPromptRepo.save(
+                ScheduledPrompt(
+                    namespaceId = ns.id,
+                    agentConfigId = UUID.randomUUID(),
+                    promptTemplateId = UUID.randomUUID(),
+                    name = "every-15-minutes-${UUID.randomUUID()}",
+                    recurrence = Recurrence(unit = SchedulerUnit.MINUTE, interval = 15, timeUtc = LocalTime.of(9, 0)),
+                    planning = Planning(startDate = LocalDate.of(2025, 1, 1)),
+                    nextRunAt = Instant.parse("2025-01-06T09:00:00Z"),
+                ),
+            )
+
+            val read = scheduledPromptRepo.findByIds(listOf(saved.id)).single()
+            read.recurrence.unit shouldBe SchedulerUnit.MINUTE
+            read.recurrence.interval shouldBe 15
+        }
+
+        "a ScheduledPrompt stored before the interval existed (no interval property) is read back with interval 1" {
+            val ns = namespaceRepo.save(namespace())
+            val id = insertScheduledPromptNode(ns.id, UUID.randomUUID())
+
+            scheduledPromptRepo.findByIds(listOf(id)).single().recurrence.interval shouldBe 1
+        }
+
+        // -------------------------------------------------------------------------
         // softDeleteWithPromptsByAgentConfigId — delta-sync invariant
         // -------------------------------------------------------------------------
 

@@ -18,6 +18,16 @@
   }
 }
 
+.ds-option-list__group {
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-family: var(--font-body, sans-serif);
+  font-size: t.$text-micro;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary, #5c5c5f);
+}
+
 .ds-option-list__item {
   display: flex;
   align-items: center;

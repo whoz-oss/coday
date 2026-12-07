@@ -42,13 +42,14 @@ class NextRunCalculatorServiceUnitSpec : StringSpec({
         endDate: LocalDate? = null,
         maxOccurrenceCount: Int? = null,
         every: Int? = null,
+        interval: Int = 1,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         namespaceId = null,
         agentConfigId = agentId,
         promptTemplateId = promptId,
         name = "test",
-        recurrence = Recurrence(unit = unit, days = days, timeUtc = timeUtc, every = every),
+        recurrence = Recurrence(unit = unit, days = days, interval = interval, timeUtc = timeUtc, every = every),
         planning = Planning(
             startDate = startDate,
             endType = endType,
@@ -211,6 +212,91 @@ class NextRunCalculatorServiceUnitSpec : StringSpec({
     "timeUtc=23:59: slot later today" {
         calculator.compute(scheduledPrompt = sp(timeUtc = LocalTime.of(23, 59))) shouldBe
             Instant.parse("2026-01-01T23:59:00Z")
+    }
+
+    // =========================================================================
+    // MINUTE / HOUR / DAY — fixed periods anchored on startDate@timeUtc (#1935)
+    // =========================================================================
+
+    "MINUTE interval 15, anchor later today: first run is the anchor" {
+        calculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, interval = 15)) shouldBe
+            Instant.parse("2026-01-01T08:00:00Z")
+    }
+
+    "MINUTE interval 15, now exactly on a slot: the slot is kept" {
+        // anchor 06:00, now 07:00 → 07:00 is anchor + 4 * 15 min
+        calculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, interval = 15, timeUtc = LocalTime.of(6, 0))) shouldBe
+            Instant.parse("2026-01-01T07:00:00Z")
+    }
+
+    "MINUTE interval 15, now 30 s after a slot: next slot" {
+        val laterCalculator = calculatorAt(Instant.parse("2026-01-01T07:00:30Z"))
+        laterCalculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, interval = 15, timeUtc = LocalTime.of(6, 0))) shouldBe
+            Instant.parse("2026-01-01T07:15:00Z")
+    }
+
+    "MINUTE: a sub-second now is rounded up to the next slot" {
+        val laterCalculator = calculatorAt(Instant.parse("2026-01-01T07:00:00.500Z"))
+        laterCalculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, interval = 15, timeUtc = LocalTime.of(6, 0))) shouldBe
+            Instant.parse("2026-01-01T07:15:00Z")
+    }
+
+    "MINUTE interval 5 set 30 minutes ahead is not delayed: the anchor is the first run" {
+        // The scenario of the ticket: a schedule created shortly ahead must keep its slot.
+        calculator.compute(scheduledPrompt = sp(unit = SchedulerUnit.MINUTE, interval = 5, timeUtc = LocalTime.of(7, 30))) shouldBe
+            Instant.parse("2026-01-01T07:30:00Z")
+    }
+
+    "HOUR interval 2, anchor yesterday 23:00, now 07:00: slot at 07:00" {
+        val yesterday = LocalDate.of(2025, 12, 31)
+        calculator.compute(scheduledPrompt = sp(startDate = yesterday, unit = SchedulerUnit.HOUR, interval = 2, timeUtc = LocalTime.of(23, 0))) shouldBe
+            Instant.parse("2026-01-01T07:00:00Z")
+    }
+
+    "HOUR interval 2, anchor yesterday 23:00, now 07:01: next slot at 09:00" {
+        val yesterday = LocalDate.of(2025, 12, 31)
+        val laterCalculator = calculatorAt(Instant.parse("2026-01-01T07:01:00Z"))
+        laterCalculator.compute(scheduledPrompt = sp(startDate = yesterday, unit = SchedulerUnit.HOUR, interval = 2, timeUtc = LocalTime.of(23, 0))) shouldBe
+            Instant.parse("2026-01-01T09:00:00Z")
+    }
+
+    "DAY interval 3, anchor 2025-12-25 08:00: next slot is 2026-01-03 08:00" {
+        val start = LocalDate.of(2025, 12, 25)
+        calculator.compute(scheduledPrompt = sp(startDate = start, unit = SchedulerUnit.DAY, interval = 3)) shouldBe
+            Instant.parse("2026-01-03T08:00:00Z")
+    }
+
+    "DAY interval 1, anchor in the future: first run is the anchor" {
+        val start = LocalDate.of(2026, 2, 10)
+        calculator.compute(scheduledPrompt = sp(startDate = start, unit = SchedulerUnit.DAY)) shouldBe
+            Instant.parse("2026-02-10T08:00:00Z")
+    }
+
+    "MINUTE interval 1 with a 10-year gap completes without looping" {
+        val start = LocalDate.of(2016, 1, 1)
+        calculator.compute(scheduledPrompt = sp(startDate = start, unit = SchedulerUnit.MINUTE, interval = 1, timeUtc = LocalTime.MIDNIGHT)) shouldBe
+            Instant.parse("2026-01-01T07:00:00Z")
+    }
+
+    "nextAfter MINUTE interval 5 from a slot returns the slot strictly after" {
+        val recurrence = Recurrence(unit = SchedulerUnit.MINUTE, interval = 5, timeUtc = LocalTime.of(8, 0))
+        val planning = Planning(startDate = nowDate)
+        calculator.nextAfter(recurrence, planning, Instant.parse("2026-01-01T08:00:00Z")) shouldBe
+            Instant.parse("2026-01-01T08:05:00Z")
+    }
+
+    "nextAfter MINUTE interval 5 from a sub-second instant returns the next slot" {
+        val recurrence = Recurrence(unit = SchedulerUnit.MINUTE, interval = 5, timeUtc = LocalTime.of(8, 0))
+        val planning = Planning(startDate = nowDate)
+        calculator.nextAfter(recurrence, planning, Instant.parse("2026-01-01T08:00:00.500Z")) shouldBe
+            Instant.parse("2026-01-01T08:05:00Z")
+    }
+
+    "nextAfter HOUR before the anchor returns the anchor" {
+        val recurrence = Recurrence(unit = SchedulerUnit.HOUR, interval = 3, timeUtc = LocalTime.of(8, 0))
+        val planning = Planning(startDate = nowDate)
+        calculator.nextAfter(recurrence, planning, Instant.parse("2026-01-01T01:00:00Z")) shouldBe
+            Instant.parse("2026-01-01T08:00:00Z")
     }
 
     // =========================================================================

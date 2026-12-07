@@ -130,6 +130,10 @@
     <!-- Backend-governed actions (allowedActions / blockers) -->
     <sf-action-bar
       [allowedActions]="s.allowedActions ?? []"
+      [correction]="s.correction"
+      [decidingCorrectionInteractionId]="store.decidingCorrectionInteractionId()"
+      [correctionDecisionFeedback]="store.correctionDecisionFeedback()"
+      (correctionDecisionRequested)="onCorrectionDecision($event)"
       [blockers]="s.blockers ?? []"
       [interactions]="s.interactions ?? []"
       [agentQuestionsInput]="s.agentQuestions ?? []"
@@ -143,9 +147,13 @@
       [stopFeedback]="sessionStopFeedback()"
       [retryingStepId]="store.retryingStepId()"
       [retryFeedback]="store.retryFeedback()"
+      [continuingAgentStepIds]="store.continuingAgentStepIds()"
+      [continueAgentFeedback]="store.continueAgentFeedback()"
+      (continueAgentRequested)="onContinueAgent($event)"
       (reply)="onReply($event)"
       (agentQuestionAnswered)="onAgentQuestionAnswered($event)"
       (retryRequested)="onRetry($event)"
+      (subCaseRetryRequested)="onSubCaseRetry($event)"
       (researchResumptionRequested)="onResearchResumption($event)"
       (cancelAttempt)="onCancelAttempt($event)"
       (continueCost)="onContinueCost()"
@@ -229,9 +237,11 @@
     }
 
     @if (s.routingSteps; as routingSteps) {
-      <section class="sf-panel" aria-label="Conditional routing state">
+      <section class="sf-panel flow-panel" aria-label="Conditional routing state">
         <h2>Routes and convergence</h2>
-        <p>Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.</p>
+        <p class="sf-muted">
+          Selected branches must succeed. Skipped branches were not executed; they are not successful attempts.
+        </p>
         <sf-workflow-definition-diagram
           [steps]="routingSteps"
           [selectedId]="selectedStepId()"
@@ -242,10 +252,17 @@
       </section>
     }
     @if (s.correction; as correction) {
-      <section class="sf-panel" aria-label="Correction cycle">
+      <section class="sf-panel flow-panel" aria-label="Correction cycle">
         <h2>Correction cycle {{ correction.cycleNumber }} of {{ correction.maxCycles }}</h2>
         <p>
-          {{ correction.status }} · FAIL from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
+          {{
+            correction.status === 'waiting_human'
+              ? 'budget exhausted · decision required'
+              : correction.status === 'stopped'
+                ? 'stopped by a human'
+                : correction.status
+          }}
+          · FAIL/NEEDS_RESEARCH from <b class="sf-mono">{{ correction.triggeringStepId }}</b> returns to
           <b class="sf-mono">{{ correction.returnTargetStepId }}</b
           >.
         </p>

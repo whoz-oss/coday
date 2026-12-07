@@ -2,7 +2,6 @@ package io.whozoss.agentos.git
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import io.whozoss.agentos.exception.ResourceNotFoundException
-import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
@@ -13,23 +12,31 @@ import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.*
 import java.util.UUID
 
+/**
+ * The Git workspace of a case family: its state, its changes, and the actions on it.
+ *
+ * Every route is authorized twice, on purpose. `@PreAuthorize` checks the case the request names; the
+ * workspace itself belongs to the **root** case of the family, so for an equipped family the same action
+ * is required on the root ([CaseWorkspaceAccess]). Holding a sub-case never gives the worktree of its
+ * root: delegation does not confer rights. Files are not concerned, each case has its own exchange.
+ */
 @RestController
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 @RequestMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
 class CaseWorkspaceController(
-    private val roots: GitExchangeRootResolver,
+    private val workspaces: CaseWorkspaceResolver,
     private val status: GitWorkspaceStatusService,
     private val lifecycle: GitWorkspaceLifecycleService,
     private val workspaceChanges: GitWorkspaceChangesService,
     private val bindings: CaseResourceBindingService,
     private val users: UserService,
     private val permissions: PermissionService,
-    private val capabilities: ExchangeCapabilityService,
+    private val access: CaseWorkspaceAccess,
 ) {
     @GetMapping("/api/cases/{caseId}/workspace")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     @HideOnAccessDenied
-    fun get(@PathVariable caseId: UUID): CaseWorkspaceView = status.view(authorizedRoot(caseId, Action.READ))
+    fun get(@PathVariable caseId: UUID): CaseWorkspaceView = status.view(authorizedWorkspace(caseId, Action.READ))
 
     @GetMapping("/api/namespaces/{namespaceId}/workspaces")
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -38,31 +45,31 @@ class CaseWorkspaceController(
 
     @GetMapping("/api/cases/{caseId}/workspace/changes")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
-    fun changes(@PathVariable caseId: UUID): ExchangeEnvironment = workspaceChanges.environment(authorizedRoot(caseId, Action.READ))
+    fun changes(@PathVariable caseId: UUID): ExchangeEnvironment = workspaceChanges.environment(authorizedWorkspace(caseId, Action.READ))
 
     @GetMapping("/api/cases/{caseId}/workspace/diff")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     fun diff(@PathVariable caseId: UUID, @RequestParam path: String): ExchangeFileDiff =
-        workspaceChanges.diff(authorizedRoot(caseId, Action.READ), path)
+        workspaceChanges.diff(authorizedWorkspace(caseId, Action.READ), path)
 
     @PostMapping("/api/cases/{caseId}/workspace/refresh")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
     fun refresh(@PathVariable caseId: UUID): CaseWorkspaceView {
-        val root = authorizedRoot(caseId, Action.WRITE)
-        root.binding?.let { status.refresh(it, root.repositoryPath.toAbsolutePath().normalize()) }
+        authorizedWorkspace(caseId, Action.WRITE)?.let { status.refresh(it.binding, it.worktreePath) }
         return get(caseId)
     }
 
     @PostMapping("/api/cases/{caseId}/workspace/retry")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
     fun retry(@PathVariable caseId: UUID, @RequestBody(required = false) request: WorkspaceRetryRequest?): CaseWorkspaceView {
-        authorizedRoot(caseId, Action.WRITE)
+        authorizedWorkspace(caseId, Action.WRITE)
         if (request?.acknowledgeSetupReplay == true) lifecycle.acknowledgeSetup(caseId) else lifecycle.retry(caseId)
         return get(caseId)
     }
 
-    private fun authorizedRoot(caseId: UUID, action: Action): GitExchangeRoot = roots.resolveGit(caseId).also {
-        capabilities.requireCaseAccess(users.getCurrentUser().id.toString(), caseId, it.exchange, action)
+    /** The family's workspace, null for an ordinary family, once [action] is established on the root case that owns it. */
+    private fun authorizedWorkspace(caseId: UUID, action: Action): CaseWorkspace? = workspaces.resolve(caseId)?.also {
+        access.require(users.getCurrentUser().id.toString(), it, action)
     }
 
     /** A root case removed from the store must not hide every other workspace of the namespace. */

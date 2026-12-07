@@ -3,6 +3,7 @@ import {
   ScheduledPrompt,
   ScheduledPromptControllerService,
   ScheduledPromptEffectiveRequest,
+  ScheduledPromptRun,
   ScheduledPromptSearchRequest,
 } from '@whoz-oss/agentos-api-client'
 import { Observable } from 'rxjs'
@@ -76,5 +77,13 @@ export class ScheduledPromptStateService {
 
   delete(id: string): Observable<unknown> {
     return this.api.deleteScheduledPrompt(id)
+  }
+
+  /**
+   * Starts one run right now, outside the schedule. Does not change the next run, the enabled flag or the
+   * occurrence quota. Refused with 409 while a run is in progress, 422 for a platform prompt or an unavailable agent.
+   */
+  runNow(id: string): Observable<ScheduledPromptRun> {
+    return this.api.runNowScheduledPrompt(id)
   }
 }

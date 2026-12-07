@@ -71,8 +71,10 @@ class CapabilityExecutionRoutingRecoveryTest {
     @Test
     fun `waiting resumption accepts only terminal running or pending successor attempts`() {
         val scope = TenantScope("org", "ws")
+        val workflows = mockk<WorkflowRepository>()
+        every { workflows.findStepStates(scope, "ns", "wf") } returns emptyList()
         val attempts = mockk<DurableAgentAttemptService>()
-        val service = CapabilityExecutionService(CapabilityResolver(), mockk(), mockk(), mockk(), mockk(), attempts, mockk())
+        val service = CapabilityExecutionService(CapabilityResolver(), workflows, mockk(), mockk(), mockk(), attempts, mockk())
         val attempt = DurableAgentAttempt("attempt", "case", "ns", "wf", "work", 1, "Dev")
         every { attempts.findLatestForStep(scope, "ns", "wf", "work") } returns null
         assertThat(service.canResumeWaitingAgentStep(scope, "ns", "wf", "work")).isFalse()

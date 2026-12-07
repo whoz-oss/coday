@@ -26,6 +26,14 @@ data class CaseEventView(
     val status: String?
         get() = if (type == CASE_STATUS_EVENT) raw["status"] as? String else null
 
+    /** Fields of a provider ErrorEvent, null for other event types. */
+    val errorMessage: String?
+        get() = if (type == ERROR_EVENT) raw["message"] as? String else null
+    val errorCode: String?
+        get() = if (type == ERROR_EVENT) raw["errorCode"] as? String else null
+    val errorHttpStatus: Int?
+        get() = if (type == ERROR_EVENT) (raw["httpStatus"] as? Number)?.toInt() else null
+
     /** Question text carried by a `QuestionEvent`, null otherwise. */
     val questionText: String?
         get() = if (type == QUESTION_EVENT) raw["question"] as? String else null
@@ -62,6 +70,31 @@ data class CaseEventView(
             null
         }
 
+    /** Iteration limit an `AgentFinishedEvent` stopped at, null for any other event or a normal finish. */
+    val maxIterationsReached: Int?
+        get() = if (type == AGENT_FINISHED_EVENT) (raw["maxIterationsReached"] as? Number)?.toInt() else null
+
+    /** Agent named by an `AgentFinished`, `AgentRunning`, `AgentSelected` or `Question` event, null otherwise. */
+    val agentName: String?
+        get() = if (type in AGENT_NAMED_TYPES) raw["agentName"] as? String else null
+
+    /** Tool a `PendingConfirmationEvent` waits to confirm, null for any other event. */
+    val pendingToolName: String?
+        get() = if (type == PENDING_CONFIRMATION_EVENT) raw["toolName"] as? String else null
+
+    /** The `PendingConfirmationEvent.id` a `ConfirmationResolvedEvent` resolves, null for any other event. */
+    val resolvedPendingEventId: String?
+        get() = if (type == CONFIRMATION_RESOLVED_EVENT) raw["pendingEventId"] as? String else null
+
+    /**
+     * True for a user `MessageEvent` that starts an agent turn: `actor.role == USER` and `startsAgentTurn`
+     * absent or true. A user message flagged `startsAgentTurn = false` does not resume anything.
+     */
+    fun isTurnStartingUserMessage(): Boolean =
+        type == MESSAGE_EVENT &&
+            (raw["actor"] as? Map<*, *>)?.get("role") == "USER" &&
+            raw["startsAgentTurn"] != false
+
     /** True for an agent-authored `MessageEvent` (`actor.role == "AGENT"`). */
     fun isAgentMessage(): Boolean =
         type == MESSAGE_EVENT && (raw["actor"] as? Map<*, *>)?.get("role") == "AGENT"
@@ -85,12 +118,23 @@ data class CaseEventView(
 
     companion object {
         const val CASE_STATUS_EVENT = "CaseStatusEvent"
+        const val ERROR_EVENT = "ErrorEvent"
+        /** Mirrors AgentOS ErrorEventCodes across the HTTP boundary. */
+        const val PROVIDER_CONTEXT_TOO_LARGE = "CONTEXT_TOO_LARGE"
+        const val PROVIDER_CLIENT_ERROR = "PROVIDER_CLIENT_ERROR"
+        const val PROVIDER_SERVER_ERROR = "PROVIDER_SERVER_ERROR"
         const val MESSAGE_EVENT = "MessageEvent"
         const val QUESTION_EVENT = "QuestionEvent"
         const val ANSWER_EVENT = "AnswerEvent"
         const val AGENT_SELECTED_EVENT = "AgentSelectedEvent"
         const val AGENT_FINISHED_EVENT = "AgentFinishedEvent"
+        const val AGENT_RUNNING_EVENT = "AgentRunningEvent"
         const val TOOL_RESPONSE_EVENT = "ToolResponseEvent"
+        const val PENDING_CONFIRMATION_EVENT = "PendingConfirmationEvent"
+        const val CONFIRMATION_RESOLVED_EVENT = "ConfirmationResolvedEvent"
+
+        private val AGENT_NAMED_TYPES: Set<String> =
+            setOf(AGENT_FINISHED_EVENT, AGENT_RUNNING_EVENT, AGENT_SELECTED_EVENT, QUESTION_EVENT)
 
         /** `TransientCaseEvent` subtypes — display-only, never verdict-relevant. */
         val TRANSIENT_TYPES: Set<String> = setOf("ThinkingEvent", "TextChunkEvent", "CaseUpdatedEvent")

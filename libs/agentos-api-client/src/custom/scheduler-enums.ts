@@ -8,7 +8,7 @@
 import { Recurrence, RecurrenceDaysEnum, RecurrenceUnitEnum } from '../lib/model/recurrence'
 import { PlanningEndTypeEnum } from '../lib/model/planning'
 
-/** Recurrence unit: MINUTE | HOUR (interval units, use `every`) | WEEK | MONTH */
+/** Recurrence unit: MINUTE | HOUR | DAY | WEEK | MONTH */
 export const SchedulerUnit = RecurrenceUnitEnum
 export type SchedulerUnit = RecurrenceUnitEnum
 

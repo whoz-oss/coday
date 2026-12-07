@@ -31,4 +31,14 @@ interface CaseEventService : EntityService<CaseEvent, UUID> {
         caseId: UUID,
         eventId: UUID,
     ): Int
+
+    /**
+     * Physically remove the events [eventIds] of [caseId] (hard delete, unlike every other deletion of events).
+     *
+     * @return the number of events removed
+     */
+    fun hardDelete(
+        caseId: UUID,
+        eventIds: Collection<UUID>,
+    ): Int
 }

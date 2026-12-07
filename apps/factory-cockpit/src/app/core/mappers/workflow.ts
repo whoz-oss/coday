@@ -710,6 +710,10 @@ export function mapSessionDetailToRunSummary(snapshot: unknown, detail: SessionD
   summary.costUsd = detail.costUsd
   summary.unknownCostCount = detail.unknownCostCount
   summary.waitingHuman = detail.executionState === 'waiting_human'
+  if (detail.correction?.status === 'waiting_human') {
+    const { cycleNumber, maxCycles, triggeringStepId } = detail.correction
+    summary.correctionExhausted = { cycleNumber, maxCycles, triggeringStepId }
+  }
   if (detail.mainCaseId) summary.mainCaseId = detail.mainCaseId
   // The pre-check refusal reason is derived here from the authoritative blocker, never in a component (WZ-36423).
   const precheckRefusal = (detail.blockers ?? []).find((blocker) => blocker.code === 'WORKSPACE_PRECHECK_FAILED')

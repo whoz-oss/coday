@@ -92,6 +92,15 @@ class InMemoryEntityRepository<T : Entity, P>(
         return count
     }
 
+    /** Physically removes the entities [ids], removed or not. Returns how many were present. Test double of a hard delete. */
+    @Synchronized
+    fun hardDelete(ids: Collection<UUID>): Int =
+        ids.count { id ->
+            val entity = entitiesById.remove(id)
+            entity?.let { entityIdsByParentId[parentKey(parentIdExtractor(it))]?.remove(id) }
+            entity != null
+        }
+
     companion object {
         private val NULL_PARENT_KEY = Any()
     }

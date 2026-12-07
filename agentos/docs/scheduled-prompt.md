@@ -16,20 +16,47 @@ Execution is split into two phases handled by `SchedulerScanner` and `ScheduledP
 
 ## Recurrence units
 
-| Unit | Fires | `every` | `days` filter |
-|---|---|---|---|
-| `MINUTE` | every `every` minutes on a grid anchored at `startDate@timeUtc` | required, >= 1 | optional: only slots on those days fire |
-| `HOUR` | every `every` hours on the same grid | required, >= 1 | optional, same as `MINUTE` |
-| `WEEK` | once a day at `timeUtc`, every week (same weekday as `startDate`, or each day in `days`) | absent or 1 | optional |
-| `MONTH` | once a month at `timeUtc`, on the day-of-month of `startDate` (clamped) | absent or 1 | ignored |
+| Unit | Slots | `interval` |
+|---|---|---|
+| `WEEK` | every week, on the weekdays of `days` (or the weekday of `startDate`) | always 1 |
+| `MONTH` | every month, on the day of the month of `startDate` (clamped to the last day of short months) | always 1 |
+| `MINUTE` | `startDate@timeUtc + k * interval` minutes, `k >= 0` | 1–59 |
+| `HOUR` | `startDate@timeUtc + k * interval` hours | 1–23 |
+| `DAY` | `startDate@timeUtc + k * interval` days (86 400 s, in UTC: no daylight saving time) | 1–31 |
 
-The claim tick runs every `tick-interval-ms` (60 s by default), so a slot fires up to one tick late
-and `MINUTE` below that interval has no practical meaning.
+For MINUTE, HOUR and DAY, `timeUtc` is the time of the first run on `startDate`: the anchor of the series.
+The bounds are validated on `RecurrenceDto` (400 otherwise). `interval` defaults to 1, and prompts stored
+before it existed read as 1.
 
-**Missed slots.** After downtime, calendar units (`WEEK`, `MONTH`) advance slot by slot, one per
-tick. Interval units coalesce: the due slot fires once and the next one is computed from now, so a
-15-minute prompt that was down for three hours runs once, not twelve times. Coalesced slots create
-no run and do not count towards `maxOccurrenceCount`.
+The next slot is always computed from the later of the claimed slot and now. After a downtime, the slots
+that were missed are **skipped, not replayed**: the claimed slot runs once, and `nextRunAt` jumps to the
+first slot after now. Without this, an every-minute prompt that was down for a day would replay 1 440
+slots, one per tick.
+
+The times are UTC. A schedule that seems to start later than expected is usually a time zone mix-up: the
+form shows the local equivalent of the UTC time, and the lists show the next run in local time.
+
+## Run now
+
+`POST /api/scheduled-prompts/{id}/run` (WRITE permission on the prompt) starts one run immediately, to test
+a prompt. It answers `202` with the `ScheduledPromptRun` (status RUNNING, or DONE when there is no target
+user). The endpoint is not part of `ScheduledPromptApi`: it is additive, like the exchange endpoints.
+
+A manual run goes through the same path as a scheduled slot (`ScheduledPromptManualTrigger`): a Run is
+inserted CLAIMED with `trigger = MANUAL` and `scheduledFor = now`, then `materialize` creates one UserRun per
+target user.
+
+- It does **not** change `nextRunAt` or `enabled`, and it works on a disabled prompt.
+- It never consumes the occurrence quota: `countCompletedRuns` ignores `MANUAL` runs.
+- It still honours the overlap guard (409 while a run is CLAIMED or RUNNING; a manual run in progress makes the
+  next scheduled slot SKIPPED) and, in Phase B, the execution window and the consume pause.
+
+| Status | Cause |
+|---|---|
+| 404 | unknown prompt, or not visible to the caller |
+| 403 | no WRITE permission |
+| 409 | a run is already in progress, or the scheduler is disabled on the instance |
+| 422 | platform prompt (no target user), or the agent is deleted or disabled |
 
 ## UserRun lifecycle
 

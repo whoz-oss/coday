@@ -41,7 +41,9 @@ object WorkflowTicket {
      * - a Jira key (`ABC-123`) and `#123` / `owner/repo#123` are returned as is, a bare `123` becomes `#123`;
      * - a GitHub issue or pull request URL becomes `owner/repo#123`;
      * - otherwise a Jira key found in the text (this covers Jira browse URLs) is returned;
-     * - anything else (blank, legacy slug) yields `null`: arbitrary text is never injected into a title.
+     * - any other non-empty value is kept as typed (trimmed, whitespace collapsed, cut to [DISPLAY_REFERENCE_MAX]
+     *   characters with a trailing `…` when cut), so a typed ticket is never dropped from a title;
+     * - a blank value yields `null`.
      *
      * It never influences identity or branch naming (see [branchName]).
      */
@@ -52,7 +54,18 @@ object WorkflowTicket {
             PATTERN.matches(value) -> if (value.all { it.isDigit() }) "#$value" else value
             else -> GITHUB_ISSUE_URL.find(value)?.destructured?.let { (owner, repo, number) -> "$owner/$repo#$number" }
                 ?: JIRA_KEY_IN_TEXT.find(value)?.value
+                ?: rawReference(value)
         }
+    }
+
+    /** Maximum length of a free-text reference kept in a title before the ellipsis. */
+    const val DISPLAY_REFERENCE_MAX = 64
+
+    private val WHITESPACE = Regex("\\s+")
+
+    private fun rawReference(value: String): String {
+        val collapsed = value.replace(WHITESPACE, " ")
+        return if (collapsed.length > DISPLAY_REFERENCE_MAX) collapsed.take(DISPLAY_REFERENCE_MAX).trimEnd() + "…" else collapsed
     }
 
     /**

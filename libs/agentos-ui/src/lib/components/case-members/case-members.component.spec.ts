@@ -176,6 +176,18 @@ describe('CaseMembersComponent', () => {
       expect(agentsSection(fixture).textContent).not.toContain('No agents invited.')
     })
 
+    it('warns about an invited agent that has no description, and only about that one', () => {
+      agentRoom.listAgents.mockReturnValue(
+        of([architect, { name: 'Dev', description: null }, { name: 'Ops', description: ' ' }])
+      )
+      const fixture = render(false)
+
+      const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+      expect(rows[0]!.querySelector('.case-members__agent-warning')).toBeNull()
+      expect(rows[1]!.querySelector('.case-members__agent-warning')?.textContent).toContain('No description')
+      expect(rows[2]!.querySelector('.case-members__agent-warning')).not.toBeNull()
+    })
+
     it('suggests the agents of the namespace by name or description, never the ones already invited', async () => {
       agentRoom.listAgents.mockReturnValue(of([architect]))
       const fixture = render(false)
@@ -230,9 +242,9 @@ describe('CaseMembersComponent', () => {
       const { fixture, closed } = renderWithCloseSpy()
       const remove = (name: string) =>
         (
-          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member')).find((row) =>
-            row.textContent?.includes(name)
-          )!.querySelector('.case-members__member-remove') as HTMLButtonElement
+          Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+            .find((row) => row.textContent?.includes(name))!
+            .querySelector('.case-members__member-remove') as HTMLButtonElement
         ).click()
 
       remove('QA-Architect')

@@ -33,7 +33,7 @@ internal fun removeMissingWorktreeRegistration(
     val target = admin.resolve(Files.readString(pointer).trim()).normalize()
     check(target.fileName.toString() == GitLayout.DOT_GIT && target.parent.fileName == worktreePath.fileName &&
         resolveMissingPath(target.parent) == resolveMissingPath(worktreePath.toAbsolutePath())) {
-        "The worktree registration points to another Exchange"
+        "The worktree registration points to another location"
     }
     val commonPointer = admin.resolve(GitLayout.COMMON_DIR_FILE)
     check(Files.isRegularFile(commonPointer, NOFOLLOW_LINKS) &&

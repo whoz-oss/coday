@@ -6,22 +6,9 @@ import {
   NotificationAdminTypeChannel,
   NotificationConfigurationFieldError,
 } from '@whoz-oss/agentos-api-client'
-import {
-  DS_PAGE_KIT,
-  JsonSchemaFormComponent,
-  JsonSchemaObject,
-  TableDirective,
-  TagComponent,
-} from '@whoz-oss/design-system'
+import { DS_PAGE_KIT, JsonSchemaFormComponent, JsonSchemaObject, TableDirective } from '@whoz-oss/design-system'
 import { AdminNotificationsStateService } from '../../services/admin-notifications-state.service'
 import { formSchemaOf, initialFormValue, secretFieldsOf, toUpdateRequest } from '../../utils/notification-channel-form'
-
-const STATUS_LABELS: Record<NotificationAdminChannelStatusEnum, string> = {
-  [NotificationAdminChannelStatusEnum.AVAILABLE]: 'Available',
-  [NotificationAdminChannelStatusEnum.DISABLED]: 'Disabled',
-  [NotificationAdminChannelStatusEnum.NOT_CONFIGURED]: 'Not configured',
-  [NotificationAdminChannelStatusEnum.INVALID_CONFIGURATION]: 'Invalid configuration',
-}
 
 const CONSEQUENCES: Partial<Record<NotificationAdminChannelStatusEnum, string>> = {
   [NotificationAdminChannelStatusEnum.DISABLED]: 'disabled',
@@ -29,12 +16,9 @@ const CONSEQUENCES: Partial<Record<NotificationAdminChannelStatusEnum, string>> 
   [NotificationAdminChannelStatusEnum.INVALID_CONFIGURATION]: 'invalid',
 }
 
-/** The value of a default select: the catalog default, or an explicit on or off. */
-type DefaultChoice = 'inherit' | 'on' | 'off'
-
 /**
  * The administration of notifications: which channels and which types this instance sends, how a channel is configured,
- * and the default of a type per channel.
+ * and the default of a type per channel (an On/Off switch showing what applies to a user who made no choice).
  *
  * Built from the configuration the server describes and nothing else: it names no channel and no type, so a channel or a
  * type added by the service or a plugin appears here with no change. The configuration form of a channel is generated
@@ -42,7 +26,7 @@ type DefaultChoice = 'inherit' | 'on' | 'off'
  */
 @Component({
   selector: 'agentos-admin-notifications',
-  imports: [DS_PAGE_KIT, TableDirective, TagComponent, JsonSchemaFormComponent],
+  imports: [DS_PAGE_KIT, TableDirective, JsonSchemaFormComponent],
   templateUrl: './admin-notifications.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -110,10 +94,6 @@ export class AdminNotificationsComponent implements OnInit {
 
   ngOnInit(): void {
     this.state.load()
-  }
-
-  protected statusLabel(channel: NotificationAdminChannel): string {
-    return STATUS_LABELS[channel.status]
   }
 
   protected consequence(channel: NotificationAdminChannel): string | null {
@@ -187,20 +167,7 @@ export class AdminNotificationsComponent implements OnInit {
     return type.channels.find((channel) => channel.channelId === channelId) ?? null
   }
 
-  protected choiceOf(cell: NotificationAdminTypeChannel): DefaultChoice {
-    return cell.instanceDefault === undefined || cell.instanceDefault === null
-      ? 'inherit'
-      : cell.instanceDefault
-        ? 'on'
-        : 'off'
-  }
-
-  protected inheritLabel(cell: NotificationAdminTypeChannel): string {
-    return `Default (${cell.catalogDefault ? 'On' : 'Off'})`
-  }
-
   protected onDefaultChange(type: NotificationAdminType, channelId: string, event: Event): void {
-    const choice = (event.target as HTMLSelectElement).value as DefaultChoice
-    this.state.setTypeDefault(type.id, channelId, choice === 'inherit' ? null : choice === 'on')
+    this.state.setTypeDefault(type.id, channelId, (event.target as HTMLInputElement).checked)
   }
 }

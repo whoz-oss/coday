@@ -56,6 +56,7 @@ interface ScheduledPromptRunRepository {
      * slots would allow the prompt to execute beyond its intended temporal window.
      * FAILED runs also count: the quota tracks "how many times the slot fired",
      * not "how many times it succeeded".
+     * MANUAL runs ("run now") never count: they are not slots.
      */
     fun countCompletedRuns(scheduledPromptId: UUID, startInstant: Instant): Int
 

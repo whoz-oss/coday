@@ -24,6 +24,7 @@ import io.whozoss.factory.workflow.domain.WorkflowRouting
 import io.whozoss.factory.workflow.domain.routingJson
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
+import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
@@ -34,6 +35,7 @@ import io.whozoss.factory.workflow.config.ExternalPollingProperties
 import io.whozoss.factory.workflow.domain.nowIso
 import io.whozoss.factory.workflow.domain.runOwnerUnknown
 import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -293,6 +295,40 @@ class SessionRunService(
         }
     }
 
+    private fun correctionStopped(scope: TenantScope, namespace: String, workflow: String): Boolean =
+        (repository.findInstance(scope, namespace, workflow)?.projection?.get("correction") as? Map<*, *>)?.get("status") == "stopped"
+
+    /**
+     * Reconciles a stopped run at the end of a pass. A concurrent writer that moved the instance first makes the
+     * block fail with `REVISION_CONFLICT`: when releasing a claimed step, retry once on the fresh instance so the
+     * claimed step is never left orphaned in `running`; otherwise log and let the next pass reconcile.
+     */
+    private fun blockRemainingAfterStop(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        releaseClaimedStepId: String? = null,
+    ) {
+        try {
+            outcomeTransitionService?.blockRemainingAfterStop(scope, namespaceId, workflowId, releaseClaimedStepId)
+        } catch (conflict: WorkflowException) {
+            if (conflict.errorCode != WorkflowErrorCodes.REVISION_CONFLICT) throw conflict
+            if (releaseClaimedStepId != null) {
+                runCatching {
+                    outcomeTransitionService?.blockRemainingAfterStop(scope, namespaceId, workflowId, releaseClaimedStepId)
+                }.onFailure { retryError ->
+                    logger.warn(retryError) {
+                        "Post-claim release of step '$releaseClaimedStepId' on stopped workflow '$workflowId' lost a second revision race"
+                    }
+                }
+                return
+            }
+            logger.warn(conflict) {
+                "Stop reconciliation of workflow '$workflowId' lost a revision race; the next pass reconciles again"
+            }
+        }
+    }
+
     private fun runSessionLocked(
         scope: TenantScope,
         namespaceId: String,
@@ -339,10 +375,11 @@ class SessionRunService(
         // (`recordStepCancellation`), so this is in practice a user-Stop rule.
         var precheckRefused = false
         val runCancelled = statuses.statuses.values.any { it == WorkflowStatuses.CANCELLED }
-        if (runCancelled) {
+        val runStopped = correctionStopped(scope, namespaceId, workflowId)
+        if (runCancelled || runStopped) {
             // Block the dependents of the cancelled step. No pre-check, no replay prelude, no dispatch.
             reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
-            applyEvaluation(scope, namespaceId, workflowId, steps, statuses)
+            if (!runStopped) applyEvaluation(scope, namespaceId, workflowId, steps, statuses)
         } else {
             // Lot F read-only pre-check: BEFORE the run's root case is created, refuse
             // a run whose namespace/workstream/agents prerequisites are missing.
@@ -389,9 +426,10 @@ class SessionRunService(
         var iterations = 0
         run {
             // A cancelled or pre-check refused run: nothing is dispatched or resumed afterwards.
-            if (runCancelled || precheckRefused) return@run
+            if (runCancelled || runStopped || precheckRefused) return@run
             while (iterations++ < guard) {
                 outcomeTransitionService?.advance(scope, namespaceId, workflowId, steps, effectiveRepoRoot.toString(), effectiveTicket)
+                if (correctionStopped(scope, namespaceId, workflowId)) return@run
                 val correction = repository.findInstance(scope, namespaceId, workflowId)?.projection?.get("correction") as? Map<*, *>
                 if (correction?.get("status") == "waiting_human") {
                     suspended = true
@@ -512,10 +550,15 @@ class SessionRunService(
                 }
             }
         }
+        val stopped = correctionStopped(scope, namespaceId, workflowId)
+        if (stopped) {
+            blockRemainingAfterStop(scope, namespaceId, workflowId)
+            reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
+        }
         val evaluatedStatus = SessionSequencer.terminalStatus(steps, statuses.statuses)
-        val sessionStatus = if (suspended) WorkflowStatuses.WAITING_HUMAN else evaluatedStatus
+        val sessionStatus = if (stopped) WorkflowStatuses.FAILED else if (suspended) WorkflowStatuses.WAITING_HUMAN else evaluatedStatus
         val committedRevision = persistProjection(scope, namespaceId, workflowId, steps, statuses, sessionStatus, effectiveTicket)
-        scheduleNextPoll(scope, namespaceId, workflowId, steps, statuses, effectiveRepoRoot, effectiveTicket)
+        if (!stopped) scheduleNextPoll(scope, namespaceId, workflowId, steps, statuses, effectiveRepoRoot, effectiveTicket)
         sseHub.publish(
             scope,
             namespaceId,
@@ -653,7 +696,8 @@ class SessionRunService(
                                 "status" to WorkflowStatuses.FAILED,
                                 "code" to code,
                                 "message" to message,
-                            ),
+                                "executionId" to statuses.executions[step.id]?.get("executionId"),
+                            ).filterValues { it != null },
                             idempotencyKey = null,
                             createdAt = null,
                         ),
@@ -892,6 +936,11 @@ class SessionRunService(
         if (!claimStep(scope, namespaceId, workflowId, step.id, statuses)) return null
         val executionId = statuses.executions[step.id]?.get("executionId") as? String
         outcomeTransitionService?.record(scope, namespaceId, workflowId, step.id, executionId, WorkflowStatuses.RUNNING)
+        if (correctionStopped(scope, namespaceId, workflowId)) {
+            blockRemainingAfterStop(scope, namespaceId, workflowId, releaseClaimedStepId = step.id)
+            reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
+            return null
+        }
         reloadAuthoritativeProgress(scope, namespaceId, workflowId, steps, statuses)
         val execution = try {
             capabilityExecutionService.resolveAndRecord(scope, namespaceId, workflowId, step, repoRoot, ticket) { update ->
@@ -1248,8 +1297,9 @@ class SessionRunService(
         lastReason: String?,
     ) {
         val executionId = statuses.executions[step.id]?.get("executionId") as? String
+        val evidenceKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}:${firstPollStartedAt ?: deadline}"
         val write = {
-            evidenceRepository.append(
+            val result = evidenceRepository.append(
                 scope, namespaceId, workflowId,
                 WorkflowEvidenceItem(
                     evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
@@ -1267,10 +1317,11 @@ class SessionRunService(
                         "executionId" to executionId,
                         "message" to "The external condition was still pending after ${pollingProperties.effectiveMaxWaitSeconds} seconds.",
                     ).filterValues { it != null },
-                    idempotencyKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}",
+                    idempotencyKey = evidenceKey,
                     createdAt = null,
                 ),
             )
+            check(result !is EvidenceAppendResult.Collision) { "TRUSTED_EVIDENCE_KEY_COLLISION: $evidenceKey" }
             transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision)
             setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
         }
@@ -1478,6 +1529,10 @@ class SessionRunService(
                 progress.statuses[stepId] = WorkflowStatuses.WAITING_HUMAN
                 progress.waitingQuestions[stepId] = buildMap {
                     update.questionRef?.let { put("questionRef", it) }
+                    update.waitKind?.let { put("waitKind", it) }
+                    update.agentName?.let { put("agentName", it) }
+                    update.maxIterationsReached?.let { put("maxIterationsReached", it) }
+                    update.toolName?.let { put("toolName", it) }
                     update.text?.let { put("text", it) }
                     update.type?.let { put("type", it) }
                     if (update.options.isNotEmpty()) put("options", update.options)
@@ -1519,7 +1574,7 @@ class SessionRunService(
         logger.warn(error) { "Step '${step.id}' of workflow '$workflowId' failed: ${error.message ?: error.toString()}" }
         runCatching {
             newTransaction {
-                recordFailureEvidence(scope, namespaceId, workflowId, step, error)
+                recordFailureEvidence(scope, namespaceId, workflowId, step, error, statuses.executions[step.id]?.get("executionId"))
                 transition(scope, namespaceId, workflowId, step, WorkflowStatuses.FAILED, expectedRevision)
                 setStatus(scope, namespaceId, workflowId, step.id, WorkflowStatuses.FAILED, statuses)
             }
@@ -1725,7 +1780,8 @@ class SessionRunService(
                             "message" to safeDiagnostic(error),
                             "cwd" to repoRoot.toAbsolutePath().normalize().toString(),
                             "workspaceProvenance" to "resolution-failed",
-                        ),
+                            "executionId" to statuses.executions[step.id]?.get("executionId"),
+                        ).filterValues { it != null },
                         idempotencyKey = null,
                         createdAt = null,
                     ),
@@ -1751,6 +1807,7 @@ class SessionRunService(
         workflowId: String,
         step: WorkflowStepDefinition,
         error: Exception,
+        executionId: Any?,
     ) {
         evidenceRepository.append(
             scope,
@@ -1769,7 +1826,8 @@ class SessionRunService(
                     "status" to WorkflowStatuses.FAILED,
                     "code" to if (error is ExternalWaitSchedulingException) "EXTERNAL_WAIT_SCHEDULING_FAILED" else "STEP_EXECUTION_ERROR",
                     "message" to SecretRedaction.redact(error.message ?: error.toString()).take(4_096),
-                ),
+                    "executionId" to executionId,
+                ).filterValues { it != null },
                 idempotencyKey = null,
                 createdAt = null,
             ),
@@ -1830,6 +1888,7 @@ class SessionRunService(
         projection["steps"] = projectedSteps
         projection["status"] = when {
             (projection["correction"] as? Map<*, *>)?.get("status") == "waiting_human" -> WorkflowStatuses.WAITING_HUMAN
+            (projection["correction"] as? Map<*, *>)?.get("status") == "stopped" -> WorkflowStatuses.FAILED
             // A user Stop seals the run as cancelled once nothing is running any more.
             progress.statuses.values.any { it == WorkflowStatuses.CANCELLED } &&
                 progress.statuses.values.none { it == WorkflowStatuses.RUNNING } -> WorkflowStatuses.CANCELLED
@@ -1901,13 +1960,14 @@ class SessionRunService(
         ticket: String?,
     ): Int? {
         val instance = repository.findInstance(scope, namespaceId, workflowId) ?: return null
+        val effectiveStatus = if ((instance.projection["correction"] as? Map<*, *>)?.get("status") == "stopped") WorkflowStatuses.FAILED else sessionStatus
         val nextInstance = instance.instance.toMutableMap()
-        nextInstance["status"] = sessionStatus
+        nextInstance["status"] = effectiveStatus
         nextInstance["steps"] = steps.map { mapOf("id" to it.id, "status" to (progress.statuses[it.id] ?: WorkflowStatuses.PENDING)) }
         nextInstance["updatedAt"] = nowIso()
         val projection = instance.projection.toMutableMap()
-        projection["status"] = sessionStatus
-        if (sessionStatus == WorkflowStatuses.COMPLETED) {
+        projection["status"] = effectiveStatus
+        if (effectiveStatus == WorkflowStatuses.COMPLETED) {
             (projection["correction"] as? Map<*, *>)?.let { correction ->
                 projection["correction"] = correction.entries.associate { it.key.toString() to it.value } + ("status" to "completed")
             }
@@ -1967,7 +2027,7 @@ class SessionRunService(
                     schemaVersion = (projection["schemaVersion"] as? String) ?: "2",
                     revision = 0,
                     projectionHash = CanonicalHash.workflowProjectionHash(projection),
-                    status = sessionStatus,
+                    status = effectiveStatus,
                     projection = projection,
                     instance = nextInstance,
                     governanceMode = existingProjection?.governanceMode ?: "governed",

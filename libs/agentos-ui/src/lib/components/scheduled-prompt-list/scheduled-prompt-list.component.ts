@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { HttpErrorResponse } from '@angular/common/http'
 import { ActivatedRoute, Router } from '@angular/router'
-import { formatScheduleLabel, ScheduledPrompt } from '@whoz-oss/agentos-api-client'
+import { ScheduledPrompt } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, SectionHeaderComponent, TableDirective, TagComponent } from '@whoz-oss/design-system'
 import { catchError, forkJoin, of } from 'rxjs'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
+import { nextRunLabel, scheduleLabel } from '../../utils/schedule-label'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
 import { TableFilterComponent } from '../table-filter/table-filter.component'
 interface ScheduledPromptRow {
@@ -36,6 +38,10 @@ export class ScheduledPromptListComponent {
   protected readonly rows = signal<ScheduledPromptRow[]>([])
   protected readonly isLoading = signal(true)
   protected readonly deletion = createRowDeletionState()
+  /** Key of the row whose "Run now" request is pending: its button is disabled meanwhile. */
+  protected readonly runningKey = signal<string | null>(null)
+  protected readonly runStatus = signal<string | null>(null)
+  protected readonly runError = signal<string | null>(null)
   protected readonly rowFilter = createRowFilter(this.rows, (row) =>
     [
       row.prompt.name,
@@ -92,6 +98,27 @@ export class ScheduledPromptListComponent {
         )
       )
   }
+  /** Starts one run now, to test the prompt. The schedule is left as it is. */
+  protected runNow(row: ScheduledPromptRow): void {
+    if (row.scope === 'platform' || !row.prompt.id || this.runningKey()) return
+    this.runningKey.set(row.key)
+    this.runStatus.set(null)
+    this.runError.set(null)
+    this.state
+      .runNow(row.prompt.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.runningKey.set(null)
+          this.runStatus.set(`Run started for "${row.prompt.name}". A conversation is created for each target user.`)
+        },
+        error: (err: HttpErrorResponse) => {
+          this.runningKey.set(null)
+          this.runError.set(err.error?.message ?? `Starting "${row.prompt.name}" failed. Try again.`)
+        },
+      })
+  }
+
   protected confirmDelete(row: ScheduledPromptRow): void {
     if (row.scope === 'platform' || !row.prompt.id) return
     this.deletion.execute(row.key, {
@@ -101,6 +128,11 @@ export class ScheduledPromptListComponent {
     })
   }
   protected scheduleLabel(prompt: ScheduledPrompt): string {
-    return formatScheduleLabel(prompt.recurrence)
+    return scheduleLabel(prompt.recurrence)
+  }
+
+  /** Next run in local time with its UTC equivalent, or "—" when the prompt is disabled or has none. */
+  protected nextRunLabel(prompt: ScheduledPrompt): string {
+    return (prompt.enabled && nextRunLabel(prompt.nextRunAt)) || '—'
   }
 }

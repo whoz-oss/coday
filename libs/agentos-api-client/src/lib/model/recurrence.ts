@@ -14,6 +14,7 @@ export interface Recurrence {
    * Interval length for MINUTE and HOUR units
    */
   every?: number | null
+  interval: number
   timeUtc: string
   unit: RecurrenceUnitEnum
 }
@@ -29,6 +30,7 @@ export enum RecurrenceDaysEnum {
 export enum RecurrenceUnitEnum {
   MINUTE = 'MINUTE',
   HOUR = 'HOUR',
+  DAY = 'DAY',
   WEEK = 'WEEK',
   MONTH = 'MONTH',
 }

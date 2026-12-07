@@ -1707,6 +1707,258 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([])
   })
 
+  describe('correction decision', () => {
+    const intent = {
+      interactionId: 'i',
+      stepId: 'build',
+      expectedRevision: 7,
+      decision: 'continue_correction' as const,
+      guidance: ' focus ',
+    }
+
+    it('guards concurrent requests and reuses the key after transport failure', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.decideCorrection('wf-1', intent)
+      store.decideCorrection('wf-1', intent)
+      const requests = http.match((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(requests).toHaveLength(1)
+      const key = requests[0]!.request.headers.get('Idempotency-Key')
+      expect(requests[0]!.request.body.guidance).toBe('focus')
+      requests[0]!.error(new ProgressEvent('error'))
+      store.decideCorrection('wf-1', intent)
+      const replay = http.expectOne((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+      replay.flush({ data: {} })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('refuses oversized guidance locally and tells the operator', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.decideCorrection('wf-1', { ...intent, guidance: 'x'.repeat(4001) })
+      http.expectNone((r) => r.url.endsWith('/correction-decisions'))
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      expect(store.correctionDecisionFeedback()).toEqual({
+        stepId: 'build',
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+    })
+
+    it('tells the operator when the run namespace is unknown instead of failing silently', () => {
+      store.decideCorrection('unknown-run', intent)
+      http.expectNone((r) => r.url.endsWith('/correction-decisions'))
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      expect(store.correctionDecisionFeedback()).toEqual({
+        stepId: 'build',
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      http.match((r) => r.url === '/api/agentos/api/namespaces')
+    })
+
+    it('sends the guidance only with continue_correction', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.decideCorrection('wf-1', { ...intent, decision: 'stop_correction' })
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/correction-decisions'))
+      expect(request.request.body).toEqual({
+        namespaceId: 'ns-1',
+        interactionId: 'i',
+        expectedRevision: 7,
+        decision: 'stop_correction',
+      })
+      request.flush({ data: {} })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('clears a previous feedback, then shows the conflict and refreshes on a 409', () => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+      store.correctionDecisionFeedback.set({ stepId: 'build', kind: 'error', message: 'old' })
+      store.decideCorrection('wf-1', intent)
+      expect(store.correctionDecisionFeedback()).toBeNull()
+      http
+        .expectOne((r) => r.url.endsWith('/correction-decisions'))
+        .flush({ error: { code: 'REVISION_CONFLICT' } }, { status: 409, statusText: 'Conflict' })
+      expect(store.correctionDecisionFeedback()?.kind).toBe('conflict')
+      expect(store.decidingCorrectionInteractionId()).toBeNull()
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+  })
+
+  describe('continueAgent', () => {
+    const continuation = { stepId: 'build', pauseEventId: 'pause-1', expectedRevision: 7 }
+    const continuationUrl = (stepId: string) => (r: { url: string }) =>
+      r.url.endsWith(`/wf-1/steps/${stepId}/agent-continuations`)
+
+    function startRun(): void {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+    }
+
+    /** Fails the pending continuation with an HTTP answer (a definite outcome, not a transport error). */
+    function rejectWith(request: ReturnType<typeof http.expectOne>, status: number, code: string): void {
+      request.flush({ error: { code, message: `${code} message` } }, { status, statusText: 'Rejected' })
+    }
+
+    it('posts the continuation, refreshes the authoritative state and clears the cached key', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+
+      const first = http.expectOne(continuationUrl('build'))
+      expect(first.request.method).toBe('POST')
+      expect(first.request.body).toEqual({ namespaceId: 'ns-1', pauseEventId: 'pause-1', expectedRevision: 7 })
+      const firstKey = first.request.headers.get('Idempotency-Key')
+      expect(firstKey).toBeTruthy()
+      expect(store.continuingAgentStepIds().has('build')).toBe(true)
+      first.flush({ data: { status: 'accepted', idempotent: false } })
+
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      expect(store.continueAgentFeedback()).toBeNull()
+      // refreshAfterAction: the overview and the selected run are re-fetched.
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+
+      // The key was dropped on success: the same fingerprint now gets a fresh key.
+      store.continueAgent('wf-1', continuation)
+      const second = http.expectOne(continuationUrl('build'))
+      expect(second.request.headers.get('Idempotency-Key')).not.toBe(firstKey)
+      second.error(new ProgressEvent('error'))
+    })
+
+    it('reuses the idempotency key after a transport error and renews it when the fingerprint changes', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      const first = http.expectOne(continuationUrl('build'))
+      const key = first.request.headers.get('Idempotency-Key')
+      first.error(new ProgressEvent('error'))
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      expect(store.continueAgentFeedback()).toEqual(expect.objectContaining({ stepId: 'build', kind: 'error' }))
+
+      store.continueAgent('wf-1', continuation)
+      const replay = http.expectOne(continuationUrl('build'))
+      expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+      replay.error(new ProgressEvent('error'))
+
+      store.continueAgent('wf-1', { ...continuation, pauseEventId: 'pause-2' })
+      const otherPause = http.expectOne(continuationUrl('build'))
+      expect(otherPause.request.headers.get('Idempotency-Key')).not.toBe(key)
+      otherPause.error(new ProgressEvent('error'))
+
+      store.continueAgent('wf-1', { ...continuation, expectedRevision: 8 })
+      const otherRevision = http.expectOne(continuationUrl('build'))
+      expect(otherRevision.request.headers.get('Idempotency-Key')).not.toBe(key)
+      otherRevision.error(new ProgressEvent('error'))
+    })
+
+    it('shows conflict feedback on a 409, refreshes, and deletes the key so the next click is fresh', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      const first = http.expectOne(continuationUrl('build'))
+      const key = first.request.headers.get('Idempotency-Key')
+      rejectWith(first, 409, 'AGENT_CONTINUATION_STALE')
+
+      expect(store.continueAgentFeedback()).toEqual(expect.objectContaining({ stepId: 'build', kind: 'conflict' }))
+      expect(store.continueAgentFeedback()?.message).toBe(
+        'The workflow has changed. Allowed actions have been refreshed; review the new state.'
+      )
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+
+      store.continueAgent('wf-1', continuation)
+      const next = http.expectOne(continuationUrl('build'))
+      expect(next.request.headers.get('Idempotency-Key')).not.toBe(key)
+      // A new attempt clears the previous feedback of that step.
+      expect(store.continueAgentFeedback()).toBeNull()
+      next.error(new ProgressEvent('error'))
+    })
+
+    it.each([
+      [400, 'INVALID_AGENT_CONTINUATION'],
+      [503, 'AGENT_CONTINUATION_UNAVAILABLE'],
+    ])('deletes the key on an HTTP %i answer, without refreshing', (status, code) => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      const first = http.expectOne(continuationUrl('build'))
+      const key = first.request.headers.get('Idempotency-Key')
+      rejectWith(first, status, code)
+
+      expect(store.continueAgentFeedback()).toEqual(
+        expect.objectContaining({ stepId: 'build', kind: 'error', message: `${code} message` })
+      )
+      http.expectNone((r) => r.url === '/api/factory/workflows')
+
+      store.continueAgent('wf-1', continuation)
+      const next = http.expectOne(continuationUrl('build'))
+      expect(next.request.headers.get('Idempotency-Key')).not.toBe(key)
+      next.error(new ProgressEvent('error'))
+    })
+
+    it('reports an idempotency-key collision as its own feedback kind', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      rejectWith(http.expectOne(continuationUrl('build')), 409, 'IDEMPOTENCY_KEY_COLLISION')
+
+      expect(store.continueAgentFeedback()).toEqual(expect.objectContaining({ stepId: 'build', kind: 'collision' }))
+      expect(store.continueAgentFeedback()?.message).toBe(
+        'The submission key already exists with different content. The continuation was not resent.'
+      )
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('guards per step: a duplicate click is ignored while another step stays allowed', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      store.continueAgent('wf-1', continuation)
+      // The duplicate click sent nothing: only one request is open for `build`.
+      const buildRequests = http.match(continuationUrl('build'))
+      expect(buildRequests).toHaveLength(1)
+      const build = buildRequests[0]!
+      expect(store.continuingAgentStepIds()).toEqual(new Set(['build']))
+
+      // Another step is not blocked by the continuation in flight on `build`.
+      store.continueAgent('wf-1', { stepId: 'deploy', pauseEventId: 'pause-d', expectedRevision: 3 })
+      const deployRequests = http.match(continuationUrl('deploy'))
+      expect(deployRequests).toHaveLength(1)
+      const deploy = deployRequests[0]!
+      expect(deploy.request.body).toEqual({ namespaceId: 'ns-1', pauseEventId: 'pause-d', expectedRevision: 3 })
+      expect(store.continuingAgentStepIds()).toEqual(new Set(['build', 'deploy']))
+
+      // ...and a duplicate click on `deploy` is ignored as well.
+      store.continueAgent('wf-1', { stepId: 'deploy', pauseEventId: 'pause-d', expectedRevision: 3 })
+      expect(http.match(continuationUrl('deploy'))).toHaveLength(0)
+
+      // Settling one step releases only that step: `build` stays guarded until its own request settles.
+      rejectWith(deploy, 500, 'BOOM')
+      expect(store.continuingAgentStepIds()).toEqual(new Set(['build']))
+      store.continueAgent('wf-1', continuation)
+      expect(http.match(continuationUrl('build'))).toHaveLength(0)
+
+      build.error(new ProgressEvent('error'))
+      expect(store.continuingAgentStepIds().size).toBe(0)
+    })
+
+    it('sends nothing when the namespace of the run is unknown', () => {
+      store.continueAgent('unknown-run', continuation)
+      http.expectNone((r) => r.url.endsWith('/agent-continuations'))
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      http.match((r) => r.url === '/api/agentos/api/namespaces')
+    })
+  })
+
   it('retryFailedStep posts the new command with a key and refetches the authoritative state', () => {
     flushInitialWorkflows([snapshot])
     flushEnrichment()
@@ -1722,6 +1974,49 @@ describe('FactoryStore', () => {
     request.flush({ data: { attemptId: 'a-2', previousAttemptId: 'a-1', attemptNumber: 2, queued: true } })
     expect(store.retryingStepId()).toBeNull()
 
+    flushRunEnrichment('wf-1', false)
+    flushInitialWorkflows([])
+  })
+
+  it('replays a sub-case retry after a network failure and refreshes after success', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment()
+    const intent = { stepId: 'build', expectedRevision: 7, additionalContext: '  Use staging  ' }
+    const path = '/wf-1/steps/build/sub-case-retries'
+    store.retryFailedStepInSubCase('wf-1', intent)
+    const first = http.expectOne((r) => r.url.endsWith(path))
+    const key = first.request.headers.get('Idempotency-Key')
+    expect(key).toMatch(/^sub-case-retry-/)
+    expect(first.request.body).toEqual({ namespaceId: 'ns-1', expectedRevision: 7, additionalContext: 'Use staging' })
+    expect(store.retryingStepId()).toBe('build')
+    store.retryFailedStep('wf-1', intent)
+    http.expectNone((r) => r.url.endsWith('/failed-step-retries'))
+    first.error(new ProgressEvent('error'))
+
+    store.retryFailedStepInSubCase('wf-1', intent)
+    const replay = http.expectOne((r) => r.url.endsWith(path))
+    expect(replay.request.headers.get('Idempotency-Key')).toBe(key)
+    replay.flush({ data: { caseId: 'child-case' } })
+    expect(store.retryingStepId()).toBeNull()
+    flushRunEnrichment('wf-1', false)
+    flushInitialWorkflows([])
+  })
+
+  it('shows the reason when sub-case retry is refused and refreshes allowed actions', () => {
+    flushInitialWorkflows([snapshot])
+    flushEnrichment()
+    store.retryFailedStepInSubCase('wf-1', { stepId: 'build', expectedRevision: 7 })
+    http
+      .expectOne((r) => r.url.endsWith('/wf-1/steps/build/sub-case-retries'))
+      .flush(
+        { error: { code: 'SUB_CASE_RECOVERY_REFUSED', message: 'Refused', details: { reason: 'ROOT_NOT_IDLE' } } },
+        { status: 409, statusText: 'Conflict' }
+      )
+    expect(store.retryFeedback()).toEqual({
+      stepId: 'build',
+      kind: 'conflict',
+      message: 'Sub-case recovery refused (ROOT_NOT_IDLE). Manual intervention is required.',
+    })
     flushRunEnrichment('wf-1', false)
     flushInitialWorkflows([])
   })

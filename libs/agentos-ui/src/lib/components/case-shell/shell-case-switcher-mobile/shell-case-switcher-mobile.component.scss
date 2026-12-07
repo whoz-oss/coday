@@ -27,7 +27,8 @@
   top: 0;
   bottom: 0;
   left: 0;
-  width: 318px;
+  // The drawer is opened from the mobile top bar only (below 900px) and covers the whole screen.
+  width: 100%;
   display: flex;
   flex-direction: column;
   background: var(--color-bg);
@@ -55,19 +56,95 @@
   flex-shrink: 0;
 }
 
-.mobile-drawer__header-title {
+.mobile-drawer__ns-wrap {
+  position: relative;
   flex: 1;
+  min-width: 0;
+}
+
+.mobile-drawer__ns-btn {
+  @include ds.button-reset;
+
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 9px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  color: var(--color-text);
+  font-size: 13px;
+  transition: border-color 140ms;
+
+  &:hover {
+    border-color: var(--color-neutral-500);
+  }
+
+  &--open {
+    border-color: var(--color-accent);
+  }
+}
+
+.mobile-drawer__ns-mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-accent-900);
+  color: var(--color-accent-100);
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 19px;
-  color: var(--color-text);
+  font-size: 11px;
 }
+
+.mobile-drawer__ns-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.mobile-drawer__ns-chevron {
+  flex: none;
+  opacity: 0.6;
+}
+
+// Click-outside catcher and menu, above the list inside the panel (the bell panel, fixed at 500, is above both).
+.mobile-drawer__ns-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+}
+
+.mobile-drawer__ns-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 3;
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  box-shadow: var(--shadow-lg);
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+// The entries of the menu (items, separator, filter, stars) live in NamespaceMenuComponent.
 
 .mobile-drawer__close-btn {
   @include ds.button-reset;
 
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
+  // The 44px target is taller than the glyph: pull it back so the header keeps its alignment.
+  margin-right: -7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

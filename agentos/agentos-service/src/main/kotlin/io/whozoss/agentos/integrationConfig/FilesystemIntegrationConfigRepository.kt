@@ -6,10 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.whozoss.agentos.namespace.NamespaceRepository
+import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
-import io.whozoss.agentos.plugin.filesystem.substituteConfigPath
 import io.whozoss.agentos.sdk.api.integrationConfig.IntegrationConfigSource
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
@@ -139,13 +140,30 @@ class FilesystemIntegrationConfigRepository(
     // Internal helpers
     // -------------------------------------------------------------------------
 
+    /**
+     * Every integration file of [namespaceId]'s `configPath`, with the persisted namespace-shared
+     * config that masks it, if any (the rule of [findByNamespaceId]). User overlays are merged on top
+     * of the file by design and never mask it.
+     */
+    override fun configFiles(namespaceId: UUID): List<ConfigFile<IntegrationConfig>> {
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
+        val entries = cacheRegistry.getEntries(Path.of(configPath, INTEGRATIONS_SUBDIR))
+        if (entries.isEmpty()) return emptyList()
+        val persisted = delegate.findByNamespaceId(namespaceId).associateBy { it.name.lowercase() }
+        return entries
+            .map { ConfigFile(it.value.inNamespace(namespaceId), Path.of(configPath), it.file, persisted[it.value.name.lowercase()]) }
+            .sortedBy { it.entity.name }
+    }
+
+    override fun reloadConfigFiles(namespaceId: UUID) {
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, INTEGRATIONS_SUBDIR)) }
+    }
+
     private fun filesystemConfigs(
         namespaceId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<IntegrationConfig> {
-        val configPath =
-            namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
-                ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val directory = Path.of(configPath, INTEGRATIONS_SUBDIR)
         return cacheRegistry
             .getAll(directory)
@@ -166,15 +184,16 @@ class FilesystemIntegrationConfigRepository(
         )
 
     /**
-     * [directory] is the cache's root directory (`<configPath>/integrations`, possibly with
-     * files nested arbitrarily deep under it via [io.whozoss.agentos.plugin.filesystem.FilesystemYamlCache]'s
-     * recursive walk). `directory.parent` is therefore the namespace's `configPath` regardless
-     * of where [file] itself sits — deriving it from `file.parent` would be wrong for any file
-     * not directly at the top level.
+     * [directory] (the cache's root, i.e. `<configPath>/integrations`) is unused here: the parsed
+     * config is kept exactly as written, and the cache is shared by every case of the namespace.
      *
-     * The `{{NAMESPACE_CONFIG_PATH}}` token is substituted only in [IntegrationConfig.parameters]
-     * — never in `name`, `integrationType`, or `description`, which have no path semantics.
+     * The `{{NAMESPACE_CONFIG_PATH}}` token is deliberately **not** substituted here. It is resolved
+     * per agent run by [NamespaceConfigPathRunIntegration], for configs of every origin, because what
+     * it stands for can depend on the run (the case's worktree) and a value frozen into this cache
+     * would be shared by all of them. The cached [IntegrationConfig.parameters] therefore keep the
+     * raw token.
      */
+    @Suppress("UNUSED_PARAMETER")
     private fun parseYamlFile(
         directory: Path,
         file: Path,
@@ -188,7 +207,6 @@ class FilesystemIntegrationConfigRepository(
             logger.warn { "[FilesystemIntegrationConfigRepository] Skipping $file: 'integrationType' is blank" }
             return null
         }
-        val configPath = directory.parent?.toString()
         return IntegrationConfig(
             // Provisional id, never exposed: replaced by filesystemEntityId(...) in inNamespace() when the entity is bound to its namespace.
             metadata =
@@ -200,7 +218,7 @@ class FilesystemIntegrationConfigRepository(
             name = integrationConfigYaml.name,
             integrationType = integrationConfigYaml.integrationType,
             description = integrationConfigYaml.description,
-            parameters = substituteConfigPath(integrationConfigYaml.parameters, configPath),
+            parameters = integrationConfigYaml.parameters,
             authSettingName = integrationConfigYaml.authSettingName,
             source = IntegrationConfigSource.FILESYSTEM,
             autoGrant = integrationConfigYaml.autoGrant,
@@ -216,10 +234,11 @@ class FilesystemIntegrationConfigRepository(
  * YAML model for integration config files read from the filesystem.
  *
  * Both [name] and [integrationType] are required — a file missing either is skipped with a warning.
- * [parameters] is an arbitrary YAML object serialised verbatim as a [JsonNode]. The single
- * exception is the `{{NAMESPACE_CONFIG_PATH}}` token (see
- * [io.whozoss.agentos.plugin.filesystem.substituteConfigPath]), substituted by this namespace's
- * `configPath` at parse time to make committed absolute paths portable across checkouts.
+ * [parameters] is an arbitrary YAML object serialised verbatim as a [JsonNode], with no exception:
+ * the `{{NAMESPACE_CONFIG_PATH}}` token (see
+ * [io.whozoss.agentos.plugin.filesystem.NAMESPACE_CONFIG_PATH_TOKEN]) stays in it as written, and is
+ * resolved per agent run by [NamespaceConfigPathRunIntegration], to make committed absolute paths
+ * portable across checkouts.
  * For credentials that vary per user, create a user-level overlay via the API on top of this
  * namespace-shared base.
  *

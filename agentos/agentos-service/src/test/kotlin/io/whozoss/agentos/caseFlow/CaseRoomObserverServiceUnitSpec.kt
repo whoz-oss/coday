@@ -17,6 +17,8 @@ import io.whozoss.agentos.caseEvent.CaseHandRaiseRegistry
 import io.whozoss.agentos.caseEvent.HandRaise
 import io.whozoss.agentos.caseFlow.CaseRoomObserverService.Companion.parseProposals
 import io.whozoss.agentos.chat.ChatClientProvider
+import io.whozoss.agentos.chat.UsageAccumulator
+import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -29,7 +31,11 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.sdk.usage.LlmUsage
 import io.whozoss.agentos.usage.RunCostService
+import io.whozoss.agentos.usage.UsageOutcome
+import io.whozoss.agentos.usage.UsageRecord
+import io.whozoss.agentos.usage.UsageRecordService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -73,6 +79,8 @@ class CaseRoomObserverServiceUnitSpec :
             status: CaseStatus = CaseStatus.IDLE,
             config: CaseConfigProperties = CaseConfigProperties(),
             model: AiModel? = defaultModel,
+            roomModel: AiModel? = null,
+            usageEnabled: Boolean = false,
             paused: Boolean = false,
             agents: List<AgentConfig> = listOf(agent("qa"), agent("architect")),
             context: CoroutineContext = Dispatchers.IO,
@@ -80,6 +88,11 @@ class CaseRoomObserverServiceUnitSpec :
             var case: Case? = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId, status = status, invitedAgentNames = invited)
             var events: List<CaseEvent> = listOf(message("Let's ship the migration without a rollback plan"))
             var answer: () -> String? = { "[]" }
+
+            /** What each model call reports to the usage accumulator it is given, when it is given one. */
+            var callUsage = LlmUsage(inputTokens = 4_000, outputTokens = 20, totalTokens = 4_020, estimatedCostUsd = 0.004)
+            val usageRecords = mutableListOf<UsageRecord>()
+            private var accumulator: UsageAccumulator? = null
             val prompts = mutableListOf<Prompt>()
             val registry = CaseHandRaiseRegistry()
             val chatClientProvider: ChatClientProvider = mockk()
@@ -94,8 +107,14 @@ class CaseRoomObserverServiceUnitSpec :
                     request
                 }
                 every { request.call() } returns call
-                every { call.content() } answers { answer() }
-                every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = PromptCacheTtl.STANDARD) } returns chatClient
+                every { call.content() } answers {
+                    accumulator?.record(callUsage)
+                    answer()
+                }
+                every { chatClientProvider.getChatClient(any(), any(), any(), any(), any(), any()) } answers {
+                    accumulator = arg<UsageAccumulator?>(3)
+                    chatClient
+                }
             }
 
             val service =
@@ -107,7 +126,16 @@ class CaseRoomObserverServiceUnitSpec :
                                 listOfNotNull(case)
                             }
                         },
-                    aiModelService = mockk<AiModelService> { every { findAiModel(any()) } returns model },
+                    aiModelService =
+                        mockk<AiModelService> {
+                            every { findAiModel(any(), any()) } answers {
+                                when (secondArg<String>()) {
+                                    CaseRoomObserverService.ROOM_ALIAS -> roomModel
+                                    "default" -> model
+                                    else -> null
+                                }
+                            }
+                        },
                     aiProviderService = mockk<AiProviderService> { every { getById(any()) } returns provider },
                     chatClientProvider = chatClientProvider,
                     agentConfigService =
@@ -118,6 +146,11 @@ class CaseRoomObserverServiceUnitSpec :
                     handRaiseRegistry = registry,
                     caseConfig = config,
                     runCostService = mockk<RunCostService> { every { isPaused(caseId) } returns paused },
+                    usageRecordService =
+                        mockk<UsageRecordService> {
+                            every { create(any()) } answers { firstArg<UsageRecord>().also { usageRecords.add(it) } }
+                        },
+                    usageConfig = UsageConfigProperties(enabled = usageEnabled),
                     coroutineContext = context,
                 )
 
@@ -301,6 +334,46 @@ class CaseRoomObserverServiceUnitSpec :
             f.prompts.single().contents shouldContain "- qa: Same point"
         }
 
+        "a dismissed agent cannot raise a new hand, even reworded, until the discussion has moved on" {
+            val f = Fixture()
+            f.registry.replaceAll(caseId, listOf(HandRaise("qa", "No rollback plan", t0)))
+            f.registry.dismiss(caseId, "qa")
+            f.answer = { answerOf("qa" to "The migration cannot be undone", "architect" to "Another point") }
+
+            f.service.evaluate(caseId)
+
+            f.registry.list(caseId).map { it.agentName } shouldBe listOf("architect")
+            f.prompts.single().contents shouldNotContain "- qa: Specialist of qa"
+
+            val later = Instant.now().plusSeconds(1)
+            f.events += (1..CaseConfigProperties().roomObserverDismissCooldownMessages).map { message("next $it").copy(timestamp = later) }
+
+            f.service.evaluate(caseId)
+
+            f.registry.list(caseId).map { it.agentName } shouldBe listOf("architect", "qa")
+        }
+
+        "a cooldown of 0 lets a dismissed agent raise a new point at once" {
+            val f = Fixture(config = CaseConfigProperties(roomObserverDismissCooldownMessages = 0))
+            f.registry.replaceAll(caseId, listOf(HandRaise("qa", "No rollback plan", t0)))
+            f.registry.dismiss(caseId, "qa")
+            f.answer = { answerOf("qa" to "The migration cannot be undone") }
+
+            f.service.evaluate(caseId)
+
+            f.registry.list(caseId).map { it.agentName } shouldBe listOf("qa")
+        }
+
+        "when every invited agent cools down and no hand is up, the model is not called" {
+            val f = Fixture(invited = listOf("qa"))
+            f.registry.replaceAll(caseId, listOf(HandRaise("qa", "No rollback plan", t0)))
+            f.registry.dismiss(caseId, "qa")
+
+            f.service.evaluate(caseId)
+
+            f.llmCalls shouldBe 0
+        }
+
         // -------------------------------------------------------------------------
         // When it does not look
         // -------------------------------------------------------------------------
@@ -434,6 +507,14 @@ class CaseRoomObserverServiceUnitSpec :
             text shouldNotContain "i".repeat(CaseRoomObserverService.MAX_INSTRUCTIONS_CHARS)
         }
 
+        "an agent with a description and instructions is described by both" {
+            val f = Fixture(agents = listOf(agent("qa", description = "QA lead", instructions = "You defend\n test coverage."), agent("architect")))
+
+            f.service.evaluate(caseId)
+
+            f.prompts.single().contents shouldContain "- qa: QA lead (instructions begin: You defend test coverage.)\n"
+        }
+
         "it is a utility call: the default model with its reasoning effort capped at low" {
             val effortModel = defaultModel.copy(reasoningEffort = ReasoningEffort.MAX)
             val f = Fixture(model = effortModel)
@@ -448,6 +529,68 @@ class CaseRoomObserverServiceUnitSpec :
                     promptCacheTtl = PromptCacheTtl.STANDARD,
                 )
             }
+        }
+
+        "the model aliased ROOM is used when there is one, instead of the default model" {
+            val roomModel = defaultModel.copy(metadata = EntityMetadata(), apiModelName = "small", alias = "ROOM")
+            val f = Fixture(roomModel = roomModel)
+
+            f.service.evaluate(caseId)
+
+            verify(exactly = 1) {
+                f.chatClientProvider.getChatClient(
+                    match { it.apiModelName == "small" },
+                    provider,
+                    caseId.toString(),
+                    promptCacheTtl = PromptCacheTtl.STANDARD,
+                )
+            }
+        }
+
+        "with usage tracking on, each look is recorded on the case under the observer's name" {
+            val f = Fixture(usageEnabled = true)
+
+            f.service.evaluate(caseId)
+
+            val record = f.usageRecords.single()
+            record.caseId shouldBe caseId
+            record.namespaceId shouldBe namespaceId
+            record.agentName shouldBe CaseRoomObserverService.USAGE_AGENT_NAME
+            record.outcome shouldBe UsageOutcome.COMPLETED
+            record.apiModelName shouldBe defaultModel.apiModelName
+            record.inputTokens shouldBe 4_000
+            record.cost shouldBe 0.004
+        }
+
+        "a look whose answer is dropped as stale is still recorded: the call was paid for" {
+            val f = Fixture(usageEnabled = true)
+            f.answer = {
+                f.events = f.events + message("A new message arrived meanwhile")
+                answerOf("qa" to "No rollback plan")
+            }
+
+            f.service.evaluate(caseId)
+
+            f.registry.list(caseId).shouldBeEmpty()
+            f.usageRecords.single().outcome shouldBe UsageOutcome.COMPLETED
+        }
+
+        "a failed look that still used tokens is recorded as failed" {
+            val f = Fixture(usageEnabled = true)
+            f.answer = { throw RuntimeException("Network error") }
+
+            f.service.evaluate(caseId)
+
+            f.usageRecords.single().outcome shouldBe UsageOutcome.FAILED
+        }
+
+        "with usage tracking off, nothing is recorded" {
+            val f = Fixture(usageEnabled = false)
+
+            f.service.evaluate(caseId)
+
+            f.llmCalls shouldBe 1
+            f.usageRecords.shouldBeEmpty()
         }
 
         // -------------------------------------------------------------------------

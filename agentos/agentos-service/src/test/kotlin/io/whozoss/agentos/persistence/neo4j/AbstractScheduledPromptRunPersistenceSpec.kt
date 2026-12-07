@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.scheduledPrompt.RunStatus
+import io.whozoss.agentos.scheduledPrompt.RunTrigger
 import io.whozoss.agentos.scheduledPrompt.ScheduledPromptRunRepository
 import org.neo4j.driver.Driver
 import org.springframework.beans.factory.annotation.Autowired
@@ -43,11 +44,13 @@ abstract class AbstractScheduledPromptRunPersistenceSpec : StringSpec() {
         status: RunStatus = RunStatus.CLAIMED,
         scheduledPromptId: UUID = UUID.randomUUID(),
         scheduledFor: Instant = Instant.now(),
+        trigger: RunTrigger = RunTrigger.SCHEDULE,
     ) = io.whozoss.agentos.scheduledPrompt.ScheduledPromptRun(
         scheduledPromptId = scheduledPromptId,
         scheduledFor = scheduledFor,
         status = status,
         correlationId = "test-${UUID.randomUUID()}",
+        trigger = trigger,
     )
 
     /**
@@ -198,6 +201,40 @@ abstract class AbstractScheduledPromptRunPersistenceSpec : StringSpec() {
             runRepo.insert(run(RunStatus.DONE, scheduledPromptId = spId, scheduledFor = base.minusSeconds(1)))
 
             runRepo.countCompletedRuns(spId, base) shouldBe 0
+        }
+
+        // -------------------------------------------------------------------------
+        // trigger (#1935) — MANUAL runs never consume the occurrence quota
+        // -------------------------------------------------------------------------
+
+        "a run saved with the MANUAL trigger reads back as MANUAL" {
+            val saved = runRepo.insert(run(RunStatus.DONE, trigger = RunTrigger.MANUAL))
+
+            runRepo.findById(saved.id)!!.trigger shouldBe RunTrigger.MANUAL
+        }
+
+        "countCompletedRuns ignores MANUAL runs" {
+            val spId = UUID.randomUUID()
+            val base = Instant.parse("2026-01-01T00:00:00Z")
+            runRepo.insert(run(RunStatus.DONE, scheduledPromptId = spId, scheduledFor = base))
+            runRepo.insert(run(RunStatus.DONE, scheduledPromptId = spId, scheduledFor = base.plusSeconds(1), trigger = RunTrigger.MANUAL))
+
+            runRepo.countCompletedRuns(spId, base) shouldBe 1
+        }
+
+        "countCompletedRuns counts a legacy run stored without a trigger as SCHEDULE" {
+            val spId = UUID.randomUUID()
+            val base = Instant.parse("2026-01-01T00:00:00Z")
+            val legacy = runRepo.insert(run(RunStatus.DONE, scheduledPromptId = spId, scheduledFor = base))
+            driver.session().use { session ->
+                session.run(
+                    $$"""MATCH (r:ScheduledPromptRun {id: $id}) REMOVE r.trigger""",
+                    mapOf("id" to legacy.id.toString()),
+                )
+            }
+
+            runRepo.countCompletedRuns(spId, base) shouldBe 1
+            runRepo.findById(legacy.id)!!.trigger shouldBe RunTrigger.SCHEDULE
         }
 
         "countCompletedRuns does not count runs for other scheduledPromptIds" {

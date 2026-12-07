@@ -147,12 +147,15 @@ describe('AdminNotificationsComponent', () => {
     expect(element().textContent).toContain('Loading')
   })
 
-  it('renders every channel with its status, none of them known to the code', () => {
+  it('renders every channel with its title and description, and no status badge', () => {
     render()
 
-    expect(channelCard('in-app').textContent).toContain('Available')
+    expect(channelCard('in-app').textContent).toContain('In the app')
+    expect(channelCard('in-app').textContent).toContain('Shown in the bell.')
     expect(channelCard('pigeon').textContent).toContain('Carrier pigeon')
-    expect(channelCard('pigeon').textContent).toContain('Not configured')
+    expect(channelCard('in-app').textContent).not.toContain('Available')
+    expect(channelCard('pigeon').textContent).not.toContain('Not configured')
+    expect(element().querySelector('ds-tag')).toBeNull()
   })
 
   it('says what a channel that cannot deliver means for users, and nothing for one that can', () => {
@@ -329,53 +332,49 @@ describe('AdminNotificationsComponent', () => {
     )
   })
 
-  it('has one default select per channel a type allows, and an empty cell otherwise', () => {
+  it('has one default switch per channel a type allows, and an empty cell otherwise', () => {
     render()
 
-    expect(byLabel('select', 'Default of Added to a case for In the app')).toBeDefined()
-    expect(byLabel('select', 'Default of Added to a case for Carrier pigeon')).toBeDefined()
-    expect(byLabel('select', 'Default of Report ready for In the app')).toBeDefined()
-    // Report ready does not allow the pigeon: an empty cell, no select.
-    expect(byLabel('select', 'Default of Report ready for Carrier pigeon')).toBeUndefined()
+    expect(byLabel('input', 'Default of Added to a case for In the app')).toBeDefined()
+    expect(byLabel('input', 'Default of Added to a case for Carrier pigeon')).toBeDefined()
+    expect(byLabel('input', 'Default of Report ready for In the app')).toBeDefined()
+    // Report ready does not allow the pigeon: an empty cell, no switch.
+    expect(byLabel('input', 'Default of Report ready for Carrier pigeon')).toBeUndefined()
+    expect(element().querySelector('select')).toBeNull()
   })
 
-  it('labels the inherited choice with the default of the catalog, and reflects an instance default', () => {
+  it('shows what applies to a user who made no choice: On with no instance default, the instance default otherwise', () => {
     render()
 
-    const inApp = byLabel<HTMLSelectElement>('select', 'Default of Added to a case for In the app')
-    const pigeon = byLabel<HTMLSelectElement>('select', 'Default of Added to a case for Carrier pigeon')
-    const reports = byLabel<HTMLSelectElement>('select', 'Default of Report ready for In the app')
-    expect(inApp?.options[0].textContent?.trim()).toBe('Default (On)')
-    expect(reports?.options[0].textContent?.trim()).toBe('Default (Off)')
-    expect(inApp?.value).toBe('inherit')
-    expect(pigeon?.value).toBe('on')
+    const inApp = byLabel<HTMLInputElement>('input', 'Default of Added to a case for In the app')
+    const pigeon = byLabel<HTMLInputElement>('input', 'Default of Added to a case for Carrier pigeon')
+    const reports = byLabel<HTMLInputElement>('input', 'Default of Report ready for In the app')
+    expect(inApp?.getAttribute('role')).toBe('switch')
+    expect(inApp?.checked).toBe(true)
+    expect(inApp?.closest('label')?.textContent).toContain('On')
+    expect(pigeon?.checked).toBe(true)
     expect(pigeon?.closest('td')?.textContent).toContain('(channel unavailable)')
+    expect(reports?.checked).toBe(false)
+    expect(reports?.closest('label')?.textContent).toContain('Off')
   })
 
-  it('hands a default to the state: on, off, and back to the catalog default as null', () => {
+  it('hands an explicit default to the state when a switch is toggled: off, then on', () => {
     render()
-    const select = byLabel<HTMLSelectElement>(
-      'select',
-      'Default of Added to a case for In the app'
-    ) as HTMLSelectElement
+    const input = byLabel<HTMLInputElement>('input', 'Default of Added to a case for In the app') as HTMLInputElement
 
-    select.value = 'off'
-    select.dispatchEvent(new Event('change'))
+    input.checked = false
+    input.dispatchEvent(new Event('change'))
     expect(state.setTypeDefault).toHaveBeenLastCalledWith('case.added', 'in-app', false)
 
-    select.value = 'on'
-    select.dispatchEvent(new Event('change'))
+    input.checked = true
+    input.dispatchEvent(new Event('change'))
     expect(state.setTypeDefault).toHaveBeenLastCalledWith('case.added', 'in-app', true)
-
-    select.value = 'inherit'
-    select.dispatchEvent(new Event('change'))
-    expect(state.setTypeDefault).toHaveBeenLastCalledWith('case.added', 'in-app', null)
   })
 
-  it('gives every switch and select an accessible name', () => {
+  it('gives every switch an accessible name', () => {
     render()
 
-    const controls = Array.from(element().querySelectorAll('input[role="switch"], select'))
+    const controls = Array.from(element().querySelectorAll('input[role="switch"]'))
     expect(controls.length).toBeGreaterThan(0)
     for (const control of controls) expect(control.getAttribute('aria-label')).toBeTruthy()
   })

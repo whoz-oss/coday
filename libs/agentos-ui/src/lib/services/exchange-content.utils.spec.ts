@@ -215,6 +215,17 @@ describe('exchange-content.utils', () => {
       expect(exchangeMutationScope('namespace-exchange__remove')).toBe('namespace')
     })
 
+    it('maps the copy and embedImages tools to their scope', () => {
+      expect(exchangeMutationScope('case-exchange__copyFile')).toBe('case')
+      expect(exchangeMutationScope('case-exchange__embedImages')).toBe('case')
+      expect(exchangeMutationScope('namespace-exchange__copyFile')).toBe('namespace')
+      expect(exchangeMutationScope('namespace-exchange__embedImages')).toBe('namespace')
+    })
+
+    it('maps the cross-scope transfer tool to both scopes', () => {
+      expect(exchangeMutationScope('exchange__transferFile')).toBe('both')
+    })
+
     it('returns null for read-only, unknown, or missing tool names', () => {
       expect(exchangeMutationScope('case-exchange__readFile')).toBeNull()
       expect(exchangeMutationScope('case-exchange__listFiles')).toBeNull()

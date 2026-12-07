@@ -23,7 +23,10 @@ class GitRepositorySettingsFactory(
     /**
      * @throws BadRequestException when the row is not a usable namespace Git association.
      */
-    fun fromConfig(config: IntegrationConfig, validateRemote: Boolean = true): GitRepositorySettings {
+    fun fromConfig(
+        config: IntegrationConfig,
+        validateRemote: Boolean = true,
+    ): GitRepositorySettings {
         val namespaceId =
             config.namespaceId
                 ?: throw BadRequestException("A ${GitRepositoryIntegration.TYPE} configuration must be namespace-scoped")
@@ -60,7 +63,10 @@ class GitRepositorySettingsFactory(
         // The name wins over a legacy id left in the same row: saving by name drops the id.
         val serviceAuthSettingId =
             when (serviceAuthSettingName) {
-                null -> legacyServiceAuthSettingId(parameters)
+                null -> {
+                    legacyServiceAuthSettingId(parameters)
+                }
+
                 else -> {
                     validateAuthSettingName(serviceAuthSettingName)
                     null
@@ -72,6 +78,9 @@ class GitRepositorySettingsFactory(
             throw BadRequestException("'${GitRepositoryIntegration.PARAM_SETUP_COMMAND}' exceeds $MAX_SETUP_COMMAND_LENGTH characters")
         }
 
+        val gitRootPath = locationExpression(parameters, GitRepositoryIntegration.PARAM_GIT_ROOT_PATH)
+        val worktreesPath = locationExpression(parameters, GitRepositoryIntegration.PARAM_WORKTREES_PATH)
+
         return GitRepositorySettings(
             configId = config.id,
             namespaceId = namespaceId,
@@ -81,7 +90,30 @@ class GitRepositorySettingsFactory(
             serviceAuthSettingName = serviceAuthSettingName,
             autoWorktreeForRootCases = GitRepositoryIntegration.autoWorktree(parameters),
             setupCommand = setupCommand,
+            gitRootPath = gitRootPath,
+            worktreesPath = worktreesPath,
         )
+    }
+
+    /**
+     * The path expression stored under [name], trimmed, or null when absent or blank.
+     *
+     * Shape only: a length limit and no control characters. Whether it resolves to a usable directory
+     * depends on the namespace and on the host's filesystem, so it is checked on save by
+     * [GitWorkspaceLocationValidator] and never when an association is read, like the remote URL.
+     */
+    private fun locationExpression(
+        parameters: JsonNode,
+        name: String,
+    ): String? {
+        val expression = parameters.trimmedTextOrNull(name)
+        if (expression != null && expression.length > MAX_PATH_EXPRESSION_LENGTH) {
+            throw BadRequestException("'$name' exceeds $MAX_PATH_EXPRESSION_LENGTH characters")
+        }
+        if (expression != null && expression.any(Character::isISOControl)) {
+            throw BadRequestException("'$name' must not contain control characters")
+        }
+        return expression
     }
 
     private fun validateAuthSettingName(name: String) {
@@ -121,5 +153,8 @@ class GitRepositorySettingsFactory(
 
         /** Keeps an accidental paste (or a whole script) out of a configuration field. */
         const val MAX_SETUP_COMMAND_LENGTH: Int = 4_000
+
+        /** Longest accepted `gitRootPath` or `worktreesPath` expression. */
+        const val MAX_PATH_EXPRESSION_LENGTH: Int = 1_024
     }
 }

@@ -3,14 +3,20 @@
     <button dsButton variant="ghost" type="button" title="Back to prompts" (click)="cancel()">
       &larr; {{ isPlatformMode ? 'Platform prompts' : 'Prompts' }}
     </button>
+    @if (configFile()) {
+      <agentos-config-file-tag headerMeta [file]="configFile()" />
+    }
   </ds-section-header>
+  @if (configFile()) {
+    <agentos-config-file-panel [file]="configFile()" noun="prompt" (settled)="cancel()" />
+  }
 
   @if (isLoading()) {
     <p class="ds-hint">Loading&hellip;</p>
   } @else {
     <form class="ds-form" [formGroup]="form" (ngSubmit)="submit()">
       <ds-form-field
-        label="Name"
+        label="Prompt name"
         controlId="prompt-name"
         required
         [error]="nameControl.invalid && nameControl.touched ? 'Name is required.' : null"
@@ -72,7 +78,7 @@
             <div class="ds-panel ds-inline ds-inline--start" [formGroupName]="$index">
               <div class="ds-stack ds-grow">
                 <ds-form-field
-                  label="Name"
+                  label="Parameter name"
                   [controlId]="'param-name-' + $index"
                   required
                   [error]="
