@@ -133,6 +133,11 @@ tasks.withType<Test> {
     dependsOn(tasks.jar)
     systemProperty("google.plugin.version", project.version.toString())
     useJUnitPlatform()
+    // Each test and its outcome in the console (Gradle and Nx), not only in build/reports.
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 allprojects {
