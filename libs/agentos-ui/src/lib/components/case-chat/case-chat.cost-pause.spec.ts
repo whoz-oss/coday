@@ -1,6 +1,6 @@
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
 import { HttpClient } from '@angular/common/http'
-import { NO_ERRORS_SCHEMA, signal } from '@angular/core'
+import { NO_ERRORS_SCHEMA, signal, WritableSignal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import {
@@ -77,12 +77,15 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
   let requests: Subject<RunCostDto>[]
   let originalEventSource: typeof EventSource
   let outsideInput: HTMLInputElement | null
+  /** Whether the user shows the usage strip: the mock of the preferences port reads it. */
+  let showUsage: WritableSignal<boolean>
 
   beforeEach(() => {
     // A reply draft stored by another test would fill the composer (#1812).
     localStorage.clear()
     requests = []
     outsideInput = null
+    showUsage = signal(true)
     answers = new Subject<CaseMessageEvent>()
     costs = {
       getRunCost: jest.fn().mockImplementation(() => {
@@ -148,6 +151,8 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical: signal(false),
+            showUsage,
+            setShowUsage: jest.fn(),
             enterKeyBehavior: signal('send'),
           },
         },
@@ -266,6 +271,29 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
     expect(root().querySelector('.case-chat__composer')?.classList).not.toContain('case-chat__composer--paused')
     expect(input?.value).toBe('my draft')
     expect(controls()).toBeNull()
+  })
+
+  it('still asks the cost decision in place of the composer when the usage strip is hidden', async () => {
+    showUsage.set(false)
+    await openChat()
+    expect(root().querySelector('agentos-case-usage')).toBeNull()
+
+    await respond(paused())
+
+    // Hiding the strip changes nothing else: the run cost is polled and the pause card replaces the composer.
+    expect(root().querySelector('agentos-case-usage')).toBeNull()
+    expect(costs.getRunCost).toHaveBeenCalled()
+    expect(
+      root().querySelector('.case-chat__composer agentos-cost-pause-card [data-cost-pause-controls]')
+    ).not.toBeNull()
+    expect(root().querySelector('.case-chat__composer textarea')).toBeNull()
+  })
+
+  it('shows the usage strip when the preference says so', async () => {
+    showUsage.set(true)
+    await openChat()
+
+    expect(root().querySelector('agentos-case-usage')).not.toBeNull()
   })
 
   it('shows no decision anywhere while the run is not paused', async () => {

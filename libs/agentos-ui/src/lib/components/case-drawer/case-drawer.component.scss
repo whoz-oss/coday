@@ -108,6 +108,23 @@
     flex-shrink: 0;
     margin: 2px 0;
   }
+
+  // A dot on the corner of a case with an unread notification (the compact rail has no room for a bold title).
+  &__badge--unread {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--color-accent);
+      border: 1px solid var(--color-bg);
+    }
+  }
 }
 
 .case-drawer-compact__tooltip-fixed {
@@ -294,6 +311,11 @@
     white-space: nowrap;
     font-size: 15px;
     font-weight: 400;
+
+    // Something the user has not seen yet: a notification of the case is unread.
+    &--unread {
+      font-weight: 700;
+    }
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions
@@ -309,10 +331,17 @@
     @include ds.status-tag;
   }
 
-  // The statuses give way to the actions on hover / focus / active on the desktop only: see the
-  // `:host(:not(.case-drawer--touch))` block at the end of the file. In touch mode they stay visible.
+  // Hide statuses on hover / focus / active / confirming / menu open — actions take over
+  &__row:hover &__statuses,
+  &__row:focus-within &__statuses,
+  &__row--active &__statuses,
+  &__row--confirming:not(.case-tree-node__row--editing) &__statuses,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__statuses {
+    opacity: 0;
+    pointer-events: none;
+  }
 
-  // Inline actions: star + delete — revealed on hover / active
+  // Inline actions: star, stop (running), delete, kebab — revealed on hover / active
   &__actions {
     flex: none;
     display: flex;
@@ -326,9 +355,12 @@
     right: 9px;
   }
 
+  // A pending confirmation or an open menu keeps the bar on screen: the mouse may be on the menu overlay.
   &__row:hover &__actions,
   &__row:focus-within &__actions,
-  &__row--active &__actions {
+  &__row--active &__actions,
+  &__row--confirming:not(.case-tree-node__row--editing) &__actions,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -336,21 +368,39 @@
   // Actions visible: swap the two. The actions enter the flow, so the title (flex: 1, min-width: 0)
   // shrinks and ellipsizes before them instead of running under them, whatever the number of
   // buttons or the width of the delete confirmation. The statuses, invisible at that point, leave
-  // the flow so they stop reserving room (see the end of the file). Not applied while renaming: the
-  // editor keeps the layout it has today, with the statuses in flow and the actions out of it.
-  &__row:not(.case-tree-node__row--editing):hover &__actions,
-  &__row:not(.case-tree-node__row--editing):focus-within &__actions,
-  &__row--active:not(.case-tree-node__row--editing) &__actions {
-    position: static;
-    // The 28px buttons are taller than the row content: a -14px block margin brings their outer
-    // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
-    // centred, as when they were out of flow).
-    margin-block: -14px;
+  // the flow so they stop reserving room. Not applied while renaming: the editor keeps the layout
+  // it has today, with the statuses in flow and the actions out of it.
+  &__row:not(.case-tree-node__row--editing):hover &__statuses,
+  &__row:not(.case-tree-node__row--editing):focus-within &__statuses,
+  &__row--active:not(.case-tree-node__row--editing) &__statuses,
+  &__row--confirming:not(.case-tree-node__row--editing) &__statuses,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__statuses {
+    position: absolute;
+    right: 9px;
   }
 
-  // Action buttons (star, rename, delete)
+  &__row:not(.case-tree-node__row--editing):hover &__actions,
+  &__row:not(.case-tree-node__row--editing):focus-within &__actions,
+  &__row--active:not(.case-tree-node__row--editing) &__actions,
+  &__row--confirming:not(.case-tree-node__row--editing) &__actions,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__actions {
+    position: static;
+    // The 24px buttons are taller than the row content: a -12px block margin brings their outer
+    // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
+    // centred, as when they were out of flow). A custom property rather than a second rule, so the
+    // mobile mode (32px buttons) can change it without a specificity fight.
+    margin-block: var(--case-actions-bleed, -12px);
+  }
+
+  // Action buttons (star, stop, delete)
   &__action-btn {
-    @include ds.action-btn(28px);
+    @include ds.action-btn(24px);
+  }
+
+  // ds-kebab-menu wraps a Material icon button: size it like the other row actions.
+  &__menu {
+    --mat-icon-button-state-layer-size: 24px;
+    --mat-icon-button-icon-size: 18px;
   }
 
   // ── Inline rename editor ──────────────────────────────────────────────
@@ -418,30 +468,11 @@
   }
 }
 
-// ── Desktop: the statuses give way to the hover actions ─────────────────────────
+// ── Mobile drawer ────────────────────────────────────────────────────────────
 //
-// Scoped to the hosts without the touch class, so that the sidebar keeps exactly the behaviour it
-// has always had. In touch mode there is no hover action to give way to: the statuses stay.
-:host(:not(.case-drawer--touch)) {
-  // Hide statuses on hover / focus / active — actions take over
-  .case-tree-node__row:hover .case-tree-node__statuses,
-  .case-tree-node__row:focus-within .case-tree-node__statuses,
-  .case-tree-node__row--active .case-tree-node__statuses {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  // The invisible statuses leave the flow so they stop reserving room for the actions that enter it.
-  .case-tree-node__row:not(.case-tree-node__row--editing):hover .case-tree-node__statuses,
-  .case-tree-node__row:not(.case-tree-node__row--editing):focus-within .case-tree-node__statuses,
-  .case-tree-node__row--active:not(.case-tree-node__row--editing) .case-tree-node__statuses {
-    position: absolute;
-    right: 9px;
-  }
-}
-
-// ── Touch (burger drawer below 900px): 44px targets, one '⋯' menu per row ───────
-:host(.case-drawer--touch) {
+// The mobile drawer is opened only from the touch layout. Keep every row action reachable with a 44px target,
+// and keep status badges visible while the action menu is open.
+:host(.case-drawer--mobile) {
   .case-drawer-list__group-label {
     font-size: 11px;
   }
@@ -453,13 +484,10 @@
     gap: 6px;
   }
 
-  // The title button fills the height of the row: the whole row is the tap target that opens the case.
   .case-tree-node__select {
     align-self: stretch;
   }
 
-  // 44×44 tap area around a 16px chevron. The negative margins give the extra room back, so the
-  // indentation and the start of the title barely move.
   .case-tree-node__toggle {
     width: 44px;
     height: 44px;
@@ -471,14 +499,12 @@
     }
   }
 
-  // The statuses are always shown, next to the title. Nothing replaces them on touch.
   .case-tree-node__statuses {
     position: static;
     opacity: 1;
     pointer-events: auto;
   }
 
-  // The row has no right padding (the menu trigger sits against the edge): keep the badge off it when there is no menu.
   .case-tree-node__statuses:last-child {
     margin-right: 9px;
   }
@@ -487,15 +513,28 @@
     font-size: 11px;
   }
 
-  // While a row is renamed, the input gets the whole width of the row.
   .case-tree-node__row--editing .case-tree-node__statuses {
     display: none;
   }
 
-  // The trigger of the menu: a 44×44 button.
+  .case-tree-node__actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    margin-block: 0;
+  }
+
+  .case-tree-node__action-btn {
+    @include ds.action-btn(44px);
+  }
+
   .case-tree-node__menu {
     flex: none;
     --mat-icon-button-state-layer-size: 44px;
     --mat-icon-button-icon-size: 22px;
+  }
+
+  .case-tree-node__row--editing .case-tree-node__actions {
+    display: none;
   }
 }

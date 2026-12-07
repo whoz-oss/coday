@@ -142,7 +142,7 @@ export class NotificationInboxStateService {
   }
 
   /** The count, and the first page too while the panel is open. */
-  private refresh(): void {
+  refresh(): void {
     if (this.open()) {
       this.reload()
     } else {
