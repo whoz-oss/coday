@@ -4735,6 +4735,198 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('links to exchange files in a message', () => {
+    const agentMessage = (id: string, text: string) => ({
+      id,
+      type: 'MessageEvent',
+      caseId: 'c-1',
+      namespaceId: 'ns-1',
+      timestamp: '2026-01-01T00:00:00Z',
+      metadata: { id: '', created: '', modified: '', removed: false },
+      actor: { id: 'a-1', role: ActorRoleEnum.AGENT, displayName: 'Dev' },
+      content: [{ type: 'Text', content: text }],
+    })
+
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+    })
+
+    /** Renders the chat with one agent message per text; the markdown is rendered as at the ingestion of the stream. */
+    function renderChat(...texts: string[]): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const ref = makeComponent()
+      const events = texts.map((text, index) => agentMessage(`m-${index}`, text))
+      for (const event of events) {
+        ref.instance['messageHtmlCache'].set(event.id, ref.instance['renderMarkdown'](event.content[0]!.content))
+      }
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    const click = (target: Element): MouseEvent => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      return event
+    }
+
+    it('opens the Files panel on a case: link, from the Members panel too, without navigating', () => {
+      const { ref, host } = renderChat('See [the report](case:docs/report.md)')
+      try {
+        ref.instance['openMembersPanel']()
+        const anchor = host.querySelector<HTMLAnchorElement>('a.agentos-exchange-link')!
+
+        const event = click(anchor)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+        expect(ref.instance['drawerPanel']()).toBe('files')
+        const request = ref.instance['fileOpenRequest']()
+        expect(request?.ref).toEqual({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'docs/report.md' })
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens a file of the namespace for a namespace: link', () => {
+      const { ref, host } = renderChat('See [the reference](namespace:ref/b.md)')
+      try {
+        const event = click(host.querySelector('a.agentos-exchange-link')!)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(ref.instance['fileOpenRequest']()?.ref).toEqual({
+          scope: ExchangeFileEntryScopeEnum.NAMESPACE,
+          path: 'ref/b.md',
+        })
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens a bare relative path as a file of the case', () => {
+      const { ref, host } = renderChat('See [plan](notes/plan.md)')
+      try {
+        click(host.querySelector('a.agentos-exchange-link')!)
+
+        expect(ref.instance['fileOpenRequest']()?.ref).toEqual({
+          scope: ExchangeFileEntryScopeEnum.CASE,
+          path: 'notes/plan.md',
+        })
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens it when the click lands on the formatting inside the link', () => {
+      const { ref, host } = renderChat('See [the **report**](case:docs/report.md)')
+      try {
+        const event = click(host.querySelector('a.agentos-exchange-link strong')!)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(ref.instance['fileOpenRequest']()?.ref.path).toBe('docs/report.md')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('makes a new request, with its own seq, on each click', () => {
+      const { ref, host } = renderChat('See [the report](case:docs/report.md)')
+      try {
+        const anchor = host.querySelector('a.agentos-exchange-link')!
+
+        click(anchor)
+        const first = ref.instance['fileOpenRequest']()
+        click(anchor)
+        const second = ref.instance['fileOpenRequest']()
+
+        expect(second?.ref).toEqual(first?.ref)
+        expect(second!.seq).toBeGreaterThan(first!.seq)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('leaves an external link alone: the click is not prevented and nothing is opened', () => {
+      const { ref, host } = renderChat('See [the site](https://example.com)')
+      try {
+        const anchor = host.querySelector('a')!
+        // jsdom does not navigate, but a prevented click would show that the chat took the link.
+        const event = click(anchor)
+
+        expect(event.defaultPrevented).toBe(false)
+        expect(ref.instance['fileOpenRequest']()).toBeNull()
+        expect(ref.instance['exchangeOpen']()).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows a link to a parent directory as text, so nothing can be opened', () => {
+      const { ref, host } = renderChat('See [secret](../secret.md)')
+      try {
+        expect(host.querySelector('.case-chat__message-text--markdown a')).toBeNull()
+        expect(host.textContent).toContain('secret')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the file of a link in the answer of a /btw side question', () => {
+      const answer = new Subject<{ answer: string }>()
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: { ask: jest.fn().mockReturnValue(answer) } })
+      const { ref, host } = renderChat('hello')
+      try {
+        ref.instance['sideQuestions'].ask('c-1', 'where?')
+        answer.next({ answer: 'It is in [the plan](case:notes/plan.md)' })
+        ref.changeDetectorRef.detectChanges()
+        const anchor = host.querySelector('.case-chat__aside-answer a.agentos-exchange-link')!
+
+        const event = click(anchor)
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(ref.instance['fileOpenRequest']()?.ref).toEqual({
+          scope: ExchangeFileEntryScopeEnum.CASE,
+          path: 'notes/plan.md',
+        })
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
   describe('Open buttons of the files a message carries', () => {
     const userText = [
       'look',

@@ -2,7 +2,9 @@ import { inject, Injectable } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import DOMPurify from 'dompurify'
 import { marked, Renderer } from 'marked'
+import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { COPY_FEEDBACK_MS, copyText } from './clipboard.utils'
+import { parseExchangeFileLink } from './exchange-file-link'
 
 const CODE_CLASS = 'ds-md-code'
 const COPY_BUTTON_CLASS = 'ds-md-code__copy'
@@ -10,6 +12,23 @@ const COPY_BUTTON_CLASS = 'ds-md-code__copy'
 export interface MarkdownRenderOptions {
   /** Offer a copy button on fenced code blocks (default true). */
   copyButton?: boolean
+  /**
+   * Render the links to exchange files (`case:<path>`, `namespace:<path>`, a bare relative path) as in-app links that
+   * the host opens, instead of plain hrefs the browser would resolve against the app (default false, chat only).
+   */
+  exchangeLinks?: boolean
+}
+
+/** Class of the in-app links to exchange files: the host listens to their clicks (see `data-exchange-*`). */
+export const EXCHANGE_LINK_CLASS = 'agentos-exchange-link'
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 function isExternal(href: string): boolean {
@@ -21,7 +40,7 @@ function isExternal(href: string): boolean {
   }
 }
 
-function buildRenderer(copyButton: boolean): Renderer {
+function buildRenderer(copyButton: boolean, exchangeLinks: boolean): Renderer {
   const renderer = new Renderer()
   const link = renderer.link.bind(renderer)
   const code = renderer.code.bind(renderer)
@@ -37,6 +56,19 @@ function buildRenderer(copyButton: boolean): Renderer {
   // The wrapper scrolls a wide table sideways instead of squeezing its columns or clipping it (styled by .ds-md-table).
   renderer.table = (token): string => `<div class="ds-md-table">${table(token)}</div>`
   renderer.link = (token): string => {
+    const exchange = exchangeLinks ? parseExchangeFileLink(token.href) : null
+    if (exchange) {
+      const label = renderer.parser.parseInline(token.tokens)
+      // An exchange link that cannot be opened (empty, `..`) is shown as text: never an anchor, never sent anywhere.
+      if (!exchange.ref) return label
+      const scope = exchange.ref.scope === ExchangeFileEntryScopeEnum.CASE ? 'case' : 'namespace'
+      const path = escapeAttribute(exchange.ref.path)
+      // href="#" keeps the anchor focusable; the host prevents the default and opens the file.
+      return (
+        `<a href="#" class="${EXCHANGE_LINK_CLASS}" data-exchange-scope="${scope}" data-exchange-path="${path}" ` +
+        `title="Open ${scope}:${path} in the files panel">${label}</a>`
+      )
+    }
     let html = link(token)
     if (isExternal(token.href))
       html = html
@@ -47,8 +79,18 @@ function buildRenderer(copyButton: boolean): Renderer {
   return renderer
 }
 
-// Two fixed renderers keep rendering stateless.
-const renderers = { withCopy: buildRenderer(true), withoutCopy: buildRenderer(false) }
+// A fixed renderer per combination of options keeps rendering stateless.
+const renderers = new Map<string, Renderer>()
+
+function rendererFor(copyButton: boolean, exchangeLinks: boolean): Renderer {
+  const key = `${copyButton}:${exchangeLinks}`
+  let renderer = renderers.get(key)
+  if (!renderer) {
+    renderer = buildRenderer(copyButton, exchangeLinks)
+    renderers.set(key, renderer)
+  }
+  return renderer
+}
 
 function onCopyClick(event: Event): void {
   const button = (event.target as Element | null)?.closest?.<HTMLElement>(`.${COPY_BUTTON_CLASS}`)
@@ -80,10 +122,13 @@ function ensureCopyListener(): void {
  * THE sanitized Markdown pipeline (marked, then DOMPurify) as an HTML string, shared by the chat messages, the
  * delegation outcomes and the editor of the exchange viewer (which needs the markup itself, not a trusted value).
  */
-export function renderSanitizedMarkdown(text: string, { copyButton = true }: MarkdownRenderOptions = {}): string {
+export function renderSanitizedMarkdown(
+  text: string,
+  { copyButton = true, exchangeLinks = false }: MarkdownRenderOptions = {}
+): string {
   if (!text) return ''
   if (copyButton) ensureCopyListener()
-  const renderer = copyButton ? renderers.withCopy : renderers.withoutCopy
+  const renderer = rendererFor(copyButton, exchangeLinks)
   const html = marked.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
   return DOMPurify.sanitize(html, {
     ADD_TAGS: ['span'],

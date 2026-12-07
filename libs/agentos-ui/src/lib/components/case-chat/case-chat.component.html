@@ -219,7 +219,7 @@
       }
 
       <div class="case-chat__messages-region">
-        <div #messagesContainer class="case-chat__messages">
+        <div #messagesContainer class="case-chat__messages" (click)="onMessageLinkClick($event)">
           @if (timeline().length === 0) {
             <div class="case-chat__empty">
               <p>No messages yet.</p>
@@ -655,7 +655,11 @@
           } @else if (sideQuestions.error(); as sideError) {
             <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
           } @else if (sideQuestions.answer(); as sideAnswer) {
-            <div class="case-chat__aside-answer case-chat__message-text--markdown" [innerHTML]="sideAnswerHtml()"></div>
+            <div
+              class="case-chat__aside-answer case-chat__message-text--markdown"
+              [innerHTML]="sideAnswerHtml()"
+              (click)="onMessageLinkClick($event)"
+            ></div>
             <ds-copy-button class="case-chat__aside-copy" [text]="sideAnswer" title="Copy answer" />
           }
         </section>
