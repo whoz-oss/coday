@@ -56,6 +56,7 @@ data class AnthropicProperties(
  * Builds the provider-specific [ChatModel] for an [AiApiType].
  *
  * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty.
+ * [openAiResponses] tells which models of OpenAI and Requesty use the Responses API.
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
  * loopback stub in for Requesty.
@@ -66,6 +67,7 @@ class ChatModelFactory internal constructor(
     private val anthropicProperties: AnthropicProperties,
     private val usageConfig: UsageConfigProperties,
     private val requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
+    private val openAiResponses: OpenAiResponsesProperties = OpenAiResponsesProperties(),
     private val isRequestyBaseUrl: (String) -> Boolean,
 ) {
     @Autowired
@@ -74,7 +76,15 @@ class ChatModelFactory internal constructor(
         anthropicProperties: AnthropicProperties,
         usageConfig: UsageConfigProperties = UsageConfigProperties(),
         requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
-    ) : this(observationRegistry, anthropicProperties, usageConfig, requestyPromptCache, RequestyPromptCache::isRequesty)
+        openAiResponses: OpenAiResponsesProperties = OpenAiResponsesProperties(),
+    ) : this(
+        observationRegistry,
+        anthropicProperties,
+        usageConfig,
+        requestyPromptCache,
+        openAiResponses,
+        RequestyPromptCache::isRequesty,
+    )
 
     fun createChatModel(
         apiType: AiApiType,
@@ -95,16 +105,30 @@ class ChatModelFactory internal constructor(
         val resolvedApiKey = apiKey ?: ""
         return when (apiType) {
             AiApiType.OpenAI -> {
-                createOpenAiModel(
-                    baseUrl = baseUrl ?: OPENAI_DEFAULT_BASE_URL,
-                    apiKey = resolvedApiKey,
-                    model = modelName,
-                    temp = temperature ?: DEFAULT_TEMPERATURE,
-                    maxCompletionTokens = maxCompletionTokens,
-                    reasoningEffort = reasoningEffort,
-                    promptCacheTtl = promptCacheTtl,
-                    providerCost = providerCost,
-                )
+                val openAiBaseUrl = baseUrl ?: OPENAI_DEFAULT_BASE_URL
+                if (usesResponsesApi(openAiBaseUrl, modelName, promptCacheTtl)) {
+                    createOpenAiResponsesModel(
+                        baseUrl = openAiBaseUrl,
+                        apiKey = resolvedApiKey,
+                        model = modelName,
+                        temperature = temperature,
+                        maxCompletionTokens = maxCompletionTokens,
+                        headers = headers,
+                        reasoningEffort = reasoningEffort,
+                        providerCost = providerCost,
+                    )
+                } else {
+                    createOpenAiModel(
+                        baseUrl = openAiBaseUrl,
+                        apiKey = resolvedApiKey,
+                        model = modelName,
+                        temp = temperature ?: DEFAULT_TEMPERATURE,
+                        maxCompletionTokens = maxCompletionTokens,
+                        reasoningEffort = reasoningEffort,
+                        promptCacheTtl = promptCacheTtl,
+                        providerCost = providerCost,
+                    )
+                }
             }
 
             AiApiType.vLLM -> {
@@ -148,6 +172,47 @@ class ChatModelFactory internal constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Whether a call goes to the Responses API. Only OpenAI and Requesty are known to have it: another OpenAI-compatible
+     * server stays on chat completions. So does a Claude model via Requesty when the user chose the one-hour cache, as
+     * Requesty only offers the 5-minute one on the Responses API.
+     */
+    private fun usesResponsesApi(
+        baseUrl: String,
+        model: String,
+        promptCacheTtl: PromptCacheTtl,
+    ): Boolean {
+        val requesty = isRequestyBaseUrl(baseUrl)
+        val needsOneHourCache =
+            requesty && promptCacheTtl == PromptCacheTtl.EXTENDED && requestyPromptCache.matchesModel(model)
+        return openAiResponses.covers(model) && (requesty || OpenAiResponsesChatModel.isOpenAi(baseUrl)) && !needsOneHourCache
+    }
+
+    /** Unlike chat completions, the temperature is sent only when configured: reasoning models may refuse it. */
+    private fun createOpenAiResponsesModel(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        temperature: Double?,
+        maxCompletionTokens: Int?,
+        headers: Map<String, String>,
+        reasoningEffort: ReasoningEffort?,
+        providerCost: ProviderReportedCost?,
+    ): ChatModel {
+        val options = OpenAiChatOptions.builder().model(model)
+        temperature?.let { options.temperature(it) }
+        maxCompletionTokens?.let { options.maxCompletionTokens(it) }
+        return OpenAiResponsesChatModel(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            headers = headers,
+            defaultOptions = options.applyReasoningEffort(reasoningEffort).build(),
+            autoCache = isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model),
+            providerCost = providerCost,
+            observationRegistry = observationRegistry,
+        )
     }
 
     private fun createOpenAiModel(

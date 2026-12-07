@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.chat.ResponsesReasoning
 import org.springframework.ai.chat.messages.AssistantMessage
 import java.util.UUID
 import org.springframework.ai.chat.model.ToolContext as SpringToolContext
@@ -25,6 +26,8 @@ internal class ToolCallRounds {
         val text: String?,
         /** The id the model gave the call, null when it could not be matched. */
         val providerCallId: String?,
+        /** The response's reasoning to send back, on the first call of the response only, null when there is none. */
+        val reasoning: String? = null,
     )
 
     private var context: SpringToolContext? = null
@@ -55,6 +58,7 @@ internal class ToolCallRounds {
             id = roundId,
             text = response.text?.takeIf { first && it.isNotEmpty() },
             providerCallId = index?.let { calls[it].id() }?.takeIf { it.isNotBlank() },
+            reasoning = (response.metadata[ResponsesReasoning.METADATA_KEY] as? String)?.takeIf { first },
         )
     }
 

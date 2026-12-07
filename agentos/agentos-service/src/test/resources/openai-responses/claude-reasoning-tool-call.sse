@@ -1,0 +1,39 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"created_at":1,"id":"resp_1","model":"bedrock/claude-haiku-5-5","object":"response","status":"in_progress","output":[]}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","sequence_number":1,"response":{"created_at":1,"id":"resp_1","model":"bedrock/claude-haiku-5-5","object":"response","status":"in_progress","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item_id":"","item":{"id":"","type":"reasoning","status":"in_progress","summary":[]}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":48,"output_index":0,"item_id":"","item":{"id":"","type":"reasoning","encrypted_content":"encrypted-reasoning","status":"completed","summary":[{"text":"I'm identifying the cities: Lebanon's capital Beirut, Mozart's birthplace Salzburg, and Oslo for the Nobel Peace Prize, then counting vowels in each name starting with Beirut (3) and Salzburg.\n\n2 each, while Oslo has 2 vowels too. Sorting ascending by vowel count with ties broken in reverse alphabetical order gives Salzburg, then Oslo, then Beirut — so the second city is Oslo, and I'll call get_weather just for that one.\n\n","type":"summary_text"}]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":49,"output_index":1,"item_id":"","item":{"id":"","type":"function_call","status":"in_progress","arguments":"","call_id":"toolu_bdrk_01LLbv6uxHqmXMLijiVG783m","name":"get_weather"}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":50,"item_id":"","output_index":1,"delta":""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":51,"item_id":"","output_index":1,"delta":""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":52,"item_id":"","output_index":1,"delta":"{\"city\""}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":53,"item_id":"","output_index":1,"delta":": \"Oslo"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":54,"item_id":"","output_index":1,"delta":"\"}"}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","sequence_number":55,"item_id":"","output_index":1,"delta":"{\"city\": \"Oslo\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":56,"output_index":1,"item_id":"","item":{"id":"","type":"function_call","status":"completed","arguments":"{\"city\": \"Oslo\"}","call_id":"toolu_bdrk_01LLbv6uxHqmXMLijiVG783m","name":"get_weather"}}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":57,"response":{"created_at":1,"id":"resp_1","model":"bedrock/claude-haiku-5-5","object":"response","status":"completed","output":[{"id":"","type":"reasoning","encrypted_content":"encrypted-reasoning","status":"completed","summary":[{"text":"I'm identifying the cities: Lebanon's capital Beirut, Mozart's birthplace Salzburg, and Oslo for the Nobel Peace Prize, then counting vowels in each name starting with Beirut (3) and Salzburg.\n\n2 each, while Oslo has 2 vowels too. Sorting ascending by vowel count with ties broken in reverse alphabetical order gives Salzburg, then Oslo, then Beirut — so the second city is Oslo, and I'll call get_weather just for that one.\n\n","type":"summary_text"}]},{"id":"","type":"function_call","status":"completed","arguments":"{\"city\": \"Oslo\"}","call_id":"toolu_bdrk_01LLbv6uxHqmXMLijiVG783m","name":"get_weather"}],"usage":{"input_tokens":497,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":408,"output_tokens_details":{"reasoning_tokens":356},"total_tokens":905,"cost":0.0002537}}}
+

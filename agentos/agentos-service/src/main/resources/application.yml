@@ -392,6 +392,16 @@ agentos:
   # savings on multi-turn agent runs. Disable if prompt caching is not available on your plan.
   # Override with env var: AGENTOS_ANTHROPIC_PROMPT_CACHING_ENABLED
   # prompt-caching-enabled: true
+  openai:
+    responses:
+      # Call OpenAI (api.openai.com) and Requesty through the Responses API (/v1/responses) instead of chat completions.
+      # Other OpenAI-compatible servers and vLLM always use chat completions, and so do Claude models via Requesty for
+      # users who chose the Extended prompt cache, which Requesty does not offer on the Responses API.
+      # Override with env var: AGENTOS_OPENAI_RESPONSES_ENABLED
+      enabled: true
+      # Models that stay on chat completions: a regular expression searched in the API model name. Blank excludes none.
+      # Override with env var: AGENTOS_OPENAI_RESPONSES_EXCLUDED_MODEL_PATTERN
+      excluded-model-pattern: ""
   requesty:
     prompt-cache:
       # Models that get explicit 1-hour cache markers (cache_control ttl 1h, requesty.auto_cache false) when
