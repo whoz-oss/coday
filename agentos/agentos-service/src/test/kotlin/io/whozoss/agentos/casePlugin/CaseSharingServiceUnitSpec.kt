@@ -1,12 +1,15 @@
 package io.whozoss.agentos.casePlugin
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseAddedNotifier
 import io.whozoss.agentos.caseFlow.CaseRepository
@@ -14,22 +17,35 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.actor.ActorRole
+import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
+import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import java.time.Clock
 import java.util.UUID
 
 /**
  * Unit tests for [CaseSharingService], driven through [CaseSharingService.share]. Each test runs against a small
  * world (`Fixture`): a calling user who may write the case, a case of the caller's namespace, two other users
  * (`alice`, `bob`) who belong to the namespace and hold nothing on the case, and `outsider`, who belongs to no
- * namespace. A test changes only what it is about.
+ * namespace. The call runs in `runCaseId`, whose history is empty unless a test sets it. A test changes only what it
+ * is about.
  */
 class CaseSharingServiceUnitSpec :
     StringSpec({
 
         val namespaceId: UUID = UUID.randomUUID()
         val caseId: UUID = UUID.randomUUID()
+        val runCaseId: UUID = UUID.randomUUID()
+        val questionId: UUID = UUID.randomUUID()
+        val mapper = jacksonObjectMapper()
 
         fun user(externalId: String) = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = externalId, email = externalId)
 
@@ -43,7 +59,15 @@ class CaseSharingServiceUnitSpec :
             val permissionService = mockk<PermissionService>()
             val userService = mockk<UserService>()
             val caseAddedNotifier = mockk<CaseAddedNotifier>(relaxed = true)
-            val service = CaseSharingService(caseRepository, permissionService, userService, caseAddedNotifier)
+            val caseEventService = mockk<CaseEventService>()
+
+            /** The current time of the service's clock, in epoch millis: a test moves it to age a confirmation. */
+            var nowMillis = 1_700_000_000_000L
+            val clock = mockk<Clock>().also { every { it.millis() } answers { nowMillis } }
+            val service = CaseSharingService(caseRepository, permissionService, userService, caseAddedNotifier, caseEventService, clock)
+
+            /** The case the tool runs in, null outside a live case. */
+            var runCase: UUID? = runCaseId
 
             /** What `applyShareBatch` received, and what `listUsersWithPermission` answers after it. */
             val applied = mutableListOf<List<Pair<String, PermissionRelation?>>>()
@@ -52,7 +76,9 @@ class CaseSharingServiceUnitSpec :
 
             init {
                 every { permissionService.hasPermission(caller.id.toString(), EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
-                every { caseRepository.findByIds(listOf(caseId)) } returns listOf(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId))
+                every { caseRepository.findByIds(listOf(caseId)) } returns
+                    listOf(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId, title = "Shared plan"))
+                every { caseEventService.findByParent(runCaseId) } returns emptyList()
                 every { userService.findByIds(any<Collection<UUID>>()) } answers {
                     listOf(caller, alice, bob, outsider).filter { it.id in firstArg<Collection<UUID>>() }
                 }
@@ -83,6 +109,7 @@ class CaseSharingServiceUnitSpec :
                     callerNamespaceId = namespaceId,
                     caseId = caseId,
                     members = entries.toList(),
+                    runCaseId = runCase,
                 )
         }
 
@@ -97,6 +124,94 @@ class CaseSharingServiceUnitSpec :
         ) = CaseShareEntry(userId = null, externalId = user.externalId, role = role)
 
         fun refusalOf(share: () -> Any): CaseShareRefusedException = shouldThrow<CaseShareRefusedException> { share() }
+
+        fun confirmationOf(share: () -> Any): CaseGuestConfirmationRequiredException =
+            shouldThrow<CaseGuestConfirmationRequiredException> { share() }
+
+        fun actor(user: User) = Actor(id = user.id.toString(), displayName = user.externalId, role = ActorRole.USER)
+
+        /**
+         * Puts in the history of the run case what a guest share leaves there: the `ShareCase` response carrying the
+         * frozen proposal, the question it announces and, unless [withAnswer] is false, an answer. Each parameter
+         * changes one thing a confirmation depends on, to show it is checked. [after] is appended last. Returns the
+         * proposal.
+         */
+        fun guestHistory(
+            f: Fixture,
+            answer: String = "Share with guest",
+            answeredBy: User = caller,
+            askedTo: UUID? = caller.id,
+            withAnswer: Boolean = true,
+            toolName: String = "CASE__ShareCase",
+            proposedCase: UUID = caseId,
+            proposedBy: UUID = caller.id,
+            schema: String = GUEST_SHARE_SCHEMA,
+            entries: List<Pair<User, PermissionRelation>> = listOf(alice to PermissionRelation.MEMBER, outsider to PermissionRelation.MEMBER),
+            createdAt: Long = f.nowMillis,
+            after: List<CaseEvent> = emptyList(),
+        ): CaseGuestShareProposal {
+            val proposal =
+                CaseGuestShareProposal(
+                    schema = schema,
+                    questionId = questionId,
+                    caseId = proposedCase,
+                    askedInCaseId = runCaseId,
+                    callerUserId = proposedBy,
+                    entries = entries.map { (user, role) -> CaseGuestShareEntry(user.id, role.name) },
+                    guestUserIds = listOf(outsider.id),
+                    createdAtEpochMillis = createdAt,
+                )
+            val events =
+                listOfNotNull(
+                    ToolResponseEvent(
+                        namespaceId = namespaceId,
+                        caseId = runCaseId,
+                        toolRequestId = "req-1",
+                        toolName = toolName,
+                        output = MessageContent.Text("Waiting for the user's answer."),
+                        structuredOutput = mapper.valueToTree(proposal),
+                    ),
+                    QuestionEvent(
+                        metadata = EntityMetadata(id = questionId),
+                        namespaceId = namespaceId,
+                        caseId = runCaseId,
+                        agentId = UUID.randomUUID(),
+                        agentName = "Helper",
+                        question = "Share?",
+                        userId = askedTo,
+                    ),
+                    AnswerEvent(
+                        namespaceId = namespaceId,
+                        caseId = runCaseId,
+                        questionId = questionId,
+                        actor = actor(answeredBy),
+                        answer = answer,
+                    ).takeIf { withAnswer },
+                ) + after
+            every { f.caseEventService.findByParent(runCaseId) } returns events
+            return proposal
+        }
+
+        fun userMessage(
+            user: User,
+            startsAgentTurn: Boolean = true,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = runCaseId,
+            actor = actor(user),
+            content = listOf(MessageContent.Text("hello")),
+            startsAgentTurn = startsAgentTurn,
+        )
+
+        fun shareResponse(success: Boolean = true) =
+            ToolResponseEvent(
+                namespaceId = namespaceId,
+                caseId = runCaseId,
+                toolRequestId = "req-2",
+                toolName = "CASE__ShareCase",
+                output = MessageContent.Text("done"),
+                success = success,
+            )
 
         // -------------------------------------------------------------------------
         // Who may share, and which case
@@ -181,14 +296,193 @@ class CaseSharingServiceUnitSpec :
         // Namespace boundary
         // -------------------------------------------------------------------------
 
-        "an invitee outside the namespace is NOT_IN_NAMESPACE, named, and nothing is shared, even for the others" {
+        "an invitee outside the namespace, without confirmation, raises CaseGuestConfirmationRequiredException, and nothing is written" {
             val f = Fixture()
+
+            val confirmation = confirmationOf { f.service.share(f.request(byId(alice), byId(outsider))) }
+
+            val proposal = confirmation.proposal
+            proposal.schema shouldBe GUEST_SHARE_SCHEMA
+            proposal.caseId shouldBe caseId
+            proposal.askedInCaseId shouldBe runCaseId
+            proposal.callerUserId shouldBe caller.id
+            proposal.entries.toSet() shouldBe
+                setOf(
+                    CaseGuestShareEntry(alice.id, "MEMBER"),
+                    CaseGuestShareEntry(outsider.id, "MEMBER"),
+                )
+            proposal.guestUserIds shouldBe listOf(outsider.id)
+            proposal.createdAtEpochMillis shouldBe f.nowMillis
+            confirmation.question shouldContain "Shared plan"
+            confirmation.question shouldContain caseId.toString()
+            confirmation.question shouldContain outsider.email
+            confirmation.question shouldContain "Not a member"
+            confirmation.question shouldContain "namespace files"
+            confirmation.question shouldContain "before you share it or after"
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+            verify(exactly = 0) { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
+        }
+
+        "the warning names the guests with their name and email when they have one, and says 'Not members' for several" {
+            val f = Fixture()
+            val named = outsider.copy(firstname = "Olivia", lastname = "Out")
+            val other = user("other@example.com")
+            every { f.userService.findByIds(any<Collection<UUID>>()) } answers {
+                listOf(caller, alice, bob, named, other).filter { it.id in firstArg<Collection<UUID>>() }
+            }
+            every { f.permissionService.listRelationsForUsers(EntityType.NAMESPACE, namespaceId.toString(), any()) } answers {
+                thirdArg<Collection<String>>()
+                    .filter { it != outsider.id.toString() && it != other.id.toString() }
+                    .associateWith { PermissionRelation.MEMBER }
+            }
+
+            val question = confirmationOf { f.service.share(f.request(byId(named), byId(other))) }.question
+
+            question shouldContain "Olivia Out <outsider@example.com>"
+            question shouldContain "other@example.com"
+            question shouldContain "Not members"
+        }
+
+        "an invitee outside the namespace asked as ADMIN is GUEST_CANNOT_BE_ADMIN, before any warning and any history read" {
+            val f = Fixture()
+
+            val refusal = refusalOf { f.service.share(f.request(byId(alice), byId(outsider, PermissionRelation.ADMIN))) }
+
+            refusal.reason shouldBe CaseShareRefusal.GUEST_CANNOT_BE_ADMIN
+            refusal.message shouldContain outsider.externalId
+            verify(exactly = 0) { f.caseEventService.findByParent(any()) }
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "an invitee outside the namespace, in a call that runs outside any case, is NOT_IN_NAMESPACE, named, and nothing is shared" {
+            val f = Fixture()
+            f.runCase = null
 
             val refusal = refusalOf { f.service.share(f.request(byId(alice), byId(outsider))) }
 
             refusal.reason shouldBe CaseShareRefusal.NOT_IN_NAMESPACE
             refusal.message shouldContain outsider.externalId
+            verify(exactly = 0) { f.caseEventService.findByParent(any()) }
             verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "a share to namespace members only never reads the history of the run case" {
+            val f = Fixture()
+
+            f.service.share(f.request(byId(alice), byId(bob)))
+
+            verify(exactly = 0) { f.caseEventService.findByParent(any()) }
+        }
+
+        "a share confirmed by the requester applies every entry in one batch, and flags the guest" {
+            val f = Fixture()
+            guestHistory(f, answer = "  share WITH guest ")
+
+            val result = f.service.share(f.request(byId(alice), byId(outsider)))
+
+            verify(exactly = 1) { f.permissionService.applyShareBatch(EntityType.CASE, caseId.toString(), any()) }
+            f.applied.single().toSet() shouldBe
+                setOf(
+                    alice.id.toString() to PermissionRelation.MEMBER,
+                    outsider.id.toString() to PermissionRelation.MEMBER,
+                )
+            result.associate { it.id to it.guest } shouldBe mapOf(alice.id to false, outsider.id to true)
+            verify(exactly = 1) { f.caseAddedNotifier.notifyAdded(any(), caller, any(), any()) }
+        }
+
+        "a share declined by the requester is GUEST_SHARE_DECLINED, named, and nothing is shared" {
+            val f = Fixture()
+            guestHistory(f, answer = "Cancel")
+
+            val refusal = refusalOf { f.service.share(f.request(byId(alice), byId(outsider))) }
+
+            refusal.reason shouldBe CaseShareRefusal.GUEST_SHARE_DECLINED
+            refusal.message shouldContain outsider.externalId
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "any answer other than 'Share with guest' declines the share" {
+            val f = Fixture()
+            guestHistory(f, answer = "yes, go ahead")
+
+            refusalOf { f.service.share(f.request(byId(alice), byId(outsider))) }.reason shouldBe CaseShareRefusal.GUEST_SHARE_DECLINED
+
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "a confirmation that does not hold asks again, and nothing is written" {
+            fun scenario(
+                name: String,
+                setup: (Fixture) -> Unit,
+            ) = name to setup
+            val scenarios =
+                listOf(
+                    scenario("no answer") { f -> guestHistory(f, withAnswer = false) },
+                    scenario("the answer comes from another user") { f -> guestHistory(f, answeredBy = bob) },
+                    scenario("the question is addressed to another user") { f -> guestHistory(f, askedTo = bob.id) },
+                    scenario("the question is addressed to nobody") { f -> guestHistory(f, askedTo = null) },
+                    scenario("the requester wrote a message that starts an agent turn after the answer") { f ->
+                        guestHistory(f, after = listOf(userMessage(caller)))
+                    },
+                    scenario("a successful ShareCase response comes after the answer: the confirmation was used") { f ->
+                        guestHistory(f, after = listOf(shareResponse()))
+                    },
+                    scenario("the confirmation is older than 30 minutes") { f ->
+                        guestHistory(f)
+                        f.nowMillis += CaseSharingService.GUEST_CONFIRMATION_TTL.toMillis() + 1
+                    },
+                    scenario("the entries differ by a role") { f ->
+                        guestHistory(f, entries = listOf(alice to PermissionRelation.ADMIN, outsider to PermissionRelation.MEMBER))
+                    },
+                    scenario("the proposal has a user more") { f ->
+                        guestHistory(
+                            f,
+                            entries =
+                                listOf(
+                                    alice to PermissionRelation.MEMBER,
+                                    outsider to PermissionRelation.MEMBER,
+                                    bob to PermissionRelation.MEMBER,
+                                ),
+                        )
+                    },
+                    scenario("the proposal has a user less") { f ->
+                        guestHistory(f, entries = listOf(outsider to PermissionRelation.MEMBER))
+                    },
+                    scenario("the proposal is for another case") { f -> guestHistory(f, proposedCase = UUID.randomUUID()) },
+                    scenario("the proposal is for another caller") { f -> guestHistory(f, proposedBy = bob.id) },
+                    scenario("the structured output has another schema") { f -> guestHistory(f, schema = "other/v1") },
+                    scenario("the response is another tool's") { f -> guestHistory(f, toolName = "CASE__ReadCase") },
+                )
+
+            scenarios.forEach { (name, setup) ->
+                withClue(name) {
+                    val f = Fixture()
+                    setup(f)
+
+                    confirmationOf { f.service.share(f.request(byId(alice), byId(outsider))) }
+
+                    verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+                }
+            }
+        }
+
+        "a confirmation still holds after a message that does not start an agent turn, and just inside 30 minutes" {
+            val f = Fixture()
+            guestHistory(f, after = listOf(userMessage(bob, startsAgentTurn = false), shareResponse(success = false)))
+            f.nowMillis += CaseSharingService.GUEST_CONFIRMATION_TTL.toMillis()
+
+            f.service.share(f.request(byId(alice), byId(outsider)))
+
+            verify(exactly = 1) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "a confirmation for a bare ShareCase tool name is accepted too" {
+            val f = Fixture()
+            guestHistory(f, toolName = "ShareCase")
+
+            f.service.share(f.request(byId(alice), byId(outsider)))
+
+            verify(exactly = 1) { f.permissionService.applyShareBatch(any(), any(), any()) }
         }
 
         "a user already on the case needs no relation on the namespace to be invited again, as a MEMBER" {
@@ -308,10 +602,11 @@ class CaseSharingServiceUnitSpec :
             verify(exactly = 0) { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
         }
 
-        "a refused share notifies nobody" {
+        "a refused share notifies nobody, and neither does a share waiting for its confirmation" {
             val f = Fixture()
 
-            refusalOf { f.service.share(f.request(byId(alice), byId(outsider))) }
+            refusalOf { f.service.share(f.request(byId(caller))) }
+            confirmationOf { f.service.share(f.request(byId(alice), byId(outsider))) }
 
             verify(exactly = 0) { f.caseAddedNotifier.notifyAdded(any(), any(), any(), any()) }
         }
