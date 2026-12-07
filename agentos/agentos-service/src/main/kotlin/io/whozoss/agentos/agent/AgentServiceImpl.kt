@@ -108,6 +108,8 @@ class AgentServiceImpl(
     /** Feature-specific adjustments of a run's integrations; none unless a feature installs one. */
     private val runIntegrationCustomizers: List<RunIntegrationCustomizer> = emptyList(),
     private val loopWorkflowRunnerService: LoopWorkflowRunnerService,
+    /** Where a SIMPLE agent records the last LLM request of its turns, for the calls reusing its prompt cache. */
+    private val lastLlmRequestRegistry: LastLlmRequestRegistry,
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -772,6 +774,27 @@ class AgentServiceImpl(
             }
 
             ExecutionMode.SIMPLE -> {
+                // The exact last request of each turn, for the calls reusing its prompt cache. Only a tracked model (one
+                // with an accumulator) reports what it sends: without one, nothing is captured. Its generation is the
+                // one returned when the run started, never read again here: an invalidation during the resolution of
+                // the agent (a kill, a deletion) must drop the capture, not be adopted by it.
+                val generation = context.llmRequestGeneration
+                val capture =
+                    if (context.usageAccumulator != null && generation != null) {
+                        LastLlmRequestCapture(
+                            registry = lastLlmRequestRegistry,
+                            namespaceId = context.namespaceId,
+                            userId = context.userId,
+                            model = modelConfig,
+                            provider = providerConfig,
+                            promptCacheTtl = promptCacheTtl,
+                            agentName = agentName,
+                            agentConfigId = agentId,
+                            generation = generation,
+                        )
+                    } else {
+                        null
+                    }
                 val chatClient =
                     chatClientProvider.getChatClient(
                         modelConfig,
@@ -780,6 +803,7 @@ class AgentServiceImpl(
                         context.usageAccumulator,
                         maxToolRounds,
                         promptCacheTtl,
+                        exchangeRecorder = capture?.recorder,
                     )
                 AgentSimple(
                     metadata = EntityMetadata(id = agentId),
@@ -798,6 +822,8 @@ class AgentServiceImpl(
                     toolMetricsService = toolMetricsService,
                     maxAttachedImages = agentConfigProperties.maxAttachedImages,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    lastExchange = { capture?.lastExchange() },
+                    onFinalRequest = capture?.let { it::onFinalRequest },
                 )
             }
         }

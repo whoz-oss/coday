@@ -32,6 +32,14 @@ import org.springframework.stereotype.Service
  * runs pass the choice of the user they run for, utility calls (case naming, summary, prompt translation) pass
  * [PromptCacheTtl.STANDARD]. Claude models via Requesty get explicit cache markers of that lifetime; other models
  * and providers get the request Spring AI builds.
+ *
+ * With `runTools` false, the client never executes a tool, whatever the model answers: the model always goes
+ * through [UsageTrackingChatModel], which returns a response asking for tools as it is (and turns Spring AI's
+ * internal tool execution off). Without an accumulator to record into (usage disabled), its usage is discarded.
+ *
+ * `exchangeRecorder` keeps the last request sent to the provider, tool rounds included, and the text of its
+ * response. It is only fed through [UsageTrackingChatModel] (usage tracked, or `runTools` false): an untracked
+ * model runs its tool rounds out of sight.
  */
 @Service
 class ChatClientProvider(
@@ -40,12 +48,14 @@ class ChatClientProvider(
     private val usageConfig: UsageConfigProperties = UsageConfigProperties(),
 ) {
     fun getChatClient(
-      modelConfig: AiModel,
-      providerConfig: AiProvider,
-      caseId: String? = null,
-      accumulator: UsageAccumulator? = null,
-      maxToolRounds: Int? = null,
-      promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
+        modelConfig: AiModel,
+        providerConfig: AiProvider,
+        caseId: String? = null,
+        accumulator: UsageAccumulator? = null,
+        maxToolRounds: Int? = null,
+        promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
+        runTools: Boolean = true,
+        exchangeRecorder: LlmExchangeRecorder? = null,
     ): ChatClient {
         val trackedAccumulator = accumulator?.takeIf { usageConfig.enabled }
         val providerCost = trackedAccumulator?.let { ProviderReportedCost() }
@@ -63,16 +73,20 @@ class ChatClientProvider(
                 providerCost = providerCost,
             )
         val trackedModel =
-            trackedAccumulator?.let {
+            if (trackedAccumulator != null || !runTools) {
                 UsageTrackingChatModel(
                     chatModel,
-                    it,
+                    trackedAccumulator ?: UsageAccumulator(),
                     providerConfig.apiType,
                     modelConfig,
                     maxToolRounds = maxToolRounds ?: limits.agentMaxIterations,
                     providerCost = providerCost,
+                    runTools = runTools,
+                    exchangeRecorder = exchangeRecorder,
                 )
-            } ?: chatModel
+            } else {
+                chatModel
+            }
         return ChatClient.builder(trackedModel).build()
     }
 
