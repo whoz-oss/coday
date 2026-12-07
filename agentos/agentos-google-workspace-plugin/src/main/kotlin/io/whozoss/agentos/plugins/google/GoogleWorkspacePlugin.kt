@@ -2,6 +2,12 @@ package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.plugins.google.calendar.CalendarReader
+import io.whozoss.agentos.plugins.google.calendar.RestCalendarGateway
+import io.whozoss.agentos.plugins.google.drive.DriveReader
+import io.whozoss.agentos.plugins.google.drive.RestDriveGateway
+import io.whozoss.agentos.plugins.google.gmail.GmailReader
+import io.whozoss.agentos.plugins.google.gmail.RestGmailGateway
 import io.whozoss.agentos.sdk.tool.*
 import io.whozoss.agentos.sdk.credential.CredentialType
 import org.pf4j.Plugin
@@ -335,15 +341,20 @@ internal class GoogleTool(
         // The mark of the files this integration uploads: same namespace and same integration name, so an integration
         // deleted and created again under its name keeps editing them, and a renamed one does not.
         val marker = GoogleDriveWriter.marker(binding.namespaceId, prefix)
-        val (node, audit) = when {
-            operation.service == GoogleService.DRIVE_WRITE ->
-                GoogleDriveWriter(policy, upstream, token!!, marker).execute(operation, args).let { it.output to it.audit }
-            operation.service.writes -> GoogleWriter(policy, upstream, token!!).execute(operation, args).let { it.output to it.audit }
-            else -> {
+        // The policy of each service runs over a gateway: the protocol Google is spoken in stops at the gateway.
+        val rest = RestClient(upstream, token!!)
+        val (node, audit) = when (operation.service) {
+            GoogleService.DRIVE_WRITE ->
+                GoogleDriveWriter(policy, upstream, token, marker).execute(operation, args).let { it.output to it.audit }
+            GoogleService.GMAIL_DRAFTS, GoogleService.CALENDAR_WRITE ->
+                GoogleWriter(policy, RestGmailGateway(rest), RestCalendarGateway(rest)).execute(operation, args).let { it.output to it.audit }
+            GoogleService.DRIVE -> {
                 // A read marks the files drive_update may change, only when that tool exists for this run.
                 val editMarker = marker.takeIf { policy.driveWriteEnabled && GoogleService.DRIVE_WRITE.name in offered.services }
-                GoogleReader(policy, upstream, token!!, editMarker).execute(operation, args) to emptyMap<String, Any?>()
+                DriveReader(policy, RestDriveGateway(rest), editMarker).execute(operation, args) to emptyMap<String, Any?>()
             }
+            GoogleService.CALENDAR -> CalendarReader(policy, RestCalendarGateway(rest)).execute(operation, args) to emptyMap<String, Any?>()
+            GoogleService.GMAIL -> GmailReader(policy, RestGmailGateway(rest)).execute(operation, args) to emptyMap<String, Any?>()
         }
         val output = node.toString()
         requireGoverned(output.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")

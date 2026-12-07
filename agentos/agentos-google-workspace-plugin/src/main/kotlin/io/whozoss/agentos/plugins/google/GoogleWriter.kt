@@ -1,8 +1,12 @@
 package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.plugins.google.calendar.CalendarGateway
+import io.whozoss.agentos.plugins.google.calendar.CalendarTime
+import io.whozoss.agentos.plugins.google.calendar.NewCalendarEvent
+import io.whozoss.agentos.plugins.google.calendar.toJson
+import io.whozoss.agentos.plugins.google.gmail.GmailGateway
 import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -13,15 +17,20 @@ import java.util.Base64
 /**
  * The two writes of the plugin: a Gmail draft and a Calendar event, each created once, never updated, deleted or sent.
  *
- * Every byte sent to Google is built here from validated arguments: the MIME message of a draft, the JSON of an event.
- * Nothing an agent gives is passed through as a header, a field name or a raw body. All checks run before the first
- * request: a refused write sends nothing.
+ * Every check runs here, before the gateway is called: allowed calendar, attendees of the allowed domains, plain
+ * addresses, one-line subject, bounded window. A refused write sends nothing. The gateways translate what passed into
+ * the protocol of Google (a MIME message and REST JSON, or the arguments of an MCP tool); none of them passes through
+ * an argument of the agent as a header, a field name or a raw body.
  *
  * When the administrator lists connected account domains, the address of the Google account that connected is
  * fetched and checked first. It is never compared with the AgentOS user: a personal Google account works as long as
  * the list is empty, which is what a test setup wants.
  */
-internal class GoogleWriter(private val policy: GooglePolicy, private val transport: GoogleTransport, private val token: String) {
+internal class GoogleWriter(
+    private val policy: GooglePolicy,
+    private val gmail: GmailGateway,
+    private val calendar: CalendarGateway,
+) {
     /** What the tool returns, and the facts the host may record in its audit trail (no content, no full address). */
     class Result(val output: JsonNode, val audit: Map<String, Any?>)
 
@@ -105,24 +114,6 @@ internal class GoogleWriter(private val policy: GooglePolicy, private val transp
 
     private val mapper = jacksonObjectMapper()
 
-    private fun requireOk(response: GoogleResponse) = when (response.status) {
-        200 -> Unit
-        404 -> throw Refusal("NOT_FOUND", reason = "HTTP 404")
-        else -> throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}")
-    }
-
-    private fun json(request: GoogleRequest): JsonNode {
-        val response = transport.send(request, token)
-        requireOk(response)
-        requireGoverned(response.contentType.substringBefore(';').trim() == "application/json" && response.body.size <= GoogleRequest.METADATA_MAX_BYTES, "UPSTREAM_ERROR")
-        return mapper.readTree(response.text).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
-    }
-
-    private fun text(node: JsonNode, key: String): String {
-        requireGoverned(node.has(key) && node.get(key).isTextual && node.get(key).textValue().isNotBlank(), "UPSTREAM_ERROR")
-        return node.get(key).textValue()
-    }
-
     /**
      * The domain of the connected Google account, checked against [allowed] when the administrator listed any.
      * Nothing is fetched when the list is empty. [fetch] reads the address with what the scope of the service allows.
@@ -144,15 +135,8 @@ internal class GoogleWriter(private val policy: GooglePolicy, private val transp
         val subject = args.get("subject").textValue()
         val body = args.get("body").textValue()
         requireGoverned(subject.none { it.isISOControl() }, "INVALID_INPUT")
-        // The account is checked with the Gmail profile, which the compose scope can read.
-        val account = accountDomain(policy.draftAccountDomains) {
-            text(json(GoogleRequest("/gmail/v1/users/me/profile", mapOf("fields" to "emailAddress"))), "emailAddress")
-        }
-        val raw = Base64.getUrlEncoder().withoutPadding().encodeToString(mimeMessage(to.map { it.first }, cc.map { it.first }, subject, body))
-        val payload = mapper.createObjectNode().apply { putObject("message").put("raw", raw) }.toString()
-        requireGoverned(payload.length <= GoogleRequest.MAX_REQUEST_BODY_BYTES, "LIMIT_EXCEEDED")
-        val created = json(GoogleRequest("/gmail/v1/users/me/drafts", mapOf("fields" to "id"), method = GoogleMethod.POST, jsonBody = payload))
-        val draftId = text(created, "id").also { GooglePolicy.id(it) }
+        val account = accountDomain(policy.draftAccountDomains) { gmail.accountAddress() }
+        val draftId = gmail.createDraft(to.map { it.first }, cc.map { it.first }, subject, body).also { GooglePolicy.id(it) }
         val output = mapper.createObjectNode().put("draftId", draftId).put("sent", false)
             .put("note", "Draft created in Gmail, not sent. The user reviews and sends it from Gmail.")
         return Result(output, audit(draftId, (to + cc).map { it.second }, account))
@@ -188,41 +172,23 @@ internal class GoogleWriter(private val policy: GooglePolicy, private val transp
         requireGoverned(attendees.size <= MAX_ATTENDEES, "LIMIT_EXCEEDED", reason = "at most $MAX_ATTENDEES attendees")
         // The rule of this service: nobody outside the allowed domains is invited. Exact domain, no subdomain.
         requireGoverned(attendees.all { it.second in policy.attendeeDomains }, reason = "attendees must belong to the allowed domains")
-        // The account is checked with what the Calendar events scope can read: the event list of the primary calendar,
-        // whose summary is the address of its owner. Anything else there fails closed.
-        val account = accountDomain(policy.calendarAccountDomains) {
-            val list = json(GoogleRequest("/calendar/v3/calendars/${GooglePolicy.MY_CALENDAR}/events", mapOf("maxResults" to "1", "fields" to "summary")))
-            text(list, "summary")
+        // The account is checked with what the Calendar events scope can read: the owner of the primary calendar.
+        val account = accountDomain(policy.calendarAccountDomains) { calendar.primaryOwner() }
+        // Always with seconds: OffsetDateTime.toString() drops them when they are zero, which is not RFC3339.
+        fun time(moment: Moment) = when (moment) {
+            is Day -> CalendarTime(date = moment.date.toString())
+            is At -> CalendarTime(dateTime = moment.value.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME), timeZone = timeZone)
         }
-        fun writeMoment(node: ObjectNode, moment: Moment) = when (moment) {
-            is Day -> node.put("date", moment.date.toString())
-            // Always with seconds: OffsetDateTime.toString() drops them when they are zero, which is not RFC3339.
-            is At -> node.put("dateTime", moment.value.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)).also { if (timeZone != null) it.put("timeZone", timeZone) }
-        }
-        val body = mapper.createObjectNode().apply {
-            put("summary", args.get("summary").textValue())
-            args.get("description")?.let { put("description", it.textValue()) }
-            args.get("location")?.let { put("location", it.textValue()) }
-            writeMoment(putObject("start"), start)
-            writeMoment(putObject("end"), end)
-            putArray("attendees").apply { attendees.forEach { addObject().put("email", it.first) } }
-            // Imposed, never chosen by the agent: guests cannot widen the invitation list or change the event.
-            put("guestsCanInviteOthers", false)
-            put("guestsCanModify", false)
-            putObject("reminders").put("useDefault", true)
-        }.toString()
-        val query = mapOf("sendUpdates" to if (attendees.isEmpty()) "none" else "all", "fields" to "id,htmlLink,start,end")
-        val created = json(GoogleRequest("/calendar/v3/calendars/$calendarId/events", query, method = GoogleMethod.POST, jsonBody = body))
-        val eventId = text(created, "id").also { GooglePolicy.id(it) }
+        // Guests can neither widen the invitation list nor change the event: the gateway imposes it, nothing here chooses it.
+        val created = calendar.create(NewCalendarEvent(
+            calendarId, args.get("summary").textValue(), args.get("description")?.textValue(), args.get("location")?.textValue(),
+            time(start), time(end), attendees.map { it.first },
+        ))
+        val eventId = created.id.also { GooglePolicy.id(it) }
         val output = mapper.createObjectNode().put("eventId", eventId).put("calendarId", calendarId)
-        created.get("htmlLink")?.takeIf { it.isTextual }?.let { output.put("htmlLink", it.textValue()) }
-        listOf("start", "end").forEach { key ->
-            created.get(key)?.takeIf { it.isObject }?.let { node ->
-                output.set<JsonNode>(key, mapper.createObjectNode().apply {
-                    listOf("date", "dateTime", "timeZone").forEach { field -> node.get(field)?.takeIf { it.isTextual }?.let { put(field, it.textValue()) } }
-                })
-            }
-        }
+        created.link?.let { output.put("htmlLink", it) }
+        created.start?.let { output.set<JsonNode>("start", it.toJson()) }
+        created.end?.let { output.set<JsonNode>("end", it.toJson()) }
         output.put("invited", attendees.size)
         return Result(output, audit(eventId, attendees.map { it.second }, account))
     }

@@ -94,7 +94,7 @@ internal class GooglePolicy private constructor(
         const val DOWNLOAD_DIRECTORY_RULE = "must be exactly {{CASE_EXCHANGE}}: files are saved in its google-drive folder, so they stay " +
             "in the case, never in a fixed path or the namespace exchange"
 
-        /** The saved form: the case exchange token itself. Files go to [GoogleReader.DOWNLOAD_FOLDER] under it. */
+        /** The saved form: the case exchange token itself. Files go to the download folder of the Drive reader under it. */
         fun isTokenDirectory(value: String): Boolean = value == CASE_EXCHANGE_TOKEN
 
         /**

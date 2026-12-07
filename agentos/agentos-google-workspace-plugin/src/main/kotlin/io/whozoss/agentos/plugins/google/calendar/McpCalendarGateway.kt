@@ -1,0 +1,57 @@
+package io.whozoss.agentos.plugins.google.calendar
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import io.whozoss.agentos.plugins.google.GooglePolicy
+import io.whozoss.agentos.plugins.google.Page
+import io.whozoss.agentos.plugins.google.RestClient
+import io.whozoss.agentos.plugins.google.mcp.McpClient
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+/**
+ * [CalendarGateway] over the Calendar MCP server (`list_events`, `get_event`, `create_event`).
+ *
+ * A creation always sends `guestPermissions` that let guests neither modify the event nor invite others, the default
+ * reminders, no Meet link, and `notificationLevel` ALL with attendees, NONE without. Google adds the connected account
+ * itself as an attendee of an event of its primary calendar that has other attendees: the attendees the policy
+ * checked are the ones the plugin sends.
+ */
+internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway {
+    private val nodes = JsonNodeFactory.instance
+
+    private fun iso(instant: Instant) = instant.atOffset(ZoneOffset.UTC).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
+    override fun events(calendarId: String, from: Instant, to: Instant, cursor: String?): Page<CalendarEvent> {
+        val args = nodes.objectNode().put("calendarId", calendarId).put("startTime", iso(from)).put("endTime", iso(to)).put("pageSize", 100)
+        cursor?.let { args.put("pageToken", it) }
+        val page = mcp.call("list_events", args)
+        return Page(RestClient.objects(page, "events").map { calendarEventOf(it) }, RestClient.cursor(page))
+    }
+
+    override fun event(calendarId: String, eventId: String): CalendarEvent =
+        calendarEventOf(mcp.call("get_event", nodes.objectNode().put("eventId", eventId).put("calendarId", calendarId)))
+
+    override fun create(event: NewCalendarEvent): CreatedCalendarEvent {
+        val args = nodes.objectNode().put("calendarId", event.calendarId).put("summary", event.summary)
+        event.description?.let { args.put("description", it) }
+        event.location?.let { args.put("location", it) }
+        // An all-day event: midnight to midnight, the end being the day after the last day, as for the REST API.
+        val allDay = event.start.date != null
+        args.put("startTime", start(event.start)).put("endTime", start(event.end))
+        if (allDay) args.put("allDay", true)
+        event.start.timeZone?.let { args.put("timeZone", it) }
+        args.putArray("attendees").apply { event.attendees.forEach { addObject().put("email", it) } }
+        args.putObject("guestPermissions").put("guestsCanModify", false).put("guestsCanInviteOthers", false)
+        args.put("notificationLevel", if (event.attendees.isEmpty()) "NONE" else "ALL")
+        args.put("useDefaultReminders", true)
+        args.put("addGoogleMeetUrl", false)
+        return createdEventOf(mcp.call("create_event", args))
+    }
+
+    /** The summary of the event list of the primary calendar is the address of its owner, as with the REST API. */
+    override fun primaryOwner(): String =
+        RestClient.text(mcp.call("list_events", nodes.objectNode().put("calendarId", GooglePolicy.MY_CALENDAR).put("pageSize", 1)), "summary")
+
+    private fun start(time: CalendarTime): String = time.dateTime ?: "${time.date}T00:00:00"
+}
