@@ -98,7 +98,7 @@ data class SupervisorFeedView(
     val caseId: String?,
     val agentName: String?,
     val modelName: String? = null,
-    val availableModels: List<String> = listOf("BIGGEST", "BIG", "SMALL"),
+    val availableModels: List<String> = AgentOsDirectory.SUPERVISOR_MODELS,
     /** True while the AgentOS supervisor case is actively thinking or executing a tool (`RUNNING`). */
     val busy: Boolean = false,
     val entries: List<SupervisorEntry>,
@@ -712,8 +712,8 @@ class RunSequencingService(
             ?: configuredAgent
             ?: explicitWatchMatch
             ?: return null
-        val modelName = selectedModelOverride ?: chosenOption?.modelName ?: "BIGGEST"
-        val models = (listOf(modelName) + (directory?.models(ns, owner) ?: listOf("BIGGEST", "BIG", "SMALL"))).distinct()
+        val modelName = selectedModelOverride ?: chosenOption?.modelName ?: "BIGGEST_SUPERVISOR"
+        val models = (listOf(modelName) + (directory?.models(ns, owner) ?: AgentOsDirectory.SUPERVISOR_MODELS)).distinct()
 
         val effectiveWatch = watch ?: fallbackWatch
         val parentCaseId = if (effectiveWatch != null) {
@@ -1032,8 +1032,8 @@ class RunSequencingService(
         return SupervisorFeedView(
             caseId = resolved?.caseId,
             agentName = resolved?.agent ?: configuredAgent(),
-            modelName = resolved?.modelName ?: selectedModelOverride ?: "BIGGEST",
-            availableModels = resolved?.availableModels ?: listOf("BIGGEST", "BIG", "SMALL"),
+            modelName = resolved?.modelName ?: selectedModelOverride ?: "BIGGEST_SUPERVISOR",
+            availableModels = resolved?.availableModels ?: AgentOsDirectory.SUPERVISOR_MODELS,
             busy = isBusy,
             entries = entries.sortedByDescending { it.at }.take(MAX_ENTRIES),
             questions = questions,
@@ -1133,3 +1133,4 @@ class RunSequencingService(
         )
     }
 }
+
