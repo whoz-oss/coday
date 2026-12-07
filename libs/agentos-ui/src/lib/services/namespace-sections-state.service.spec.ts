@@ -140,7 +140,7 @@ describe('NamespaceSectionsStateService', () => {
     it('makes the list known without sending any request', () => {
       const service = makeService()
 
-      service.seed('a', [caseWith('c-seed')])
+      service.seed('a', [caseWith('c-seed')], 'mine')
 
       expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
       expect(controllerMock.listMineByParentCase).not.toHaveBeenCalled()
@@ -149,10 +149,10 @@ describe('NamespaceSectionsStateService', () => {
 
     it('replaces an older cached list, and leaves the other namespaces alone', () => {
       const service = makeService()
-      service.seed('a', [caseWith('old')])
-      service.seed('b', [caseWith('other')])
+      service.seed('a', [caseWith('old')], 'mine')
+      service.seed('b', [caseWith('other')], 'mine')
 
-      service.seed('a', [caseWith('new')])
+      service.seed('a', [caseWith('new')], 'mine')
 
       expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['new'])
       expect(service.casesOf('b')?.map((c) => c.id)).toEqual(['other'])
@@ -161,7 +161,7 @@ describe('NamespaceSectionsStateService', () => {
     it('stays visible while a hold refreshes the namespace, then gives way to the answer', () => {
       const answer = new Subject<Case[]>()
       const service = makeService(jest.fn().mockReturnValue(answer))
-      service.seed('a', [caseWith('c-seed')])
+      service.seed('a', [caseWith('c-seed')], 'mine')
 
       service.hold('a', null)
       expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
@@ -169,6 +169,41 @@ describe('NamespaceSectionsStateService', () => {
 
       answer.next([caseWith('c-fresh')])
       expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-fresh'])
+    })
+
+    it('stores the list mode with the list', () => {
+      const service = makeService()
+
+      service.seed('a', [caseWith('c-seed')], 'all')
+
+      expect(service.listModeOf('a')).toBe('all')
+    })
+
+    it('is not wiped by the hold of a namespace that imposes the mode it was seeded with (all)', () => {
+      const answer = new Subject<Case[]>()
+      const service = makeService()
+      controllerMock.listByParentCase.mockReturnValue(answer)
+      service.seed('a', [caseWith('c-seed')], 'all')
+
+      service.hold('a', 'all')
+
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
+      expect(controllerMock.listByParentCase).toHaveBeenCalledTimes(1)
+      expect(controllerMock.listMineByParentCase).not.toHaveBeenCalled()
+      answer.next([caseWith('c-fresh')])
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-fresh'])
+    })
+
+    it('is not wiped by the hold of a namespace that imposes the mode it was seeded with (mine)', () => {
+      const answer = new Subject<Case[]>()
+      const service = makeService(jest.fn().mockReturnValue(answer))
+      service.seed('a', [caseWith('c-seed')], 'mine')
+
+      service.hold('a', 'mine')
+
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
+      expect(controllerMock.listMineByParentCase).toHaveBeenCalledTimes(1)
+      expect(controllerMock.listByParentCase).not.toHaveBeenCalled()
     })
   })
 

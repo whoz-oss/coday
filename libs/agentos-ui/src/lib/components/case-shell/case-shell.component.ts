@@ -378,9 +378,10 @@ export class CaseShellComponent {
   /**
    * The last list CaseStateService held for the active namespace, kept so it can be handed to the sections service when
    * that namespace stops being active. It is only replaced once the next namespace's list has arrived, so during a
-   * switch it still is the list of the namespace just left.
+   * switch it still is the list of the namespace just left. The list mode is kept with it: the section of the namespace
+   * left must know which list it was handed.
    */
-  private lastActiveList: { namespaceId: string; cases: Case[] } | null = null
+  private lastActiveList: { namespaceId: string; cases: Case[]; mode: CaseListMode } | null = null
 
   /**
    * The offer to share the case that "Continue in…" just created, with the name of the namespace it lives in. Held in
@@ -501,11 +502,13 @@ export class CaseShellComponent {
       this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
 
-    // Follow the list of the active namespace (live patches included), for the hand-over below.
+    // Follow the list of the active namespace (live patches included), for the hand-over below. A list marked as
+    // listed is always of the mode in force: a change of mode resets it until the new list arrives.
     effect(() => {
       const listed = this.caseState.listedNamespaceId()
       const cases = this.caseState.cases()
-      if (listed !== null && listed === this.namespaceId()) this.lastActiveList = { namespaceId: listed, cases }
+      const mode = this.caseState.listMode()
+      if (listed !== null && listed === this.namespaceId()) this.lastActiveList = { namespaceId: listed, cases, mode }
     })
 
     // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is
@@ -527,14 +530,17 @@ export class CaseShellComponent {
         }
         for (const [namespaceId, forced] of wanted) {
           // The namespace just left has no list here yet (it was the active one): hand it the one the chat kept live, so
-          // its section does not blank while the request below runs. Handed over once, so a stale copy never comes back.
+          // its section does not blank while the request below runs. Its mode goes with it, so that the hold does not
+          // wipe the list to apply the mode it imposes. Handed over once, so a stale copy never comes back.
           if (this.lastActiveList?.namespaceId === namespaceId) {
-            this.sectionsState.seed(namespaceId, this.lastActiveList.cases)
+            this.sectionsState.seed(namespaceId, this.lastActiveList.cases, this.lastActiveList.mode)
             this.lastActiveList = null
           }
           this.sectionsState.hold(namespaceId, forced)
           this.heldSections.add(namespaceId)
         }
+        // A namespace left collapsed is not held: drop its copy now, rather than seed it, stale, when it is expanded later.
+        if (this.lastActiveList && this.lastActiveList.namespaceId !== this.namespaceId()) this.lastActiveList = null
       })
     })
 

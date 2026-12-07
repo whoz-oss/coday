@@ -1049,7 +1049,7 @@ describe('CaseShellComponent', () => {
 
         switchToB()
 
-        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA])
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'mine')
         expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
         expect(sectionsMock.seed.mock.invocationCallOrder[0]).toBeLessThan(
           sectionsMock.hold.mock.invocationCallOrder[sectionsMock.hold.mock.calls.length - 1]
@@ -1064,7 +1064,48 @@ describe('CaseShellComponent', () => {
 
         switchToB()
 
-        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [patched])
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [patched], 'mine')
+      })
+
+      it('hands over the list mode the namespace was viewed in, so that its hold does not wipe the list', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            {
+              id: 'ns-a',
+              name: 'Alpha',
+              role: R.ADMIN,
+              favorite: true,
+              adminCaseListingEffective: AdminCaseListing.ALL,
+            },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+          listMode: 'all',
+        })
+        sectionsMock.hold.mockClear()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'all')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'all')
+      })
+
+      it('never seeds a namespace left collapsed, not even when it is expanded later', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+        })
+
+        switchToB()
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-a', true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+        expect(sectionsMock.seed).not.toHaveBeenCalled()
       })
 
       it('hands nothing over for a namespace that is not shown as a held section once left', () => {
