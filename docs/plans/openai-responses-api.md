@@ -48,8 +48,9 @@ Models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra`, `policy/claude-haiku`, `ver
 
 ## Design
 
-- `OpenAiResponsesChatModel`: a Spring AI `ChatModel` on `RestClient` and `WebClient`. Spring AI has one from 2.1,
-  which needs Spring Boot 4.2. The OpenAI Java SDK was left out: 65 MB, and it fails on fields a router leaves out.
+- `HttpChatModel`: a Spring AI `ChatModel` on `RestClient` and `WebClient`, given a `WireFormat` (here
+  `ResponsesWireFormat`). Spring AI has one from 2.1, which needs Spring Boot 4.2. The OpenAI Java SDK was left out:
+  65 MB, and it fails on fields a router leaves out.
 - `OpenAiResponsesMapping.kt`: request body, stream events, reasoning. `store` is always false.
 - `ToolRequestEvent.roundReasoning`: the reasoning of a model response, on its first tool call, next to `roundText`. It is
   stored in Neo4j and never serialized to clients. It is only sent back to the model that produced it.

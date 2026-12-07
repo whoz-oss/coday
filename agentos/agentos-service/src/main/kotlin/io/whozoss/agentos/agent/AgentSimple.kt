@@ -1,7 +1,7 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.caseEvent.sinceContextReset
-import io.whozoss.agentos.chat.ResponsesReasoning
+import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -703,7 +703,7 @@ class AgentSimple(
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
             roundTexts.append(text)
-            requests.first().roundReasoning?.let { assistant.properties(mapOf(ResponsesReasoning.METADATA_KEY to it)) }
+            requests.first().roundReasoning?.let { assistant.properties(mapOf(RecordedReasoning.METADATA_KEY to it)) }
         }
         messages.add(assistant.build())
 

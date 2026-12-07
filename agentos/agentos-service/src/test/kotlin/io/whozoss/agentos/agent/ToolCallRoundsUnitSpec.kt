@@ -5,7 +5,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.whozoss.agentos.chat.ResponsesReasoning
+import io.whozoss.agentos.chat.RecordedReasoning
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.model.ToolContext as SpringToolContext
@@ -32,7 +32,7 @@ class ToolCallRoundsUnitSpec :
                             .builder()
                             .content(text)
                             .toolCalls(calls.toList())
-                            .properties(reasoning?.let { mapOf<String, Any>(ResponsesReasoning.METADATA_KEY to it) } ?: emptyMap())
+                            .properties(reasoning?.let { mapOf<String, Any>(RecordedReasoning.METADATA_KEY to it) } ?: emptyMap())
                             .build(),
                     ),
             ),

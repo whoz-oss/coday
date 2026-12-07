@@ -186,7 +186,7 @@ class ChatModelFactory internal constructor(
     ): Boolean {
         val requesty = isRequestyBaseUrl(baseUrl)
         val claudeViaRequesty = requesty && requestyPromptCache.matchesModel(model)
-        val knowsResponses = requesty || OpenAiResponsesChatModel.isOpenAi(baseUrl)
+        val knowsResponses = requesty || OpenAiResponsesProperties.isOpenAi(baseUrl)
         return openAiResponses.covers(model) && knowsResponses && !claudeViaRequesty
     }
 
@@ -204,10 +204,11 @@ class ChatModelFactory internal constructor(
         val options = OpenAiChatOptions.builder().model(model)
         temperature?.let { options.temperature(it) }
         maxCompletionTokens?.let { options.maxCompletionTokens(it) }
-        return OpenAiResponsesChatModel(
+        return HttpChatModel(
             baseUrl = baseUrl,
             apiKey = apiKey,
             headers = headers,
+            wire = ResponsesWireFormat,
             defaultOptions = options.applyReasoningEffort(reasoningEffort).build(),
             providerCost = providerCost,
             observationRegistry = observationRegistry,

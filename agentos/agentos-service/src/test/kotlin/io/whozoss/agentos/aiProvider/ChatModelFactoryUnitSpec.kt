@@ -9,7 +9,8 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
-import io.whozoss.agentos.chat.OpenAiResponsesChatModel
+import io.whozoss.agentos.chat.HttpChatModel
+import io.whozoss.agentos.chat.ResponsesWireFormat
 import io.whozoss.agentos.chat.OpenAiResponsesProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.chat.sentTo
@@ -26,6 +27,7 @@ import org.springframework.ai.ollama.api.ThinkOption
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
 import java.util.regex.PatternSyntaxException
+import kotlin.reflect.KClass
 
 class ChatModelFactoryUnitSpec : StringSpec({
 
@@ -157,7 +159,11 @@ class ChatModelFactoryUnitSpec : StringSpec({
         modelName: String = "gpt-5",
         promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
         using: ChatModelFactory = factory,
-    ) = using.createChatModel(apiType, baseUrl, "key", modelName, promptCacheTtl = promptCacheTtl)::class
+    ): KClass<*> {
+        val model = using.createChatModel(apiType, baseUrl, "key", modelName, promptCacheTtl = promptCacheTtl)
+        // The HTTP model speaks several APIs: the API it was given tells which one.
+        return if (model is HttpChatModel) model.wire::class else model::class
+    }
 
     listOf(
         null,
@@ -166,7 +172,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
         "https://router.eu.requesty.ai",
     ).forEach { baseUrl ->
         "OpenAI at ${baseUrl ?: "its default URL"} uses the Responses API" {
-            apiUsed(baseUrl) shouldBe OpenAiResponsesChatModel::class
+            apiUsed(baseUrl) shouldBe ResponsesWireFormat::class
         }
     }
 
@@ -202,7 +208,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
     listOf("openai/gpt-5", "openai/gpt-6.1-terra", "vertex/gemini-3.8-flash", "policy/fast").forEach { modelName ->
         listOf(PromptCacheTtl.STANDARD, PromptCacheTtl.EXTENDED).forEach { ttl ->
             "Requesty uses the Responses API for $modelName with the $ttl prompt cache" {
-                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe OpenAiResponsesChatModel::class
+                apiUsed(requesty, modelName = modelName, promptCacheTtl = ttl) shouldBe ResponsesWireFormat::class
             }
         }
     }
@@ -216,11 +222,11 @@ class ChatModelFactoryUnitSpec : StringSpec({
             )
 
         apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = custom) shouldBe OpenAiChatModel::class
-        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe OpenAiResponsesChatModel::class
+        apiUsed(requesty, modelName = "policy/sonnet-with-fallback", using = factory) shouldBe ResponsesWireFormat::class
     }
 
     "the Claude pattern plays no role on api.openai.com" {
-        apiUsed("https://api.openai.com", modelName = "anthropic/claude-sonnet-4-5") shouldBe OpenAiResponsesChatModel::class
+        apiUsed("https://api.openai.com", modelName = "anthropic/claude-sonnet-4-5") shouldBe ResponsesWireFormat::class
     }
 
     "disabling the Responses API puts OpenAI and Requesty back on chat completions" {
@@ -239,8 +245,8 @@ class ChatModelFactoryUnitSpec : StringSpec({
 
         apiUsed(null, modelName = "gpt-3.5-turbo", using = excluding) shouldBe OpenAiChatModel::class
         apiUsed(null, modelName = "legacy/model", using = excluding) shouldBe OpenAiChatModel::class
-        apiUsed(null, modelName = "gpt-5", using = excluding) shouldBe OpenAiResponsesChatModel::class
-        apiUsed(null, modelName = "new/legacy/model", using = excluding) shouldBe OpenAiResponsesChatModel::class
+        apiUsed(null, modelName = "gpt-5", using = excluding) shouldBe ResponsesWireFormat::class
+        apiUsed(null, modelName = "new/legacy/model", using = excluding) shouldBe ResponsesWireFormat::class
     }
 
     "an invalid excluded model pattern fails at construction, not at the first call" {

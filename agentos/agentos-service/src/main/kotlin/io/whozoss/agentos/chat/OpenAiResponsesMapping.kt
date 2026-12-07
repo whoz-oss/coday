@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import mu.KLogging
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.messages.Message
 import org.springframework.ai.chat.messages.SystemMessage
@@ -22,18 +21,9 @@ import org.springframework.ai.tool.definition.ToolDefinition
 import java.util.Base64
 import java.util.TreeMap
 
-/**
- * The reasoning a model returned before its tool calls, as an opaque string.
- *
- * The provider does not keep it (`store: false`), so it must be sent back with the tool results for the model to go
- * on from it. It travels in the metadata of the [AssistantMessage] under [METADATA_KEY], and
- * [io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent.roundReasoning] keeps it for the next turns: a prompt that held it
- * once must hold it every time, or the provider no longer finds the prefix it cached.
- *
- * It is encrypted or signed for one model family: [decode] answers nothing for another model.
- */
-internal object ResponsesReasoning : KLogging() {
-    const val METADATA_KEY = "agentos.responses.reasoning"
+/** The `reasoning` items of the Responses API, recorded in the envelope of [RecordedReasoning]. */
+internal object ResponsesReasoning {
+    private const val TYPE = "reasoning"
     private val mapper = jacksonObjectMapper()
 
     /**
@@ -49,35 +39,46 @@ internal object ResponsesReasoning : KLogging() {
             reasoning.isNotEmpty() &&
                 reasoning.all { it.path("encrypted_content").asText("").isNotEmpty() } &&
                 output.drop(reasoning.size).none { it.isReasoning() }
-        if (!replayable) return null
-        val root = mapper.createObjectNode().put("model", model)
-        val items = root.putArray("items")
-        reasoning.forEach { item ->
-            items.addObject().apply {
-                put("type", "reasoning")
-                // Requesty answers blank ids, which are not ids to send back.
-                item.path("id").asText("").takeIf { it.isNotBlank() }?.let { put("id", it) }
-                set<JsonNode>("summary", item.path("summary").takeIf { it.isArray } ?: mapper.createArrayNode())
-                put("encrypted_content", item.path("encrypted_content").asText())
-            }
-        }
-        return mapper.writeValueAsString(root)
+        return if (replayable) RecordedReasoning.pack(model, reasoning.map(::toRecorded)) else null
     }
 
     fun decode(
         model: String,
         encoded: String?,
-    ): List<JsonNode> {
-        if (encoded.isNullOrBlank()) return emptyList()
-        val root =
-            runCatching { mapper.readTree(encoded) }.getOrElse {
-                logger.debug { "Recorded reasoning is not readable JSON, left out" }
-                return emptyList()
-            }
-        return if (root.path("model").asText() == model) root.path("items").toList() else emptyList()
-    }
+    ): List<JsonNode> = RecordedReasoning.unpack(model, encoded, setOf(TYPE))
 
-    private fun JsonNode.isReasoning() = path("type").asText() == "reasoning"
+    private fun toRecorded(item: JsonNode): JsonNode =
+        mapper.createObjectNode().apply {
+            put("type", TYPE)
+            // Requesty answers blank ids, which are not ids to send back.
+            item.path("id").asText("").takeIf { it.isNotBlank() }?.let { put("id", it) }
+            set<JsonNode>("summary", item.path("summary").takeIf { it.isArray } ?: mapper.createArrayNode())
+            put("encrypted_content", item.path("encrypted_content").asText())
+        }
+
+    private fun JsonNode.isReasoning() = path("type").asText() == TYPE
+}
+
+/** The Responses API: `POST /v1/responses`. */
+internal object ResponsesWireFormat : WireFormat {
+    override val path = "/v1/responses"
+    override val headers = emptyMap<String, String>()
+
+    override fun body(
+        messages: List<Message>,
+        options: OpenAiChatOptions,
+        tools: List<ToolDefinition>,
+        stream: Boolean,
+        withReasoning: Boolean,
+    ): ObjectNode = ResponsesRequestMapper.toBody(messages, options, tools, stream, withReasoning)
+
+    override fun hasReasoning(body: ObjectNode): Boolean = ResponsesRequestMapper.hasReasoning(body)
+
+    override fun reader(
+        model: String,
+        providerCost: ProviderReportedCost?,
+        keepReasoning: () -> Boolean,
+    ): AnswerReader = ResponsesReader(model, providerCost, keepReasoning)
 }
 
 /** Writes a Spring AI conversation as the body of `POST /v1/responses`. */
@@ -142,7 +143,7 @@ internal object ResponsesRequestMapper {
             is AssistantMessage -> {
                 if (withReasoning && message.hasToolCalls()) {
                     ResponsesReasoning
-                        .decode(model, message.metadata[ResponsesReasoning.METADATA_KEY] as? String)
+                        .decode(model, message.metadata[RecordedReasoning.METADATA_KEY] as? String)
                         .forEach { input.add(it) }
                 }
                 message.text?.takeIf { it.isNotEmpty() }?.let { input.addObject().put("role", "assistant").put("content", it) }
@@ -205,47 +206,31 @@ internal object ResponsesRequestMapper {
     }
 }
 
-/** A failure the provider reported in the body of a 200 answer, with the HTTP status it would have had. */
-internal class ResponsesFailure(
-    val status: Int,
-    val body: String,
-) : RuntimeException("Responses API failure $status")
-
 /**
- * Reads one answer of the Responses API, blocking ([read]) or streamed ([accept]), as Spring AI [ChatResponse]s that
- * look like those of chat completions: same finish reasons, and an [OpenAiApi.Usage] as native usage, which
- * [CostCalculator] reads. The cost and the cache writes go to [providerCost], as [ProviderCostCapture] does.
- *
- * Streamed, text comes as deltas. The tool calls come whole in the last chunk, with the usage and the finish reason,
- * because Spring AI's aggregator does not merge partial calls.
+ * Reads one answer of the Responses API, see [AnswerReader].
  *
  * The reasoning is left out when [keepReasoning] says so at the end of the answer: the provider refused to have it back.
- *
- * Holds the state of one answer: use a new instance for each request.
  */
 internal class ResponsesReader(
     private val model: String,
     private val providerCost: ProviderReportedCost?,
     private val keepReasoning: () -> Boolean = { true },
-) {
+) : AnswerReader {
     private val items = TreeMap<Int, JsonNode>()
     private val streamed = StringBuilder()
     private var textIndex: Int? = null
 
-    /** Whether the event that ends the answer was read. A stream that stops before it was cut. */
-    var finished = false
+    override var finished = false
         private set
 
-    /** The whole text of the streamed answer. */
-    val text: String get() = streamed.toString()
+    override val text: String get() = streamed.toString()
 
-    fun read(response: JsonNode): ChatResponse {
+    override fun read(response: JsonNode): ChatResponse {
         val output = response.path("output").toList()
         return toChatResponse(response, output, textOf(output))
     }
 
-    /** The chunk to emit for a stream event, null when it carries nothing to forward. */
-    fun accept(event: JsonNode): ChatResponse? =
+    override fun accept(event: JsonNode): ChatResponse? =
         when (event.path("type").asText()) {
             "response.output_text.delta", "response.refusal.delta" -> {
                 textChunk(event)
@@ -314,7 +299,7 @@ internal class ResponsesReader(
                 .builder()
                 .content(text)
                 .toolCalls(toolCalls)
-                .properties(reasoning?.let { mapOf<String, Any>(ResponsesReasoning.METADATA_KEY to it) } ?: emptyMap())
+                .properties(reasoning?.let { mapOf<String, Any>(RecordedReasoning.METADATA_KEY to it) } ?: emptyMap())
                 .build()
         val generation =
             ChatGenerationMetadata.builder().finishReason(finishReason(response, toolCalls.isNotEmpty())).build()
@@ -380,7 +365,7 @@ internal class ResponsesReader(
             .filter { it.isNotEmpty() }
             .joinToString(PARAGRAPH)
 
-    private fun failure(error: JsonNode): ResponsesFailure {
+    private fun failure(error: JsonNode): WireFailure {
         val code = error.path("code").asText("")
         val status =
             when {
@@ -389,7 +374,7 @@ internal class ResponsesReader(
                 code.isBlank() || code == "server_error" -> 500
                 else -> 400
             }
-        return ResponsesFailure(status, error.toString())
+        return WireFailure(status, error.toString())
     }
 
     private companion object {

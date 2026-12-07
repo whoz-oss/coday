@@ -203,7 +203,7 @@ class OpenAiResponsesMappingUnitSpec :
                     .builder()
                     .content("Let me check.")
                     .toolCalls(listOf(AssistantMessage.ToolCall("call_1", "function", "get_weather", "{}")))
-                    .properties(recorded?.let { mapOf<String, Any>(ResponsesReasoning.METADATA_KEY to it) } ?: emptyMap())
+                    .properties(recorded?.let { mapOf<String, Any>(RecordedReasoning.METADATA_KEY to it) } ?: emptyMap())
                     .build(),
                 ToolResponseMessage
                     .builder()
@@ -363,7 +363,7 @@ class OpenAiResponsesMappingUnitSpec :
             val last = ResponsesFixtures.events(ResponsesFixtures.sse("claude-reasoning-tool-call")).mapNotNull { reader.accept(it) }.last()
 
             last.hasToolCalls() shouldBe true
-            last.result.output.metadata.containsKey(ResponsesReasoning.METADATA_KEY) shouldBe false
+            last.result.output.metadata.containsKey(RecordedReasoning.METADATA_KEY) shouldBe false
         }
 
         recordings.forEach { recorded ->
@@ -395,7 +395,7 @@ class OpenAiResponsesMappingUnitSpec :
                 last.metadata.usage.promptTokens shouldBe recorded.input
                 last.metadata.usage.completionTokens shouldBe recorded.output
                 last.metadata.usage.totalTokens shouldBe recorded.total
-                val replayed = ResponsesReasoning.decode(model, last.result.output.metadata[ResponsesReasoning.METADATA_KEY] as String?)
+                val replayed = ResponsesReasoning.decode(model, last.result.output.metadata[RecordedReasoning.METADATA_KEY] as String?)
                 replayed.size shouldBe if (recorded.reasoning) 1 else 0
                 replayed.forEach { it.get("encrypted_content").asText() shouldBe "encrypted-reasoning" }
             }
@@ -517,7 +517,7 @@ class OpenAiResponsesMappingUnitSpec :
         ).forEach { (name, case) ->
             val (event, status) = case
             "$name is a failure of status $status, with the error as its body" {
-                val failure = shouldThrow<ResponsesFailure> { reading(delta(0, "Hel"), event) }
+                val failure = shouldThrow<WireFailure> { reading(delta(0, "Hel"), event) }
 
                 failure.status shouldBe status
                 val error = json(event).let { it.path("response").path("error").takeIf { e -> e.isObject } ?: it.path("error").takeIf { e -> e.isObject } ?: it }
@@ -527,7 +527,7 @@ class OpenAiResponsesMappingUnitSpec :
 
         "a blocking read of a failed response is a failure too" {
             val failure =
-                shouldThrow<ResponsesFailure> {
+                shouldThrow<WireFailure> {
                     ResponsesReader(model, null).read(json("""{"status":"failed","error":{"code":"rate_limit_exceeded","message":"Slow down"}}"""))
                 }
 
