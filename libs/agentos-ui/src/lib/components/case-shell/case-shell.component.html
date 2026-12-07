@@ -173,7 +173,7 @@
       @for (chatNamespace of [namespaceId()]; track chatNamespace) {
         <agentos-case-chat
           [showToolCallsOverride]="showToolCalls()"
-          [canContinue]="canContinueActiveCase()"
+          [canContinue]="canWriteActiveCase()"
           [compactNav]="true"
           [navUnread]="hasUnreadNotifications()"
           [shareOffer]="activeShareOffer()"
@@ -195,6 +195,7 @@
     [open]="continueSourceId() !== null"
     [caseId]="continueSourceId()"
     [targets]="continueTargets()"
+    [currentNamespaceId]="namespaceId()"
     (continued)="onCaseContinued($event)"
     (cancelled)="continueSourceId.set(null)"
   />

@@ -34,9 +34,9 @@ data class ContinueCaseRequest(
 )
 
 /**
- * REST entry point of "Continue in...": the conversation of a case is handed over to a new case of another
- * namespace. The work is done by [CaseContinuationService]; this class declares the route and checks the access to
- * the source.
+ * REST entry point of "Continue in...": the conversation of a case is handed over to a new case, in the same or
+ * another namespace. The work is done by [CaseContinuationService]; this class declares the route and checks the
+ * access to the source.
  *
  * A standalone controller, and deliberately not part of `CaseApi`: adding an abstract method to an interface that
  * external consumers implement would break them at startup (same reasoning as [CaseSideQuestionController]).
@@ -50,11 +50,12 @@ class CaseContinuationController(
     private val userService: UserService,
 ) {
     @Operation(
-        summary = "Continue a case in another namespace",
+        summary = "Continue a case in a new case",
         description =
-            "POST /api/cases/{id}/continue: creates a new case in the target namespace that holds the conversation " +
-                "of this one as transcript.md and starts with a handoff message answered by the default agent of " +
-                "that namespace. The source case is not modified. 400 when the target is the namespace of the case, " +
+            "POST /api/cases/{id}/continue: creates a new case in the target namespace (the namespace of the case " +
+                "or another one the caller can read) that holds the conversation of this one as transcript.md " +
+                "and starts with a handoff message answered by the default agent of that namespace. " +
+                "The source case is not modified. 400 for an invalid body, " +
                 "403 without write access to the case, as a guest of it or without read access to the target, " +
                 "404 for an unknown target namespace, 409 when caseId designates another case or, with includeFiles, " +
                 "when the files of the case are not available right now, 422 when the files to copy exceed the " +

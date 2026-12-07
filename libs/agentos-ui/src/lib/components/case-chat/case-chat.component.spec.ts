@@ -2337,7 +2337,7 @@ describe('CaseChatComponent — submit with attachments', () => {
   })
 
   /**
-   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in…" opens a
+   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in a new case…" can open a
    * case of another namespace). Until then an old instance must not act on a case of the other namespace (#1887).
    */
   describe('namespace of the chat', () => {
@@ -2920,14 +2920,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       ])
     })
 
-    it('offers Continue in… after usage, and not as a danger item, when the shell allows it', () => {
+    it('offers Continue in a new case… after usage, and not as a danger item, when the shell allows it', () => {
       const ref = makeComponent()
       ref.setInput('canContinue', true)
 
       const items = ref.instance['caseMenuItems']()
 
       expect(keysOf(ref)).toEqual(['usage', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[1]).toEqual({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+      expect(items[1]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {

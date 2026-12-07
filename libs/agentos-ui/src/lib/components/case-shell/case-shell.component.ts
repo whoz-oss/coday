@@ -277,15 +277,13 @@ export class CaseShellComponent {
     return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
 
-  /** The namespaces the open case can be continued in: personal first, the namespace of the case left out. */
+  /**
+   * The namespaces the open case can be continued in: its own first, then the personal one, then the others
+   * alphabetically.
+   */
   protected readonly continueTargets = computed(() => continueTargets(this.namespaces(), this.namespaceId()))
 
-  /** "Continue in…" is offered to who can write the case, when there is another namespace to go to. */
-  protected readonly canContinueActiveCase = computed(
-    () => this.canWriteActiveCase() && this.continueTargets().length > 0
-  )
-
-  /** The case the "Continue in…" dialog is open on, or null when it is closed. */
+  /** The case the "Continue in a new case…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
 
   // ---------------------------------------------------------------------------
@@ -384,7 +382,7 @@ export class CaseShellComponent {
   private lastActiveList: { namespaceId: string; cases: Case[]; mode: CaseListMode } | null = null
 
   /**
-   * The offer to share the case that "Continue in…" just created, with the name of the namespace it lives in. Held in
+   * The offer to share the case that "Continue in a new case…" just created, with the name of the namespace it lives in. Held in
    * memory by the shell, which performs the navigation and lives exactly as long as the page: a reload, a later visit or
    * another user never see it (router state would survive a reload, a query parameter would need a clean-up navigation).
    */
@@ -758,8 +756,9 @@ export class CaseShellComponent {
   }
 
   /**
-   * The "Continue in…" dialog created the new case: close it and open that case, in its namespace. The list of the
-   * target namespace is loaded by the shell on the navigation, like for any other namespace switch.
+   * The "Continue in a new case…" dialog created the new case: close it and open that case, in its namespace (the one of
+   * the source or another). The list of the target namespace is loaded by the shell on the navigation, like for any other
+   * namespace switch.
    */
   protected onCaseContinued(created: Case): void {
     this.continueSourceId.set(null)
