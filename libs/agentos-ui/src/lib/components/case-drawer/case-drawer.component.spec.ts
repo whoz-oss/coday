@@ -577,6 +577,7 @@ describe('CaseDrawerComponent', () => {
           'subCase',
           'star',
           'rename',
+          'sep',
           'stop',
           'delete',
         ])

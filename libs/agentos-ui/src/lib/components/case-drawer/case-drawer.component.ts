@@ -419,7 +419,7 @@ export class CaseDrawerComponent {
     if (!pending) return ''
     return pending.kind === 'stop'
       ? 'The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards.'
-      : `\"${pending.name}\" and its history will be deleted. This cannot be undone.`
+      : `"${pending.name}" and its history will be deleted. This cannot be undone.`
   })
 
   protected readonly pendingConfirmLabel = computed(() =>
@@ -442,11 +442,10 @@ export class CaseDrawerComponent {
           key: 'star',
           label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
           icon: node.favorite ? 'star' : 'star_border',
-          track: `CaseDrawer-star_${node.id}`,
+          track: 'CaseDrawer-star',
         }
       }
-      const item = MENU_ITEMS[action]
-      return item ? { ...item, track: `CaseDrawer-${action}_${node.id}` } : null
+      return MENU_ITEMS[action] ?? null
     }
     const safeItems = safe.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
     const dangerItems = danger.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
