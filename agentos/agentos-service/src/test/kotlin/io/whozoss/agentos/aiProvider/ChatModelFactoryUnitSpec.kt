@@ -1,5 +1,6 @@
 package io.whozoss.agentos.aiProvider
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -8,10 +9,13 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
+import io.whozoss.agentos.chat.OpenAiResponsesChatModel
+import io.whozoss.agentos.chat.OpenAiResponsesProperties
 import io.whozoss.agentos.chat.sentTo
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
@@ -20,13 +24,22 @@ import org.springframework.ai.ollama.api.OllamaChatOptions
 import org.springframework.ai.ollama.api.ThinkOption
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
+import java.util.regex.PatternSyntaxException
 
 class ChatModelFactoryUnitSpec : StringSpec({
 
     val factory = ChatModelFactory(ObservationRegistry.NOOP, AnthropicProperties(promptCachingEnabled = true))
 
+    // OpenAI itself gets the Responses API by default: these tests are about the chat completions model.
+    val chatCompletionsFactory =
+        ChatModelFactory(
+            ObservationRegistry.NOOP,
+            AnthropicProperties(promptCachingEnabled = true),
+            openAiResponses = OpenAiResponsesProperties(enabled = false),
+        )
+
     "createChatModel should create OpenAI chat model" {
-        val model = factory.createChatModel(
+        val model = chatCompletionsFactory.createChatModel(
             apiType = AiApiType.OpenAI,
             baseUrl = "https://api.openai.com",
             apiKey = "sk-test",
@@ -40,7 +53,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
     }
 
     "createChatModel should create OpenAI chat model with null apiKey" {
-        val model = factory.createChatModel(
+        val model = chatCompletionsFactory.createChatModel(
             apiType = AiApiType.OpenAI,
             baseUrl = null,
             apiKey = null,
@@ -104,7 +117,7 @@ class ChatModelFactoryUnitSpec : StringSpec({
     }
 
     "createChatModel should use null temperature and fall back to default" {
-        val model = factory.createChatModel(
+        val model = chatCompletionsFactory.createChatModel(
             apiType = AiApiType.OpenAI,
             baseUrl = "https://api.openai.com",
             apiKey = "key",
@@ -131,6 +144,89 @@ class ChatModelFactoryUnitSpec : StringSpec({
             val trackedModel = enabledFactory.createChatModel(apiType, "http://localhost:8000", "test", "test")
             (trackedModel.defaultOptions as OpenAiChatOptions).streamUsage shouldBe true
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Which API: chat completions or Responses
+    // -------------------------------------------------------------------------
+
+    fun apiUsed(
+        baseUrl: String?,
+        apiType: AiApiType = AiApiType.OpenAI,
+        modelName: String = "gpt-5",
+        promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
+        using: ChatModelFactory = factory,
+    ) = using.createChatModel(apiType, baseUrl, "key", modelName, promptCacheTtl = promptCacheTtl)::class
+
+    listOf(
+        null,
+        "https://api.openai.com",
+        "https://eu.api.openai.com",
+        "https://router.eu.requesty.ai",
+    ).forEach { baseUrl ->
+        "OpenAI at ${baseUrl ?: "its default URL"} uses the Responses API" {
+            apiUsed(baseUrl) shouldBe OpenAiResponsesChatModel::class
+        }
+    }
+
+    listOf(
+        "https://llm.example.com" to AiApiType.OpenAI,
+        "https://api.openai.com.evil.test" to AiApiType.OpenAI,
+        "http://localhost:8000" to AiApiType.vLLM,
+    ).forEach { (baseUrl, apiType) ->
+        "$apiType at $baseUrl stays on chat completions" {
+            apiUsed(baseUrl, apiType) shouldBe OpenAiChatModel::class
+        }
+    }
+
+    "a vLLM server behind an OpenAI URL stays on chat completions" {
+        apiUsed("https://api.openai.com", AiApiType.vLLM) shouldBe OpenAiChatModel::class
+    }
+
+    "Requesty with the one-hour cache keeps chat completions for Claude models only" {
+        val requesty = "https://router.eu.requesty.ai"
+        apiUsed(requesty, modelName = "anthropic/claude-sonnet-4-5", promptCacheTtl = PromptCacheTtl.EXTENDED) shouldBe
+            OpenAiChatModel::class
+        apiUsed(requesty, modelName = "openai/gpt-5", promptCacheTtl = PromptCacheTtl.EXTENDED) shouldBe
+            OpenAiResponsesChatModel::class
+        apiUsed(requesty, modelName = "anthropic/claude-sonnet-4-5", promptCacheTtl = PromptCacheTtl.STANDARD) shouldBe
+            OpenAiResponsesChatModel::class
+    }
+
+    "disabling the Responses API puts OpenAI and Requesty back on chat completions" {
+        listOf(null, "https://router.eu.requesty.ai").forEach { baseUrl ->
+            apiUsed(baseUrl, using = chatCompletionsFactory) shouldBe OpenAiChatModel::class
+        }
+    }
+
+    "an excluded model pattern keeps the models it matches on chat completions and no others" {
+        val excluding =
+            ChatModelFactory(
+                ObservationRegistry.NOOP,
+                AnthropicProperties(promptCachingEnabled = true),
+                openAiResponses = OpenAiResponsesProperties(excludedModelPattern = "gpt-3\\.5|^legacy/"),
+            )
+
+        apiUsed(null, modelName = "gpt-3.5-turbo", using = excluding) shouldBe OpenAiChatModel::class
+        apiUsed(null, modelName = "legacy/model", using = excluding) shouldBe OpenAiChatModel::class
+        apiUsed(null, modelName = "gpt-5", using = excluding) shouldBe OpenAiResponsesChatModel::class
+        apiUsed(null, modelName = "new/legacy/model", using = excluding) shouldBe OpenAiResponsesChatModel::class
+    }
+
+    "an invalid excluded model pattern fails at construction, not at the first call" {
+        shouldThrow<PatternSyntaxException> { OpenAiResponsesProperties(excludedModelPattern = "gpt-(") }
+    }
+
+    "the Responses API sends the temperature only when configured, chat completions always send one" {
+        fun temperature(
+            factory: ChatModelFactory,
+            temperature: Double?,
+        ) = (factory.createChatModel(AiApiType.OpenAI, null, "key", "gpt-5", temperature = temperature).defaultOptions as OpenAiChatOptions)
+            .temperature
+
+        temperature(factory, null).shouldBeNull()
+        temperature(factory, 0.3) shouldBe 0.3
+        temperature(chatCompletionsFactory, null) shouldBe 1.0
     }
 
     // -------------------------------------------------------------------------

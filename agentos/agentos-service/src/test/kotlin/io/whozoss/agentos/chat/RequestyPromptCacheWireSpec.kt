@@ -37,7 +37,8 @@ import java.util.UUID
 /**
  * Wire-level spec of [RequestyPromptCache] hooked into the real [ChatModelFactory] + [ChatClientProvider] chain:
  * what actually leaves AgentOS for an OpenAI-compatible provider, for blocking calls (RestClient) and for
- * streaming calls (WebClient, the path agent turns use).
+ * streaming calls (WebClient, the path agent turns use). It is about chat completions: the Responses API, which
+ * OpenAI and Requesty get by default, is switched off here and covered by [OpenAiResponsesWireSpec].
  *
  * The loopback [ProviderStubServer] stands in for Requesty through the internal [ChatModelFactory] constructor;
  * the "not Requesty" cases keep the production host matching, which never matches 127.0.0.1.
@@ -69,6 +70,7 @@ class RequestyPromptCacheWireSpec :
                     AnthropicProperties(promptCachingEnabled = true),
                     usageConfig,
                     RequestyPromptCacheProperties(modelPattern),
+                    OpenAiResponsesProperties(enabled = false),
                     isRequestyBaseUrl = { baseUrl -> requesty || RequestyPromptCache.isRequesty(baseUrl) },
                 )
             val providerId = UUID.randomUUID()
