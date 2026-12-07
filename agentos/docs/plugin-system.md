@@ -33,7 +33,7 @@ The `ToolPlugin` implementations shipped with the service (`./gradlew deployPlug
 |---|---|---|
 | `agentos-bash-plugin` | `BASH` | Configured bash commands |
 | `agentos-datetime-plugin` | `DATETIME` | Date/time tools |
-| `agentos-math-plugin` | `MATH` | Exact arithmetic evaluation (`Calculate`) |
+| `agentos-math-plugin` | `MATH` | Exact arithmetic evaluation (`Calculate`); config `precision` (1–100, default 34) and `maxExpressionLength` (1–100000, default 10000) |
 | `agentos-file-plugin` | `FILE_ACCESS` | File system tools under a root path (`readOnly` keeps only the read tools) |
 | `agentos-mcp-plugin` | `MCP_STDIO`, `MCP_HTTP` | Tools of a local (stdio) or remote (HTTP) MCP server |
 | `agentos-http-plugin` | `HTTP_API` | Operations of an OpenAPI-described HTTP API (see [http-api-integration.md](http-api-integration.md)) |

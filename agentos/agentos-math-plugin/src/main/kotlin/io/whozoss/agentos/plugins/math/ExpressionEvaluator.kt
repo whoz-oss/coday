@@ -41,10 +41,12 @@ class ExpressionException(
  * result out of range...).
  *
  * The evaluation is bounded whatever the input: length, nesting depth, integer exponent and magnitude of every
- * intermediate result are capped.
+ * intermediate result are capped. The length cap is [maxLength] characters ([DEFAULT_MAX_LENGTH] by default, and the
+ * integration config cannot raise it beyond [MAX_LENGTH_CEILING]).
  */
 class ExpressionEvaluator(
     private val mathContext: MathContext = MathContext(DEFAULT_PRECISION),
+    private val maxLength: Int = DEFAULT_MAX_LENGTH,
 ) {
     private val unaryFunctions: Map<String, (BigDecimal) -> BigDecimal> =
         mapOf(
@@ -74,8 +76,8 @@ class ExpressionEvaluator(
     fun evaluate(expression: String): BigDecimal {
         when {
             expression.isBlank() -> throw ExpressionException("Expression is empty")
-            expression.length > MAX_LENGTH ->
-                throw ExpressionException("Expression is too long (${expression.length} characters, max $MAX_LENGTH)")
+            expression.length > maxLength ->
+                throw ExpressionException("Expression is too long (${expression.length} characters, max $maxLength)")
         }
         return Parser(expression).parse()
     }
@@ -375,7 +377,8 @@ class ExpressionEvaluator(
 
     companion object {
         const val DEFAULT_PRECISION = 34
-        const val MAX_LENGTH = 1000
+        const val DEFAULT_MAX_LENGTH = 10_000
+        const val MAX_LENGTH_CEILING = 100_000
         const val MAX_DEPTH = 100
         const val MAX_MAGNITUDE = 99_999L
 
