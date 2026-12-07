@@ -19,14 +19,21 @@ class SearchFilesToolSpec : StringSpec() {
     private val ctx = ToolContext(UUID.randomUUID(), null, null, emptyList())
 
     /**
-     * The ripgrep search and the NIO one, which must give the same output. Each test writes its files again for
-     * the second one, so the directory is emptied in between. Where ripgrep is not installed, both are NIO.
+     * Registers [test] twice: against ripgrep and against the NIO search, which must give the same output. The
+     * ripgrep one is reported as ignored where ripgrep is not installed, rather than silently running NIO again.
      */
-    private fun bothSearches(): Sequence<SearchFilesTool> =
-        sequenceOf<String?>("rg", null).map { ripgrep ->
-            tempDir.toFile().listFiles()?.forEach { it.deleteRecursively() }
-            SearchFilesTool(tempDir, ripgrep = ripgrep)
-        }
+    private fun bothSearches(
+        name: String,
+        test: suspend (SearchFilesTool) -> Unit,
+    ) {
+        "$name (ripgrep)".config(enabled = RIPGREP_INSTALLED) { test(SearchFilesTool(tempDir, ripgrep = "rg")) }
+        "$name (NIO)" { test(SearchFilesTool(tempDir, ripgrep = null)) }
+    }
+
+    private companion object {
+        val RIPGREP_INSTALLED: Boolean =
+            runCatching { ProcessBuilder("rg", "--version").start().waitFor() == 0 }.getOrDefault(false)
+    }
 
     init {
         beforeEach {
@@ -108,65 +115,130 @@ class SearchFilesToolSpec : StringSpec() {
 
             result.success shouldBe true
             val lines = result.output.lines()
-            lines.take(SearchFilesTool.MAX_PATHS) shouldBe (1..SearchFilesTool.MAX_PATHS).map { "item-%03d.txt".format(it) }
-            lines.last() shouldStartWith "[truncated] 250 matching files; the first ${SearchFilesTool.MAX_PATHS} are shown."
+            lines.take(SearchFilesTool.MAX_PATHS) shouldBe
+                (1..SearchFilesTool.MAX_PATHS).map { "item-%03d.txt".format(it) }
+            lines.last() shouldStartWith
+                "[truncated] 250 matching files; the first ${SearchFilesTool.MAX_PATHS} are shown."
         }
 
-        "a content search returns each matching line as path:line:text, sorted by path then line" {
-            for (tool in bothSearches()) {
-                Files.createDirectories(tempDir.resolve("src/a"))
-                tempDir.resolve("src/a/Second.kt").writeText("val x = 1\nfun target() = x\n")
-                tempDir.resolve("src/First.kt").writeText("// TARGET here\nval y = 2\n    target(y)\n")
-                tempDir.resolve("src/Other.kt").writeText("nothing\n")
+        bothSearches("a content search returns each matching line as path:line:text, sorted by path then line") {
+            Files.createDirectories(tempDir.resolve("src/a"))
+            tempDir.resolve("src/a/Second.kt").writeText("val x = 1\nfun target() = x\n")
+            tempDir.resolve("src/First.kt").writeText("// TARGET here\nval y = 2\n    target(y)\n")
+            tempDir.resolve("src/Other.kt").writeText("nothing\n")
 
-                val result = tool.execute(SearchFilesTool.Input(fileContent = "target"), ctx)
+            val result = it.execute(SearchFilesTool.Input(fileContent = "target"), ctx)
 
-                result.success shouldBe true
-                result.output shouldBe
-                    "src/First.kt:1:// TARGET here\n" +
-                    "src/First.kt:3:    target(y)\n" +
-                    "src/a/Second.kt:2:fun target() = x"
-            }
+            result.success shouldBe true
+            result.output shouldBe
+                "src/First.kt:1:// TARGET here\n" +
+                "src/First.kt:3:    target(y)\n" +
+                "src/a/Second.kt:2:fun target() = x"
         }
 
-        "a content search past 100 lines shows the first ones and gives the totals" {
-            for (tool in bothSearches()) {
-                listOf("a.txt", "b.txt", "c.txt").forEach { name ->
-                    tempDir.resolve(name).writeText((1..50).joinToString("\n") { "match $it" })
-                }
-
-                val result = tool.execute(SearchFilesTool.Input(fileContent = "match"), ctx)
-
-                result.success shouldBe true
-                val lines = result.output.lines()
-                lines shouldHaveSize SearchFilesTool.MAX_MATCHES + 1
-                lines.first() shouldBe "a.txt:1:match 1"
-                lines[SearchFilesTool.MAX_MATCHES - 1] shouldBe "b.txt:50:match 50"
-                lines.last() shouldStartWith "[truncated] 150 matching lines in 3 files; the first ${SearchFilesTool.MAX_MATCHES} are shown."
+        bothSearches("a content search past 100 lines shows the first ones and lists the files not shown") {
+            listOf("a.txt", "b.txt", "c.txt").forEach { name ->
+                tempDir.resolve(name).writeText((1..50).joinToString("\n") { "match $it" })
             }
+
+            val result = it.execute(SearchFilesTool.Input(fileContent = "match"), ctx)
+
+            result.success shouldBe true
+            val lines = result.output.lines()
+            lines.first() shouldBe "a.txt:1:match 1"
+            lines[SearchFilesTool.MAX_MATCHES - 1] shouldBe "b.txt:50:match 50"
+            lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
+                listOf(
+                    "[truncated] 150 matching lines in 3 files; the first 100 are shown. Not shown:",
+                    "c.txt: 50 lines",
+                    "Narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                )
         }
 
-        "a long matching line is cut, a line break of a CRLF file is left out" {
-            for (tool in bothSearches()) {
-                tempDir.resolve("min.js").writeText("needle" + "y".repeat(5000) + "\r\nneedle again\r\n")
+        bothSearches("one file with many matches does not hide the others") {
+            Files.createDirectories(tempDir.resolve("a"))
+            tempDir.resolve("a/Generated.kt").writeText((1..150).joinToString("\n") { "logger.warn($it)" })
+            tempDir.resolve("b.kt").writeText("logger.warn(b)\n")
+            tempDir.resolve("c.kt").writeText("x\nlogger.warn(c)\nlogger.warn(c2)\n")
 
-                val result = tool.execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
+            val result = it.execute(SearchFilesTool.Input(fileContent = "logger.warn"), ctx)
 
-                result.success shouldBe true
-                val lines = result.output.lines()
-                lines[0] shouldBe "min.js:1:" + ("needle" + "y".repeat(5000)).take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
-                lines[1] shouldBe "min.js:2:needle again"
-            }
+            val lines = result.output.lines()
+            // Paths sort directory by directory, as ripgrep does: "a/Generated.kt" comes before "b.kt".
+            lines.take(SearchFilesTool.MAX_MATCHES).all { it.startsWith("a/Generated.kt:") } shouldBe true
+            lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
+                listOf(
+                    "[truncated] 153 matching lines in 3 files; the first 100 are shown. Not shown:",
+                    "a/Generated.kt: 50 more lines",
+                    "b.kt: 1 line",
+                    "c.kt: 2 lines",
+                    "Narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                )
         }
 
-        "a colon in a file name does not shift the line number" {
-            for (tool in bothSearches()) {
-                tempDir.resolve("a:12:b.txt").writeText("first\nthe needle\n")
+        bothSearches("a long matching line is cut around the match, a line break of a CRLF file is left out") {
+            val start = "needle" + "y".repeat(5000)
+            val far = "z".repeat(600) + "NEEDLE" + "w".repeat(600)
+            tempDir.resolve("min.js").writeText("$start\r\nneedle again\r\n$far\r\n")
 
-                val result = tool.execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
+            val result = it.execute(SearchFilesTool.Input(fileContent = "needle"), ctx)
 
-                result.output shouldBe "a:12:b.txt:2:the needle"
-            }
+            result.success shouldBe true
+            val lines = result.output.lines()
+            lines[0] shouldBe "min.js:1:" + start.take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
+            lines[1] shouldBe "min.js:2:needle again"
+            // The excerpt starts 100 characters before the match.
+            lines[2] shouldBe "min.js:3:…" + far.substring(500, 500 + SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
+        }
+
+        bothSearches("a lone carriage return does not cut a matching line") {
+            tempDir.resolve("cr.txt").writeText("a needle\rtail more\n")
+
+            it.execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe
+                "cr.txt:1:a needle\rtail more"
+        }
+
+        bothSearches("a colon in a file name does not shift the line number") {
+            tempDir.resolve("a:12:b.txt").writeText("first\nthe needle\n")
+
+            it.execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe "a:12:b.txt:2:the needle"
+        }
+
+        bothSearches("with fileName and fileTypes, only the files matching both are searched") {
+            tempDir.resolve("test-a.ts").writeText("needle")
+            tempDir.resolve("other.ts").writeText("needle")
+            tempDir.resolve("test-b.md").writeText("needle")
+
+            val input = SearchFilesTool.Input(fileName = "test", fileTypes = listOf("ts"), fileContent = "needle")
+            val result = it.execute(input, ctx)
+
+            result.output shouldBe "test-a.ts:1:needle"
+        }
+
+        bothSearches("a content search leaves out hidden files and directories and node_modules") {
+            Files.createDirectories(tempDir.resolve(".angular/cache"))
+            Files.createDirectories(tempDir.resolve("node_modules/lib"))
+            Files.createDirectories(tempDir.resolve("src"))
+            tempDir.resolve(".angular/cache/chunk.js").writeText("UserService")
+            tempDir.resolve("node_modules/lib/index.js").writeText("UserService")
+            tempDir.resolve(".hidden.ts").writeText("UserService")
+            tempDir.resolve("src/user.service.ts").writeText("export class UserService {}")
+
+            it.execute(SearchFilesTool.Input(fileContent = "UserService"), ctx).output shouldBe
+                "src/user.service.ts:1:export class UserService {}"
+        }
+
+        "a name search keeps hidden directories and node_modules, after the other paths" {
+            val tool = SearchFilesTool(tempDir)
+            Files.createDirectories(tempDir.resolve(".github/workflows"))
+            Files.createDirectories(tempDir.resolve("node_modules/x"))
+            Files.createDirectories(tempDir.resolve("src"))
+            tempDir.resolve(".github/workflows/validate.yml").writeText("x")
+            tempDir.resolve("node_modules/x/validate.js").writeText("x")
+            tempDir.resolve("src/validate.ts").writeText("x")
+
+            tool.execute(SearchFilesTool.Input(fileName = "validate"), ctx).output shouldBe
+                "src/validate.ts\n.github/workflows/validate.yml\nnode_modules/x/validate.js"
         }
 
         "a text spanning several lines is reported on the line where it starts" {

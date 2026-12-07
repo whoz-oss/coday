@@ -16,10 +16,16 @@ import kotlin.io.path.fileSize
  * Read a text file, one window of numbered lines per call.
  *
  * Each line comes prefixed with its 1-based number and a tab, so that the model can quote `path:line` and come
- * back to a precise place. A call returns at most [MAX_LINES] lines and about [MAX_OUTPUT_CHARS] characters, a
- * line longer than [MAX_LINE_CHARS] is cut, and a `[truncated]` notice gives the next `startLine` whenever the
- * window stops before the end of the file. Lines are split on `\n` only: a `\r` stays at the end of its line, so
- * the text after the tab is exactly the file's and can be used as is in a patch.
+ * back to a precise place. A call returns at most [MAX_LINES] lines and about [MAX_OUTPUT_CHARS] characters.
+ * Lines are split on `\n` only: a `\r` stays at the end of its line, so the text after the tab is exactly the
+ * file's and can be used as is in a patch.
+ *
+ * - When the window holds several lines, a line longer than [MAX_LINE_CHARS] is cut, and its marker says how to
+ *   read it whole: a window of that one line keeps it up to [MAX_OUTPUT_CHARS]. A one-line file (a JSON export,
+ *   a minified bundle) is read whole in one call.
+ * - When the cap or the budget stops the window before the end of the file, a `[truncated]` notice gives the next
+ *   `startLine`. When the requested `lineCount` stops it, a plain `[lines a-b of n]` line says where the window
+ *   is, without inviting the model to read on.
  *
  * Text files only (UTF-8). Binary files return "[binary or unreadable file]".
  * For images and PDFs use [ReadAsImageTool]; for Word (.docx) use [ReadDocumentTool];
@@ -41,10 +47,9 @@ class ReadFileTool(
         /** Characters of one call, the budget of [ReadDocumentTool] and [ReadSpreadsheetTool]. */
         const val MAX_OUTPUT_CHARS = 100_000
 
-        /** Characters kept of one line: a minified file is one line, which would otherwise fill the whole budget. */
+        /** Characters kept of one line among several: a minified line would otherwise fill the whole budget. */
         const val MAX_LINE_CHARS = 2000
 
-        private const val LINE_CUT = "…[line truncated]"
         private const val BINARY = "[binary or unreadable file]"
         private const val EMPTY = "[empty file]"
     }
@@ -54,9 +59,10 @@ class ReadFileTool(
     override val description: String =
         """
         Read a text file. Each line comes prefixed with its number and a tab ("12<tab>..."): the prefix is not part
-        of the file, leave it out of any edit. At most $MAX_LINES lines or ~$MAX_OUTPUT_CHARS characters per call, and
-        lines longer than $MAX_LINE_CHARS characters are cut: pass "startLine" and "lineCount" to read another part, as
-        instructed by the [truncated] notice. When you know which part you need, read only that part.
+        of the file, leave it out of any edit. At most $MAX_LINES lines or ~$MAX_OUTPUT_CHARS characters per call: pass
+        "startLine" and "lineCount" to read another part, as instructed by the [truncated] notice. Among several
+        lines, one longer than $MAX_LINE_CHARS characters is cut: read it alone (lineCount 1) to get it whole.
+        When you know which part you need, read only that part.
         To find where something is, use searchFiles first.
         Text files only (UTF-8). For images and PDFs use readAsImage; for Word (.docx) use
         readDocument; for Excel spreadsheets (.xlsx) use readSpreadsheet.
@@ -159,14 +165,20 @@ class ReadFileTool(
             filePath = params.filePath,
             startLine = params.startLine ?: 1,
             lineCount = minOf(params.lineCount ?: MAX_LINES, MAX_LINES),
+            requestedCount = params.lineCount?.takeIf { it <= MAX_LINES },
         )
     }
 
+    /**
+     * Lines [startLine] to [startLine] + [lineCount] - 1 of [content], numbered. [requestedCount] is the `lineCount`
+     * the caller gave, when it is the one that bounds the window.
+     */
     private fun numberedWindow(
         content: String,
         filePath: String,
         startLine: Int,
         lineCount: Int,
+        requestedCount: Int?,
     ): String {
         // A final "\n" ends the last line, it does not start a new one.
         val lines = if (content.isEmpty()) emptyList() else content.removeSuffix("\n").split('\n')
@@ -175,23 +187,42 @@ class ReadFileTool(
 
         val out = StringBuilder()
         val lastWanted = minOf(lines.size, startLine - 1 + lineCount)
+        // A window of one line keeps it up to the whole budget: that is how the model reads a line cut elsewhere.
+        val lineLimit = if (lastWanted == startLine) MAX_OUTPUT_CHARS else MAX_LINE_CHARS
         var next = startLine
         while (next <= lastWanted) {
             val line = lines[next - 1]
-            val shown = if (line.length > MAX_LINE_CHARS) line.clampedToLength(MAX_LINE_CHARS) + LINE_CUT else line
-            val entry = "$next\t$shown"
+            val entry = "$next\t${shown(line, next, lineLimit)}"
             if (out.isNotEmpty() && out.length + 1 + entry.length > MAX_OUTPUT_CHARS) break
             if (out.isNotEmpty()) out.append('\n')
             out.append(entry)
             next++
         }
         val lastShown = next - 1
-        if (lastShown < lines.size) {
-            out.append(
-                "\n[truncated] lines $startLine-$lastShown of ${lines.size} shown; " +
-                    "call again with startLine=${lastShown + 1} to continue.",
-            )
+        when {
+            lastShown == lines.size -> Unit
+            requestedCount != null && lastShown == lastWanted ->
+                out.append("\n[lines $startLine-$lastShown of ${lines.size}]")
+            else ->
+                out.append(
+                    "\n[truncated] lines $startLine-$lastShown of ${lines.size} shown; " +
+                        "call again with startLine=${lastShown + 1} to continue.",
+                )
         }
         return out.toString()
     }
+
+    /** [line] cut to [limit] characters, with a marker giving its length and how to read it whole. */
+    private fun shown(
+        line: String,
+        number: Int,
+        limit: Int,
+    ): String =
+        when {
+            line.length <= limit -> line
+            limit < MAX_OUTPUT_CHARS ->
+                line.clampedToLength(limit) +
+                    "…[line truncated, ${line.length} characters: startLine=$number lineCount=1 reads it whole]"
+            else -> line.clampedToLength(limit) + "…[line truncated, ${line.length} characters]"
+        }
 }

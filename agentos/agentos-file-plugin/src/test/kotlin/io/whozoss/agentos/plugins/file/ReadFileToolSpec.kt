@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.plugins.file.tools.ReadFileTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.nio.file.Files
@@ -178,8 +179,10 @@ class ReadFileToolSpec : StringSpec() {
                 val result = tool.execute(ReadFileTool.Input("fiveMb.txt"), ctx)
 
                 result.success shouldBe true
-                // One line of 5 MB: it is read, and cut.
-                result.output shouldBe "1\t" + "x".repeat(ReadFileTool.MAX_LINE_CHARS) + "…[line truncated]"
+                // One line of 5 MB, alone in its window: kept up to the whole budget, then cut.
+                result.output shouldBe
+                    "1\t" + "x".repeat(ReadFileTool.MAX_OUTPUT_CHARS) +
+                    "…[line truncated, ${5 * 1024 * 1024} characters]"
             } finally {
                 tempDir.toFile().deleteRecursively()
             }
@@ -199,14 +202,20 @@ class ReadFileToolSpec : StringSpec() {
             }
         }
 
-        "startLine and lineCount read a window, and the notice gives the next startLine" {
+        "startLine and lineCount read a window, which a plain line situates without inviting to read on" {
             withFile(numbered(10)) { tool, _ ->
                 val result = tool.execute(ReadFileTool.Input("f.txt", startLine = 4, lineCount = 3), ctx)
 
                 result.success shouldBe true
-                result.output shouldBe
-                    "4\tline 4\n5\tline 5\n6\tline 6\n" +
-                    "[truncated] lines 4-6 of 10 shown; call again with startLine=7 to continue."
+                result.output shouldBe "4\tline 4\n5\tline 5\n6\tline 6\n[lines 4-6 of 10]"
+            }
+        }
+
+        "a requested window cut by the character budget still gives the next startLine" {
+            withFile((1..300).joinToString("\n") { "x".repeat(1000) }) { tool, _ ->
+                val output = tool.execute(ReadFileTool.Input("f.txt", lineCount = 200), ctx).output
+
+                output.lines().last() shouldStartWith "[truncated] lines 1-"
             }
         }
 
@@ -244,15 +253,27 @@ class ReadFileToolSpec : StringSpec() {
                 shown.length shouldBeLessThanOrEqual ReadFileTool.MAX_OUTPUT_CHARS
                 shown.lines().forEach { it.substringAfter('\t') shouldBe "x".repeat(1000) }
                 val lastShown = shown.lines().size
-                notice shouldBe "[truncated] lines 1-$lastShown of 300 shown; call again with startLine=${lastShown + 1} to continue."
+                notice shouldBe
+                    "[truncated] lines 1-$lastShown of 300 shown; call again with startLine=${lastShown + 1} to continue."
             }
         }
 
-        "a long line is cut without splitting a character" {
+        "among several lines, a long one is cut without splitting a character, and says how to read it whole" {
             val emoji = "\ud83c\udf0d"
-            withFile("x".repeat(ReadFileTool.MAX_LINE_CHARS - 1) + emoji + "tail") { tool, _ ->
+            val long = "x".repeat(ReadFileTool.MAX_LINE_CHARS - 1) + emoji + "tail"
+            withFile("short\n$long") { tool, _ ->
                 tool.execute(ReadFileTool.Input("f.txt"), ctx).output shouldBe
-                    "1\t" + "x".repeat(ReadFileTool.MAX_LINE_CHARS - 1) + "…[line truncated]"
+                    "1\tshort\n2\t" + "x".repeat(ReadFileTool.MAX_LINE_CHARS - 1) +
+                    "…[line truncated, ${long.length} characters: startLine=2 lineCount=1 reads it whole]"
+
+                tool.execute(ReadFileTool.Input("f.txt", startLine = 2, lineCount = 1), ctx).output shouldBe "2\t$long"
+            }
+        }
+
+        "a one-line file longer than MAX_LINE_CHARS is read whole" {
+            val json = """{"items":[""" + (1..2000).joinToString(",") { """{"id":$it}""" } + "]}"
+            withFile(json) { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt"), ctx).output shouldBe "1\t$json"
             }
         }
 
@@ -276,7 +297,7 @@ class ReadFileToolSpec : StringSpec() {
         "the JSON input names startLine and lineCount as the schema does" {
             withFile(numbered(5)) { tool, _ ->
                 tool.executeWithJson("""{"filePath": "f.txt", "startLine": 2, "lineCount": 1}""", ctx).output shouldBe
-                    "2\tline 2\n[truncated] lines 2-2 of 5 shown; call again with startLine=3 to continue."
+                    "2\tline 2\n[lines 2-2 of 5]"
             }
         }
     }
