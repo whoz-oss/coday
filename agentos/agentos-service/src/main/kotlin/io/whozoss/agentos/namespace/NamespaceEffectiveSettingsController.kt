@@ -53,13 +53,22 @@ class NamespaceEffectiveSettingsController(
  * @property requestedReasoningEffort The level asked, the case's else the model's; null for the provider default.
  * @property effortApplies False when the provider takes no reasoning effort (Anthropic, Gemini).
  */
-@Schema(name = "EffectiveSettings")
+@Schema(
+    name = "EffectiveSettings",
+    description = "The settings the next message runs with; every field is null when it does not resolve.",
+)
 data class NamespaceEffectiveSettingsResource(
+    @field:Schema(description = "The agent that answers.")
     val agentName: String? = null,
+    @field:Schema(description = "The alias of the model, when it has one.")
     val modelAlias: String? = null,
+    @field:Schema(description = "The API name of the model; null when no model resolves.")
     val apiModelName: String? = null,
+    @field:Schema(description = "The level the provider receives; null when none is sent.")
     val reasoningEffort: ReasoningEffort? = null,
+    @field:Schema(description = "The level asked, the case's else the model's; null for the provider default.")
     val requestedReasoningEffort: ReasoningEffort? = null,
+    @field:Schema(description = "False when the provider takes no reasoning effort (Anthropic, Gemini).")
     val effortApplies: Boolean = true,
 )
 
