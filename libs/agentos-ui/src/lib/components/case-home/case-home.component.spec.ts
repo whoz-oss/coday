@@ -287,6 +287,22 @@ describe('CaseHomeComponent — first message with attachments', () => {
     expect(exchangeState.initializeForNamespace).toHaveBeenCalledWith('ns-1')
   })
 
+  it('shows the paperclip icon on the Attach files button, before the Browse namespace files one (#2037)', () => {
+    const ref = makeComponent()
+    TestBed.inject(ApplicationRef).attachView(ref.hostView)
+    ref.changeDetectorRef.detectChanges()
+    const host = ref.location.nativeElement as HTMLElement
+
+    const attach = host.querySelector<HTMLButtonElement>('button[title="Attach files"]')!
+    expect(attach.querySelector('mat-icon')!.textContent!.trim()).toBe('attach_file')
+    const footerButtons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.case-home__footer-left > ds-icon-button button')
+    )
+    expect(footerButtons[0]).toBe(attach)
+    expect(footerButtons[1]).toBe(host.querySelector('button[title="Browse namespace files"]'))
+    ref.destroy()
+  })
+
   describe('unsent prompt (#1788)', () => {
     const hasDraft = (): boolean => TestBed.inject(UnsentDraftService).hasUnsentDraft()
 
@@ -1242,15 +1258,13 @@ describe('CaseHomeComponent — first message with attachments', () => {
       it('never pairs the previous effective settings with a new choice, going to a model and back to Default', fakeAsync(() => {
         // The real state service, over a server that answers per model: what the chip shows must follow the query.
         const effectiveApi = {
-          getNamespaceEffectiveSettings: jest
-            .fn()
-            .mockImplementation((_ns: string, _agent?: string, model?: string) =>
-              of({
-                agentName: 'Archay',
-                apiModelName: model ? 'claude-haiku-4-5' : 'claude-opus-4-5',
-                effortApplies: true,
-              })
-            ),
+          getNamespaceEffectiveSettings: jest.fn().mockImplementation((_ns: string, _agent?: string, model?: string) =>
+            of({
+              agentName: 'Archay',
+              apiModelName: model ? 'claude-haiku-4-5' : 'claude-opus-4-5',
+              effortApplies: true,
+            })
+          ),
         }
         TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, { useValue: effectiveApi })
         TestBed.overrideProvider(EffectiveSettingsStateService, {
