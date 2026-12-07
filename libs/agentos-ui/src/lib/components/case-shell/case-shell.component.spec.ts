@@ -681,7 +681,7 @@ describe('CaseShellComponent', () => {
   describe('chat keyed on the namespace', () => {
     const R = NamespaceListItemRoleEnum
 
-    function render(): {
+    function render(allNamespaces = false): {
       fixture: ComponentFixture<CaseShellComponent>
       open: (params: Record<string, string>) => void
       navigate: jest.Mock
@@ -727,7 +727,7 @@ describe('CaseShellComponent', () => {
             provide: THEME_PORT,
             useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
           },
-          { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: signal(false) } },
+          { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: signal(allNamespaces) } },
           { provide: UnreadCasesStateService, useValue: makeUnreadStub() },
         ],
       })
@@ -765,6 +765,20 @@ describe('CaseShellComponent', () => {
       open({ ns: 'ns-b', case: 'c-3' })
       expect(StubCaseChatComponent.constructed).toBe(2)
       expect(StubCaseChatComponent.destroyed).toBe(1)
+
+      fixture.destroy()
+    })
+
+    it('renders the avatar after the main area, so the case header drag region of the desktop app cannot cover it', () => {
+      const { fixture, open } = render(true)
+      open({ ns: 'ns-a', case: 'c-1' })
+      const host = fixture.nativeElement as HTMLElement
+      const main = host.querySelector('main.case-shell__main')!
+      const user = host.querySelector('.case-shell__user')
+
+      expect(user).not.toBeNull()
+      // Electron applies drag regions in document order: the avatar's no-drag box must come after the case header.
+      expect(main.compareDocumentPosition(user!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
       fixture.destroy()
     })
