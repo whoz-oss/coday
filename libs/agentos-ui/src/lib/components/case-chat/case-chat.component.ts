@@ -30,6 +30,7 @@ import { SafeHtml } from '@angular/platform-browser'
 import { ActivatedRoute } from '@angular/router'
 import {
   Actor,
+  ActorRoleEnum,
   AddMessageRequest,
   AddMessageRequestModeEnum,
   AgentConfig,
@@ -100,6 +101,7 @@ import { chatModelOptions, withEffortSupport } from '../../services/chat-model.u
 import { ModelOption } from '../agent-config-form/model-options'
 import { parseBtwCommand } from '../composer-autocomplete/btw-command'
 import { SideQuestionStateService } from '../../services/side-question-state.service'
+import { CaseSteeringStateService, textBeforeDraft, withoutSentText } from '../../services/case-steering-state.service'
 import { FileAutocompleteComponent } from '../file-autocomplete/file-autocomplete.component'
 import {
   buildReferenceMention,
@@ -209,6 +211,12 @@ const EXCHANGE_REFRESH_DEBOUNCE_MS = 300
  */
 const EVENT_SOURCE_CLOSED = 2
 
+/** What the notice bar says when a send fails for a reason other than the case refusing it. */
+const MESSAGE_NOT_SENT = 'The message was not sent. Please try again.'
+
+/** What the notice bar says when the run takes no message for the agent now (another kind of agent, a run ending). */
+const STEERING_REFUSED = "The agent can't take a message now. Send it when it has finished."
+
 /** True when the user has an active text selection (e.g. preparing to copy). */
 function hasActiveSelection(): boolean {
   const selection = window.getSelection()
@@ -275,6 +283,7 @@ function hasActiveSelection(): boolean {
     ComposerAutocompleteService,
     VoiceRecorderService,
     SideQuestionStateService,
+    CaseSteeringStateService,
     CaseRunCostStateService,
     CaseGitChangesStateService,
   ],
@@ -341,6 +350,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const answer = this.sideQuestions.answer()
     return answer ? this.renderMarkdown(answer) : ''
   })
+  /** The messages written to the agent while it works, until it reads them (component-scoped, see providers). */
+  private readonly steering = inject(CaseSteeringStateService)
   /** Voice messages: the recorder is component-scoped (microphone released with the host), the capability is app-wide. */
   protected readonly voice = inject(VoiceRecorderService)
   protected readonly voiceCapability = inject(VoiceCapabilityStateService)
@@ -1181,6 +1192,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private scrollListenerCleanup: (() => void) | null = null
 
   constructor() {
+    this.steering.bind(this.caseId)
     // A reply is kept as the case's draft (#1812): leaving loses nothing, so it is not an unsent draft to ask about (#1788).
     // The reply typed and not sent is the draft of its case, until it is sent.
     effect(() => this.drafts.save(this._activeCaseId(), this.inputValue()))
@@ -1524,12 +1536,44 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** Questions answered through a configuration card: see {@link configChangeQuestionIds}. */
   protected readonly configChangeQuestionIds = computed(() => configChangeQuestionIds(this.conversationEvents()))
 
-  /** Final timeline: base + trailing streaming assistant bubble during a RUNNING turn. */
+  /**
+   * The messages written to the agent that it has not read yet, as the user's own bubbles in the pending look: the
+   * case log does not hold them, so they are not part of [baseTimeline]. Not rebuilt on every chunk of the answer.
+   */
+  private readonly steeringItems = computed<TimelineItem[]>(() => {
+    const author: Actor = { id: this.currentUserId() ?? '', role: ActorRoleEnum.USER, displayName: 'You' }
+    return this.steering.messages().map((message, index, all) => ({
+      kind: 'message',
+      event: {
+        id: message.id,
+        type: 'MessageEvent',
+        caseId: this._activeCaseId(),
+        namespaceId: this.namespaceId,
+        timestamp: message.sentAt,
+        metadata: { id: message.id, created: message.sentAt, modified: message.sentAt, removed: false },
+        actor: author,
+        content: [{ type: 'Text', content: message.text }],
+        startsAgentTurn: false,
+      },
+      html: this.renderMarkdown(message.text),
+      files: [],
+      annotations: [],
+      isFirstInGroup: index === 0,
+      isLastInGroup: index === all.length - 1,
+      pending: true,
+      steering: true,
+    }))
+  })
+
+  /**
+   * Final timeline: base, then the trailing streaming assistant bubble during a RUNNING turn, then the messages the
+   * agent has not read yet: they are the latest thing said, below what the agent is saying.
+   */
   protected readonly timeline = computed<TimelineItem[]>(() => {
     const base = this.baseTimeline()
-    const streamingText = this.streamingText()
-    if (streamingText.trim().length === 0) return base
-    return [...base, { kind: 'streaming' }]
+    const streaming: TimelineItem[] = this.streamingText().trim().length === 0 ? [] : [{ kind: 'streaming' }]
+    const steered = this.steeringItems()
+    return streaming.length === 0 && steered.length === 0 ? base : [...base, ...streaming, ...steered]
   })
 
   /**
@@ -1587,6 +1631,19 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected isTeamMessage(message: CaseMessageEvent): boolean {
     return message.actor.role === 'USER' && message.startsAgentTurn === false
+  }
+
+  /**
+   * Whether a message is shown as a message to the team (the author's avatar and name, a compact bubble). Not the user's
+   * own message in a case that is a conversation with one agent: with nobody else to talk to, it can only be a message
+   * written to the agent while it worked, and it looks like any other message of theirs. It keeps what [isTeamMessage]
+   * says for its actions: no re-run, edit or rewind.
+   */
+  protected hasTeamLook(message: CaseMessageEvent): boolean {
+    return (
+      this.isTeamMessage(message) &&
+      (this.roomChat() || this.isGuest() || !isAuthorOf(message.actor, this.currentUserId()))
+    )
   }
 
   /** Whether a file a message carries is an image, shown as a thumbnail rather than a chip. */
@@ -1767,9 +1824,48 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * Whether the typed text can be written to the agent while it works: plain text, in a case that is a conversation
+   * with one agent (no room, no team, no guest). Anything the agent cannot be handed this way stays as it is:
+   * a command (`/btw` aside, which is handled before), files, references, comments, an addressed agent, a voice message.
+   */
+  protected get canSteer(): boolean {
+    const text = this.inputValue().trim()
+    return (
+      this.steerable() &&
+      !!text &&
+      !text.startsWith('/') &&
+      !this.addressedAgent() &&
+      !this.attachments.hasAttachments() &&
+      this.referencedFiles().length === 0 &&
+      this.annotations().length === 0 &&
+      !this.attachments.isUploading() &&
+      !this.voice.isBusy() &&
+      this.pendingRerun() === null &&
+      !this.submitting
+    )
+  }
+
+  /** The agent of a solo case works and its composer is open: the send button stays next to Stop. */
+  protected readonly steerable = computed(
+    () =>
+      this.isRunning() &&
+      !this.roomChat() &&
+      !this.isGuest() &&
+      !this.composerClosed() &&
+      !this.runCostPaused() &&
+      !this.steeringRefused().has(this._activeCaseId())
+  )
+
+  /**
+   * The cases whose agent refused a message (409, 403: another kind of agent, a run ending): the composer is the one of
+   * a run that takes no message again, with no send button, until that run ends.
+   */
+  private readonly steeringRefused = signal<ReadonlySet<string>>(new Set())
+
   /** A recording can be sent as soon as it runs; the typed message follows the usual rules. */
   protected get canSendNow(): boolean {
-    return this.voice.isRecording() || this.canSend
+    return this.voice.isRecording() || this.canSend || this.canSteer
   }
 
   /** The key that sends, for the recording hint: the Enter preference decides whether it needs Ctrl/Cmd. */
@@ -1840,6 +1936,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.gone = true
     this.drafts.save(this.caseId, this.inputValue())
     if (this.terminalCloseTimer !== null) {
       clearTimeout(this.terminalCloseTimer)
@@ -1964,7 +2061,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             const running = runningAfter(event)
             if (running !== null) {
               const latest = this.events().findLast((previous) => runningAfter(previous) !== null)
-              if (latest?.id === event.id) this.isRunning.set(running)
+              if (latest?.id === event.id) {
+                this.isRunning.set(running)
+                if (!running) this.onRunEnded(event.id)
+              }
             }
             return
           }
@@ -1978,8 +2078,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             }
             if (msg.actor.role === 'AGENT') {
               this.caseState.notifyAgentMessageEvent(msg)
+              // A stored agent message is what was streamed so far (the end of the run, an image a tool returned, a
+              // message the agent took): the live copy of the text is replaced by it, what comes next starts anew.
+              this.streamingText.set('')
             } else {
               this.refreshFilesCarriedBy(msg)
+              // The agent read a message written to it: the real one takes the place of the pending one.
+              this.steering.markTaken(msg.id)
             }
           }
 
@@ -2032,6 +2137,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               const running = runningAfter(event)
               if (running !== null) {
                 this.isRunning.set(running)
+                if (!running) this.onRunEnded(event.id)
               }
               // End of turn: reset the streaming buffer. Keyed on IDLE rather than on "not running",
               // so adding a status to the table never silently changes what clears the buffer.
@@ -2050,6 +2156,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
                 // Re-read derived state: if a later IDLE frame arrived, isTerminal is false.
                 if (this.isTerminal()) {
                   this.isRunning.set(false)
+                  this.onRunEnded(event.id)
                   this.eventSource?.close()
                   this.eventSource = null
                 }
@@ -2073,6 +2180,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           // the rule above restores the running state when the next agent is selected.
           if (event.type === 'AgentFinishedEvent') {
             this.isRunning.set(false)
+            this.onRunEnded(event.id)
             // End-of-turn: reset streaming buffer.
             this.streamingText.set('')
             // Safety net: refresh both scopes at end-of-turn ONLY if a tool ran (covers a mutation the
@@ -2502,6 +2610,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.editingId.set(null)
     this.pendingRerun.set(null)
     this.rerunError.set(null)
+    this.steering.bind(this.caseId)
     // The draft of the case on display: the one of the new case on a switch, the same one on a reopen.
     this.inputValue.set(this.drafts.load(this.caseId))
     this.isRunning.set(false)
@@ -2550,6 +2659,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         return
       }
       this.askSideQuestion(sideQuestion)
+      return
+    }
+    // While the agent of a solo case works, plain text is written to it: it reads it after its current step.
+    if (this.canSteer) {
+      await this.steer(content)
       return
     }
     // Anything else waits for the agent: the text stays in the composer.
@@ -2662,6 +2776,101 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * Writes [content] to the agent while it works. The composer empties once the server has it; a refusal leaves the
+   * text where it is and says why. It does not start a run, and does not touch the answer being streamed: the message
+   * is shown pending, below it, until the agent reads it (see [steering]).
+   */
+  private async steer(content: string): Promise<void> {
+    const caseIdAtSend = this.caseId
+    const runsEndedAtSend = this.runsEnded
+    const after = this.events().at(-1)?.id ?? null
+    this.sendError.set('')
+    this.submitting = true
+    try {
+      const outcome = await this.steering.send(caseIdAtSend, content, after)
+      if (outcome === 'refused') this.steeringRefused.update((refused) => new Set(refused).add(caseIdAtSend))
+      const here = this.caseId === caseIdAtSend && !this.gone
+      if (outcome !== 'sent') {
+        if (here) this.sendError.set(outcome === 'refused' ? STEERING_REFUSED : MESSAGE_NOT_SENT)
+        return
+      }
+      this.removeSentText(caseIdAtSend, content)
+      // The stream said the run ended while the request was on its way: nothing will read the message, it comes back.
+      if (here && this.runsEnded !== runsEndedAtSend) this.restoreSteeringMessages(() => true)
+    } finally {
+      this.submitting = false
+    }
+  }
+
+  /**
+   * Takes the text that was sent out of the composer of its case, what was typed after it staying; a text that was
+   * edited meanwhile is left. The chat may be on another case, or gone, by the time the server answers: it is then
+   * the stored draft of the case that is cleaned, so that the message is not both a draft and a message waiting.
+   */
+  private removeSentText(caseId: string, sent: string): void {
+    if (this.caseId === caseId && !this.gone) {
+      const rest = withoutSentText(this.inputValue(), sent)
+      if (rest !== null) this.inputValue.set(rest)
+      return
+    }
+    const rest = withoutSentText(this.drafts.load(caseId), sent)
+    if (rest !== null) this.drafts.save(caseId, rest)
+  }
+
+  /** How many times the stream said that a run ended: a dropped connection is not one. */
+  private runsEnded = 0
+
+  /** Set when the chat is destroyed: what is still on its way no longer concerns its composer. */
+  private gone = false
+
+  /**
+   * The stream says the run ended, with the event [eventId] (the agent finished, the case went idle or terminal): the
+   * messages written to that run, that the agent did not read, are given back to the composer. A dropped connection
+   * does not end a run, the pending messages stay until the stream tells, once it is back.
+   */
+  private onRunEnded(eventId: string): void {
+    this.runsEnded++
+    this.steeringRefused.update((refused) => {
+      if (!refused.has(this._activeCaseId())) return refused
+      const next = new Set(refused)
+      next.delete(this._activeCaseId())
+      return next
+    })
+    const before = new Set<string>()
+    for (const event of this.events()) {
+      if (event.id === eventId) break
+      before.add(event.id)
+    }
+    this.restoreSteeringMessages((id) => before.has(id))
+  }
+
+  /**
+   * Puts the messages the agent did not read back in the composer, in order, before what is being typed: the ones
+   * whose `after` event [seen] knows, see [SteeringMessage].
+   */
+  private restoreSteeringMessages(seen: (eventId: string) => boolean): void {
+    const texts = this.steering.release(seen)
+    if (texts.length > 0) this.inputValue.update((draft) => textBeforeDraft(texts, draft))
+  }
+
+  /**
+   * Takes a pending message back from the agent, and puts its text in the composer, before what is being typed. When
+   * the agent already has it, nothing changes: its message is about to come on the stream.
+   */
+  protected async takeBackSteering(id: string): Promise<void> {
+    const caseIdAtSend = this.caseId
+    const text = await this.steering.takeBack(caseIdAtSend, id, () => this.isRunning())
+    if (text === null) return
+    if (this.caseId !== caseIdAtSend || this.gone) {
+      // Another case is on display: the text goes to the draft of its own.
+      this.drafts.save(caseIdAtSend, textBeforeDraft([text], this.drafts.load(caseIdAtSend)))
+      return
+    }
+    this.inputValue.update((draft) => textBeforeDraft([text], draft))
+    afterNextRender(() => this.composerInput()?.nativeElement.focus(), { injector: this.injector })
+  }
+
   /** The agent resumes from the history: its tool calls and its summary of the work so far. */
   protected continueAfterLimit(): void {
     // An attachment send in flight is not running yet: posting now would send two messages.
@@ -2772,9 +2981,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           annotations.length > 0 && err instanceof HttpErrorResponse && err.status === 400
             ? (err.error as { message?: string } | null)?.message
             : undefined
-        this.sendError.set(
-          reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
-        )
+        this.sendError.set(reason ? `The message was not sent: ${reason}` : MESSAGE_NOT_SENT)
         console.error('[CaseChat] Failed to send message', err)
         if (!humanOnly) this.isRunning.set(false)
         return false

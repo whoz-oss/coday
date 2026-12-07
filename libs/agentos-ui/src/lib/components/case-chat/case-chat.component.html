@@ -233,12 +233,12 @@
                   [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT' || isTeammate(item.event.actor)"
                   [class.case-chat__turn--teammate]="isTeammate(item.event.actor)"
                   [class.case-chat__turn--ai]="item.event.actor.role === 'AGENT'"
-                  [class.case-chat__turn--team]="isTeamMessage(item.event)"
+                  [class.case-chat__turn--team]="hasTeamLook(item.event)"
                   [style.--teammate-hue]="authorHue(item.event.actor)"
                   [class.case-chat__turn--pending]="item.pending"
                 >
                   @if (item.isFirstInGroup) {
-                    @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
+                    @if (isTeammate(item.event.actor) || hasTeamLook(item.event)) {
                       <ng-container
                         *ngTemplateOutlet="
                           teammateAuthor;
@@ -369,7 +369,17 @@
                   </div>
                   <!-- Under the bubble, always visible: copy for every message, reload and the pencil for the user's own,
                        rewind for any user message while the case can be rewound. -->
-                  @if (!isEditingMessage(item.event) && hasMessageActions(item.event)) {
+                  @if (item.steering) {
+                    <!-- Not read by the agent yet: the one thing to do is take it back, into the composer. -->
+                    <div class="case-chat__message-actions case-chat__steering-actions">
+                      <ds-icon-button
+                        icon="edit"
+                        inputTrack="CaseChat-takeBackSteering"
+                        title="Take this message back and edit it, before the agent reads it"
+                        (action)="takeBackSteering(item.event.id)"
+                      />
+                    </div>
+                  } @else if (!isEditingMessage(item.event) && hasMessageActions(item.event)) {
                     <agentos-message-actions
                       class="case-chat__message-actions"
                       [text]="messageText(item)"
@@ -786,7 +796,9 @@
                   : roomChat()
                     ? 'Message the room — the invited agents listen; @mention one to get a reply'
                     : isRunning()
-                      ? 'Agent is working — use /btw to ask a side question'
+                      ? steerable()
+                        ? 'Message the agent, or use /btw'
+                        : 'Agent is working — use /btw to ask a side question'
                       : 'Reply…'
             "
             rows="1"
@@ -849,7 +861,7 @@
               @if (isRunning() && !isGuest()) {
                 <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
               }
-              @if (!isRunning() || roomChat()) {
+              @if (!isRunning() || roomChat() || steerable()) {
                 <ds-icon-button
                   icon="send"
                   variant="primary"

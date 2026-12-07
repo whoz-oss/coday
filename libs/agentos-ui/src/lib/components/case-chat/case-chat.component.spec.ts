@@ -1999,16 +1999,24 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['inputValue']()).toBe('')
     })
 
-    it('while the agent runs, any other text is not sent and stays in the composer', async () => {
+    it('while the agent runs, a text it cannot take now (a /command, a room with an addressed agent) is not sent', async () => {
       const ref = makeComponent()
       ref.instance['isRunning'].set(true)
-      ref.instance['inputValue'].set('please also fix the tests')
+      ref.instance['inputValue'].set('/fix the tests')
 
       await ref.instance['submit']()
 
       expect(http.post).not.toHaveBeenCalled()
       expect(sideApi.ask).not.toHaveBeenCalled()
-      expect(ref.instance['inputValue']()).toBe('please also fix the tests')
+      expect(ref.instance['inputValue']()).toBe('/fix the tests')
+
+      ref.instance['invitedAgents'].set([{ name: 'Architect' }])
+      ref.instance['inputValue'].set('@Architect please also fix the tests')
+
+      await ref.instance['submit']()
+
+      expect(http.post).not.toHaveBeenCalled()
+      expect(ref.instance['inputValue']()).toBe('@Architect please also fix the tests')
     })
 
     it('while the agent runs, a typed /effort command is not applied and nothing is sent', async () => {
@@ -2139,6 +2147,903 @@ describe('CaseChatComponent — submit with attachments', () => {
       a.instance['sideQuestions'].ask('c-1', 'q')
 
       expect(b.instance['sideQuestions'].visible()).toBe(false)
+    })
+  })
+
+  /**
+   * Writing to the agent while it works (#1785): rendered like the paste tests, the chat reading a fake event stream.
+   * The server's side (the steering-messages endpoints) is the mocked HttpClient.
+   */
+  describe('writing to the agent while it works (#1785)', () => {
+    type FakeSource = EventTarget & { close: jest.Mock; onerror: ((event: Event) => void) | null }
+    let originalEventSource: typeof EventSource
+    let source: FakeSource
+    let sideApi: { ask: jest.Mock }
+    let eventNumber: number
+    let steeringIds: number
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      // A stream per connection: the chat that moves to another case, or is reloaded, opens a new one.
+      globalThis.EventSource = jest.fn(
+        () => (source = Object.assign(new EventTarget(), { close: jest.fn(), onerror: null }))
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      sideApi = { ask: jest.fn().mockReturnValue(new Subject()) }
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: sideApi })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      eventNumber = 0
+      steeringIds = 0
+      // The server takes a message to the agent and gives it an id; any other post is a plain message.
+      http.post.mockImplementation((url: string) =>
+        of(url.endsWith('/steering-messages') ? { id: `s-${++steeringIds}` } : {})
+      )
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** The chat of the current user (u-me), rendered, on a case whose agent runs. */
+    function open(running = true): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-me' } as User)
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      if (running) emit('CaseStatusEvent', { status: 'RUNNING' })
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** One event of the stream, as the server sends it. */
+    function emit(type: string, fields: object = {}, id = `e-${++eventNumber}`): void {
+      source.dispatchEvent(
+        new MessageEvent('case-event', { data: JSON.stringify({ type, id, caseId: 'c-1', ...fields }) })
+      )
+    }
+
+    const userMessage = (id: string, text: string, startsAgentTurn = true): void =>
+      emit(
+        'MessageEvent',
+        {
+          actor: { id: 'u-me', role: 'USER', displayName: 'me' },
+          content: [{ type: 'Text', content: text }],
+          timestamp: '2026-01-01T00:00:00Z',
+          startsAgentTurn,
+        },
+        id
+      )
+
+    const agentMessage = (id: string, text: string): void =>
+      emit(
+        'MessageEvent',
+        {
+          actor: { id: 'a-1', role: 'AGENT', displayName: 'Agent' },
+          content: [{ type: 'Text', content: text }],
+          timestamp: '2026-01-01T00:00:00Z',
+          startsAgentTurn: false,
+        },
+        id
+      )
+
+    /** Types [text] in the composer and presses Enter. */
+    async function send(ref: ComponentRef<CaseChatComponent>, text: string): Promise<void> {
+      ref.instance['inputValue'].set(text)
+      await ref.instance['submit']()
+    }
+
+    /** Lets the effects run and the template follow, as a change detection of the application would. */
+    function settle(ref: ComponentRef<CaseChatComponent>): void {
+      TestBed.tick()
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    const steeringPosts = (): unknown[][] =>
+      http.post.mock.calls.filter(([url]: [string]) => url.endsWith('/steering-messages'))
+    const pendingIds = (ref: ComponentRef<CaseChatComponent>): string[] =>
+      ref.instance['steering'].messages().map((message: { id: string }) => message.id)
+    /** The messages and the streaming answer of the timeline, in order (the technical notices left out). */
+    const timelineIds = (ref: ComponentRef<CaseChatComponent>): string[] =>
+      ref.instance['timeline']()
+        .filter((item) => item.kind === 'message' || item.kind === 'streaming')
+        .map((item) => (item.kind === 'message' ? item.event.id : item.kind))
+    const pendingBubbles = (host: HTMLElement): HTMLElement[] =>
+      Array.from(host.querySelectorAll<HTMLElement>('.case-chat__turn--pending'))
+
+    describe('sending', () => {
+      it('sends plain text, empties the composer and shows it pending below the live answer, the run untouched', async () => {
+        const { ref, host } = open()
+        emit('TextChunkEvent', { chunk: 'Working on it' })
+
+        await send(ref, '  Also check the docs  ')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(http.post).toHaveBeenCalledTimes(1)
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/steering-messages', { content: 'Also check the docs' })
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(ref.instance['isRunning']()).toBe(true)
+        expect(ref.instance['streamingText']()).toBe('Working on it')
+        expect(timelineIds(ref)).toEqual(['streaming', 's-1'])
+        const turns = Array.from(host.querySelectorAll('.case-chat__turn'))
+        expect(turns[turns.length - 2]?.classList).toContain('case-chat__turn--streaming')
+        const pending = pendingBubbles(host)
+        expect(pending).toHaveLength(1)
+        expect(pending[0]).toBe(turns[turns.length - 1])
+        expect(pending[0]?.classList).toContain('case-chat__turn--user')
+        expect(pending[0]?.querySelector('.case-chat__role-label')?.textContent?.trim()).toBe('You')
+        expect(pending[0]?.querySelector('.case-chat__bubble')?.textContent?.trim()).toBe('Also check the docs')
+      })
+
+      it('keeps the messages in the order they were sent', async () => {
+        const { ref } = open()
+
+        await send(ref, 'first')
+        await send(ref, 'second')
+
+        expect(timelineIds(ref)).toEqual(['s-1', 's-2'])
+        expect(ref.instance['steering'].messages().map((message: { text: string }) => message.text)).toEqual([
+          'first',
+          'second',
+        ])
+      })
+
+      it('is done with the send button, shown next to Stop, and the composer says the agent can be written to', async () => {
+        const { ref, host } = open()
+        ref.instance['inputValue'].set('hello')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('ds-icon-button[title="Interrupt"]')).not.toBeNull()
+        expect(host.querySelector('ds-icon-button[icon="send"]')).not.toBeNull()
+        expect(ref.instance['canSendNow']).toBe(true)
+        expect(host.querySelector('textarea')?.getAttribute('placeholder')).toBe('Message the agent, or use /btw')
+
+        ref.instance['onSendClick']()
+        await Promise.resolve()
+
+        expect(steeringPosts()).toHaveLength(1)
+      })
+
+      it('has nothing to send for an empty composer', async () => {
+        const { ref } = open()
+        ref.instance['inputValue'].set('   ')
+
+        await ref.instance['submit']()
+
+        expect(ref.instance['canSendNow']).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+      })
+
+      it('sends once when Enter is pressed twice quickly', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        ref.instance['inputValue'].set('once')
+
+        const first = ref.instance['submit']()
+        const second = ref.instance['submit']()
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await Promise.all([first, second])
+
+        expect(http.post).toHaveBeenCalledTimes(1)
+        expect(pendingIds(ref)).toEqual(['s-1'])
+      })
+
+      it('leaves an idle case as it is: a plain message that starts a run', async () => {
+        const { ref } = open(false)
+
+        await send(ref, 'hello')
+
+        expect(http.post).toHaveBeenCalledTimes(1)
+        expect(http.post.mock.calls[0]![0]).toBe('/api/cases/c-1/messages')
+        expect(ref.instance['steering'].messages()).toEqual([])
+      })
+    })
+
+    describe('what stays as it is while the agent runs', () => {
+      it('keeps /btw a side question, and any other /command inert', async () => {
+        const { ref } = open()
+
+        await send(ref, '/btw how long?')
+        expect(sideApi.ask).toHaveBeenCalledWith('c-1', 'how long?')
+
+        await send(ref, '/something else')
+        expect(ref.instance['inputValue']()).toBe('/something else')
+        expect(ref.instance['canSendNow']).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+      })
+
+      it('does not send it with staged files, references, comments or an addressed agent', async () => {
+        const { ref } = open()
+        const check = async (): Promise<void> => {
+          ref.instance['inputValue'].set('text')
+          await ref.instance['submit']()
+          expect(ref.instance['canSendNow']).toBe(false)
+          expect(http.post).not.toHaveBeenCalled()
+          expect(ref.instance['inputValue']()).toBe('text')
+        }
+
+        ref.instance['referencedFiles'].set([{ scope: 'CASE', path: 'a.md', name: 'a.md' }] as never)
+        await check()
+        ref.instance['referencedFiles'].set([])
+
+        ref.instance['annotations'].set([{ id: 'n-1', eventId: 'm-1', quote: 'q', comment: 'c' }] as never)
+        await check()
+        ref.instance['annotations'].set([])
+
+        attachments(ref).addFiles([new File(['x'], 'report.pdf')])
+        await check()
+      })
+
+      it('does not send it in a team chat or a room, nor for a guest', async () => {
+        const { ref } = open()
+        shareCase(ref)
+        ref.instance['inputValue'].set('text')
+        expect(ref.instance['canSteer']).toBe(false)
+        expect(ref.instance['steerable']()).toBe(false)
+
+        const room = open().ref
+        room.instance['invitedAgents'].set([{ name: 'Architect' }])
+        room.instance['inputValue'].set('@Architect text')
+        expect(room.instance['canSteer']).toBe(false)
+
+        const guest = open().ref
+        guest.instance['memberDirectory'].set([{ id: 'u-me', guest: true } as MemberItem])
+        guest.instance['inputValue'].set('text')
+        expect(guest.instance['canSteer']).toBe(false)
+        expect(steeringPosts()).toHaveLength(0)
+      })
+
+      it('does not send it on a case that has ended or is gone', () => {
+        const { ref } = open()
+        ref.instance['inputValue'].set('text')
+        expect(ref.instance['canSteer']).toBe(true)
+
+        ref.instance['caseGone'].set(true)
+
+        expect(ref.instance['canSteer']).toBe(false)
+        expect(ref.instance['steerable']()).toBe(false)
+      })
+
+      it('does not send it while the run waits for a cost decision', async () => {
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: { providers: [CaseRunCostStateService] },
+          add: {
+            providers: [{ provide: CaseRunCostStateService, useValue: { paused: signal(true), bind: jest.fn() } }],
+          },
+        })
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        await send(ref, 'text')
+
+        expect(ref.instance['canSteer']).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+        expect(ref.instance['inputValue']()).toBe('text')
+      })
+
+      it('does not send it while a re-run is on its way', () => {
+        const { ref } = open()
+        ref.instance['inputValue'].set('text')
+        ref.instance['pendingRerun'].set({ targetId: 'm-1', text: 'again' })
+
+        expect(ref.instance['canSteer']).toBe(false)
+      })
+    })
+
+    describe('refused or failed', () => {
+      it.each([409, 403])('keeps the text and says the agent cannot take it now on a %s', async (status) => {
+        http.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status })))
+        const { ref, host } = open()
+
+        await send(ref, 'too late')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['inputValue']()).toBe('too late')
+        expect(ref.instance['steering'].messages()).toEqual([])
+        expect(host.querySelector('.case-chat__notice-bar[role="alert"]')?.textContent?.trim()).toBe(
+          "The agent can't take a message now. Send it when it has finished."
+        )
+        expect(ref.instance['isRunning']()).toBe(true)
+      })
+
+      it('keeps the text and shows the usual not-sent notice on any other failure', async () => {
+        http.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+        const { ref } = open()
+
+        await send(ref, 'lost?')
+
+        expect(ref.instance['inputValue']()).toBe('lost?')
+        expect(ref.instance['sendError']()).toBe('The message was not sent. Please try again.')
+        expect(ref.instance['steering'].messages()).toEqual([])
+      })
+
+      it('gives the composer back as it was before, until the run ends, after a refusal', async () => {
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })))
+        const { ref, host } = open()
+        const placeholder = (): string | null | undefined => host.querySelector('textarea')?.getAttribute('placeholder')
+        ref.changeDetectorRef.detectChanges()
+        expect(placeholder()).toBe('Message the agent, or use /btw')
+
+        await send(ref, 'refused')
+        ref.changeDetectorRef.detectChanges()
+
+        // The notice stays, the composer is the one of a run that takes no message.
+        expect(ref.instance['sendError']()).toBe("The agent can't take a message now. Send it when it has finished.")
+        expect(placeholder()).toBe('Agent is working — use /btw to ask a side question')
+        expect(host.querySelector('ds-icon-button[icon="send"]')).toBeNull()
+        expect(host.querySelector('ds-icon-button[title="Interrupt"]')).not.toBeNull()
+        expect(ref.instance['canSendNow']).toBe(false)
+        await ref.instance['submit']()
+        expect(steeringPosts()).toHaveLength(1)
+        expect(ref.instance['inputValue']()).toBe('refused')
+
+        // The next run takes messages again.
+        emit('AgentFinishedEvent')
+        emit('CaseStatusEvent', { status: 'RUNNING' })
+        ref.changeDetectorRef.detectChanges()
+        expect(placeholder()).toBe('Message the agent, or use /btw')
+        expect(host.querySelector('ds-icon-button[icon="send"]')).not.toBeNull()
+      })
+
+      it('does the same after a 403', async () => {
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 403 })))
+        const { ref } = open()
+
+        await send(ref, 'refused')
+
+        expect(ref.instance['steerable']()).toBe(false)
+      })
+
+      it('keeps the composer as it was after any other failure', async () => {
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+        const { ref } = open()
+
+        await send(ref, 'failed')
+
+        expect(ref.instance['steerable']()).toBe(true)
+      })
+    })
+
+    describe('what is typed while the request is on its way', () => {
+      it('removes only the text that was sent, and keeps what was typed after it', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        ref.instance['inputValue'].set('first thought')
+
+        const sending = ref.instance['submit']()
+        ref.instance['inputValue'].set('first thought and the next one')
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+
+        expect(ref.instance['inputValue']()).toBe('and the next one')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+      })
+
+      it('leaves a text that was edited meanwhile', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        ref.instance['inputValue'].set('first thought')
+
+        const sending = ref.instance['submit']()
+        ref.instance['inputValue'].set('something else')
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+
+        expect(ref.instance['inputValue']()).toBe('something else')
+      })
+    })
+
+    describe('when the agent reads the message', () => {
+      it('puts the real message in place of the pending one, stores the streamed text once and keeps what follows', async () => {
+        const { ref, host } = open()
+        emit('TextChunkEvent', { chunk: 'First part' })
+        await send(ref, 'change of plan')
+        ref.changeDetectorRef.detectChanges()
+        expect(pendingBubbles(host)).toHaveLength(1)
+
+        // The backend stores what was streamed, then the message it read.
+        agentMessage('a-1', 'First part')
+        expect(ref.instance['streamingText']()).toBe('')
+        userMessage('s-1', 'change of plan', false)
+        emit('TextChunkEvent', { chunk: 'Second part' })
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['steering'].messages()).toEqual([])
+        expect(timelineIds(ref)).toEqual(['a-1', 's-1', 'streaming'])
+        expect(pendingBubbles(host)).toHaveLength(0)
+        expect(host.textContent?.match(/First part/g)).toHaveLength(1)
+        expect(ref.instance['streamingText']()).toBe('Second part')
+        expect(ref.instance['isRunning']()).toBe(true)
+      })
+
+      it('shows the message read like the other messages of the user, with the buttons of a message to the team only', async () => {
+        const { ref, host } = open()
+        await send(ref, 'change of plan')
+        agentMessage('a-1', 'before')
+        userMessage('s-1', 'change of plan', false)
+        emit('AgentFinishedEvent')
+        settle(ref)
+        const message = ref.instance['events']().find((event) => event.id === 's-1') as CaseMessageEvent
+        const turn = Array.from(host.querySelectorAll('.case-chat__turn--user')).pop()!
+
+        // Looks: the plain "You" label and bubble, not the avatar and compact bubble of a message to a team.
+        expect(turn.classList).not.toContain('case-chat__turn--team')
+        expect(turn.querySelector('.case-chat__role-label')?.textContent?.trim()).toBe('You')
+        expect(turn.querySelector('.case-chat__teammate-author')).toBeNull()
+        // Actions: as for any message that starts no run (copy and delete), never a re-run, edit or rewind.
+        expect(ref.instance['hasMessageActions'](message)).toBe(true)
+        expect(ref.instance['canDeleteMessage'](message)).toBe(true)
+        expect(ref.instance['canEditMessage'](message)).toBe(false)
+        expect(ref.instance['canRewindMessage'](message)).toBe(false)
+      })
+
+      it('keeps the look of a message to the team in a room, and for the message of somebody else', async () => {
+        const { ref } = open()
+        const mine = { actor: { id: 'u-me', role: 'USER' }, startsAgentTurn: false } as CaseMessageEvent
+        const theirs = { actor: { id: 'u-you', role: 'USER' }, startsAgentTurn: false } as CaseMessageEvent
+        const ordinary = { actor: { id: 'u-me', role: 'USER' }, startsAgentTurn: true } as CaseMessageEvent
+
+        expect(ref.instance['hasTeamLook'](mine)).toBe(false)
+        expect(ref.instance['hasTeamLook'](theirs)).toBe(true)
+        expect(ref.instance['hasTeamLook'](ordinary)).toBe(false)
+        ref.instance['invitedAgents'].set([{ name: 'Architect' }])
+        expect(ref.instance['hasTeamLook'](mine)).toBe(true)
+      })
+
+      it('leaves nothing pending when the event came before the answer of the request', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref, host } = open()
+        ref.instance['inputValue'].set('quick one')
+
+        const sending = ref.instance['submit']()
+        userMessage('s-9', 'quick one', false)
+        answer.next({ id: 's-9' })
+        answer.complete()
+        await sending
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['steering'].messages()).toEqual([])
+        expect(pendingBubbles(host)).toHaveLength(0)
+        expect(timelineIds(ref)).toEqual(['s-9'])
+        expect(ref.instance['inputValue']()).toBe('')
+      })
+
+      it('no longer shows twice the text of an agent message stored in the middle of a run', () => {
+        const { ref } = open()
+        emit('TextChunkEvent', { chunk: 'Let me look at the image.' })
+        expect(ref.instance['streamingText']()).toBe('Let me look at the image.')
+
+        agentMessage('a-1', 'Let me look at the image.')
+        emit('TextChunkEvent', { chunk: 'It shows a chart.' })
+
+        expect(timelineIds(ref)).toEqual(['a-1', 'streaming'])
+        expect(ref.instance['streamingText']()).toBe('It shows a chart.')
+        expect(ref.instance['isRunning']()).toBe(true)
+      })
+    })
+
+    describe('taking a message back', () => {
+      it('offers the edit button alone on a pending bubble', async () => {
+        const { ref, host } = open()
+        await send(ref, 'think again')
+        ref.changeDetectorRef.detectChanges()
+
+        const bubble = pendingBubbles(host)[0]!
+        expect(bubble.querySelector('agentos-message-actions')).toBeNull()
+        const buttons = bubble.querySelectorAll('ds-icon-button')
+        expect(buttons).toHaveLength(1)
+        expect(buttons[0]?.getAttribute('icon')).toBe('edit')
+      })
+
+      it('puts the text back in the composer, before what is being typed, and removes the bubble', async () => {
+        const { ref, host } = open()
+        await send(ref, 'first')
+        await send(ref, 'second')
+        ref.instance['inputValue'].set('typing')
+
+        await ref.instance['takeBackSteering']('s-2')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(http.delete).toHaveBeenCalledWith('/api/cases/c-1/steering-messages/s-2')
+        expect(ref.instance['inputValue']()).toBe('second\n\ntyping')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        expect(pendingBubbles(host)).toHaveLength(1)
+      })
+
+      it('fills an empty composer with the text alone', async () => {
+        const { ref } = open()
+        await send(ref, 'only')
+
+        await ref.instance['takeBackSteering']('s-1')
+
+        expect(ref.instance['inputValue']()).toBe('only')
+      })
+
+      it('does nothing when the agent already has it: the 409 leaves the bubble, its event is coming', async () => {
+        http.delete.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })))
+        const { ref } = open()
+        await send(ref, 'too late')
+        ref.instance['inputValue'].set('typing')
+
+        await ref.instance['takeBackSteering']('s-1')
+
+        expect(ref.instance['inputValue']()).toBe('typing')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        expect(ref.instance['sendError']()).toBe('')
+        userMessage('s-1', 'too late', false)
+        expect(pendingIds(ref)).toEqual([])
+      })
+
+      it('asks the server once when the button is pressed twice', async () => {
+        const answer = new Subject<null>()
+        http.delete.mockReturnValue(answer)
+        const { ref } = open()
+        await send(ref, 'once')
+
+        const first = ref.instance['takeBackSteering']('s-1')
+        const second = ref.instance['takeBackSteering']('s-1')
+        answer.next(null)
+        answer.complete()
+        await Promise.all([first, second])
+
+        expect(http.delete).toHaveBeenCalledTimes(1)
+        expect(ref.instance['inputValue']()).toBe('once')
+      })
+    })
+
+    describe('when the run ends', () => {
+      const ends: Array<[string, () => void]> = [
+        ['the agent finishes', () => emit('AgentFinishedEvent')],
+        ['the case goes idle (Stop)', () => emit('CaseStatusEvent', { status: 'IDLE' })],
+      ]
+
+      it.each(ends)('gives the messages not read back to the composer, in order, before the draft: %s', (_, end) => {
+        const { ref, host } = open()
+        ref.instance['steering'].messages.set([
+          { id: 's-1', text: 'one', sentAt: '2026-01-01T00:00:00Z', after: null },
+          { id: 's-2', text: 'two', sentAt: '2026-01-01T00:00:01Z', after: null },
+        ])
+        ref.instance['inputValue'].set('draft')
+        ref.changeDetectorRef.detectChanges()
+        expect(pendingBubbles(host)).toHaveLength(2)
+
+        end()
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('one\n\ntwo\n\ndraft')
+        expect(ref.instance['steering'].messages()).toEqual([])
+        expect(pendingBubbles(host)).toHaveLength(0)
+        // Nothing is sent again.
+        expect(http.post).not.toHaveBeenCalled()
+      })
+
+      it('gives them back when the run ends in an error', fakeAsync(() => {
+        const { ref } = open()
+        ref.instance['steering'].messages.set([{ id: 's-1', text: 'one', sentAt: '2026-01-01T00:00:00Z', after: null }])
+
+        emit('CaseStatusEvent', { status: 'ERROR' })
+        tick(1000)
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('one')
+        expect(ref.instance['steering'].messages()).toEqual([])
+      }))
+
+      it('does not touch the composer when nothing is pending', () => {
+        const { ref } = open()
+        ref.instance['inputValue'].set('draft')
+
+        emit('AgentFinishedEvent')
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('draft')
+      })
+
+      it('gives the text back when the run ended while the request was on its way', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        ref.instance['inputValue'].set('too slow')
+
+        const sending = ref.instance['submit']()
+        emit('AgentFinishedEvent')
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('too slow')
+        expect(ref.instance['steering'].messages()).toEqual([])
+      })
+    })
+
+    describe('when the connection drops', () => {
+      const drop = (): void => source.onerror?.(new Event('error'))
+
+      it('keeps the pending message, then lets the replayed message of the agent remove it', async () => {
+        const { ref, host } = open()
+        await send(ref, 'still wanted')
+
+        drop()
+        settle(ref)
+
+        expect(ref.instance['isRunning']()).toBe(false)
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        expect(pendingBubbles(host)).toHaveLength(1)
+
+        // The browser reconnects: the stream replays the run, and the message the agent took meanwhile.
+        emit('CaseStatusEvent', { status: 'RUNNING' }, 'e-1')
+        userMessage('s-1', 'still wanted', false)
+        settle(ref)
+
+        expect(ref.instance['isRunning']()).toBe(true)
+        expect(pendingIds(ref)).toEqual([])
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(pendingBubbles(host)).toHaveLength(0)
+        expect(timelineIds(ref)).toEqual(['s-1'])
+      })
+
+      it('keeps the pending message, then gives it back when the replayed stream says the run ended', async () => {
+        const { ref } = open()
+        await send(ref, 'one')
+        ref.instance['inputValue'].set('draft')
+
+        drop()
+        settle(ref)
+        expect(ref.instance['inputValue']()).toBe('draft')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+
+        emit('CaseStatusEvent', { status: 'RUNNING' }, 'e-1')
+        emit('AgentFinishedEvent')
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('one\n\ndraft')
+        expect(pendingIds(ref)).toEqual([])
+        expect(steeringPosts()).toHaveLength(1)
+      })
+
+      it('keeps the message when the connection drops while the request is on its way', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref, host } = open()
+        ref.instance['inputValue'].set('on its way')
+
+        const sending = ref.instance['submit']()
+        drop()
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+        settle(ref)
+
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        expect(pendingBubbles(host)).toHaveLength(1)
+      })
+    })
+
+    describe('when the user leaves the case or reloads the page', () => {
+      /** The chat moves to another case, the way the shell does it: the draft is kept, then the new case opens. */
+      function switchTo(ref: ComponentRef<CaseChatComponent>, caseId: string): void {
+        ref.instance['drafts'].save(ref.instance['caseId'], ref.instance['inputValue']())
+        ref.instance['caseId'] = caseId
+        ref.instance['_activeCaseId'].set(caseId)
+        ref.instance['reinitialise']()
+      }
+
+      /** What the stream replays of the run the message was written to: its start, then the event the message follows. */
+      const replayRun = (): void => {
+        emit('CaseStatusEvent', { status: 'RUNNING' }, 'e-1')
+        emit('TextChunkEvent', { chunk: 'x' }, 'e-2')
+      }
+
+      /** A chat in the middle of a run, with the message 'keep me' written to the agent (id s-1, after event e-2). */
+      async function chatWithPendingMessage(): Promise<ComponentRef<CaseChatComponent>> {
+        const { ref } = open()
+        emit('TextChunkEvent', { chunk: 'x' }, 'e-2')
+        await send(ref, 'keep me')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        return ref
+      }
+
+      const ways: Array<[string, (ref: ComponentRef<CaseChatComponent>) => ComponentRef<CaseChatComponent>]> = [
+        [
+          'case change',
+          (ref) => {
+            switchTo(ref, 'c-2')
+            expect(pendingIds(ref)).toEqual([])
+            switchTo(ref, 'c-1')
+            return ref
+          },
+        ],
+        [
+          'reload',
+          (ref) => {
+            ref.destroy()
+            return open(false).ref
+          },
+        ],
+      ]
+
+      describe.each(ways)('%s', (_, leaveAndReturn) => {
+        it('shows the message again while the run goes on', async () => {
+          const ref = leaveAndReturn(await chatWithPendingMessage())
+          expect(pendingIds(ref)).toEqual(['s-1'])
+
+          replayRun()
+          settle(ref)
+
+          expect(pendingIds(ref)).toEqual(['s-1'])
+          expect(pendingBubbles(ref.location.nativeElement)).toHaveLength(1)
+          expect(ref.instance['inputValue']()).toBe('')
+          expect(ref.instance['isRunning']()).toBe(true)
+        })
+
+        it('removes it when the agent took it meanwhile, and never gives its text back', async () => {
+          const ref = leaveAndReturn(await chatWithPendingMessage())
+
+          replayRun()
+          userMessage('s-1', 'keep me', false)
+          emit('AgentFinishedEvent', {}, 'e-4')
+          settle(ref)
+
+          expect(pendingIds(ref)).toEqual([])
+          expect(ref.instance['inputValue']()).toBe('')
+          expect(timelineIds(ref)).toEqual(['s-1'])
+        })
+
+        it('gives its text back once when the run was stopped meanwhile', async () => {
+          const ref = leaveAndReturn(await chatWithPendingMessage())
+
+          replayRun()
+          emit('CaseStatusEvent', { status: 'IDLE' }, 'e-3')
+          settle(ref)
+          expect(pendingIds(ref)).toEqual([])
+          expect(ref.instance['inputValue']()).toBe('keep me')
+
+          emit('AgentFinishedEvent', {}, 'e-4')
+          settle(ref)
+          expect(ref.instance['inputValue']()).toBe('keep me')
+          expect(steeringPosts()).toHaveLength(1)
+        })
+
+        it('does not give it back for the end of an earlier run in the replayed history, but for the end of its run', async () => {
+          const ref = leaveAndReturn(await chatWithPendingMessage())
+
+          emit('CaseStatusEvent', { status: 'RUNNING' }, 'o-1')
+          emit('AgentFinishedEvent', {}, 'o-2')
+          emit('CaseStatusEvent', { status: 'IDLE' }, 'o-3')
+          replayRun()
+          settle(ref)
+
+          expect(pendingIds(ref)).toEqual(['s-1'])
+          expect(ref.instance['inputValue']()).toBe('')
+
+          emit('AgentFinishedEvent', {}, 'e-3')
+          settle(ref)
+          expect(pendingIds(ref)).toEqual([])
+          expect(ref.instance['inputValue']()).toBe('keep me')
+        })
+
+        it('puts the text before what was typed meanwhile in that case', async () => {
+          const ref = await chatWithPendingMessage()
+          ref.instance['inputValue'].set('a draft')
+          const back = leaveAndReturn(ref)
+          expect(back.instance['inputValue']()).toBe('a draft')
+
+          replayRun()
+          emit('AgentFinishedEvent', {}, 'e-3')
+          settle(back)
+
+          expect(back.instance['inputValue']()).toBe('keep me\n\na draft')
+        })
+      })
+
+      it('keeps the messages of two cases apart', async () => {
+        const ref = await chatWithPendingMessage()
+        switchTo(ref, 'c-2')
+        emit('CaseStatusEvent', { status: 'RUNNING' }, 'x-1')
+        await send(ref, 'for the second')
+        expect(pendingIds(ref)).toEqual(['s-2'])
+
+        switchTo(ref, 'c-1')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        replayRun()
+        emit('AgentFinishedEvent', {}, 'e-3')
+        settle(ref)
+        expect(ref.instance['inputValue']()).toBe('keep me')
+
+        switchTo(ref, 'c-2')
+        expect(ref.instance['inputValue']()).toBe('')
+        expect(pendingIds(ref)).toEqual(['s-2'])
+        await ref.instance['takeBackSteering']('s-2')
+        expect(ref.instance['inputValue']()).toBe('for the second')
+        expect(http.delete).toHaveBeenCalledWith('/api/cases/c-2/steering-messages/s-2')
+      })
+
+      it('keeps the message whose request was answered after the case changed, and not as a draft too', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        emit('TextChunkEvent', { chunk: 'x' }, 'e-2')
+        ref.instance['inputValue'].set('keep me')
+        const sending = ref.instance['submit']()
+
+        switchTo(ref, 'c-2')
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+        expect(pendingIds(ref)).toEqual([])
+
+        switchTo(ref, 'c-1')
+        expect(pendingIds(ref)).toEqual(['s-1'])
+        expect(ref.instance['inputValue']()).toBe('')
+      })
+
+      it('keeps the message whose request was answered after the chat went, and not as a draft too', async () => {
+        const answer = new Subject<{ id: string }>()
+        http.post.mockReturnValue(answer)
+        const { ref } = open()
+        ref.instance['inputValue'].set('keep me')
+        const sending = ref.instance['submit']()
+
+        ref.destroy()
+        answer.next({ id: 's-1' })
+        answer.complete()
+        await sending
+
+        const back = open(false).ref
+        expect(pendingIds(back)).toEqual(['s-1'])
+        expect(back.instance['inputValue']()).toBe('')
+      })
+
+      it('puts the text of a message taken back after the case changed in the draft of its case', async () => {
+        const answer = new Subject<null>()
+        http.delete.mockReturnValue(answer)
+        const ref = await chatWithPendingMessage()
+
+        const taking = ref.instance['takeBackSteering']('s-1')
+        switchTo(ref, 'c-2')
+        answer.next(null)
+        answer.complete()
+        await taking
+        expect(ref.instance['inputValue']()).toBe('')
+
+        switchTo(ref, 'c-1')
+        expect(pendingIds(ref)).toEqual([])
+        expect(ref.instance['inputValue']()).toBe('keep me')
+      })
     })
   })
 

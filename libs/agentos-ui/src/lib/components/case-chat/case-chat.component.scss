@@ -796,6 +796,13 @@
     flex: none;
   }
 
+  // The one button under a message the agent has not read yet: placed like the actions of a message.
+  &__steering-actions {
+    display: flex;
+    align-items: center;
+    padding-right: 8px;
+  }
+
   // Why a re-run was refused, under the message it concerns.
   &__rerun-error {
     margin: 0;
