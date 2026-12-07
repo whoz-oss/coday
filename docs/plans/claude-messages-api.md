@@ -10,8 +10,10 @@ instead of `/v1/chat/completions`. Messages, tools, images, cost, caching, Stop 
 addition, the thinking of a model is sent back to it with the results of its tool calls, in the run and in the
 next turns.
 
-Why: chat completions cannot carry the thinking, and the Responses API ignores the cache markers (see
-`openai-responses-api.md`). Without its thinking, the next turn of a Claude conversation rewrites most of its cache.
+Why: AgentOS does not send the thinking back on chat completions, so the model starts again from nothing at each step,
+and on the Responses API Requesty ignores the cache markers and has no 1 hour cache (see `openai-responses-api.md`).
+Thinking that was sent once must be sent every time: dropping it in the next turn breaks the cached prefix, hence
+`ToolRequestEvent.roundReasoning`.
 
 ## Which API is used
 
@@ -32,6 +34,10 @@ The default pattern is `(?i)claude|anthropic`, which also covers the policies na
   Haiku 15,119 / 250 vs 8,309 / 6,335, Sonnet 14,613 / 174 vs 8,309 / 6,327, Opus 14,633 / 224 vs 8,306 / 6,416.
   That Opus call cost $0.0041 kept, $0.0338 removed.
 - Both cache durations work, 5 minutes and 1 hour.
+- Recorded thinking is accepted after the effort changed or was switched off, and so is a history whose thinking was
+  removed, in the same turn and in the next (Haiku, Sonnet, Opus).
+- The default `max_tokens` of 64,000 is no problem near the limit: 960,000 tokens of prompt on a window of 1,000,000 were
+  accepted (Haiku).
 - `thinking: disabled` is honoured by Haiku only. `temperature` is accepted but seems ignored.
 - Efforts low, medium, high, xhigh and max are all accepted. A signature with an empty text is enough to send a
   thinking block back, so `display: omitted` is asked: it is never shown.
