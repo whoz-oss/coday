@@ -20,6 +20,8 @@ export * from './case-membership-controller.service'
 import { CaseMembershipControllerService } from './case-membership-controller.service'
 export * from './case-side-question-controller.service'
 import { CaseSideQuestionControllerService } from './case-side-question-controller.service'
+export * from './case-steering-controller.service'
+import { CaseSteeringControllerService } from './case-steering-controller.service'
 export * from './case-workspace-controller.service'
 import { CaseWorkspaceControllerService } from './case-workspace-controller.service'
 export * from './config-change-controller.service'
@@ -96,6 +98,7 @@ export const APIS = [
   CaseEventRestControllerService,
   CaseMembershipControllerService,
   CaseSideQuestionControllerService,
+  CaseSteeringControllerService,
   CaseWorkspaceControllerService,
   ConfigChangeControllerService,
   ConfigFileControllerService,

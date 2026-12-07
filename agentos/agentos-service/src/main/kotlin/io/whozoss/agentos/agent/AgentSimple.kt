@@ -88,6 +88,11 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * [MAX_IMAGE_CONTINUATIONS] such restarts happen per run; past it, a tool with images behaves as before and
  * its images are only attached from the next user turn on.
  *
+ * The user of the run can send it messages while it works ([steeringInbox], issue #1785). After a streamed call that
+ * ends because the tools of a round are done (see [io.whozoss.agentos.chat.UsageTrackingChatModel]), or because the
+ * model ended its answer, the messages that wait are recorded after the text so far, and the run goes on with a
+ * conversation rebuilt from the events, exactly as a later turn will replay it.
+ *
  * This is simpler but gives less control over the orchestration loop
  * compared to AgentAdvanced.
  *
@@ -125,6 +130,11 @@ class AgentSimple(
      * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
      */
     private val exposeProviderResponseBody: Boolean = true,
+    /**
+     * Where the user of the run leaves messages for the agent while it works (issue #1785). Null: the agent takes
+     * none. See [takeSteering].
+     */
+    private val steeringInbox: SteeringInbox? = null,
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -240,7 +250,10 @@ class AgentSimple(
                             llmTurnIndex,
                         )
 
-                    if (!outcome.imagesProduced) {
+                    // Messages the user sent meanwhile. A run is only over once its inbox is closed empty.
+                    val steering = takeSteering(finishing = !outcome.imagesProduced, shouldContinue)
+
+                    if (!outcome.imagesProduced && steering.isEmpty()) {
                         // Strip any conversation tags the LLM may have hallucinated in its response.
                         // TextChunkEvents are left as-is (tags split across chunks are harmless noise
                         // in the stream and render invisibly in markdown). Only the stored MessageEvent
@@ -250,11 +263,15 @@ class AgentSimple(
                         break
                     }
 
-                    // A tool produced images: the call was cut short so that the next one is built with them.
-                    // What the model said before calling the tool becomes a message of its own. When the tool
-                    // requests carry exactly that text ([ToolCallRounds]), the message follows the tool exchange, as
-                    // in the case log, and the replay leaves it out (see convertEventsToMessages). Otherwise it is
-                    // placed before the exchange, so that the rebuilt history does not end on an assistant message.
+                    // The call was cut short so that the next one is built with what it left: the images a tool
+                    // produced, or the messages of the user ([steering]). What the stream completed early can leave
+                    // tool events in the channel.
+                    drainToolEvents(toolEventChannel, iterationEvents)
+                    // What the model said becomes a message of its own. When the tool requests carry exactly that text
+                    // ([ToolCallRounds]), the message follows the tool exchange, as in the case log, and the replay
+                    // leaves it out (see convertEventsToMessages). Otherwise it is placed before the exchange, so that
+                    // the rebuilt history does not end on an assistant message. With messages of the user it always
+                    // follows the exchange, as in the log: the history ends on their messages anyway.
                     val partialText = outcome.content.stripConversationTags()
                     val partialMessage =
                         partialText.takeIf { it.isNotEmpty() }?.let { agentMessage(namespaceId, caseId, it) }
@@ -264,11 +281,15 @@ class AgentSimple(
                         requests.isNotEmpty() &&
                             requests.all { it.roundId != null } &&
                             requests.mapNotNull { it.roundText }.joinToString("") == partialText
+                    // Emitted now, so that they come after everything the agent did before: their timestamp is not
+                    // the one of the request, and the log keeps the order the model saw.
+                    val steeringMessages =
+                        steering.map { message -> steeringMessage(namespaceId, caseId, message).also { emit(it) } }
                     runEvents +=
-                        if (replayLeavesPartialOut) {
-                            iterationEvents + listOfNotNull(partialMessage)
-                        } else {
-                            listOfNotNull(partialMessage) + iterationEvents
+                        when {
+                            steering.isNotEmpty() -> iterationEvents + listOfNotNull(partialMessage) + steeringMessages
+                            replayLeavesPartialOut -> iterationEvents + listOfNotNull(partialMessage)
+                            else -> listOfNotNull(partialMessage) + iterationEvents
                         }
 
                     emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
@@ -339,6 +360,42 @@ class AgentSimple(
         val imagesProduced: Boolean,
     )
 
+    /**
+     * A message the user sent while the run was going. It belongs to the running turn, not to a turn of its own
+     * (`startsAgentTurn = false`): the orchestration, the owner, the session context and the notifications of the
+     * turn rely on the message that started it. It keeps the id the client was given.
+     */
+    private fun steeringMessage(
+        namespaceId: UUID,
+        caseId: UUID,
+        message: SteeringMessage,
+    ) = MessageEvent(
+        metadata = EntityMetadata(id = message.id),
+        namespaceId = namespaceId,
+        caseId = caseId,
+        actor = message.actor,
+        content = message.content,
+        startsAgentTurn = false,
+    )
+
+    /**
+     * The messages waiting in the [steeringInbox], once a streamed call is over and the run is going on. [finishing]
+     * says that the run ends if nothing waits: the inbox is then closed in the same atomic step as the last look, so
+     * that a message is never accepted and forgotten. Nothing is taken after a stop.
+     */
+    private fun takeSteering(
+        finishing: Boolean,
+        shouldContinue: () -> Boolean,
+    ): List<SteeringMessage> {
+        var taken = emptyList<SteeringMessage>()
+        if (steeringInbox != null && shouldContinue()) {
+            do {
+                taken = steeringInbox.takeAll()
+            } while (taken.isEmpty() && finishing && !steeringInbox.closeIfEmpty())
+        }
+        return taken
+    }
+
     private fun agentMessage(
         namespaceId: UUID,
         caseId: UUID,
@@ -397,10 +454,16 @@ class AgentSimple(
             val prompt = chatClient.prompt(Prompt(messages))
 
             // Add tool callbacks if available. The tool context makes Spring AI hand each callback the model
-            // response that requested it (see ToolCallRounds); no tool reads it.
+            // response that requested it (see ToolCallRounds); no tool reads it. It also hands the steering inbox
+            // to the usage tracking model, which ends the call after the tools of a round when a message waits.
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
-                    prompt.toolCallbacks(toolCallbacks).toolContext(mapOf(ToolCallRounds.TOOL_CONTEXT_KEY to name))
+                    prompt.toolCallbacks(toolCallbacks).toolContext(
+                        listOfNotNull(
+                            ToolCallRounds.TOOL_CONTEXT_KEY to name,
+                            steeringInbox?.let { SteeringInbox.TOOL_CONTEXT_KEY to it },
+                        ).toMap(),
+                    )
                 } else {
                     prompt
                 }

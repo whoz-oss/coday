@@ -4,7 +4,9 @@ import io.whozoss.agentos.agent.AdvancedExecutionNotSupportedException
 import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentService
+import io.whozoss.agentos.agent.AgentSimple
 import io.whozoss.agentos.agent.DefaultAgentResolver
+import io.whozoss.agentos.agent.SteeringInbox
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
@@ -153,6 +155,8 @@ class CaseServiceImpl(
      * without it notifies nobody. Last, so that no positional construction of the service breaks.
      */
     private val caseEventNotifier: CaseEventNotifier? = null,
+    /** Where the user of a running [AgentSimple] leaves messages for it (issue #1785). */
+    private val steeringInboxes: SteeringInboxes = SteeringInboxes(),
 ) : CaseService,
     SubCaseManager {
     /**
@@ -1096,6 +1100,8 @@ class CaseServiceImpl(
         val usageAccumulator = if (usageConfig.enabled) UsageAccumulator() else null
         // One read for the per-case overrides (reasoning effort, model), fresh at every agent run.
         val storedCase = findById(caseId)
+        // Made for every run since the agent is not resolved yet; reachable only when it is an AgentSimple (below).
+        val steeringInbox = SteeringInbox(userId)
         val context =
             AgentExecutionContext(
                 namespaceId = runtime.namespaceId,
@@ -1112,6 +1118,7 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
+                steeringInbox = steeringInbox,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
@@ -1141,6 +1148,8 @@ class CaseServiceImpl(
         var outcome = UsageOutcome.COMPLETED
         val costRegistration = usageAccumulator?.let { runCostService?.register(caseId, it) }
         try {
+            // Only an AgentSimple takes messages while it runs; the others never read the inbox.
+            if (agent is AgentSimple) steeringInboxes.register(caseId, steeringInbox)
             if (shouldEmitRunningEvent(events)) {
                 val runningEvent =
                     AgentRunningEvent(
@@ -1220,6 +1229,7 @@ class CaseServiceImpl(
             currentCoroutineContext().ensureActive()
             throw e
         } finally {
+            steeringInboxes.release(caseId, steeringInbox)
             if (usageAccumulator?.failed == true) {
                 outcome = UsageOutcome.FAILED
             } else if (outcome == UsageOutcome.COMPLETED && costRegistration?.isStopped() == true) {
