@@ -820,6 +820,7 @@
                 [effort]="activeCase()?.reasoningEffort ?? null"
                 [disabled]="isTerminal() || settingsAwaitAgent()"
                 [disabledHint]="settingsHint()"
+                [effective]="effectiveSettings()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />

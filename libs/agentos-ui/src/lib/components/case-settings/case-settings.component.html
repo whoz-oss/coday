@@ -62,6 +62,16 @@
     (keyup)="onChipKeyup($event)"
   >
     <span class="material-icons case-settings__chip-icon" aria-hidden="true">psychology</span>
-    <span class="case-settings__chip-value">{{ chipText() }}</span>
+    <span class="case-settings__chip-value">
+      @if (view().effort; as effortPart) {
+        <span class="case-settings__chip-part" [class.case-settings__chip-part--inherited]="effortPart.inherited">{{
+          effortPart.text
+        }}</span>
+        <span class="case-settings__chip-separator">{{ ' · ' }}</span>
+      }
+      <span class="case-settings__chip-part" [class.case-settings__chip-part--inherited]="view().model.inherited">{{
+        view().model.text
+      }}</span>
+    </span>
   </button>
 </span>

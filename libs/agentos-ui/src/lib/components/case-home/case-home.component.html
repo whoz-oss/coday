@@ -143,6 +143,7 @@
                 [model]="modelName()"
                 [effort]="reasoningEffort()"
                 [disabled]="!canChangeSettings()"
+                [effective]="effectiveSettings()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />

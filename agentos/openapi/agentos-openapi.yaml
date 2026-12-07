@@ -3423,6 +3423,40 @@ paths:
           description: No Content
       tags:
       - namespace-controller
+  /api/namespaces/{namespaceId}/effective-settings:
+    get:
+      operationId: getNamespaceEffectiveSettings
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: agentName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: modelName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: reasoningEffort
+        required: false
+        schema:
+          $ref: "#/components/schemas/ReasoningEffort"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EffectiveSettings"
+          description: OK
+      tags:
+      - namespace-effective-settings-controller
   /api/namespaces/{namespaceId}/files:
     delete:
       description: "DELETE /api/namespaces/{namespaceId}/files — delete a file from\
@@ -7068,6 +7102,33 @@ components:
       - outputTokens
       - totalTokens
       - unknownCostCount
+    EffectiveSettings:
+      type: object
+      description: The settings the next message runs with; every field is null when
+        it does not resolve.
+      properties:
+        agentName:
+          type: string
+          description: The agent that answers.
+        apiModelName:
+          type: string
+          description: The API name of the model; null when no model resolves.
+        effortApplies:
+          type: boolean
+          description: "False when the provider takes no reasoning effort (Anthropic,\
+            \ Gemini)."
+        modelAlias:
+          type: string
+          description: "The alias of the model, when it has one."
+        reasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: The level the provider receives; null when none is sent.
+        requestedReasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: "The level asked, the case's else the model's; null for the\
+            \ provider default."
+      required:
+      - effortApplies
     EnrichmentPhaseTrace:
       type: object
       properties:

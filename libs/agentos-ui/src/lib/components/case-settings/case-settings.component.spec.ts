@@ -183,6 +183,73 @@ describe('CaseSettingsComponent', () => {
     })
   })
 
+  describe('the effective settings', () => {
+    const EFFECTIVE = {
+      agentName: 'Archay',
+      modelAlias: 'BIG',
+      apiModelName: 'claude-opus-4-5',
+      reasoningEffort: undefined,
+      requestedReasoningEffort: undefined,
+      effortApplies: true,
+    }
+    const parts = (host: HTMLElement): HTMLElement[] =>
+      Array.from(host.querySelectorAll<HTMLElement>('.case-settings__chip-part'))
+    const inheritedFlags = (host: HTMLElement): boolean[] =>
+      parts(host).map((part) => part.classList.contains('case-settings__chip-part--inherited'))
+
+    function renderEffective(
+      inputs: Parameters<typeof render>[0] = {},
+      effective: typeof EFFECTIVE | { effortApplies: boolean } | null = EFFECTIVE
+    ): Rendered {
+      const rendered = render(inputs)
+      rendered.ref.setInput('effective', effective)
+      rendered.settle()
+      return rendered
+    }
+
+    it('shows the real model and `auto` instead of the agent default, both marked inherited', () => {
+      const { host } = renderEffective()
+
+      expect(chipText(host)).toBe('auto · claude-opus-4-5')
+      expect(inheritedFlags(host)).toEqual([true, true])
+      expect(chip(host).getAttribute('aria-label')).toContain(chipText(host))
+      expect(chip(host).title).toContain('Archay')
+      expect(chip(host).title).toContain('BIG')
+    })
+
+    it('shows a chosen effort and a chosen model as chosen', () => {
+      const { host } = renderEffective({ model: 'BIG', effort: ReasoningEffort.HIGH })
+
+      expect(chipText(host)).toBe('high · claude-opus-4-5')
+      expect(inheritedFlags(host)).toEqual([false, false])
+    })
+
+    it('leaves the effort and its separator out when the model takes none, and greys out the slider for Default', () => {
+      const { host, settle } = renderEffective({}, { ...EFFECTIVE, effortApplies: false })
+
+      expect(chipText(host)).toBe('claude-opus-4-5')
+      expect(parts(host)).toHaveLength(1)
+
+      chip(host).click()
+      settle()
+
+      expect(slider(host).getAttribute('aria-disabled')).toBe('true')
+    })
+
+    it('keeps the hint of a disabled chip as its tooltip', () => {
+      const { host } = renderEffective({ disabled: true, disabledHint: 'Address an agent with @' })
+
+      expect(chip(host).title).toBe('Address an agent with @')
+    })
+
+    it('keeps the display of the case while nothing is resolved', () => {
+      const { host } = renderEffective({}, null)
+
+      expect(chipText(host)).toBe('default · agent default')
+      expect(chip(host).title).toContain('Reasoning effort and AI model of this case')
+    })
+  })
+
   describe('the popover', () => {
     it('opens on a click, with aria-expanded and aria-controls pointing at the dialog while open only', () => {
       const rendered = render()
@@ -203,17 +270,20 @@ describe('CaseSettingsComponent', () => {
       expect(chip(rendered.host).hasAttribute('aria-controls')).toBe(false)
     })
 
-    it.each(['ArrowDown', 'Enter', ' '])('opens on %j without a click, and moves the focus to the search field', (name) => {
-      const rendered = render()
-      chip(rendered.host).focus()
+    it.each(['ArrowDown', 'Enter', ' '])(
+      'opens on %j without a click, and moves the focus to the search field',
+      (name) => {
+        const rendered = render()
+        chip(rendered.host).focus()
 
-      const event = keydown(chip(rendered.host), name)
-      rendered.settle()
+        const event = keydown(chip(rendered.host), name)
+        rendered.settle()
 
-      expect(event.defaultPrevented).toBe(true)
-      expect(popover(rendered.host)).not.toBeNull()
-      expect(document.activeElement).toBe(search(rendered.host))
-    })
+        expect(event.defaultPrevented).toBe(true)
+        expect(popover(rendered.host)).not.toBeNull()
+        expect(document.activeElement).toBe(search(rendered.host))
+      }
+    )
 
     it('moves the focus to the search field when opened by a click', () => {
       const rendered = render()

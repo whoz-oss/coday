@@ -9,10 +9,11 @@ import {
   input,
   model,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
+import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import {
   ActorRoleEnum,
@@ -25,6 +26,7 @@ import {
   ExchangeFileEntryScopeEnum,
   MemberItem,
   MessageEvent as CaseMessageEvent,
+  NamespaceEffectiveSettingsControllerService,
   QuestionEvent,
   QuestionEventQuestionTypeEnum,
   ReasoningEffort,
@@ -42,6 +44,11 @@ import { CaseMemberStateService } from '../../services/case-member-state.service
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import {
+  EFFECTIVE_SETTINGS_DEBOUNCE_MS,
+  EffectiveSettingsQuery,
+  EffectiveSettingsStateService,
+} from '../../services/effective-settings-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
@@ -198,6 +205,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   let showUsage: WritableSignal<boolean>
   let setShowUsage: jest.Mock
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
+  /** The query the chat asked the effective settings to follow: the stand-in keeps it for the tests to read. */
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -287,6 +296,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
         { provide: AiModelStateService, useValue: aiModels },
+        {
+          provide: EffectiveSettingsStateService,
+          useValue: {
+            follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+              effectiveQuery = query
+              return signal(null)
+            }),
+          },
+        },
         { provide: CaseMemberStateService, useValue: memberState },
         {
           provide: VoiceMessageControllerService,
@@ -2418,6 +2436,241 @@ describe('CaseChatComponent — submit with attachments', () => {
       } finally {
         ref.destroy()
       }
+    })
+  })
+
+  describe('model and effort of the next message', () => {
+    const loadCase = (extra: Partial<Case> = {}): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', ...extra } as Case])
+    }
+    const selected = (id: string, agentName: string) =>
+      ({
+        id,
+        type: 'AgentSelectedEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T00:00:00Z',
+        agentId: `agent-${agentName}`,
+        agentName,
+      }) as unknown as import('@whoz-oss/agentos-api-client').CaseEvent
+
+    it('asks nothing while the case is not in the loaded list', () => {
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toBeNull()
+      ref.destroy()
+    })
+
+    it('asks for the namespace default agent in a new case, with the choices of the case', () => {
+      loadCase({ modelName: 'BIG', reasoningEffort: ReasoningEffort.HIGH })
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: 'BIG',
+        reasoningEffort: ReasoningEffort.HIGH,
+      })
+      ref.destroy()
+    })
+
+    it('sends no model nor effort when the case chose none', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: null,
+        reasoningEffort: null,
+      })
+      ref.destroy()
+    })
+
+    it('follows the agent of the last agent selection of the conversation', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      ref.instance['events'].set([selected('s-1', 'Archay'), selected('s-2', 'Sway')])
+
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows an agent typed with a leading @mention before the last selection', () => {
+      loadCase()
+      const ref = makeComponent()
+      ref.instance['events'].set([selected('s-1', 'Sway')])
+
+      ref.instance['inputValue'].set('@Archay hello')
+      expect(effectiveQuery()?.agentName).toBe('Archay')
+
+      ref.instance['inputValue'].set('hello @Archay')
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows the case when its model or effort change', () => {
+      loadCase()
+      const ref = makeComponent()
+      expect(effectiveQuery()?.modelName).toBeNull()
+
+      loadCase({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+      expect(effectiveQuery()).toEqual(
+        expect.objectContaining({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+      )
+      ref.destroy()
+    })
+
+    describe('as rendered, with the real state service', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** The server answers per agent and model: the API model name says which query it was resolved for. */
+      const answerFor = (_ns: string, agent?: string, model?: string) =>
+        of({
+          agentName: agent ?? 'Archay',
+          apiModelName: `${agent ?? 'default-agent'}/${model ?? 'own-model'}`,
+          effortApplies: true,
+        })
+
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, {
+          useValue: { getNamespaceEffectiveSettings: jest.fn().mockImplementation(answerFor) },
+        })
+        TestBed.overrideProvider(EffectiveSettingsStateService, {
+          useFactory: () => new EffectiveSettingsStateService(),
+        })
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        TestBed.inject(CaseStateService).cases.set([
+          { id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case,
+          { id: 'c-2', namespaceId: 'ns-1', status: 'IDLE', modelName: 'SMALL' } as Case,
+        ])
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      const text = (chip: HTMLButtonElement): string =>
+        chip.querySelector('.case-settings__chip-value')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      const settle = (ref: ComponentRef<CaseChatComponent>): void => {
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        ref.changeDetectorRef.detectChanges()
+      }
+
+      it('never shows the model of the previous agent when a typed @mention changes', fakeAsync(() => {
+        const { ref, chip } = render()
+        ref.instance['inputValue'].set('@Archay hi')
+        settle(ref)
+        expect(text(chip())).toBe('auto · Archay/own-model')
+
+        ref.instance['inputValue'].set('@Sway hi')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(text(chip())).toBe('default · agent default')
+        expect(chip().title).not.toContain('Archay/own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · Sway/own-model')
+        ref.destroy()
+      }))
+
+      it('never shows the settings of the previous case, with another model, when the case switches', fakeAsync(() => {
+        const { ref, chip } = render()
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/own-model')
+
+        ref.instance['_activeCaseId'].set('c-2')
+        ref.changeDetectorRef.detectChanges()
+
+        // The new case chose SMALL: until its answer, the chip says so, with no model name of the other case.
+        expect(text(chip())).toBe('default · SMALL')
+        expect(chip().title).not.toContain('own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/SMALL')
+        ref.destroy()
+      }))
+    })
+
+    describe('in a shared case', () => {
+      const members = (guest = false): MemberItem[] => [
+        { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+        { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ]
+      const sharedChat = (guest = false): ComponentRef<CaseChatComponent> => {
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(guest))
+        shareCase(ref, 2)
+        return ref
+      }
+
+      it('asks nothing while no agent is addressed', () => {
+        const ref = sharedChat()
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
+
+      it('asks for the agent addressed, ignoring the last selection', () => {
+        const ref = sharedChat()
+        ref.instance['events'].set([selected('s-1', 'Archay')])
+
+        ref.instance['inputValue'].set('@code')
+        ref.instance['onAgentSelected']({ name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig)
+
+        expect(effectiveQuery()?.agentName).toBe('code-review')
+        ref.destroy()
+      })
+
+      it('asks nothing for a guest, who addresses no agent', () => {
+        const ref = sharedChat(true)
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
     })
   })
 
