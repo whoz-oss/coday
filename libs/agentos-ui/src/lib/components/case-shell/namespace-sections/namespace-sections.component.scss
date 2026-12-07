@@ -246,6 +246,11 @@
     display: none;
   }
 
+  &__header:hover &__new,
+  &__header:focus-within &__new {
+    opacity: 1;
+  }
+
   &__action {
     width: 24px;
     height: 24px;
@@ -276,7 +281,9 @@
     }
   }
 
-  // New case: always visible, filled, so that it reads as the main action of the section.
+  // New case: shown on hover and keyboard focus of the header, like star and settings, but in its own place outside
+  // their group, filled so that it reads as the main action of the section. It is only transparent at rest (not
+  // display: none): it stays in the Tab order, and it keeps its width, so showing it moves nothing in the header.
   &__new {
     width: 24px;
     height: 24px;
@@ -290,7 +297,10 @@
     background: var(--color-accent);
     color: var(--color-text-inverse, #ffffff);
     cursor: pointer;
-    transition: filter 120ms;
+    opacity: 0;
+    transition:
+      filter 120ms,
+      opacity 120ms;
 
     .material-icons {
       font-size: 18px;

@@ -205,12 +205,17 @@ describe('NamespaceSectionsComponent', () => {
       expect(actions).toEqual([{ kind: 'create', namespaceId: 'a' }])
     })
 
-    it('always renders the + of every section, outside the hover-only actions', () => {
+    it('renders the + of every section as its own focusable button, outside the star/settings group', () => {
       const el = render([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))])
 
+      // jsdom does not apply the stylesheet: the hover and focus rule that shows it is checked by hand.
       const pluses = all<HTMLButtonElement>(el, '.namespace-section__new')
       expect(pluses).toHaveLength(2)
       expect(pluses.every((plus) => !plus.closest('.namespace-section__actions'))).toBe(true)
+      expect(pluses.every((plus) => !plus.disabled)).toBe(true)
+      expect(pluses.every((plus) => !plus.hasAttribute('hidden'))).toBe(true)
+      expect(pluses.every((plus) => !plus.hasAttribute('aria-hidden'))).toBe(true)
+      expect(pluses.every((plus) => plus.getAttribute('tabindex') !== '-1')).toBe(true)
     })
 
     it('asks for a new case in that namespace', () => {

@@ -136,6 +136,42 @@ describe('NamespaceSectionsStateService', () => {
     })
   })
 
+  describe('seed', () => {
+    it('makes the list known without sending any request', () => {
+      const service = makeService()
+
+      service.seed('a', [caseWith('c-seed')])
+
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
+      expect(controllerMock.listMineByParentCase).not.toHaveBeenCalled()
+      expect(controllerMock.listByParentCase).not.toHaveBeenCalled()
+    })
+
+    it('replaces an older cached list, and leaves the other namespaces alone', () => {
+      const service = makeService()
+      service.seed('a', [caseWith('old')])
+      service.seed('b', [caseWith('other')])
+
+      service.seed('a', [caseWith('new')])
+
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['new'])
+      expect(service.casesOf('b')?.map((c) => c.id)).toEqual(['other'])
+    })
+
+    it('stays visible while a hold refreshes the namespace, then gives way to the answer', () => {
+      const answer = new Subject<Case[]>()
+      const service = makeService(jest.fn().mockReturnValue(answer))
+      service.seed('a', [caseWith('c-seed')])
+
+      service.hold('a', null)
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-seed'])
+      expect(controllerMock.listMineByParentCase).toHaveBeenCalledTimes(1)
+
+      answer.next([caseWith('c-fresh')])
+      expect(service.casesOf('a')?.map((c) => c.id)).toEqual(['c-fresh'])
+    })
+  })
+
   describe('keeping fresh', () => {
     it('reloads a held namespace on its invalidations, and ignores the others', () => {
       const service = makeService()

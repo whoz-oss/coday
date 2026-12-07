@@ -79,6 +79,16 @@ export class NamespaceSectionsStateService {
     return this.lists()[namespaceId] ?? null
   }
 
+  /**
+   * Store a list as the cached one of a namespace, replacing an older one. It neither holds, loads nor cancels anything.
+   * It lets the shell hand over the list of the namespace that stops being active (the freshest one known: the open
+   * chat kept it live, and no request of this service is in flight for it, `release` cancelled it when it became
+   * active), so that its section has something to show while `hold` refreshes it.
+   */
+  seed(namespaceId: string, cases: Case[]): void {
+    this.lists.update((current) => ({ ...current, [namespaceId]: cases }))
+  }
+
   /** The list held for a namespace. Reactive. */
   listModeOf(namespaceId: string): CaseListMode {
     return this.modes()[namespaceId] ?? 'mine'

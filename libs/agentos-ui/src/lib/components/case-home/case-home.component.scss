@@ -30,12 +30,15 @@
 .case-home {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
-  height: auto;
+  // Fills the height of the host by flex, not by a percentage: a percentage min-height only resolves when every
+  // ancestor has a definite height, which the Material containers above do not guarantee.
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   align-items: center;
-  // Auto margins center short content without making the top of tall content unreachable.
+  // The auto margins of the hero centre short content without making the top of tall content unreachable.
   // Anchor for the drag & drop overlay.
+  position: relative;
   position: relative;
 
   &__hero {
