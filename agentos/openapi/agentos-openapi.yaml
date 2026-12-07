@@ -7103,8 +7103,8 @@ components:
       - unknownCostCount
     EffectiveSettings:
       type: object
-      description: "The settings the next message runs with; every field is null\
-        \ when it does not resolve."
+      description: The settings the next message runs with; every field is null when
+        it does not resolve.
       properties:
         agentName:
           type: string
