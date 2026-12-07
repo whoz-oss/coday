@@ -23,7 +23,7 @@ data class WorktreeExecutionOccupancyHandle(
     val generation: Long,
 )
 
-/** Resolves one persisted local environment and acquires its physical-worktree occupation before side effects. */
+/** Resolves one persisted environment, mounted or remote, and acquires its worktree occupation before side effects. */
 @Service
 class WorktreeExecutionOccupancyService(
     private val environments: WorkEnvironmentRepository,
