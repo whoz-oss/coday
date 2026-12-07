@@ -78,20 +78,20 @@
                 <span class="notification-bell__dot" aria-hidden="true"></span>
                 <span class="notification-bell__item-body">
                   <span class="notification-bell__item-title">
-                    {{ view.item.title }}
+                    {{ view.title }}
                     @if (view.unread) {
                       <span class="sr-only">(unread)</span>
                     }
                   </span>
+                  @if (view.detail) {
+                    <span class="notification-bell__item-detail">{{ view.detail }}</span>
+                  }
                   @if (view.caseTitle && view.caseTitle !== group.title) {
                     <span class="notification-bell__item-case">{{ view.caseTitle }}</span>
                   }
                   <span class="notification-bell__item-meta">
                     @if (view.resolved) {
                       Resolved ·
-                    }
-                    @if (view.initiatorName) {
-                      by {{ view.initiatorName }} ·
                     }
                     {{ view.when }}
                   </span>
@@ -100,7 +100,7 @@
               <button
                 type="button"
                 class="notification-bell__item-delete"
-                [attr.aria-label]="'Delete notification ' + view.item.title"
+                [attr.aria-label]="'Delete notification ' + view.title"
                 title="Delete"
                 (click)="deleteEntry(view)"
               >
