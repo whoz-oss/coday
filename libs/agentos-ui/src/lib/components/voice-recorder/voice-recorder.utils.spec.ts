@@ -70,6 +70,7 @@ describe('mapPostError', () => {
     [409, VOICE_ERRORS.unavailable],
     [413, VOICE_ERRORS.tooLarge],
     [422, VOICE_ERRORS.noSpeech],
+    [424, VOICE_ERRORS.modelRefused],
     [502, VOICE_ERRORS.transcription],
     [500, VOICE_ERRORS.sendFailed],
   ])('status %s', (status, message) => {

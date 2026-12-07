@@ -5,7 +5,8 @@
  * them: the API keys are not kept, so the apply cannot be replayed. But the platform providers already hold their key,
  * so only the missing models have to be created.
  *
- * Run by the server (see routes.ts) once AgentOS is healthy. It only adds, never updates nor deletes. For each model:
+ * Run by the server (see routes.ts) once AgentOS is healthy. [ensurePlatformModels] only adds, never updates nor deletes
+ * (the one exception is [replaceRefusedTranscriptionModel]). For each model:
  *   - one with that alias already on ANY platform provider -> nothing to do (whatever its provider, or who made it)
  *   - otherwise one per platform provider that is in the catalogue and has that model, at the priority of the
  *     provider's other models, so the rank chosen in the wizard is preserved.
@@ -56,6 +57,38 @@ const sameAlias = (a: string | undefined, b: string): boolean => a?.toLowerCase(
 
 /** Used when the provider has no model to take the priority from. */
 const FALLBACK_PRIORITY = 10
+
+/**
+ * The WHISPER model earlier versions created for Requesty. An organization that only approves models keeping no data
+ * refuses it (403), and the catch-up below leaves an existing WHISPER alone.
+ */
+const FORMER_REQUESTY_WHISPER = {
+  apiModelName: 'openai/whisper-1',
+  description: 'Whisper (OpenAI, through Requesty): speech-to-text for voice messages',
+}
+
+/**
+ * Moves the former Requesty WHISPER to the one of the catalogue. Only the model Coday created itself, untouched since: a
+ * model whose name or description differs was chosen by an admin. Returns whether it was replaced.
+ */
+export async function replaceRefusedTranscriptionModel(client: AgentosClient): Promise<boolean> {
+  const { name, transcription } = MODEL_CATALOGUE.requesty
+  const provider = (await client.listPlatformProviders()).find((p) => p.name.toLowerCase() === name.toLowerCase())
+  if (!provider?.id || !transcription) return false
+  const former = (await client.listModelsOfProvider(provider.id)).find(
+    (m) =>
+      sameAlias(m.alias, transcription.alias) &&
+      m.apiModelName === FORMER_REQUESTY_WHISPER.apiModelName &&
+      m.description === FORMER_REQUESTY_WHISPER.description
+  )
+  if (!former?.id) return false
+  await client.updateModel(former.id, {
+    ...former,
+    apiModelName: transcription.apiModelName,
+    description: transcription.description,
+  })
+  return true
+}
 
 /** Returns the number of models created. */
 export async function ensurePlatformModels(client: AgentosClient): Promise<number> {

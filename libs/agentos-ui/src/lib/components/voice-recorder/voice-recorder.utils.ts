@@ -26,6 +26,7 @@ export const VOICE_ERRORS = {
   rejected: 'The recording was empty or in an unsupported format.',
   noSpeech: 'No speech was detected in the recording.',
   transcription: 'The recording could not be transcribed. Try again.',
+  modelRefused: 'The AI provider refuses the speech model. Ask an administrator to change the WHISPER model.',
   forbidden: 'You cannot send messages in this case.',
   network: 'Network error: the voice message was not sent.',
   sendFailed: 'The voice message could not be sent.',
@@ -90,6 +91,8 @@ export function mapPostError(err: unknown): string {
       return VOICE_ERRORS.tooLarge
     case 422:
       return VOICE_ERRORS.noSpeech
+    case 424:
+      return VOICE_ERRORS.modelRefused
     case 502:
       return VOICE_ERRORS.transcription
     default:

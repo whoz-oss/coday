@@ -1,5 +1,6 @@
 package io.whozoss.agentos.transcription
 
+import io.whozoss.agentos.agent.ProviderErrorClassifier
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.BadRequestException
@@ -146,7 +147,12 @@ class VoiceMessageService(
                 } catch (e: Exception) {
                     // The provider's message can carry request details: log it, answer with a generic one.
                     logger.warn(e) { "Transcription failed for case $caseId" }
-                    throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "The recording could not be transcribed")
+                    // Recording again cannot help when the provider refuses the model or the key: an admin has to act.
+                    throw when (ProviderErrorClassifier.classify(e).httpStatus) {
+                        401, 403, 404 ->
+                            ResponseStatusException(HttpStatus.FAILED_DEPENDENCY, "The AI provider refuses the transcription model")
+                        else -> ResponseStatusException(HttpStatus.BAD_GATEWAY, "The recording could not be transcribed")
+                    }
                 }
             }
         logger.info { "Transcribed voice message for case $caseId: $mimeType, ${bytes.size} bytes, ${elapsed.inWholeMilliseconds}ms" }

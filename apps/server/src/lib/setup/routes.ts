@@ -33,7 +33,7 @@ import {
 } from '../runtime/web-setup'
 import { AgentosClient } from './agentos-client'
 import { ApplyValidationError, runApply, validateApplyInput } from './apply'
-import { ensurePlatformModels } from './ensure-platform-models'
+import { ensurePlatformModels, replaceRefusedTranscriptionModel } from './ensure-platform-models'
 import { browse, BrowseError, defaultCodayFolder, mkdir } from './browse'
 import { MODEL_CATALOGUE } from './model-catalogue'
 import { ApplyTracker, buildSetupStatus, decideIdentityChange } from './progress'
@@ -121,7 +121,11 @@ export function createSetupRouter(options: SetupRouterOptions): Router {
       }
       running = true
       try {
-        const created = await ensurePlatformModels(new AgentosClient(agentosUrl, email, fetchFn))
+        const client = new AgentosClient(agentosUrl, email, fetchFn)
+        if (await replaceRefusedTranscriptionModel(client)) {
+          console.log('[setup] Replaced the former Requesty transcription model (WHISPER).')
+        }
+        const created = await ensurePlatformModels(client)
         finished = true
         console.log(
           created > 0

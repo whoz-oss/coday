@@ -28,6 +28,7 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.http.HttpStatus
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.web.server.ResponseStatusException
@@ -185,6 +186,21 @@ class VoiceMessageServiceUnitSpec :
             val f = Fixture()
 
             f.post(bytes = ByteArray(25 * 1024 * 1024)).transcript shouldBe "hello there"
+        }
+
+        listOf(401, 403, 404).forEach { status ->
+            "a transcription model the provider refuses ($status) answers 424, says so, and stores and posts nothing" {
+                val f = Fixture()
+                every { f.transcription.transcribe(any(), any(), any()) } throws
+                    NonTransientAiException("""$status - {"error":{"origin":"router","message":"secret detail"}}""")
+
+                val e = shouldThrow<ResponseStatusException> { f.post() }
+
+                e.statusCode shouldBe HttpStatus.FAILED_DEPENDENCY
+                (e.reason ?: "") shouldBe "The AI provider refuses the transcription model"
+                verify(exactly = 0) { f.storage.writeNew(any(), any(), any(), any()) }
+                verify(exactly = 0) { f.cases.addMessage(any(), any(), any(), any(), any()) }
+            }
         }
 
         "a transcription failure answers 502 and stores and posts nothing" {
