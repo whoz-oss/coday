@@ -313,7 +313,7 @@ describe('ShellSidebarComponent', () => {
       const ref = makeRef(true)
       const counts = spyOutputs(ref)
 
-      query<HTMLButtonElement>(ref, '.namespace-menu__item')!.click()
+      query<HTMLButtonElement>(ref, '.namespace-menu__item:not(.namespace-menu__item--shared)')!.click()
 
       expect(counts).toEqual({ closed: 0, toggled: 0, selected: 1 })
     })
@@ -504,7 +504,8 @@ describe('ShellSidebarComponent', () => {
       ref.instance['toggleCompact']()
       ref.changeDetectorRef.detectChanges()
 
-      expect(query(ref, '.shell-sidebar__compact-ns-btn')).toBeNull()
+      expect(query(ref, '.shell-sidebar__compact-ns-btn:not(.shell-sidebar__compact-shared-btn)')).toBeNull()
+      expect(query(ref, '.shell-sidebar__compact-shared-btn')?.getAttribute('aria-label')).toBe('Shared with me')
       const badges = host(ref).querySelectorAll('.namespace-badges__item')
       expect(badges).toHaveLength(2)
       expect(query(ref, '.namespace-badges__item--active')?.getAttribute('aria-label')).toBe('whoz-sprint')

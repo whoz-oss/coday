@@ -592,6 +592,77 @@ describe('CaseDrawerComponent', () => {
     })
   })
 
+  // The cases other people shared with the caller ("Shared with me"): who shared them shows, nothing can be created.
+  describe('shared with me', () => {
+    const SHARED = {
+      id: 's',
+      namespaceId: 'ns-x',
+      title: 'Shared case',
+      role: CaseRoleEnum.ADMIN,
+      sharedBy: 'Alice Smith',
+    } as unknown as Case
+    const OWN = { id: 'o', namespaceId: 'ns', title: 'Own case', role: CaseRoleEnum.ADMIN } as unknown as Case
+
+    it('carries who shared the case onto the node, blank names becoming undefined', () => {
+      const component = makeComponent([SHARED, { ...OWN, sharedBy: '  ' } as unknown as Case])
+
+      const byId = (id: string) => component['rootItems']().find((i) => i.id === id)!
+      expect(byId('s').sharedBy).toBe('Alice Smith')
+      expect(byId('o').sharedBy).toBeUndefined()
+    })
+
+    it('shows "Shared by X" under the name of the row, and only on a row that has a sharer', () => {
+      const ref = makeComponentRef([SHARED, OWN])
+      render(ref)
+
+      const labels = Array.from(host(ref).querySelectorAll('.case-tree-node__shared-by')).map((n) =>
+        n.textContent?.trim()
+      )
+      expect(labels).toEqual(['Shared by Alice Smith'])
+    })
+
+    it('shows it in the tooltip of the compact rail too', () => {
+      const ref = makeComponentRef([SHARED])
+      ref.setInput('compact', true)
+      render(ref)
+
+      host(ref)
+        .querySelector('.case-drawer-compact__badge')!
+        .dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+      render(ref)
+
+      expect(host(ref).querySelector('.case-drawer-compact__tooltip-shared-by')?.textContent).toContain(
+        'Shared by Alice Smith'
+      )
+    })
+
+    it('offers a sub-case action by default, and none without canCreate', () => {
+      const ref = makeComponentRef([OWN])
+      render(ref)
+      expect(ref.instance['menuItemsFor'](ref.instance['rootItems']()[0]!).map((item) => item.key)).toContain('subCase')
+
+      ref.setInput('canCreate', false)
+      render(ref)
+
+      expect(ref.instance['menuItemsFor'](ref.instance['rootItems']()[0]!).map((item) => item.key)).not.toContain(
+        'subCase'
+      )
+      expect(ref.instance['rootItems']()[0]!.canCreateSubCase).toBe(false)
+    })
+
+    it('does not point to the + button in its empty state without canCreate', () => {
+      const ref = makeComponentRef()
+      render(ref)
+      expect(host(ref).textContent).toContain('Start one with the + button')
+
+      ref.setInput('canCreate', false)
+      render(ref)
+
+      expect(host(ref).textContent).not.toContain('+ button')
+      expect(host(ref).textContent).toContain('No case is shared with you yet.')
+    })
+  })
+
   it('lets the user collapse an auto-expanded ancestor of the active case', () => {
     // Parent P with child C; C is the active case, so P is auto-expanded as an ancestor.
     const cases = [

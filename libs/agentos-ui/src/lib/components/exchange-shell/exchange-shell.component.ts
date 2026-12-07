@@ -11,7 +11,7 @@ import {
   untracked,
 } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, Params } from '@angular/router'
 import { ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent } from '@whoz-oss/design-system'
 import {
@@ -22,6 +22,7 @@ import {
   isFormatViewable,
 } from '../../services/exchange-content.utils'
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
+import { isSharedWithMe } from '../../services/shared-with-me'
 import {
   ExchangeFileRef,
   ExchangeOpenRequest,
@@ -79,6 +80,11 @@ export class ExchangeShellComponent {
    * params and stays namespace-only (namespace settings Files page). Unset (both case hosts): unchanged behaviour.
    */
   readonly namespaceId = input<string | null>(null)
+  /**
+   * Namespace of the case on display, when the `?ns` of the URL is not it ("Shared with me" lives on `?ns=shared`, a
+   * pseudo-namespace no request may carry). Takes the place of `?ns` for the case drawer; unset, `?ns` is used as ever.
+   */
+  readonly contextNamespaceId = input<string | null>(null)
   /** Layout, relayed to the drawer: 'drawer' (default) or the full-page split view. */
   readonly mode = input<'drawer' | 'page'>('drawer')
   /** Lets the user check files to put them in the message being written (relayed to the drawer). */
@@ -183,36 +189,15 @@ export class ExchangeShellComponent {
     // re-initialises the drawer when the user switches case on the reused component instance.
     // In the constructor injection context, takeUntilDestroyed() needs no explicit DestroyRef.
     this.route.queryParams.pipe(takeUntilDestroyed()).subscribe((params) => {
-      // Input-driven (namespace-only): the query params are none of our business.
-      if (untracked(this.namespaceId)) return
-      const namespaceId = params['ns'] as string | undefined
-      const caseId = params['case'] as string | undefined
-      this.environmentCaseId.set(caseId ?? null)
-      this.activeNamespace.set(namespaceId ?? null)
-      if (namespaceId && caseId) {
-        // Guard on the case actually changing (like case-chat): a re-emission for some other query
-        // param must not wipe the open file and double-refetch both manifests.
-        if (caseId === this.activeCaseId && namespaceId === this.activeNamespaceId) return
-        this.contextGeneration.update((value) => value + 1)
-        if (namespaceId !== this.activeNamespaceId) {
-          this.namespaceManifest.set(null)
-          this.namespaceManifestStatus.set(this.namespaceQuery() ? 'loading' : 'idle')
-        }
-        this.activeCaseId = caseId
-        this.activeNamespaceId = namespaceId
-        this.resetSelection()
-        this.caseManifest.set(null)
-        this.caseManifestStatus.set(this.caseQuery() ? 'loading' : 'idle')
-        this.state.initializeForCase(namespaceId, caseId)
-      } else if (this.activeCaseId !== null || this.activeNamespaceId !== (namespaceId ?? null)) {
-        this.contextGeneration.update((value) => value + 1)
-        if (this.activeCaseId !== null) this.state.clear()
-        this.activeCaseId = null
-        this.activeNamespaceId = namespaceId ?? null
-        this.resetSelection()
-        this.caseManifest.set(null)
-        this.namespaceManifest.set(null)
-      }
+      this.lastParams = params
+      this.applyRouteContext(params)
+    })
+    // The namespace of the case may arrive (or change) after the route did: apply the last params again with it.
+    effect(() => {
+      this.contextNamespaceId()
+      untracked(() => {
+        if (this.lastParams) this.applyRouteContext(this.lastParams)
+      })
     })
     // Namespace-only, input-driven: initialise (and re-initialise on a namespace switch) without any case.
     effect(() => {
@@ -355,6 +340,45 @@ export class ExchangeShellComponent {
         this.fetchContent(ref, true)
       })
     })
+  }
+
+  /** The case view is rendered directly by the shell; the context is the one of the query params, see the constructor. */
+  private lastParams: Params | null = null
+
+  private applyRouteContext(params: Params): void {
+    // Input-driven (namespace-only): the query params are none of our business.
+    if (untracked(this.namespaceId)) return
+    // The namespace of the case wins over the URL's. Without it, the "Shared with me" pseudo-namespace is no namespace
+    // to ask anything of: wait for the host to say which one the case belongs to.
+    const namespaceId = untracked(this.contextNamespaceId) ?? (params['ns'] as string | undefined)
+    if (isSharedWithMe(namespaceId)) return
+    const caseId = params['case'] as string | undefined
+    this.environmentCaseId.set(caseId ?? null)
+    this.activeNamespace.set(namespaceId ?? null)
+    if (namespaceId && caseId) {
+      // Guard on the case actually changing (like case-chat): a re-emission for some other query
+      // param must not wipe the open file and double-refetch both manifests.
+      if (caseId === this.activeCaseId && namespaceId === this.activeNamespaceId) return
+      this.contextGeneration.update((value) => value + 1)
+      if (namespaceId !== this.activeNamespaceId) {
+        this.namespaceManifest.set(null)
+        this.namespaceManifestStatus.set(this.namespaceQuery() ? 'loading' : 'idle')
+      }
+      this.activeCaseId = caseId
+      this.activeNamespaceId = namespaceId
+      this.resetSelection()
+      this.caseManifest.set(null)
+      this.caseManifestStatus.set(this.caseQuery() ? 'loading' : 'idle')
+      this.state.initializeForCase(namespaceId, caseId)
+    } else if (this.activeCaseId !== null || this.activeNamespaceId !== (namespaceId ?? null)) {
+      this.contextGeneration.update((value) => value + 1)
+      if (this.activeCaseId !== null) this.state.clear()
+      this.activeCaseId = null
+      this.activeNamespaceId = namespaceId ?? null
+      this.resetSelection()
+      this.caseManifest.set(null)
+      this.namespaceManifest.set(null)
+    }
   }
 
   protected onFilterChanged(event: { scope: ExchangeScope; query: string }): void {

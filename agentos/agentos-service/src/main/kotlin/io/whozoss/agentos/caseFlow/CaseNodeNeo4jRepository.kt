@@ -75,6 +75,26 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findConcerningUser(userId: String): List<CaseNode>
 
     /**
+     * Find all non-removed cases shared with a user by someone else, across namespaces: the user holds a direct
+     * ADMIN or MEMBER relation on the case and is not its creator.
+     *
+     * A legacy case has no `createdBy`: it cannot be told apart from the user's own case, so it counts only when
+     * the user holds no direct ADMIN or MEMBER relation on its namespace (a guest, typically).
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (u:User {id: $userId})-[:ADMIN|MEMBER]->(c:Case)-[r:BELONGS_TO]->(ns:Namespace)
+            WHERE coalesce(c.removed, false) = false
+              AND CASE WHEN c.createdBy IS NULL
+                       THEN NOT EXISTS { MATCH (u)-[:ADMIN|MEMBER]->(ns) }
+                       ELSE c.createdBy <> $userId END
+            WITH DISTINCT c, r, ns
+            RETURN c, r, ns ORDER BY c.created ASC
+            """,
+    )
+    fun findSharedWithUser(userId: String): List<CaseNode>
+
+    /**
      * Find all non-removed cases concerning a user scoped to a single namespace.
      *
      * Same permission rule as [findConcerningUser] (direct ADMIN or MEMBER on the case),

@@ -12,6 +12,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -111,7 +112,7 @@ class CaseStarterService(
 
         val sessionContext = resolveSessionContext(targetUser = targetUser, request = request)
 
-        val case = createCase(request)
+        val case = createCase(request, targetUser)
         startConversation(
             case = case,
             targetUser = targetUser,
@@ -251,10 +252,16 @@ class CaseStarterService(
         return ((request.sessionContext ?: emptyMap()) + (resolved ?: emptyMap())).takeIf { it.isNotEmpty() }
     }
 
-    /** Creates the case, tracing the calling one as its origin. */
-    private fun createCase(request: CaseStarterRequest): Case =
+    /**
+     * Creates the case, tracing the calling one as its origin. The target user is its creator: they get ADMIN on it.
+     */
+    private fun createCase(
+        request: CaseStarterRequest,
+        targetUser: User,
+    ): Case =
         caseService.create(
             Case(
+                metadata = EntityMetadata(createdBy = targetUser.id.toString()),
                 namespaceId = request.callerNamespaceId,
                 title = (request.title?.takeIf { it.isNotBlank() } ?: request.prompt).take(MAX_TITLE_LENGTH),
                 originCaseId = request.callerCaseId,

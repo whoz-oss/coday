@@ -1,4 +1,5 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /** What the namespace menu shows: the personal namespace first (then a separator), the others below. */
 export interface NamespaceMenuModel {
@@ -15,6 +16,12 @@ const fold = (text: string): string =>
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
+
+/** Whether the "Shared with me" entry shows: always without a query, else when its label contains the query. */
+export const showsSharedEntry = (query: string): boolean => {
+  const needle = fold(query.trim())
+  return !needle || fold(SHARED_WITH_ME_LABEL).includes(needle)
+}
 
 /**
  * Whether the list was fetched by a platform admin. The server gives a platform admin the role SUPER-ADMIN on every

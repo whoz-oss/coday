@@ -24,6 +24,7 @@ import {
   NamespaceSectionView,
 } from '../namespace-sections/namespace-sections.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
 let nextSearchInputId = 0
@@ -164,6 +165,11 @@ export class ShellSidebarComponent {
     this.namespaceSelected.emit(ns)
   }
 
+  protected onCompactSharedSelected(): void {
+    this.compactNsMenuOpen.set(false)
+    this.sharedSelected.emit()
+  }
+
   protected onCompactConfigureNamespace(): void {
     this.compactNsMenuOpen.set(false)
     this.configureNamespaceRequested.emit()
@@ -207,6 +213,9 @@ export class ShellSidebarComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /** Whether the "Shared with me" view is the open one: the picker then shows it instead of a namespace. */
+  readonly sharedView = input(false)
+  protected readonly sharedLabel = SHARED_WITH_ME_LABEL
   /**
    * "All at once" mode: no namespace picker, every namespace is a section of the case list (a badge when compact).
    * Off: today's picker and single case list.
@@ -214,6 +223,8 @@ export class ShellSidebarComponent {
   readonly allNamespaces = input(false)
   /** The sections of the "All at once" mode, already ordered and built by the shell. */
   readonly sections = input<NamespaceSectionView[]>([])
+  /** The cross-namespace cases for the global section in "All at once" mode. */
+  readonly sharedCases = input<Case[]>([])
   /** The namespaces left out of the sections (a platform admin's), for the "N more namespaces" line. */
   readonly hiddenNamespaces = input<NamespaceListItem[]>([])
   /** Ids of the cases with an unread notification: their title is shown in bold. */
@@ -232,9 +243,12 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the drawer lets the user start a case or a sub-case (not in "Shared with me"). */
+  readonly canCreate = input(true)
 
   /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */
   protected readonly newCaseTitle = computed(() => {
+    if (this.sharedView()) return 'Not available in Shared with me'
     if (this.newCaseDisabled()) return 'Already on a new case'
     const name = this.selectedNamespace()?.name
     return this.allNamespaces() && name ? `New case in ${name}` : 'New case'
@@ -262,6 +276,7 @@ export class ShellSidebarComponent {
   readonly homeClicked = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  readonly sharedSelected = output<void>()
   /** Every click of a namespace section of the "All at once" mode. */
   readonly sectionAction = output<NamespaceSectionAction>()
   readonly nsMenuToggled = output<void>()

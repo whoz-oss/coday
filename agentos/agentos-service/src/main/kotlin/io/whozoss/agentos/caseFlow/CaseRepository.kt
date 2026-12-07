@@ -38,6 +38,14 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     fun findConcerningUser(userId: UUID): List<Case>
 
     /**
+     * Find the cases shared with [userId] by someone else, across every namespace: a direct ADMIN or MEMBER relation
+     * on the case, and not its creator ([io.whozoss.agentos.sdk.entity.EntityMetadata.createdBy]). A legacy case
+     * without a recorded creator counts only when [userId] holds no direct relation on its namespace.
+     * Implementations must exclude soft-deleted cases.
+     */
+    fun findSharedWithUser(userId: UUID): List<Case>
+
+    /**
      * Find all cases concerning [userId] scoped to a single [namespaceId].
      *
      * Same permission rule as [findConcerningUser] (direct ADMIN or MEMBER on the case),

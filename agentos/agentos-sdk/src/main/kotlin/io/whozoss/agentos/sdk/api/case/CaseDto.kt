@@ -37,6 +37,12 @@ import java.util.UUID
  *   case was started by a human user or a delegation tool.
  * @property invitedAgentNames Names of the agents invited into the case as silent observers. Read-only: ignored on
  *   create and update, changed through `PUT /api/cases/{caseId}/agents` only.
+ * @property sharedBy Display name of the person who shared the case with the caller. Populated by
+ *   `GET /api/cases/shared-with-me` only, null elsewhere.
+ * @property guest Whether the caller is a guest of the case (no role on its namespace). Populated by
+ *   `GET /api/cases/shared-with-me` only, null elsewhere.
+ * @property namespaceName Name of the namespace of the case, only when the caller can read that namespace.
+ *   Populated by `GET /api/cases/shared-with-me` only, null elsewhere.
  * @property runCostThreshold Per-case override of the run cost threshold, in the platform currency
  *   unit. On a root case, null means "inherit from the namespace or platform default", never "no limit" or
  *   "zero". A sub-case does not inherit: its root case's threshold covers the whole tree, and null means it
@@ -148,4 +154,25 @@ data class CaseDto(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val invitedAgentNames: List<String> = emptyList(),
+    @field:Schema(
+        description =
+            "Display name of the person who shared the case with the caller. Populated by " +
+                "GET /api/cases/shared-with-me only. Read-only: ignored on create and update.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val sharedBy: String? = null,
+    @field:Schema(
+        description =
+            "Whether the caller is a guest of the case: no role on its namespace. Populated by " +
+                "GET /api/cases/shared-with-me only. Read-only: ignored on create and update.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val guest: Boolean? = null,
+    @field:Schema(
+        description =
+            "Name of the namespace of the case, only when the caller can read that namespace (null for a guest). " +
+                "Populated by GET /api/cases/shared-with-me only. Read-only: ignored on create and update.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val namespaceName: String? = null,
 )

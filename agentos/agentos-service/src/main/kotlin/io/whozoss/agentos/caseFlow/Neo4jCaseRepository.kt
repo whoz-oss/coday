@@ -60,6 +60,11 @@ open class Neo4jCaseRepository(
             .findConcerningUser(userId = userId.toString())
             .map { it.toDomain() }
 
+    override fun findSharedWithUser(userId: UUID): List<Case> =
+        caseNodeNeo4jRepository
+            .findSharedWithUser(userId = userId.toString())
+            .map { it.toDomain() }
+
     override fun findConcerningUserInNamespace(
         userId: UUID,
         namespaceId: UUID,

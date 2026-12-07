@@ -45,6 +45,14 @@
       (mouseenter)="onTooltipEnter()"
     >
       <span class="case-drawer-compact__tooltip-name">{{ hovered.name }}</span>
+      @if (hovered.sharedBy) {
+        <span class="case-drawer-compact__tooltip-shared-by">
+          Shared by {{ hovered.sharedBy }}
+          @if (hovered.namespaceName) {
+            · {{ hovered.namespaceName }}
+          }
+        </span>
+      }
       <span
         class="case-drawer-compact__tooltip-status"
         [class.case-drawer-compact__tooltip-status--running]="hovered.status === Status.RUNNING"
@@ -179,7 +187,15 @@
   <!-- ===== EXPANDED LIST ===== -->
   <div class="case-drawer-list">
     @if (displayItems().length === 0) {
-      <p class="case-drawer-list__empty">No cases yet. Start one with the + button above.</p>
+      <p class="case-drawer-list__empty">
+        @if (canCreate()) {
+          No cases yet. Start one with the + button above.
+        } @else if (isSearchActive()) {
+          No shared case matches this search.
+        } @else {
+          No case is shared with you yet.
+        }
+      </p>
     } @else {
       @for (item of displayItems(); track item.id) {
         <!-- Group label -->
@@ -265,9 +281,15 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
-            node.name
-          }}</span>
+          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{ node.name }}</span>
+          @if (node.sharedBy) {
+            <span class="case-tree-node__shared-by">
+              Shared by {{ node.sharedBy }}
+              @if (node.namespaceName) {
+                · {{ node.namespaceName }}
+              }
+            </span>
+          }
           @if (isUnread(node)) {
             <span class="sr-only">(unread)</span>
           }
@@ -482,15 +504,3 @@
     }
   </div>
 </ng-template>
-
-@if (mobile()) {
-  <ds-confirm-dialog
-    [open]="pendingConfirm() !== null"
-    [title]="pendingConfirmTitle()"
-    [message]="pendingConfirmMessage()"
-    [confirmLabel]="pendingConfirmLabel()"
-    cancelLabel="Cancel"
-    (confirmed)="onConfirmPending()"
-    (cancelled)="onCancelPending()"
-  />
-}

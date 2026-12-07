@@ -4,6 +4,7 @@ import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
+import { SHARED_WITH_ME_LABEL, SHARED_WITH_ME_NS } from '../../../services/shared-with-me'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { namespaceInitials } from './namespace-order'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
@@ -29,6 +30,12 @@ export interface NamespaceSectionView {
 
 /** Everything a click in a section can ask the shell for, in one typed event. */
 export type NamespaceSectionAction =
+  | { kind: 'select-shared-view' }
+  | { kind: 'select-shared-case'; caseId: string }
+  | { kind: 'star-shared-case'; caseId: string; starred: boolean }
+  | { kind: 'rename-shared-case'; caseId: string; title: string }
+  | { kind: 'delete-shared-case'; caseId: string }
+  | { kind: 'kill-shared-case'; caseId: string }
   | { kind: 'toggle'; namespaceId: string }
   | { kind: 'create'; namespaceId: string }
   | { kind: 'star-namespace'; namespaceId: string; starred: boolean }
@@ -61,6 +68,12 @@ export type NamespaceSectionAction =
 })
 export class NamespaceSectionsComponent {
   readonly sections = input.required<NamespaceSectionView[]>()
+  /** Cases shared with the current user, shown in a dedicated global section below the namespaces. */
+  readonly sharedCases = input<Case[]>([])
+  /** Whether the global "Shared with me" view is selected in the namespace picker. */
+  readonly sharedView = input(false)
+  /** Whether a case or sub-case can be started from this drawer. */
+  readonly canCreate = input(true)
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')
@@ -88,11 +101,29 @@ export class NamespaceSectionsComponent {
 
   /** The sections that stay under the search. Without a search: all of them. */
   protected readonly visibleSections = computed(() => {
+    if (this.sharedView()) return []
     const query = this.query()
     return this.sections().filter((section) => sectionMatches(section.namespace, section.cases, query))
   })
 
   protected readonly filtering = computed(() => this.query() !== '')
+
+  protected readonly sharedSectionVisible = computed(() => {
+    const query = this.query()
+    const cases = this.sharedCases()
+    if (!cases.length && !this.sharedView()) return false
+    if (!query) return true
+    return sectionMatches({ id: SHARED_WITH_ME_NS, name: SHARED_WITH_ME_LABEL } as NamespaceListItem, cases, query)
+  })
+
+  protected readonly sharedRootCount = computed(() => this.sharedCases().filter((item) => !item.parentCaseId).length)
+
+  protected readonly sharedLabel = SHARED_WITH_ME_LABEL
+
+  protected sharedDrawerQuery(): string {
+    const query = this.query()
+    return query && SHARED_WITH_ME_LABEL.toLowerCase().includes(query.toLowerCase()) ? '' : query
+  }
 
   /** One of the hidden namespaces has an unread case: the "more" line says so, so that nothing slips by unseen. */
   protected readonly hiddenHasUnread = computed(() => {

@@ -16,19 +16,35 @@ describe('NamespaceMenuComponent', () => {
 
   function render(
     namespaces: NamespaceListItem[],
-    options: { selectedId?: string | null; selectedName?: string | null; canConfigure?: boolean } = {}
+    options: {
+      selectedId?: string | null
+      selectedName?: string | null
+      canConfigure?: boolean
+      sharedActive?: boolean
+    } = {}
   ): HTMLElement {
     fixture = TestBed.createComponent(NamespaceMenuComponent)
     fixture.componentRef.setInput('namespaces', namespaces)
     fixture.componentRef.setInput('selectedId', options.selectedId ?? null)
     fixture.componentRef.setInput('selectedName', options.selectedName ?? null)
     fixture.componentRef.setInput('canConfigure', options.canConfigure ?? false)
+    fixture.componentRef.setInput('sharedActive', options.sharedActive ?? false)
     fixture.detectChanges()
     return fixture.nativeElement as HTMLElement
   }
 
   const itemNames = (el: HTMLElement): string[] =>
-    Array.from(el.querySelectorAll('.namespace-menu__row .namespace-menu__item-name')).map((n) => n.textContent!.trim())
+    Array.from(
+      el.querySelectorAll(
+        '.namespace-menu__row .namespace-menu__item:not(.namespace-menu__item--shared) .namespace-menu__item-name'
+      )
+    ).map((n) => n.textContent!.trim())
+
+  /** Every row of the menu in order, "Shared with me" included, and the separators as '---'. */
+  const layout = (el: HTMLElement): string[] =>
+    Array.from(el.querySelectorAll('.namespace-menu__row .namespace-menu__item-name, [role=separator]')).map((n) =>
+      n.getAttribute('role') === 'separator' ? '---' : n.textContent!.trim()
+    )
 
   const type = (el: HTMLElement, text: string): void => {
     const input = el.querySelector<HTMLInputElement>('input[type=search]')!
@@ -61,11 +77,97 @@ describe('NamespaceMenuComponent', () => {
     expect(el.querySelector('[role=separator]')).toBeNull()
   })
 
-  it('shows no separator when there is no personal namespace', () => {
+  it('puts the separator after "Shared with me" when there is no personal namespace (nothing else sits above it)', () => {
     const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })])
 
     expect(itemNames(el)).toEqual(['Alpha', 'Bravo'])
+    expect(layout(el)).toEqual(['Shared with me', '---', 'Alpha', 'Bravo'])
+  })
+
+  it('shows no separator when nothing is listed but "Shared with me"', () => {
+    const el = render([])
+
+    expect(itemNames(el)).toEqual([])
     expect(el.querySelector('[role=separator]')).toBeNull()
+  })
+
+  describe('Shared with me entry', () => {
+    it('sits right under the personal namespace and above the separator', () => {
+      const el = render([ns('me', 'Me', { personal: true }), ns('a', 'Alpha', { favorite: true })])
+
+      expect(layout(el)).toEqual(['Me', 'Shared with me', '---', 'Alpha'])
+    })
+
+    it('comes first when there is no personal namespace', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })])
+
+      expect(layout(el)).toEqual(['Shared with me', '---', 'Alpha'])
+    })
+
+    it('shows no separator when nothing follows it', () => {
+      const el = render([ns('me', 'Me', { personal: true })])
+
+      expect(layout(el)).toEqual(['Me', 'Shared with me'])
+    })
+
+    it('emits sharedSelected when clicked, and selects no namespace', () => {
+      const el = render([ns('me', 'Me', { personal: true })])
+      let shared = 0
+      const selected: NamespaceListItem[] = []
+      fixture.componentInstance.sharedSelected.subscribe(() => shared++)
+      fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
+
+      el.querySelector<HTMLButtonElement>('.namespace-menu__item--shared')!.click()
+
+      expect(shared).toBe(1)
+      expect(selected).toEqual([])
+    })
+
+    it('is marked active, and the open namespace is not, when the shared view is open', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })], { selectedId: 'a', sharedActive: true })
+
+      const active = el.querySelectorAll('.namespace-menu__item--active')
+      expect(active).toHaveLength(1)
+      expect(active[0].textContent).toContain('Shared with me')
+    })
+
+    it('is not marked active outside the shared view', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })], { selectedId: 'a' })
+
+      expect(el.querySelector('.namespace-menu__item--shared.namespace-menu__item--active')).toBeNull()
+    })
+
+    it('is hidden when the filter does not match it, and shown when it does', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })])
+
+      type(el, 'alp')
+      expect(el.querySelector('.namespace-menu__item--shared')).toBeNull()
+
+      type(el, 'shared')
+      expect(el.querySelector('.namespace-menu__item--shared')).not.toBeNull()
+      // the empty state shows only when nothing at all is listed
+      expect(el.querySelector('[role=status]')).toBeNull()
+    })
+
+    it('keeps the empty state off while it is the only entry listed', () => {
+      const el = render([ns('a', 'Alpha')])
+
+      type(el, 'with')
+
+      expect(layout(el)).toEqual(['Shared with me'])
+      expect(el.querySelector('[role=status]')).toBeNull()
+    })
+
+    it('hides the Configure entry while the shared view is open', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true })], {
+        selectedId: 'a',
+        selectedName: 'Alpha',
+        canConfigure: true,
+        sharedActive: true,
+      })
+
+      expect(el.querySelector('.namespace-menu__item--config')).toBeNull()
+    })
   })
 
   it('filters across all the namespaces, starred or not, when typing', () => {
@@ -99,7 +201,7 @@ describe('NamespaceMenuComponent', () => {
     const selected: NamespaceListItem[] = []
     fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
 
-    el.querySelector<HTMLButtonElement>('.namespace-menu__item')!.click()
+    el.querySelector<HTMLButtonElement>('.namespace-menu__item:not(.namespace-menu__item--shared)')!.click()
 
     expect(selected.map((item) => item.id)).toEqual(['a'])
   })

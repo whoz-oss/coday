@@ -12,6 +12,7 @@
     } @else {
       <agentos-exchange-shell
         [active]="exchangeOpen()"
+        [contextNamespaceId]="namespaceId"
         [selectable]="!isGuest()"
         [referenced]="referencedFiles()"
         [openRequest]="fileOpenRequest()"

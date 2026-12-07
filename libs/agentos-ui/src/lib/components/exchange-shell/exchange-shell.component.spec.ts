@@ -1954,6 +1954,83 @@ describe('ExchangeShellComponent namespace-only input', () => {
   })
 })
 
+/**
+ * "Shared with me" lives on `?ns=shared`, a pseudo-namespace no request may carry: the host tells the namespace of the
+ * case, which then takes the place of the `?ns` of the URL.
+ */
+describe('ExchangeShellComponent context namespace', () => {
+  function setup(initialParams: Record<string, string>, contextNamespaceId: string | null) {
+    const route = new BehaviorSubject<Record<string, string>>(initialParams)
+    TestBed.configureTestingModule({
+      imports: [ExchangeShellComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { queryParams: route } },
+        { provide: ExchangeControllerService, useValue: {} },
+        { provide: CaseWorkspaceService, useValue: { watch: jest.fn(), enabled$: of(false) } },
+      ],
+    })
+    const state = TestBed.inject(ExchangeStateService)
+    const init = jest.spyOn(state, 'initializeForCase').mockImplementation(() => undefined)
+    const fixture = TestBed.createComponent(ExchangeShellComponent)
+    if (contextNamespaceId) fixture.componentRef.setInput('contextNamespaceId', contextNamespaceId)
+    fixture.detectChanges()
+    return { fixture, init, route }
+  }
+
+  it('initialises the case in the namespace of the case, not in `shared`', () => {
+    const { fixture, init } = setup({ ns: 'shared', case: 'c-1' }, 'ns-x')
+
+    expect(init).toHaveBeenCalledWith('ns-x', 'c-1')
+    expect(init).not.toHaveBeenCalledWith('shared', expect.anything())
+    fixture.destroy()
+  })
+
+  it('never sends the pseudo-namespace anywhere while the namespace of the case is not known yet', () => {
+    const { fixture, init } = setup({ ns: 'shared', case: 'c-1' }, null)
+
+    expect(init).not.toHaveBeenCalled()
+    fixture.destroy()
+  })
+
+  it('initialises once the host tells the namespace of the case', () => {
+    const { fixture, init } = setup({ ns: 'shared', case: 'c-1' }, null)
+
+    fixture.componentRef.setInput('contextNamespaceId', 'ns-x')
+    fixture.detectChanges()
+
+    expect(init).toHaveBeenCalledWith('ns-x', 'c-1')
+    fixture.destroy()
+  })
+
+  it('follows a switch of case inside "Shared with me", into the namespace of the other case', () => {
+    const { fixture, init, route } = setup({ ns: 'shared', case: 'c-1' }, 'ns-x')
+
+    fixture.componentRef.setInput('contextNamespaceId', 'ns-y')
+    route.next({ ns: 'shared', case: 'c-2' })
+    fixture.detectChanges()
+
+    expect(init).toHaveBeenLastCalledWith('ns-y', 'c-2')
+    fixture.destroy()
+  })
+
+  it('does not initialise the same case twice when the same namespace is given again', () => {
+    const { fixture, init } = setup({ ns: 'shared', case: 'c-1' }, 'ns-x')
+
+    fixture.componentRef.setInput('contextNamespaceId', 'ns-x')
+    fixture.detectChanges()
+
+    expect(init).toHaveBeenCalledTimes(1)
+    fixture.destroy()
+  })
+
+  it('keeps reading `?ns` when the host gives none, as every other host does', () => {
+    const { fixture, init } = setup({ ns: 'ns-a', case: 'c-1' }, null)
+
+    expect(init).toHaveBeenCalledWith('ns-a', 'c-1')
+    fixture.destroy()
+  })
+})
+
 describe('ExchangeShellComponent editing', () => {
   const ref = { scope: CASE, path: 'notes/todo.md' }
   const entry = (lastModified: string, path = 'notes/todo.md') => ({

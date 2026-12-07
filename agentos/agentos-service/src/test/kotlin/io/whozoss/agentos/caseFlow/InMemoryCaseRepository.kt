@@ -34,6 +34,13 @@ class InMemoryCaseRepository : CaseRepository {
     /** In tests all cases are visible to every user (no permission graph). */
     override fun findConcerningUser(userId: UUID): List<Case> = delegate.findAll()
 
+    /**
+     * In tests there is no permission graph: every non-removed case the user did not create is taken as shared with
+     * them. The namespace rule for legacy cases is not modelled; it is covered by the Neo4j persistence spec.
+     */
+    override fun findSharedWithUser(userId: UUID): List<Case> =
+        delegate.findAll().filter { !it.metadata.removed && it.metadata.createdBy != userId.toString() }
+
     /** In tests all cases in the namespace are visible (no permission graph). */
     override fun findConcerningUserInNamespace(
         userId: UUID,

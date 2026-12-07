@@ -31,8 +31,16 @@
       [class.shell-topbar-mobile__ns-btn--open]="nsMenuOpen()"
       (click)="nsMenuToggled.emit($event)"
     >
-      <span class="shell-topbar-mobile__ns-mark">{{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}</span>
-      <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
+      <span class="shell-topbar-mobile__ns-mark">
+        @if (sharedView()) {
+          <span class="material-icons" aria-hidden="true">folder_shared</span>
+        } @else {
+          {{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}
+        }
+      </span>
+      <span class="shell-topbar-mobile__ns-name">{{
+        sharedView() ? sharedLabel : (selectedNamespace()?.name ?? '')
+      }}</span>
       <svg
         width="13"
         height="13"
@@ -63,7 +71,9 @@
           [selectedId]="selectedNamespace()?.id ?? null"
           [selectedName]="selectedNamespace()?.name ?? null"
           [canConfigure]="canConfigureNamespace()"
+          [sharedActive]="sharedView()"
           (namespaceSelected)="namespaceSelected.emit($event)"
+          (sharedSelected)="sharedSelected.emit()"
           (starToggled)="namespaceStarToggled.emit($event)"
           (configureRequested)="configureNamespaceRequested.emit()"
           (closeRequested)="closeMenu()"
@@ -81,7 +91,9 @@
   <button
     class="btn btn-primary btn-icon shell-topbar-mobile__new-btn"
     type="button"
-    [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+    [title]="
+      newCaseDisabled() ? (sharedView() ? 'Not available in Shared with me' : 'Already on a new case') : 'New case'
+    "
     [disabled]="newCaseDisabled()"
     (click)="createRequested.emit()"
   >

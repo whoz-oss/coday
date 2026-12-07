@@ -501,6 +501,7 @@ describe('CaseMembersComponent', () => {
       expect(confirmation.confirmLabel()).toBe('Share with guest')
       expect(confirmation.message()).toContain('jane@acme.com is not a member of this namespace')
       expect(confirmation.message()).toContain('namespace files')
+      expect(confirmation.message()).toContain('tool outputs')
       expect(confirmation.message()).toContain('before you share it or after')
       expect(caseMembership.inviteGuestCaseMembership).not.toHaveBeenCalled()
     })

@@ -259,6 +259,11 @@
     flex-shrink: 0;
   }
 
+  // The "Shared with me" mark: an icon in place of the initial of a namespace.
+  &__ns-shared-icon {
+    font-size: 14px;
+  }
+
   &__ns-chevron-icon {
     flex-shrink: 0;
     color: var(--color-neutral-500);

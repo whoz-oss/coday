@@ -73,6 +73,7 @@ class CaseController(
     private val favoriteService: FavoriteService,
     private val caseReadService: CaseReadService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
+    private val sharedCaseInfoResolver: SharedCaseInfoResolver,
 ) : CaseApi {
     @GetMapping("/{id}")
     @PreAuthorize("hasPermission(#id, 'Case', 'READ')")
@@ -153,6 +154,32 @@ class CaseController(
     }
 
     /**
+     * GET /api/cases/shared-with-me — the cases someone else shared with the caller, across namespaces: the caller
+     * holds a direct relation on them and did not create them (a legacy case without a recorded creator counts only
+     * when the caller has no role on its namespace, see [CaseService.findSharedWithUser]).
+     *
+     * Additive and for the current user only: it takes no user parameter and is not part of [CaseApi], whose abstract
+     * methods would break its external implementers. Each case carries the usual caller metadata (`role`, `favorite`,
+     * `readAt`, `lastMessageAt`) plus `sharedBy`, `guest` and `namespaceName`, see [SharedCaseInfoResolver].
+     */
+    @Operation(
+        summary = "Cases shared with me",
+        description =
+            "Lists the cases someone else shared with the caller, across namespaces, as a guest or as a namespace " +
+                "member. Never lists the cases the caller created, and never another user's cases.",
+    )
+    @GetMapping("/shared-with-me")
+    @PreAuthorize("isAuthenticated()")
+    fun listSharedWithMe(): List<CaseDto> {
+        val caller = userService.getCurrentUser()
+        val cases = caseService.findSharedWithUser(caller.id)
+        val info = sharedCaseInfoResolver.resolve(caller, cases)
+        return cases.withCallerMeta(caller.id.toString()).map { dto ->
+            info[dto.id]?.let { dto.copy(sharedBy = it.sharedBy, guest = it.guest, namespaceName = it.namespaceName) } ?: dto
+        }
+    }
+
+    /**
      * Map domain [Case] to [CaseDto]s, enriching each with [userId]'s direct
      * relation (`role`), favorite flag, [CaseDto.readAt], and [CaseDto.lastMessageAt].
      *
@@ -193,7 +220,8 @@ class CaseController(
     ): CaseDto {
         val userId = userService.getCurrentUser().id.toString()
         resource.parentCaseId?.let { checkParentCasePermission(userId, it) }
-        val metadata = EntityMetadata(id = resource.id ?: UUID.randomUUID())
+        // The creator is recorded: it is what tells a case someone else shared apart from one the caller created.
+        val metadata = EntityMetadata(id = resource.id ?: UUID.randomUUID(), createdBy = userId)
         val domain =
             Case(
                 metadata = metadata,

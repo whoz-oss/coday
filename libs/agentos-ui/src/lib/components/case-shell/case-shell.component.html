@@ -1,33 +1,27 @@
 <div class="case-shell" [class.case-shell--user-avatar]="allNamespacesMode()">
   <!-- ═══ MOBILE TOP BAR ═══
        hamburger | {C} | NS picker | spacer | + New case
-       Only while no case is open: with a case, the case bar of the chat carries ☰ and (+), and the drawer carries the
-       namespace picker and the notification bell.
   -->
-  @if (!activeCaseId()) {
-    <agentos-shell-topbar-mobile
-      [selectedNamespace]="selectedNamespace()"
-      [namespaces]="namespaces()"
-      [nsMenuOpen]="nsMenuOpen()"
-      [canConfigureNamespace]="canConfigureNamespace()"
-      [newCaseDisabled]="isOnNewCaseComposer()"
-      (drawerToggled)="toggleMobileDrawer()"
-      (createRequested)="onMobileCreateCase()"
-      (namespaceSelected)="onNamespaceSelected($event)"
-      (namespaceStarToggled)="onNamespaceStarToggled($event)"
-      (nsMenuToggled)="toggleNsMenu($event)"
-      (nsMenuClosed)="closeNsMenu($event)"
-      (configureNamespaceRequested)="onConfigureNamespace()"
-    />
-  }
-
-  <!-- ═══ MOBILE CASE DRAWER (overlay slide-in) ═══ -->
-  <agentos-shell-case-switcher-mobile
-    [open]="mobileDrawerOpen()"
+  <agentos-shell-topbar-mobile
     [selectedNamespace]="selectedNamespace()"
     [namespaces]="namespaces()"
     [nsMenuOpen]="nsMenuOpen()"
     [canConfigureNamespace]="canConfigureNamespace()"
+    [sharedView]="isSharedView()"
+    [newCaseDisabled]="isOnNewCaseComposer() || isSharedView()"
+    (drawerToggled)="toggleMobileDrawer()"
+    (createRequested)="onMobileCreateCase()"
+    (namespaceSelected)="onNamespaceSelected($event)"
+    (sharedSelected)="onSharedSelected()"
+    (namespaceStarToggled)="onNamespaceStarToggled($event)"
+    (nsMenuToggled)="toggleNsMenu($event)"
+    (nsMenuClosed)="closeNsMenu($event)"
+    (configureNamespaceRequested)="onConfigureNamespace()"
+  />
+
+  <!-- ═══ MOBILE CASE DRAWER (overlay slide-in) ═══ -->
+  <agentos-shell-case-switcher-mobile
+    [open]="mobileDrawerOpen()"
     [cases]="cases()"
     [workspaces]="workspaceService.byRoot()"
     [activeCaseId]="activeCaseId()"
@@ -40,13 +34,9 @@
     [showToolCalls]="showToolCalls()"
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
+    [canCreate]="!isSharedView()"
     [unreadCaseIds]="unreadCaseIds()"
     (closed)="mobileDrawerOpen.set(false)"
-    (namespaceSelected)="onNamespaceSelected($event)"
-    (namespaceStarToggled)="onNamespaceStarToggled($event)"
-    (nsMenuToggled)="toggleNsMenu($event)"
-    (nsMenuClosed)="closeNsMenu($event)"
-    (configureNamespaceRequested)="onConfigureNamespace()"
     (listModeChanged)="onListModeChanged($event)"
     (caseSelected)="onMobileCaseSelect($event)"
     (subCaseCreateRequested)="onSubCaseCreateRequested($event)"
@@ -68,6 +58,8 @@
     [showNsPicker]="showNsPicker()"
     [allNamespaces]="allNamespacesMode()"
     [sections]="sections()"
+    [sharedCases]="sharedCasesForSidebar()"
+    [sharedView]="isSharedView()"
     [hiddenNamespaces]="hiddenNamespaces()"
     [unreadCaseIds]="unreadCaseIds()"
     [unreadNamespaceIds]="unreadNamespaceIds()"
@@ -90,12 +82,15 @@
     [showToolCalls]="showToolCalls()"
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
-    [newCaseDisabled]="isOnNewCaseComposer()"
+    [newCaseDisabled]="isOnNewCaseComposer() || isSharedView()"
+    [canCreate]="!isSharedView()"
+    [sharedView]="isSharedView()"
     (collapseRequested)="collapseSidebar()"
     (listModeChanged)="onListModeChanged($event)"
     (homeClicked)="navigateHome()"
     (sectionAction)="onSectionAction($event)"
     (namespaceSelected)="onNamespaceSelected($event)"
+    (sharedSelected)="onSharedSelected()"
     (namespaceStarToggled)="onNamespaceStarToggled($event)"
     (nsMenuToggled)="toggleNsMenu()"
     (nsMenuClosed)="closeNsMenu($event)"
@@ -167,25 +162,34 @@
   <!-- ═══ MAIN ═══ -->
   <main class="case-shell__main">
     @if (activeCaseId()) {
-      <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
-      <!-- Keyed on the namespace: the chat reads ?ns once (autocomplete, /model, # files, members), so a case of
-           another namespace ("Continue in…") needs a new instance. A case switch inside one namespace reuses it. -->
-      @for (chatNamespace of [namespaceId()]; track chatNamespace) {
-        <agentos-case-chat
-          [showToolCallsOverride]="showToolCalls()"
-          [canContinue]="canContinueActiveCase()"
-          [compactNav]="true"
-          [navUnread]="hasUnreadNotifications()"
-          [shareOffer]="activeShareOffer()"
-          (navRequested)="toggleMobileDrawer()"
-          (createRequested)="onMobileCreateCase()"
-          (shareOfferClosed)="onShareOfferClosed()"
-          (starToggled)="onStarToggled($event)"
-          (deleteRequested)="onDeleteRequested($event)"
-          (continueRequested)="continueSourceId.set($event)"
-          (updateRequested)="onCaseUpdateRequested($event)"
-        />
+      <!-- The chat works in the namespace of the case, which is not the `?ns` of the URL in "Shared with me" nor on a link
+           to an unlisted namespace: nothing is shown until it is known. -->
+      @if (chatNamespaceId(); as caseNamespace) {
+        <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
+        <!-- Keyed on the namespace: the chat reads its namespace once (autocomplete, /model, # files, members), so a case of
+             another namespace ("Continue in…", "Shared with me") needs a new instance. A case switch inside one namespace
+             reuses it. -->
+        @for (chatNamespace of [caseNamespace]; track chatNamespace) {
+          <agentos-case-chat
+            [caseNamespaceId]="chatNamespace"
+            [showToolCallsOverride]="showToolCalls()"
+            [canContinue]="canContinueActiveCase()"
+            [shareOffer]="activeShareOffer()"
+            (shareOfferClosed)="onShareOfferClosed()"
+            (starToggled)="onStarToggled($event)"
+            (deleteRequested)="onDeleteRequested($event)"
+            (continueRequested)="continueSourceId.set($event)"
+            (updateRequested)="onCaseUpdateRequested($event)"
+          />
+        }
+      } @else if (sharedCaseGone()) {
+        <p class="case-shell__shared-empty" role="status">This case does not exist or is no longer shared with you.</p>
       }
+    } @else if (isSharedView()) {
+      <!-- The home composer is bound to a namespace: not here. -->
+      <div class="case-shell__shared-empty">
+        Cases that other people share with you appear here. Pick one in the list.
+      </div>
     } @else {
       <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
     }

@@ -50,6 +50,20 @@
       min-height: 0;
     }
   }
+
+  // "Shared with me" with no case open, or a case that is gone: a short note in place of the namespace-bound home.
+  &__shared-empty {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 24px;
+    text-align: center;
+    color: var(--color-neutral-600);
+    font-size: 15px;
+  }
 }
 
 // ══════════════════════════════════════════════════════════

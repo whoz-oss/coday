@@ -12,6 +12,10 @@ import { ReasoningEffort } from './reasoning-effort'
 export interface Case {
   created?: string
   favorite: boolean
+  /**
+   * Whether the caller is a guest of the case: no role on its namespace. Populated by GET /api/cases/shared-with-me only. Read-only: ignored on create and update.
+   */
+  guest?: boolean
   id?: string
   /**
    * Names of the agents invited into the case as silent observers, who raise their hand when they spot a risk. Empty when nobody is invited. Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents only.
@@ -24,6 +28,10 @@ export interface Case {
   modelName?: string
   modified?: string
   namespaceId: string
+  /**
+   * Name of the namespace of the case, only when the caller can read that namespace (null for a guest). Populated by GET /api/cases/shared-with-me only. Read-only: ignored on create and update.
+   */
+  namespaceName?: string
   parentCaseId?: string
   /**
    * Timestamp of the caller\'s last read. Null = never read (unread).
@@ -43,6 +51,10 @@ export interface Case {
    */
   runCostThreshold?: number
   scheduledPromptId?: string
+  /**
+   * Display name of the person who shared the case with the caller. Populated by GET /api/cases/shared-with-me only. Read-only: ignored on create and update.
+   */
+  sharedBy?: string
   status: CaseStatusEnum
   /**
    * Short server-generated summary of the case, refreshed after agent turns and matched by the case search. Null until the first one. Read-only: ignored on create and update.

@@ -230,7 +230,8 @@ class CaseContinuationService(
         try {
             val case =
                 Case(
-                    metadata = EntityMetadata(id = requestedCaseId ?: UUID.randomUUID()),
+                    // The caller gets ADMIN on the new case, so they are its creator.
+                    metadata = EntityMetadata(id = requestedCaseId ?: UUID.randomUUID(), createdBy = caller.id.toString()),
                     namespaceId = target.id,
                     title = "$TITLE_PREFIX${source.title}".take(MAX_TITLE_LENGTH),
                     continuedFromCaseId = source.id,

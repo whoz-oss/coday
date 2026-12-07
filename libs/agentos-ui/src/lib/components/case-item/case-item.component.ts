@@ -21,6 +21,8 @@ export interface CaseListItem extends EntityListItem {
   canRename: boolean
   /** Server-generated summary of the case: matched by the search, shown as tooltip and result subtitle. */
   summary?: string
+  /** Display name of the person who shared the case with the caller ("Shared with me" only). */
+  sharedBy?: string
 }
 
 /**
@@ -51,6 +53,7 @@ export class CaseItemComponent {
       // permission of its own, which today resolves to the same direct ADMIN relation as delete.
       canRename: c.role === CaseRoleEnum.ADMIN,
       summary: c.summary?.trim() || undefined,
+      sharedBy: c.sharedBy?.trim() || undefined,
     }
   }
 }

@@ -16,7 +16,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
-import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 
 /**
@@ -60,13 +60,7 @@ const NO_UNREAD: ReadonlySet<string> = new Set<string>()
  */
 @Component({
   selector: 'agentos-case-drawer',
-  imports: [
-    NgTemplateOutlet,
-    CaseStatusGlyphComponent,
-    CaseGitBadgeComponent,
-    ConfirmDialogComponent,
-    KebabMenuComponent,
-  ],
+  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent, KebabMenuComponent],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -79,6 +73,11 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /**
+   * Whether the user may start a case or a sub-case from here. False in "Shared with me", which is not a namespace:
+   * no sub-case action is offered, and the empty state does not point to the + button.
+   */
+  readonly canCreate = input<boolean>(true)
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
   /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
@@ -110,7 +109,7 @@ export class CaseDrawerComponent {
   protected readonly rootItems = computed(() => {
     const cases = this.cases()
     const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases, this.unreadCaseIds()), modifiedAt)
+    return promoteFavoritesAndGroup(buildTree(cases, this.canCreate(), this.unreadCaseIds()), modifiedAt)
   })
 
   /**
@@ -407,25 +406,6 @@ export class CaseDrawerComponent {
   /** Case whose rename was chosen in the kebab menu, started once the menu has closed (see [onMenuClosed]). */
   private pendingRename: CaseTreeItem | null = null
 
-  /** Stop or delete waiting for explicit confirmation from the mobile action menu. */
-  protected readonly pendingConfirm = signal<{ kind: 'stop' | 'delete'; id: string; name: string } | null>(null)
-
-  protected readonly pendingConfirmTitle = computed(() =>
-    this.pendingConfirm()?.kind === 'stop' ? 'Stop this case?' : 'Delete this case?'
-  )
-
-  protected readonly pendingConfirmMessage = computed(() => {
-    const pending = this.pendingConfirm()
-    if (!pending) return ''
-    return pending.kind === 'stop'
-      ? 'The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards.'
-      : `"${pending.name}" and its history will be deleted. This cannot be undone.`
-  })
-
-  protected readonly pendingConfirmLabel = computed(() =>
-    this.pendingConfirm()?.kind === 'stop' ? 'Stop case' : 'Delete case'
-  )
-
   /** What a row offers, from the caller's rights, the case status and the display mode. */
   protected rowActions(node: CaseTreeItem): CaseRowActions {
     return caseRowActions(node, this.mobile())
@@ -433,27 +413,25 @@ export class CaseDrawerComponent {
 
   /** Entries of the kebab menu of a row, in display order. */
   protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
-    const actions = this.rowActions(node).menu
-    const safe = actions.filter((action) => action !== 'stop' && action !== 'delete')
-    const danger = actions.filter((action) => action === 'stop' || action === 'delete')
-    const itemFor = (action: CaseRowAction): KebabMenuItem | null => {
+    const items: KebabMenuItem[] = []
+    let separatorAdded = false
+    for (const action of this.rowActions(node).menu) {
+      if (this.mobile() && !separatorAdded && (action === 'stop' || action === 'delete') && items.length > 0) {
+        items.push({ key: 'sep', label: '', variant: 'separator' })
+        separatorAdded = true
+      }
       if (action === 'star') {
-        return {
+        items.push({
           key: 'star',
           label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
-          icon: node.favorite ? 'star' : 'star_border',
+          icon: 'star',
           track: 'CaseDrawer-star',
-        }
+        })
+      } else if (MENU_ITEMS[action]) {
+        items.push(MENU_ITEMS[action]!)
       }
-      return MENU_ITEMS[action] ?? null
     }
-    const safeItems = safe.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
-    const dangerItems = danger.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
-    const separator: KebabMenuItem[] =
-      this.mobile() && safeItems.length > 0 && dangerItems.length > 0
-        ? [{ key: 'sep', label: '', variant: 'separator' }]
-        : []
-    return [...safeItems, ...separator, ...dangerItems]
+    return items
   }
 
   protected onMenuAction(node: CaseTreeItem, action: string): void {
@@ -470,16 +448,10 @@ export class CaseDrawerComponent {
         if (node.canRename) this.pendingRename = node
         break
       case 'stop':
-        if (node.canDelete) {
-          if (this.mobile()) this.pendingConfirm.set({ kind: 'stop', id: node.id, name: node.name })
-          else this.askKill(node.id)
-        }
+        this.askKill(node.id)
         break
       case 'delete':
-        if (node.canDelete) {
-          if (this.mobile()) this.pendingConfirm.set({ kind: 'delete', id: node.id, name: node.name })
-          else this.askDelete(node.id)
-        }
+        this.askDelete(node.id)
         break
     }
   }
@@ -506,18 +478,6 @@ export class CaseDrawerComponent {
   /** Whether a row waits for the answer to a stop or delete confirmation. */
   protected isConfirming(id: string): boolean {
     return this.expandedConfirmingKillId() === id || this.expandedConfirmingDeleteId() === id
-  }
-
-  protected onConfirmPending(): void {
-    const pending = this.pendingConfirm()
-    this.pendingConfirm.set(null)
-    if (!pending) return
-    if (pending.kind === 'stop') this.onKillRequested(pending.id)
-    else this.onDeleteRequested(pending.id)
-  }
-
-  protected onCancelPending(): void {
-    this.pendingConfirm.set(null)
   }
 
   protected onStarToggled(item: CaseListItem): void {
@@ -551,8 +511,8 @@ export interface CaseRowActions {
  * What a case row offers, from the caller's rights and the case status. The status only decides where Stop goes
  * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
  *
- * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action in
- * the menu so the row has one clear, consistently sized touch target.
+ * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action is
+ * in the menu.
  */
 export function caseRowActions(
   node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
@@ -636,7 +596,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
+function buildTree(cases: Case[], canCreate = true, unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -646,7 +606,7 @@ function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): C
     ...CaseItemComponent.toListItem(c),
     description: c.id ?? '',
     status: c.status ?? 'IDLE',
-    canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
+    canCreateSubCase: canCreate && !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
     hasRunningDescendant: false,
     unread: unreadIds.has(c.id ?? ''),

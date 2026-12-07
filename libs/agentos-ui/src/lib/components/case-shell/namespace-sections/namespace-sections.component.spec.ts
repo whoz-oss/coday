@@ -42,11 +42,19 @@ describe('NamespaceSectionsComponent', () => {
   let fixture: ComponentFixture<NamespaceSectionsComponent>
   let actions: NamespaceSectionAction[]
 
-  function render(sections: NamespaceSectionView[], filterQuery = '', activeCaseId: string | null = null): HTMLElement {
+  function render(
+    sections: NamespaceSectionView[],
+    filterQuery = '',
+    activeCaseId: string | null = null,
+    sharedCases: Case[] = [],
+    sharedView = false
+  ): HTMLElement {
     fixture = TestBed.createComponent(NamespaceSectionsComponent)
     fixture.componentRef.setInput('sections', sections)
     fixture.componentRef.setInput('filterQuery', filterQuery)
     fixture.componentRef.setInput('activeCaseId', activeCaseId)
+    fixture.componentRef.setInput('sharedCases', sharedCases)
+    fixture.componentRef.setInput('sharedView', sharedView)
     actions = []
     fixture.componentInstance.action.subscribe((action) => actions.push(action))
     fixture.detectChanges()
@@ -85,6 +93,20 @@ describe('NamespaceSectionsComponent', () => {
       const el = render([view(ns('a', 'whoz-sprint'))])
 
       expect(el.querySelector('.namespace-section__mark')?.textContent?.trim()).toBe('WS')
+    })
+
+    it('shows shared cases in a dedicated section after the namespace sections', () => {
+      const el = render([view(ns('a', 'Alpha'))], '', null, [caseWith('shared-1', { title: 'Shared case' })])
+
+      expect(names(el)).toEqual(['Alpha', 'Shared with me'])
+      expect(el.querySelector('.case-tree-node__name')?.textContent?.trim()).toBe('Shared case')
+    })
+
+    it('shows only the shared section when Shared with me is selected', () => {
+      const el = render([view(ns('a', 'Alpha'))], '', null, [caseWith('shared-1', { title: 'Shared case' })], true)
+
+      expect(names(el)).toEqual(['Shared with me'])
+      expect(el.querySelector('.namespace-section--shared.namespace-section--active')).not.toBeNull()
     })
   })
 
@@ -195,6 +217,15 @@ describe('NamespaceSectionsComponent', () => {
       el.querySelector<HTMLButtonElement>('.namespace-section__toggle')!.click()
 
       expect(actions).toEqual([{ kind: 'toggle', namespaceId: 'a' }])
+    })
+
+    it('opens the shared view from its section header and selects a shared case from its list', () => {
+      const el = render([], '', null, [caseWith('shared-1')])
+
+      el.querySelector<HTMLButtonElement>('.namespace-section--shared .namespace-section__toggle')!.click()
+      el.querySelector<HTMLButtonElement>('.case-tree-node__select')!.click()
+
+      expect(actions).toEqual([{ kind: 'select-shared-view' }, { kind: 'select-shared-case', caseId: 'shared-1' }])
     })
 
     it('opens the new case page of the namespace on a click on its name', () => {

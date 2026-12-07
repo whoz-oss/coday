@@ -88,6 +88,14 @@ interface CaseService : EntityService<Case, UUID> {
     fun findConcerningUser(userId: UUID): List<Case>
 
     /**
+     * List the cases someone else shared with [userId], across every namespace.
+     *
+     * Delegates to [CaseRepository.findSharedWithUser]: a direct ADMIN or MEMBER relation on the case, and not its
+     * creator. Answers for the caller only: asking for another user's list is refused, super-admins included.
+     */
+    fun findSharedWithUser(userId: UUID): List<Case>
+
+    /**
      * List all cases concerning [userId] scoped to a single [namespaceId].
      *
      * Same permission rule as [findConcerningUser] but restricted to one namespace.
