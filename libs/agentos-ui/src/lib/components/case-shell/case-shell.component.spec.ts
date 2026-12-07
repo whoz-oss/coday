@@ -41,6 +41,7 @@ function makeSectionsStateStub() {
     casesOf: jest.fn().mockReturnValue(null),
     listModeOf: jest.fn().mockReturnValue('mine'),
     hold: jest.fn(),
+    seed: jest.fn(),
     release: jest.fn(),
     setListMode: jest.fn(),
     setStarred: jest.fn().mockReturnValue(of(undefined)),
@@ -89,6 +90,8 @@ describe('CaseShellComponent', () => {
   let casesMock: ReturnType<typeof signal<Case[]>>
   let caseStateMock: {
     cases: ReturnType<typeof signal<Case[]>>
+    /** The namespace whose list `cases` holds: null between a namespace switch and the answer. */
+    listedNamespaceId: ReturnType<typeof signal<string | null>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
     deleteCase: jest.Mock
@@ -136,6 +139,8 @@ describe('CaseShellComponent', () => {
     casesMock = signal(cases)
     caseStateMock = {
       cases: casesMock,
+      // The list of the namespace of the URL is there from the start, unless a test says otherwise.
+      listedNamespaceId: signal<string | null>(queryParams['ns'] ?? null),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
@@ -686,6 +691,7 @@ describe('CaseShellComponent', () => {
             provide: CaseStateService,
             useValue: {
               cases: signal<Case[]>([]),
+              listedNamespaceId: signal<string | null>(null),
               loadCases: jest.fn(),
               refreshCases: jest.fn(),
               listMode: signal<'mine' | 'all'>('mine'),
@@ -988,6 +994,140 @@ describe('CaseShellComponent', () => {
         expect(section(component, 'ns-a').listMode).toBe('all')
         expect(section(component, 'ns-b').listMode).toBe('all')
         expect(section(component, 'ns-c').listMode).toBe('all')
+      })
+    })
+
+    describe('across a namespace switch', () => {
+      const starred = [
+        { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: true },
+        { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+      ]
+      const caseA = { id: 'c-a' } as Case
+      const caseB = { id: 'c-b' } as Case
+
+      /** Switches to ns-b the way the state service does: the list is cleared and its namespace unknown until the answer. */
+      function switchToB(): void {
+        caseStateMock.listedNamespaceId.set(null)
+        casesMock.set([])
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+      }
+
+      it('keeps showing the cached list of the namespace it switches to until its own list arrives', () => {
+        const cachedB = { id: 'c-cached' } as Case
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-b' ? [cachedB] : null))
+
+        switchToB()
+
+        expect(section(component, 'ns-b').active).toBe(true)
+        expect(section(component, 'ns-b').cases).toEqual([cachedB])
+      })
+
+      it('shows the list of the new namespace as soon as the case state holds it', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-b' ? [{ id: 'c-cached' } as Case] : null))
+        switchToB()
+
+        casesMock.set([caseB])
+        caseStateMock.listedNamespaceId.set('ns-b')
+
+        expect(section(component, 'ns-b').cases).toEqual([caseB])
+      })
+
+      it('loads (null) rather than shows an empty list when nothing is cached for the new namespace', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+
+        switchToB()
+
+        expect(section(component, 'ns-b').cases).toBeNull()
+      })
+
+      it('hands the list of the namespace it leaves to the sections service, before holding it', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.hold.mockClear()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'mine')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+        expect(sectionsMock.seed.mock.invocationCallOrder[0]).toBeLessThan(
+          sectionsMock.hold.mock.invocationCallOrder[sectionsMock.hold.mock.calls.length - 1]
+        )
+      })
+
+      it('hands over the list as the open chat left it, live patches included', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        const patched = { id: 'c-a', title: 'Renamed' } as Case
+        casesMock.set([patched])
+        TestBed.flushEffects()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [patched], 'mine')
+      })
+
+      it('hands over the list mode the namespace was viewed in, so that its hold does not wipe the list', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            {
+              id: 'ns-a',
+              name: 'Alpha',
+              role: R.ADMIN,
+              favorite: true,
+              adminCaseListingEffective: AdminCaseListing.ALL,
+            },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+          listMode: 'all',
+        })
+        sectionsMock.hold.mockClear()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'all')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'all')
+      })
+
+      it('never seeds a namespace left collapsed, not even when it is expanded later', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+        })
+
+        switchToB()
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-a', true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+        expect(sectionsMock.seed).not.toHaveBeenCalled()
+      })
+
+      it('hands nothing over for a namespace that is not shown as a held section once left', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+        })
+
+        switchToB()
+
+        expect(sectionsMock.seed).not.toHaveBeenCalled()
+      })
+
+      it('keeps the single list (menu mode, mobile drawer) on the cleared list of the case state', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+
+        switchToB()
+
+        expect(component['cases']()).toEqual([])
       })
     })
 

@@ -69,6 +69,14 @@ body.desktop-frameless:not(.desktop-fullscreen)
   -webkit-app-region: no-drag;
 }
 
+/* The user avatar is fixed at the top right, over the case header, without being inside it: the
+   descendant rule above cannot reach it. Its menu overflows the avatar box and its backdrop covers
+   the window, so both need their own no-drag. */
+body.desktop-frameless:not(.desktop-fullscreen)
+  :is(.case-shell__user, .shell-user-menu__backdrop, .shell-user-menu__overlay) {
+  -webkit-app-region: no-drag;
+}
+
 /* Traffic-light insets. */
 
 /* Expanded sidebar: the first row (search or namespace picker, bell, collapse) sits beside the

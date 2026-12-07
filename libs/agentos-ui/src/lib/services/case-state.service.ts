@@ -49,6 +49,15 @@ export class CaseStateService {
   /** Reactive case list. Empty until loadCases() completes. */
   readonly cases = signal<Case[]>([])
 
+  private readonly _listNamespaceId = signal<string | null>(null)
+
+  /**
+   * The namespace whose list [cases] currently holds, for the list mode in force; null while that list has not
+   * arrived (after a namespace switch or a change of mode, and after a failed first load). [cases] is `[]` then, which
+   * is not "the namespace has no case": a view that wants to keep showing something meanwhile reads this to tell.
+   */
+  readonly listedNamespaceId = this._listNamespaceId.asReadonly()
+
   private readonly _listMode = signal<CaseListMode>('mine')
 
   /**
@@ -93,6 +102,7 @@ export class CaseStateService {
     this.currentNamespaceId = namespaceId
     this._listMode.set('mine')
     this.cases.set([])
+    this._listNamespaceId.set(null)
     this.refreshPending = false
     this.cancelLoad$.next()
     this.loadInFlight = false
@@ -110,6 +120,7 @@ export class CaseStateService {
     const namespaceId = this.currentNamespaceId
     if (!namespaceId) return
     this.cases.set([])
+    this._listNamespaceId.set(null)
     this.refreshPending = false
     this.cancelLoad$.next()
     this.loadInFlight = false
@@ -144,7 +155,10 @@ export class CaseStateService {
       )
       .subscribe({
         next: (cases) => {
-          if (namespaceId === this.currentNamespaceId) this.cases.set(cases)
+          if (namespaceId === this.currentNamespaceId) {
+            this.cases.set(cases)
+            this._listNamespaceId.set(namespaceId)
+          }
         },
         error: (err) => {
           console.error(`[CaseState] Failed to load cases for namespace ${namespaceId}:`, err)
