@@ -39,7 +39,7 @@ import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
-import { buildNamespaceGroups } from './namespace-sections/namespace-order'
+import { buildNamespaceGroups, sidebarNamespaces } from './namespace-sections/namespace-order'
 import {
   caseListingFor,
   forcedListModeFor,
@@ -147,8 +147,13 @@ export class CaseShellComponent {
   // UI state
   // ---------------------------------------------------------------------------
 
+  /** Narrowest the sidebar can be: room for the search beside the macOS traffic lights (80px) in the desktop app. */
+  private static readonly MIN_SIDEBAR_WIDTH = 300
+
   /** Sidebar width in pixels — adjustable via drag handle, persisted in localStorage */
-  protected readonly sidebarWidth = signal(Number(localStorage.getItem('agentos.sidebar.width')) || 400)
+  protected readonly sidebarWidth = signal(
+    Math.max(CaseShellComponent.MIN_SIDEBAR_WIDTH, Number(localStorage.getItem('agentos.sidebar.width')) || 400)
+  )
 
   /** Whether the user context menu is open */
   protected readonly menuOpen = signal(false)
@@ -293,6 +298,19 @@ export class CaseShellComponent {
   }
 
   /**
+   * The namespaces of the "All at once" sidebar: every one for a regular user, the pinned ones (personal, starred, open)
+   * plus those a search names for a platform admin, whose list is the whole platform (see [sidebarNamespaces]).
+   */
+  private readonly sidebarNamespaceSplit = computed(() =>
+    this.allNamespacesMode()
+      ? sidebarNamespaces(this.namespaces(), this.namespaceId(), this.searchQuery())
+      : { shown: [], hidden: [] }
+  )
+
+  /** The namespaces left out of the sections, counted on their "N more namespaces" line. */
+  protected readonly hiddenNamespaces = computed(() => this.sidebarNamespaceSplit().hidden)
+
+  /**
    * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
    * Kept apart from [sections] so that the loading of a list does not recompute what decides which lists to hold.
    */
@@ -300,7 +318,7 @@ export class CaseShellComponent {
     if (!this.allNamespacesMode()) return []
     const activeId = this.namespaceId()
     const overrides = this.sectionsState.overrides()
-    return buildNamespaceGroups(this.namespaces()).flatMap((group, groupIndex) =>
+    return buildNamespaceGroups(this.sidebarNamespaceSplit().shown).flatMap((group, groupIndex) =>
       group.map((namespace, index) => ({
         namespace,
         separatorBefore: groupIndex > 0 && index === 0,
@@ -880,7 +898,8 @@ export class CaseShellComponent {
 
     const startX = event.clientX
     const startWidth = this.sidebarWidth()
-    const maxWidth = Math.floor(window.innerWidth * 0.5)
+    const minWidth = CaseShellComponent.MIN_SIDEBAR_WIDTH
+    const maxWidth = Math.max(minWidth, Math.floor(window.innerWidth * 0.5))
 
     // Grab the sidebar element directly — avoids going through Angular bindings
     const sidebarEl = this.hostEl.nativeElement.querySelector(
@@ -898,7 +917,7 @@ export class CaseShellComponent {
 
     const onMove = (e: MouseEvent): void => {
       const delta = e.clientX - startX
-      currentWidth = Math.max(200, Math.min(maxWidth, startWidth + delta))
+      currentWidth = Math.max(minWidth, Math.min(maxWidth, startWidth + delta))
       // Direct DOM mutation — no Angular involvement
       if (sidebarEl) sidebarEl.style.width = `${currentWidth}px`
     }

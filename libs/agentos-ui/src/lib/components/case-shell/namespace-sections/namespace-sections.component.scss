@@ -1,10 +1,23 @@
+// Fills the free height of the sidebar (its parent is a flex column in "All at once" mode, see
+// .shell-sidebar__cases-scroll--sections): the sections share that height instead of stacking in one long scroll.
 :host {
   display: block;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
+// One grid row per section (and per divider and message). As in the exchange drawer, rows are sized
+// `minmax(0, auto)`: the free height is shared equally, but a short section never takes more than its content, so what
+// it leaves goes to a long one, which scrolls inside its own body. A namespace with many cases can no longer push the
+// others out of view, and a namespace left alone gets all the height. `align-content: start` keeps the rows from
+// stretching past their content.
 .namespace-sections {
-  display: flex;
-  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, auto);
+  align-content: start;
 
   &__sep {
     height: 1px;
@@ -18,9 +31,68 @@
     font-size: 13px;
     color: var(--color-neutral-500);
   }
+
+  // "N more namespaces": the namespaces of a platform admin that are neither personal, starred nor open.
+  &__more {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-top: 1px solid var(--color-divider);
+    background: transparent;
+    color: var(--color-neutral-500);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+
+    .material-icons {
+      font-size: 18px;
+    }
+
+    &:hover {
+      background: var(--color-bg-hover);
+      color: var(--color-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  &__more-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__more-unread {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+
+  &__more-hint {
+    flex: none;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
 }
 
 .namespace-section {
+  // A column bounded by its grid row: the header keeps its height, the body takes the rest and scrolls.
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
   border-left: 2px solid transparent;
 
   // The namespace the user is working in.
@@ -30,10 +102,12 @@
 
   &__header {
     position: relative;
+    flex: none;
     display: flex;
     align-items: center;
+    gap: 2px;
     min-width: 0;
-    padding-right: 6px;
+    padding: 0 6px 0 2px;
 
     &:hover,
     &:focus-within {
@@ -41,29 +115,24 @@
     }
   }
 
-  // The active namespace, folded: its selected case is hidden, so the header carries the marker.
-  &--active-collapsed &__header {
-    background: var(--color-accent-100);
-
-    &:hover,
-    &:focus-within {
-      background: var(--color-accent-200);
-    }
-  }
-
+  // Chevron: folds or unfolds the section.
   &__toggle {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px 6px 6px;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
     border: 0;
+    border-radius: var(--radius-sm, 0);
     background: transparent;
-    color: var(--color-text);
-    font: inherit;
-    text-align: left;
+    color: var(--color-neutral-500);
     cursor: pointer;
+
+    &:hover {
+      color: var(--color-text);
+      background: var(--color-bg-hover);
+    }
 
     &:focus-visible {
       outline: 2px solid var(--color-accent);
@@ -72,9 +141,33 @@
   }
 
   &__chevron {
-    flex: none;
     font-size: 18px;
-    color: var(--color-neutral-500);
+  }
+
+  // Mark and name: open the new case page of the namespace.
+  &__open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 6px 6px 2px;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover .namespace-section__name {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
   }
 
   &__mark {
@@ -125,7 +218,7 @@
     color: var(--color-neutral-500);
   }
 
-  // Shown on hover and keyboard focus, over the right end of the header.
+  // Star and settings: shown on hover and keyboard focus, in place of the count.
   &__actions {
     flex: none;
     display: none;
@@ -173,11 +266,52 @@
     }
   }
 
+  // New case: always visible, filled, so that it reads as the main action of the section.
+  &__new {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    margin-left: 2px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm, 0);
+    background: var(--color-accent);
+    color: var(--color-text-inverse, #ffffff);
+    cursor: pointer;
+    transition: filter 120ms;
+
+    .material-icons {
+      font-size: 18px;
+    }
+
+    &:hover {
+      filter: brightness(1.12);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  // The case list fills what is left of the row; agentos-case-drawer is itself the scroller (flex: 1, min-height: 0,
+  // overflow-y: auto), so the body only has to give it a bounded height.
+  &__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   &__list-mode {
+    flex: none;
     padding: 4px 12px 0;
   }
 
   &__loading {
+    flex: none;
     margin: 0;
     padding: 8px 16px;
     font-size: 13px;
