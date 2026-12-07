@@ -16,6 +16,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * - AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT
  * - AGENTOS_CASE_ROOM_OBSERVER_ENABLED
  * - AGENTOS_CASE_ROOM_OBSERVER_DEBOUNCE_MS
+ * - AGENTOS_CASE_ROOM_OBSERVER_DISMISS_COOLDOWN_MESSAGES
  *
  * Example (application.yml):
  * ```yaml
@@ -28,6 +29,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *     admin-case-listing-default: OWN       # OWN, SWITCH or ALL (default OWN)
  *     room-observer-enabled: true           # invited agents watch the case and raise their hand (default)
  *     room-observer-debounce-ms: 3500       # quiet time after a human message before the observer reads (default)
+ *     room-observer-dismiss-cooldown-messages: 3  # messages after a Dismiss before that agent can raise again (default)
  * ```
  */
 @ConfigurationProperties(prefix = "agentos.case")
@@ -109,4 +111,14 @@ data class CaseConfigProperties(
      * Defaults to 3.5 s (3 500 ms).
      */
     val roomObserverDebounceMs: Long = 3_500L,
+
+    /**
+     * Messages of the discussion (messages, questions, answers) that must follow a dismissed hand before its agent
+     * can raise a new one. The observer is told about the dismissed points, but a model rewords them freely, so the
+     * text of a reason cannot tell a new point from the same one: this cooldown is what really keeps a dismissed
+     * agent quiet for a while. 0 switches it off.
+     *
+     * Defaults to 3.
+     */
+    val roomObserverDismissCooldownMessages: Int = 3,
 )

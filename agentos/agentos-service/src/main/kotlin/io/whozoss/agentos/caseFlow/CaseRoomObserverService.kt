@@ -12,6 +12,8 @@ import io.whozoss.agentos.caseEvent.DismissedHandRaise
 import io.whozoss.agentos.caseEvent.HandRaise
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.chat.ChatClientProvider
+import io.whozoss.agentos.chat.CostSplit
+import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.chat.forUtilityCall
 import io.whozoss.agentos.logging.LogContext
 import io.whozoss.agentos.sdk.aiProvider.AiModel
@@ -22,7 +24,11 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.usage.RunCostService
+import io.whozoss.agentos.usage.UsageOutcome
+import io.whozoss.agentos.usage.UsageRecord
+import io.whozoss.agentos.usage.UsageRecordService
 import io.whozoss.agentos.util.coRunCatching
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CoroutineScope
@@ -62,9 +68,18 @@ import kotlin.coroutines.CoroutineContext
  *   the cost of the case waits for a confirmation, never without a default model in the namespace.
  *
  * ## What it costs
- * One utility call (the namespace default model, reasoning effort capped at low, like [CaseSummaryService]) per
- * evaluation, fed with a bounded transcript. Like the summary and naming calls it goes through no usage accumulator,
- * so it is not part of the usage and cost of the case.
+ * One utility call per evaluation (reasoning effort capped at low, like [CaseSummaryService]), fed with a bounded
+ * transcript. The model is the one aliased [ROOM_ALIAS] in the namespace, else at platform level, else the namespace
+ * default model: a small model is enough to sort what is worth raising.
+ *
+ * Unlike the summary and naming calls, its usage is recorded on the case ([UsageRecord] under the agent name
+ * [USAGE_AGENT_NAME]) when usage tracking is on: it shows in the cost of the case and counts towards its run-cost
+ * threshold, whose pause then stops the observer too.
+ *
+ * ## Dismissed hands
+ * The model is told which points were dismissed, but it rewords them freely, so a dismissed agent is also kept out of
+ * the candidates until [CaseConfigProperties.roomObserverDismissCooldownMessages] messages have followed the
+ * dismissal ([agentsCoolingDown]).
  *
  * ## Stale answers
  * The LLM call takes seconds. Its answer is applied only if, when it comes back, the conversation has not moved on
@@ -84,6 +99,8 @@ class CaseRoomObserverService(
     private val handRaiseRegistry: CaseHandRaiseRegistry,
     private val caseConfig: CaseConfigProperties,
     private val runCostService: RunCostService? = null,
+    private val usageRecordService: UsageRecordService? = null,
+    private val usageConfig: UsageConfigProperties = UsageConfigProperties(),
     /**
      * Context of the scope the evaluations run in. The evaluations call blocking services, so it defaults to
      * [Dispatchers.IO]; tests pass a test dispatcher to drive the debounce with virtual time.
@@ -173,18 +190,23 @@ class CaseRoomObserverService(
             handRaiseRegistry.replaceAll(caseId, emptyList())
             return
         }
-        val candidates = invited.filterNot { it.name.equals(excludeAgentName, ignoreCase = true) }
+        val events = caseEventService.findByParent(caseId).effectiveConversation()
+        val dismissed = handRaiseRegistry.dismissedOf(caseId)
+        val coolingDown = agentsCoolingDown(dismissed, events, caseConfig.roomObserverDismissCooldownMessages)
+        val candidates =
+            invited.filterNot { agent ->
+                agent.name.equals(excludeAgentName, ignoreCase = true) || coolingDown.any { it.equals(agent.name, ignoreCase = true) }
+            }
         val currentHands = handRaiseRegistry.list(caseId)
-        // Nobody may raise a new hand (the only invited agent is the one that just spoke) and no hand is up to
-        // keep or lower: nothing to decide. With a hand up the model still tells whether it is resolved.
+        // Nobody may raise a new hand (the only invited agent is the one that just spoke, or the others were just
+        // dismissed) and no hand is up to keep or lower: nothing to decide. With a hand up the model still tells
+        // whether it is resolved.
         if (candidates.isEmpty() && currentHands.isEmpty()) return
 
-        val events = caseEventService.findByParent(caseId).effectiveConversation()
         val lastEventId = lastConversationEventId(events) ?: return
         val (model, provider) = findModelAndProvider(case) ?: return
 
-        val dismissed = handRaiseRegistry.dismissedOf(caseId)
-        val answer = ask(caseId, model, provider, buildPrompt(case, events, candidates, currentHands, dismissed)) ?: return
+        val answer = ask(case, model, provider, buildPrompt(case, events, candidates, currentHands, dismissed)) ?: return
         currentCoroutineContext().ensureActive()
 
         // A hand already up may stay whoever the agent is, the one that just spoke included.
@@ -227,13 +249,16 @@ class CaseRoomObserverService(
     /** A turn is running or queued: the hands are looked at when it ends, not while it talks. */
     private fun Case.turnInProgress() = status == CaseStatus.RUNNING || status == CaseStatus.PENDING
 
-    /** The default model of the namespace and its provider, or null when either is missing. */
+    /**
+     * The model the observer uses and its provider, or null when either is missing: the model aliased [ROOM_ALIAS]
+     * (namespace first, then platform), else the default model of the namespace.
+     */
     private fun findModelAndProvider(case: Case): Pair<AiModel, AiProvider>? {
-        val model = aiModelService.findAiModel(case.namespaceId)
+        val model = aiModelService.findAiModel(case.namespaceId, ROOM_ALIAS) ?: aiModelService.findAiModel(case.namespaceId)
         val provider = model?.let { coRunCatching { aiProviderService.getById(it.aiProviderId) }.getOrNull() }
         return when {
             model == null -> {
-                logger.debug { "[RoomObserver] No default model in namespace ${case.namespaceId}, skipping case ${case.id}" }
+                logger.debug { "[RoomObserver] No $ROOM_ALIAS nor default model in namespace ${case.namespaceId}, skipping case ${case.id}" }
                 null
             }
 
@@ -247,20 +272,60 @@ class CaseRoomObserverService(
     }
 
     private fun ask(
-        caseId: UUID,
+        case: Case,
         model: AiModel,
         provider: AiProvider,
         prompt: Prompt,
-    ): String? =
-        coRunCatching {
-            chatClientProvider
-                .getChatClient(model.forUtilityCall(), provider, caseId.toString(), promptCacheTtl = PromptCacheTtl.STANDARD)
-                .prompt(prompt)
-                .call()
-                .content()
-        }.onFailure { e -> logger.warn(e) { "[RoomObserver] LLM call failed for case $caseId" } }
-            .getOrNull()
-            ?.takeUnless { it.isBlank() }
+    ): String? {
+        val accumulator = if (usageConfig.enabled && usageRecordService != null) UsageAccumulator() else null
+        val result =
+            coRunCatching {
+                chatClientProvider
+                    .getChatClient(
+                        model.forUtilityCall(),
+                        provider,
+                        case.id.toString(),
+                        accumulator = accumulator,
+                        promptCacheTtl = PromptCacheTtl.STANDARD,
+                    ).prompt(prompt)
+                    .call()
+                    .content()
+            }.onFailure { e -> logger.warn(e) { "[RoomObserver] LLM call failed for case ${case.id}" } }
+        // Recorded whatever happens next: the call was paid for, even when its answer turns out stale.
+        if (accumulator != null) {
+            val failed = result.isFailure || accumulator.failed
+            recordUsage(case, model, provider, accumulator, if (failed) UsageOutcome.FAILED else UsageOutcome.COMPLETED)
+        }
+        return result.getOrNull()?.takeUnless { it.isBlank() }
+    }
+
+    /** Writes what the call of the observer used on [case]; a failure to write never stops the observer. */
+    private fun recordUsage(
+        case: Case,
+        model: AiModel,
+        provider: AiProvider,
+        accumulator: UsageAccumulator,
+        outcome: UsageOutcome,
+    ) {
+        val records = usageRecordService ?: return
+        if (!accumulator.hasData) return
+        runCatching {
+            accumulator.recordGroups().forEach { group ->
+                records.create(
+                    UsageRecord.fromLlmUsage(
+                        llmUsage = group,
+                        namespaceId = case.namespaceId,
+                        caseId = case.id,
+                        agentName = USAGE_AGENT_NAME,
+                        outcome = outcome,
+                        providerName = provider.name,
+                        apiModelName = model.apiModelName,
+                        costSplit = accumulator.pricedCostSplit().takeIf { group.estimatedCostUsd != null && it != CostSplit.ZERO },
+                    ),
+                )
+            }
+        }.onFailure { e -> logger.error(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" } }
+    }
 
     private fun buildPrompt(
         case: Case,
@@ -300,13 +365,19 @@ class CaseRoomObserverService(
     )
 
     companion object : KLogging() {
+        /** Alias of the model the observer uses when one exists, at namespace then platform level. */
+        const val ROOM_ALIAS = "ROOM"
+
+        /** Agent name under which the usage of the observer is recorded on the case. */
+        const val USAGE_AGENT_NAME = "room-observer"
+
         /** Budget of the transcript read by the observer, in characters (about 4k tokens). */
         const val TRANSCRIPT_MAX_CHARS = 16_000
 
         /** Longest description of an agent shown to the model. */
         const val MAX_DESCRIPTION_CHARS = 400
 
-        /** Part of the instructions of an agent shown to the model when it has no description. */
+        /** Part of the instructions of an agent shown to the model, after its description when it has one. */
         const val MAX_INSTRUCTIONS_CHARS = 300
 
         /** Longest reason kept, whatever the model answered. */
@@ -342,12 +413,38 @@ class CaseRoomObserverService(
                 "[{\"agentName\": \"...\", \"reason\": \"One concise sentence (max 140 characters) in the language of " +
                 "the conversation\"}]"
 
-        /** The line that tells the model what an agent is for: its description, else the start of its instructions. */
+        /**
+         * The line that tells the model what an agent is for: its description and the start of its instructions,
+         * both when it has both. The description alone is often a short tagline, while the specialty an agent
+         * defends is written in its instructions; the observer judges in the agent's place, so it needs both.
+         */
         internal fun AgentConfig.briefing(): String {
-            val text =
-                description?.takeIf { it.isNotBlank() }?.trim()?.take(MAX_DESCRIPTION_CHARS)
-                    ?: instructions?.trim()?.take(MAX_INSTRUCTIONS_CHARS)
-            return text?.replace(WHITESPACE, " ")?.ifBlank { null } ?: "(no description)"
+            fun String?.clean(max: Int) = this?.replace(WHITESPACE, " ")?.trim()?.take(max)?.trim()?.ifBlank { null }
+            val description = description.clean(MAX_DESCRIPTION_CHARS)
+            val instructions = instructions.clean(MAX_INSTRUCTIONS_CHARS)
+            return when {
+                description != null && instructions != null -> "$description (instructions begin: $instructions)"
+                else -> description ?: instructions ?: "(no description)"
+            }
+        }
+
+        /**
+         * The agents that cannot raise a new hand yet: a person dismissed one of their hands and fewer than
+         * [cooldownMessages] messages, questions or answers of [events] came after that dismissal.
+         */
+        internal fun agentsCoolingDown(
+            dismissed: List<DismissedHandRaise>,
+            events: List<CaseEvent>,
+            cooldownMessages: Int,
+        ): Set<String> {
+            if (cooldownMessages <= 0) return emptySet()
+            val conversation = events.filter { it is MessageEvent || it is QuestionEvent || it is AnswerEvent }
+            return dismissed
+                .groupBy { it.agentName.lowercase() }
+                .mapNotNull { (_, ofAgent) ->
+                    val last = ofAgent.maxBy { it.dismissedAt }
+                    last.agentName.takeIf { conversation.count { event -> event.timestamp.isAfter(last.dismissedAt) } < cooldownMessages }
+                }.toSet()
         }
 
         /**

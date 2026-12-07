@@ -23,10 +23,17 @@ data class HandRaise(
     val basedOnEventId: UUID? = null,
 )
 
-/** A hand a person dismissed, remembered so that the observer does not raise the same objection again at once. */
+/**
+ * A hand a person dismissed, remembered so that the observer does not raise the same objection again at once.
+ *
+ * [dismissedAt] starts the cooldown of the agent: until the discussion has moved on by a few messages after it, the
+ * agent cannot raise a new hand at all, whatever the wording the model would use
+ * ([io.whozoss.agentos.caseFlow.CaseConfigProperties.roomObserverDismissCooldownMessages]).
+ */
 data class DismissedHandRaise(
     val agentName: String,
     val reason: String,
+    val dismissedAt: Instant = Instant.now(),
 )
 
 /**
@@ -109,7 +116,12 @@ class CaseHandRaiseRegistry {
             removed = hand
             val dismissed =
                 if (recordDismissal) {
-                    (before.dismissed + DismissedHandRaise(hand.agentName, hand.reason)).distinct().takeLast(MAX_DISMISSED)
+                    // The same point dismissed again is moved to the end, with the time of the new dismissal.
+                    val sameAgain = { it: DismissedHandRaise ->
+                        it.agentName.equals(hand.agentName, ignoreCase = true) && it.reason.equals(hand.reason, ignoreCase = true)
+                    }
+                    (before.dismissed.filterNot(sameAgain) + DismissedHandRaise(hand.agentName, hand.reason))
+                        .takeLast(MAX_DISMISSED)
                 } else {
                     before.dismissed
                 }
