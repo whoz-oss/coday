@@ -68,16 +68,17 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the six tools, ReadCase, the two starters, ShareCase, ClearContext and CompactContext, when context is provided" {
+        "provides the seven tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext and CurrentCase, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 6
+            tools shouldHaveSize 7
             tools.readCase()
             tools.starter()
             tools.starterForUser()
             tools.shareCase()
             tools.filterIsInstance<ClearContextTool>().single()
             tools.filterIsInstance<CompactContextTool>().single()
+            tools.filterIsInstance<CurrentCaseTool>().single()
         }
 
         "the configSchema declares the read and the start parameters, and refuses anything else" {
@@ -103,7 +104,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 6
+            tools shouldHaveSize 7
         }
 
         // -------------------------------------------------------------------------
@@ -115,7 +116,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 6
+            tools shouldHaveSize 7
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -123,7 +124,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 6
+            tools shouldHaveSize 7
             tools.readCase()
         }
 
@@ -143,6 +144,7 @@ class CaseToolPluginUnitSpec :
             tools.shareCase().name shouldBe "CASE_prod__ShareCase"
             tools.map { it.name } shouldContain "CASE_prod__ClearContext"
             tools.map { it.name } shouldContain "CASE_prod__CompactContext"
+            tools.map { it.name } shouldContain "CASE_prod__CurrentCase"
         }
 
         "uses default tool names when configName is null" {
@@ -155,6 +157,7 @@ class CaseToolPluginUnitSpec :
                     "ShareCase",
                     "ClearContext",
                     "CompactContext",
+                    "CurrentCase",
                 )
         }
 

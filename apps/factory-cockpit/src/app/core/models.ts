@@ -37,6 +37,7 @@ export interface RunSummary {
    * sandbox badge is not affected — only the run detail chip changes.
    */
   waitingHuman?: boolean
+  correctionExhausted?: { cycleNumber: number; maxCycles: number; triggeringStepId: string }
   goal: string
   /** Run-wide real cost; null when analytics are unavailable. */
   costUsd: number | null
@@ -198,6 +199,7 @@ export type TimelineStepStatus =
 
 export interface TimelineBlock {
   label: string
+  subCase?: boolean
   /** Identifies the real run-creation request independently from workflow steps. */
   kind?: 'launch_request'
   /**
@@ -472,7 +474,20 @@ export interface HumanInteraction {
 /* ───── Governed actions & blockers (backend authority) ───── */
 
 /** Stable `type` values of an {@link AllowedAction} (backend `WorkflowActionTypes`). */
-export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_attempt' | 'continue_cost' | 'stop_cost'
+export type AllowedActionType =
+  | 'reply'
+  | 'retry'
+  | 'retry_in_sub_case'
+  | 'resume_research'
+  | 'cancel_attempt'
+  | 'continue_cost'
+  | 'stop_cost'
+  | 'continue_agent'
+  | 'continue_correction'
+  | 'stop_correction'
+  | 'recheck_ci'
+
+export type CorrectionDecision = 'continue_correction' | 'stop_correction' | 'recheck_ci'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current
@@ -482,12 +497,18 @@ export type AllowedActionType = 'reply' | 'retry' | 'resume_research' | 'cancel_
  */
 export interface AllowedAction {
   type: AllowedActionType
+  stepKind?: 'agent' | 'code'
   label?: string
   interactionId?: string
   stepId?: string
   attemptId?: string
   caseId?: string
   questionEventId?: string
+  /**
+   * Id of the agent pause event a `continue_agent` action resumes (the command is fenced on it). It is never
+   * carried by `questionEventId`, which only identifies an AgentOS queryUser question.
+   */
+  pauseEventId?: string
   /** Revision the executing command must carry (interaction/attempt/workflow). */
   expectedRevision?: number
 }

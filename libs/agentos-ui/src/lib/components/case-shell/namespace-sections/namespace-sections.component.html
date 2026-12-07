@@ -1,0 +1,149 @@
+<div class="namespace-sections">
+  @for (section of visibleSections(); track section.namespace.id) {
+    @if (section.separatorBefore && !filtering()) {
+      <div class="namespace-sections__sep" aria-hidden="true"></div>
+    }
+    <section
+      class="namespace-section"
+      [class.namespace-section--active]="section.active"
+      [class.namespace-section--expanded]="section.expanded"
+    >
+      <div class="namespace-section__header">
+        <button
+          type="button"
+          class="namespace-section__toggle"
+          [attr.aria-expanded]="section.expanded"
+          [attr.aria-controls]="section.expanded ? sectionId(section) : null"
+          [attr.aria-current]="section.active ? 'true' : null"
+          [title]="section.namespace.name"
+          (click)="emit({ kind: 'toggle', namespaceId: section.namespace.id })"
+        >
+          <span class="material-icons namespace-section__chevron" aria-hidden="true">{{
+            section.expanded ? 'expand_more' : 'chevron_right'
+          }}</span>
+          <span class="namespace-section__mark" aria-hidden="true">{{ initials(section.namespace.name) }}</span>
+          <span
+            class="namespace-section__name"
+            [class.namespace-section__name--unread]="unreadNamespaceIds().has(section.namespace.id)"
+            >{{ section.namespace.name }}</span
+          >
+          @if (unreadNamespaceIds().has(section.namespace.id)) {
+            <span class="sr-only">(unread)</span>
+          }
+          @if (hasRunningCase(section)) {
+            <span class="namespace-section__running" role="img" aria-label="A case is running"></span>
+          }
+          @if (count(section) !== null) {
+            <span class="namespace-section__count">{{ count(section) }}</span>
+          }
+        </button>
+
+        <span class="namespace-section__actions">
+          <button
+            type="button"
+            class="namespace-section__action"
+            [title]="'New case in ' + section.namespace.name"
+            [attr.aria-label]="'New case in ' + section.namespace.name"
+            (click)="emit({ kind: 'create', namespaceId: section.namespace.id })"
+          >
+            <span class="material-icons" aria-hidden="true">add</span>
+          </button>
+          @if (!section.namespace.personal) {
+            <button
+              type="button"
+              class="namespace-section__action"
+              [class.namespace-section__action--on]="section.namespace.favorite"
+              [attr.aria-pressed]="section.namespace.favorite"
+              [title]="section.namespace.favorite ? 'Remove from favorites' : 'Add to favorites'"
+              [attr.aria-label]="(section.namespace.favorite ? 'Unstar ' : 'Star ') + section.namespace.name"
+              (click)="
+                emit({
+                  kind: 'star-namespace',
+                  namespaceId: section.namespace.id,
+                  starred: !section.namespace.favorite,
+                })
+              "
+            >
+              <span class="material-icons" aria-hidden="true">{{
+                section.namespace.favorite ? 'star' : 'star_border'
+              }}</span>
+            </button>
+          }
+          @if (section.canConfigure) {
+            <button
+              type="button"
+              class="namespace-section__action"
+              [title]="'Configure ' + section.namespace.name"
+              [attr.aria-label]="'Configure ' + section.namespace.name"
+              (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
+            >
+              <span class="material-icons" aria-hidden="true">settings</span>
+            </button>
+          }
+        </span>
+      </div>
+
+      @if (section.expanded) {
+        <div
+          class="namespace-section__body"
+          role="group"
+          [id]="sectionId(section)"
+          [attr.aria-label]="section.namespace.name"
+        >
+          @if (section.canSwitchListMode) {
+            <div class="namespace-section__list-mode" [attr.title]="listModeHint">
+              <ds-segmented
+                [label]="listModeHint"
+                [options]="listModeOptions"
+                [value]="section.listMode"
+                (valueChange)="emit({ kind: 'list-mode', namespaceId: section.namespace.id, mode: $event })"
+              />
+            </div>
+          }
+          @if (section.cases; as loadedCases) {
+            <agentos-case-drawer
+              [cases]="loadedCases"
+              [workspaces]="section.workspaces"
+              [activeCaseId]="activeCaseId()"
+              [compact]="false"
+              [filterQuery]="drawerQuery(section)"
+              [unreadCaseIds]="unreadCaseIds()"
+              (caseSelected)="emit({ kind: 'select-case', namespaceId: section.namespace.id, caseId: $event })"
+              (createRequested)="emit({ kind: 'create', namespaceId: section.namespace.id })"
+              (subCaseCreateRequested)="
+                emit({ kind: 'create-sub-case', namespaceId: section.namespace.id, parentCaseId: $event })
+              "
+              (deleteRequested)="emit({ kind: 'delete-case', namespaceId: section.namespace.id, caseId: $event })"
+              (killRequested)="emit({ kind: 'kill-case', namespaceId: section.namespace.id, caseId: $event })"
+              (starToggled)="
+                emit({
+                  kind: 'star-case',
+                  namespaceId: section.namespace.id,
+                  caseId: $event.id,
+                  starred: $event.starred,
+                })
+              "
+              (renameRequested)="
+                emit({
+                  kind: 'rename-case',
+                  namespaceId: section.namespace.id,
+                  caseId: $event.id,
+                  title: $event.title,
+                })
+              "
+            />
+          } @else {
+            <p class="namespace-section__loading" role="status">Loading…</p>
+          }
+        </div>
+      }
+    </section>
+  } @empty {
+    @if (filtering()) {
+      <p class="namespace-sections__empty" role="status">{{ searching() ? 'Searching…' : 'No case matches' }}</p>
+    }
+  }
+  @if (searching() && filtering() && visibleSections().length > 0) {
+    <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>
+  }
+</div>

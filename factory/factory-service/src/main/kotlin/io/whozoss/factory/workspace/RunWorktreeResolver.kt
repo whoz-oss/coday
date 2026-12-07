@@ -69,10 +69,10 @@ class RunWorktreeResolver(
         check(!requireBranch || (!branch.isNullOrBlank() && (expectedBranch == null || branch == expectedBranch))) {
             "CODE_WORKSPACE_BRANCH_MISMATCH: '$root' expected '${expectedBranch ?: "attached branch (no reliable expectation)"}', observed '$branch' at '$head'."
         }
-        // baseCommit is a baseline, NOT the expected current HEAD: agents may have committed since provisioning.
+        // baseCommit is a reference point, not a mandatory ancestor: existing ticket branches may fork earlier.
         facts.baseCommit?.let { base ->
-            check(SHA.matches(base) && git.run(root, listOf("merge-base", "--is-ancestor", base, head)).exitCode == 0) {
-                "CODE_WORKSPACE_HEAD_MISMATCH: '$head' at '$root' does not descend from '$base'."
+            check(SHA.matches(base) && git.run(root, listOf("merge-base", base, head)).exitCode == 0) {
+                "CODE_WORKSPACE_HEAD_MISMATCH: '$head' at '$root' shares no history with '$base'."
             }
         }
         return CodeWorkspaceBinding(root, "run-environment", workflowId, branch, head, facts.caseId, expectedBranch)

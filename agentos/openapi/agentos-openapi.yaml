@@ -997,6 +997,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1038,6 +1039,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1077,6 +1079,7 @@ paths:
                 - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                 - $ref: "#/components/schemas/ErrorEvent"
                 - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                - $ref: "#/components/schemas/MessageDeletedEvent"
                 - $ref: "#/components/schemas/MessageEvent"
                 - $ref: "#/components/schemas/PendingConfirmationEvent"
                 - $ref: "#/components/schemas/QuestionEvent"
@@ -1921,6 +1924,29 @@ paths:
         "200":
           description: OK
       summary: Add a message
+      tags:
+      - case-controller
+  /api/cases/{caseId}/messages/{eventId}:
+    delete:
+      description: Hard-deletes one message of an idle case.
+      operationId: deleteMessageCase
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: eventId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Delete a message
       tags:
       - case-controller
   /api/cases/{caseId}/read:
@@ -3671,6 +3697,25 @@ paths:
       summary: "The caller's inbox: unread first, then newest first"
       tags:
       - notifications
+  /api/notifications/inbox/delete:
+    post:
+      operationId: deleteNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationDeleteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDeleteResult"
+          description: OK
+      summary: Deletes notifications of the caller; ids of anyone else are ignored
+      tags:
+      - notifications
   /api/notifications/inbox/read-all:
     post:
       operationId: markAllNotificationsRead
@@ -4404,6 +4449,26 @@ paths:
       summary: Enable a scheduled prompt (idempotent)
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/{id}/run:
+    post:
+      operationId: runNowScheduledPrompt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptRun"
+          description: Accepted
+      summary: "Start one run of a scheduled prompt now, outside its schedule"
+      tags:
+      - scheduled-prompt-controller
   /api/skills:
     post:
       operationId: createSkill
@@ -4561,6 +4626,32 @@ paths:
                 $ref: "#/components/schemas/Skill"
           description: OK
       summary: Update a Skill
+      tags:
+      - skill-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
       tags:
       - skill-controller
   /api/tools:
@@ -5876,6 +5967,7 @@ components:
           - CaseUpdatedEvent
           - SubCaseStartedEvent
           - SubCaseFinishedEvent
+          - MessageDeletedEvent
       required:
       - caseId
       - id
@@ -6461,6 +6553,11 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          errorCode:
+            type: string
+          httpStatus:
+            type: integer
+            format: int32
           message:
             type: string
       required:
@@ -7120,6 +7217,28 @@ components:
           type: string
       required:
       - type
+    MessageDeletedEvent:
+      allOf:
+      - $ref: "#/components/schemas/CaseEvent"
+      - type: object
+        properties:
+          deletedEventIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+          messageId:
+            type: string
+            format: uuid
+      required:
+      - caseId
+      - deletedEventIds
+      - id
+      - messageId
+      - metadata
+      - namespaceId
+      - timestamp
+      - type
     MessageEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -7261,6 +7380,9 @@ components:
           - PREPARING
           - READY
           - FAILED
+        gitRootPath:
+          type: string
+          description: "Git root expression as saved, possibly starting with {{NAMESPACE_CONFIG_PATH}}"
         lastFetchedAt:
           type: string
           format: date-time
@@ -7268,6 +7390,14 @@ components:
           type: string
         repositoryUrl:
           type: string
+        resolvedGitRootPath:
+          type: string
+          description: Absolute Git root the expression resolves to now. Null when
+            none is set or it cannot be resolved
+        resolvedWorktreesPath:
+          type: string
+          description: Absolute folder that holds the case worktrees (the default
+            when worktreesPath is not set). Null when it cannot be resolved
         serviceAuthSettingId:
           type: string
           format: uuid
@@ -7275,6 +7405,10 @@ components:
           type: string
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: Worktrees folder expression as saved. Null when the default
+            is used
       required:
       - associated
       - autoWorktreeForRootCases
@@ -7283,6 +7417,14 @@ components:
       properties:
         autoWorktreeForRootCases:
           type: boolean
+        gitRootPath:
+          type: string
+          description: "Git root of the main clone of the repository on the server:\
+            \ an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for\
+            \ example {{NAMESPACE_CONFIG_PATH}}/..). Entered by the admin, never computed.\
+            \ Must contain a .git, and contain the namespace's config path when it\
+            \ has one. Without it no new case gets a worktree, even with autoWorktreeForRootCases\
+            \ on."
         mainBranch:
           type: string
         repositoryUrl:
@@ -7301,6 +7443,11 @@ components:
             \ sent. Wins when both are sent."
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: "Folder that holds the case worktrees, same syntax as gitRootPath,\
+            \ never inside the Git root. Defaults to '<parent of the Git root>/<Git\
+            \ root folder name>-worktrees'."
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
@@ -7604,6 +7751,24 @@ components:
       - code
       - field
       - message
+    NotificationDeleteRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - ids
+    NotificationDeleteResult:
+      type: object
+      properties:
+        deleted:
+          type: integer
+          format: int32
+      required:
+      - deleted
     NotificationEntity:
       type: object
       properties:
@@ -8283,15 +8448,22 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
+        interval:
+          type: integer
+          format: int32
         timeUtc:
           type: string
         unit:
           type: string
           enum:
+          - MINUTE
+          - HOUR
+          - DAY
           - WEEK
           - MONTH
       required:
       - days
+      - interval
       - timeUtc
       - unit
     RewindCaseRequest:
@@ -8425,6 +8597,28 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduledFor:
+          type: string
+          format: date-time
+        scheduledPromptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        trigger:
+          type: string
+      required:
+      - id
+      - scheduledFor
+      - scheduledPromptId
+      - status
+      - trigger
     ScheduledPromptSearchRequest:
       type: object
       properties:

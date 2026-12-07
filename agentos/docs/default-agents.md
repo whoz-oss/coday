@@ -18,6 +18,8 @@ A seeder only acts when the namespace owns no agent of that name (case insensiti
 agent the namespace already owns, ours or one a user made, belongs to the administrators of the namespace and is
 never rewritten. Seeding is create-only: switching a setting back to `false` does not delete an agent already
 created. Consequence: a change to the shipped instructions or integrations reaches new namespaces only.
+For example, the shipped `Coday` instructions explain agent vs skill (see
+[Skills and agents](skills-and-agents.md)), but an existing `Coday` keeps the instructions it was created with.
 
 ## Why a search sub-agent
 

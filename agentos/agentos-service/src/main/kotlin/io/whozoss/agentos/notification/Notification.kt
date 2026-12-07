@@ -21,6 +21,8 @@ data class Notification(
     val idempotencyKey: String,
     /** Set when the action the notification asked for was done (a question answered, an action approved). */
     val resolvedAt: Instant? = null,
+    /** Set when the recipient deleted it from their inbox. The record is kept until it expires, for idempotency. */
+    val deletedAt: Instant? = null,
 )
 
 /**

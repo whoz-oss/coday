@@ -193,7 +193,7 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `get_workflow exposes blockers and advertises no retry for a failed non-agent step`() {
+    fun `get_workflow exposes blockers and advertises no retry for a failed human step`() {
         publish("wf-svc-failed", namespace, stepStatus = "failed")
 
         val response = get("$base/workflows/wf-svc-failed")
@@ -202,7 +202,7 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         val payload = data(response.body)
         assertThat(payload["state"]).isEqualTo("existing")
         assertThat(payload.toString()).contains("ATTEMPT_FAILED")
-        // The failed `gate` step is a human step: retry is offered for failed AGENT steps only.
+        // A failed human gate is never a retry target.
         assertThat(payload["allowedActions"] as List<*>).isEmpty()
     }
 
@@ -735,7 +735,7 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
     // ----- request_agent_retry --------------------------------------------
 
     @Test
-    fun `request_agent_retry opens one retry request per blocked step and replays it idempotently`() {
+    fun `request_agent_retry does not re-arm a blocked step`() {
         registerDefinition()
         val started = post("$base/workflows", mapOf("workflowType" to "wf-svc"), key = "retry-start")
         assertThat(started.statusCode).isEqualTo(HttpStatus.CREATED)
@@ -743,25 +743,19 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         val revision = blockGate(workflowId)
         val request = mapOf("stepId" to "gate", "expectedRevision" to revision, "reasonCode" to "manual")
 
-        val first = post("$base/workflows/$workflowId/retries", request)
-        val replay = post("$base/workflows/$workflowId/retries", request)
+        val response = post("$base/workflows/$workflowId/retries", request)
 
-        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
-        assertThat(data(first.body)["status"]).isEqualTo("pending-human")
-        assertThat(data(first.body)["idempotent"]).isEqualTo(false)
-        assertThat(data(first.body)["stepId"]).isEqualTo("gate")
-        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
-        assertThat(data(replay.body)["idempotent"]).isEqualTo(true)
-        assertThat(data(replay.body)["interactionId"]).isEqualTo(data(first.body)["interactionId"])
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(errorCode(response.body)).isEqualTo("INTERACTION_STALE")
     }
 
     @Test
-    fun `request_agent_retry refuses a step that is not blocked and an invalid request`() {
+    fun `request_agent_retry refuses a ready step and an invalid request`() {
         registerDefinition()
         val started = post("$base/workflows", mapOf("workflowType" to "wf-svc"), key = "retry-start-2")
         val workflowId = data(started.body)["workflowId"] as String
 
-        // The step is `ready`, not `blocked`: the domain refuses to open a retry.
+        // A ready step cannot be retried.
         val notBlocked = post(
             "$base/workflows/$workflowId/retries",
             mapOf("stepId" to "gate", "expectedRevision" to 1, "reasonCode" to "manual"),
@@ -772,6 +766,9 @@ class WorkstreamServiceControllerHttpTest : Neo4jDomainIntegrationTest() {
         val invalid = post("$base/workflows/$workflowId/retries", mapOf("stepId" to "gate", "forged" to true))
         assertThat(invalid.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
         assertThat(errorCode(invalid.body)).isEqualTo("INVALID_RETRY_REQUEST")
+        val invalidType = post("$base/workflows/$workflowId/retries", mapOf("stepId" to "gate", "expectedRevision" to 1, "type" to "other"))
+        assertThat(invalidType.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat(errorCode(invalidType.body)).isEqualTo("INVALID_RETRY_REQUEST")
     }
 
     /**

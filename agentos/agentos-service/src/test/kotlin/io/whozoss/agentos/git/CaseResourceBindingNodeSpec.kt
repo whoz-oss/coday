@@ -82,6 +82,48 @@ class CaseResourceBindingNodeSpec : StringSpec({
         node(stored).toDomain().settings shouldBe expected
     }
 
+    "the Git root and worktrees paths round-trip, and a snapshot written before them reads null" {
+        val withPaths = expected.copy(gitRootPath = "{{NAMESPACE_CONFIG_PATH}}/..", worktreesPath = "/srv/trees")
+        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
+            settings = withPaths)
+
+        CaseResourceBindingNode.fromDomain(binding).toDomain().settings shouldBe withPaths
+        expected.gitRootPath shouldBe null
+        expected.worktreesPath shouldBe null
+    }
+
+    "the worktree path and the config path in the repository round-trip, with and without them" {
+        fun roundTrip(binding: CaseResourceBinding) = CaseResourceBindingNode.fromDomain(binding).toDomain()
+        val base = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId, settings = expected)
+
+        val located = roundTrip(base.copy(worktreePath = "/srv/clone-worktrees/${base.rootCaseId}", configPathInRepository = ".agentos"))
+        located.worktreePath shouldBe "/srv/clone-worktrees/${base.rootCaseId}"
+        located.configPathInRepository shouldBe ".agentos"
+
+        // The empty string (config path equal to the Git root) is a value, not an absence.
+        roundTrip(base.copy(worktreePath = "/srv/x", configPathInRepository = "")).configPathInRepository shouldBe ""
+
+        val legacy = roundTrip(base)
+        legacy.worktreePath shouldBe null
+        legacy.configPathInRepository shouldBe null
+    }
+
+    "a row stored before the worktree path existed reads as a legacy binding" {
+        node("""{"configId":"$configId","namespaceId":"$namespaceId"}""").toDomain().let {
+            it.worktreePath shouldBe null
+            it.configPathInRepository shouldBe null
+        }
+    }
+
+    "the worktree directory is the frozen path, else repo/ in the root case Exchange" {
+        val exchange = java.nio.file.Path.of("/mnt/exchange/ns/cases/2026/01/01/root")
+        val legacy = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId)
+
+        legacy.worktreeDirectory(exchange) shouldBe exchange.resolve("repo")
+        legacy.copy(worktreePath = "/srv/clone-worktrees/abc").worktreeDirectory(exchange) shouldBe
+            java.nio.file.Path.of("/srv/clone-worktrees/abc")
+    }
+
     "settings written by the node read back identically" {
         val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
             settings = expected)

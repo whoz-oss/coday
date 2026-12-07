@@ -135,6 +135,13 @@
               <li class="case-members__member">
                 <div class="case-members__member-info">
                   <span class="case-members__member-name" [title]="'@' + agent.name">&#64;{{ agent.name }}</span>
+                  @if (!agent.description?.trim()) {
+                    <span
+                      class="case-members__agent-warning"
+                      title="The room judges when an agent should speak from its description: without one, it can only guess from the start of its instructions."
+                      >No description: may raise its hand at the wrong time</span
+                    >
+                  }
                 </div>
                 <button
                   class="case-members__member-remove"

@@ -56,6 +56,34 @@ class WorktreeExecutionOccupancyRepositoryIntegrationTest : Neo4jDomainIntegrati
         assertThat(repo.find(r)).isEqualTo(second)
     }
 
+    @Test
+    fun `transactional release fences ownership and rolls back with the caller`() {
+        val repo = repository()
+        val resource = "local-worktree:joined-release"
+        val owned = repo.acquire(scope, resource, "code", "code:original")
+        val tx = org.springframework.transaction.support.TransactionTemplate(transactionManager)
+        tx.executeWithoutResult {
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, resource, "code", "code:other", owned.generation)).isFalse()
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, resource, "code", "code:original", owned.generation + 1)).isFalse()
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, "local-worktree:missing", "code", "code:original", owned.generation)).isFalse()
+        }
+        assertThat(repo.find(resource)).isEqualTo(owned)
+        tx.executeWithoutResult { status ->
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, resource, "code", "code:original", owned.generation)).isTrue()
+            status.setRollbackOnly()
+        }
+        assertThat(repo.find(resource)).isEqualTo(owned)
+        tx.executeWithoutResult {
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, resource, "code", "code:original", owned.generation)).isTrue()
+        }
+        val released = repo.find(resource)!!
+        assertThat(released.status.name).isEqualTo("RELEASED")
+        tx.executeWithoutResult {
+            assertThat(repo.releaseIfOwnedJoiningTransaction(scope, resource, "code", "code:original", owned.generation)).isFalse()
+        }
+        assertThat(repo.find(resource)).isEqualTo(released)
+    }
+
     @Test fun `different physical resources and scopes remain independent`() {
         val repo=repository(); val other=TenantScope("other-org","other-ws")
         repo.acquire(scope,"local-worktree:a","agent","one"); repo.acquire(other,"local-worktree:b","agent","one")

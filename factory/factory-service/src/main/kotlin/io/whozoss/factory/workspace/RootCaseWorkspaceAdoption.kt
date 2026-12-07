@@ -78,9 +78,9 @@ class RootCaseWorkspaceAdoption(
                     val branch = if (inspectGit) git.run(canonical, listOf("symbolic-ref", "--quiet", "--short", "HEAD"))
                         .let { it.stdout.trim().takeIf { name -> it.exitCode == 0 && name.isNotBlank() } }
                     else (raw["branch"] as? String)?.takeIf { it.isNotBlank() }
-                    // Inspect the persisted baseline before entering the short write transaction.
+                    // The persisted baseline is a reference point; an existing branch may have forked earlier.
                     if (inspectGit && reserved.baseCommit != null) {
-                        ancestor(canonical, reserved.baseCommit, head!!, "Root workspace HEAD diverged from adopted baseline")
+                        sharesHistory(canonical, reserved.baseCommit, head!!, "Root workspace HEAD diverged from adopted baseline")
                     }
                     return transaction.execute {
                         val current = environments.findByEnvironmentId(scope, reserved.environmentId) ?: error("Provisioning intent disappeared")
@@ -129,6 +129,14 @@ class RootCaseWorkspaceAdoption(
         val exit = git.run(root, listOf("merge-base", "--is-ancestor", base, head)).exitCode
         // Git's explicit negative ancestry result is permanent. An inspection failure
         // (missing object, temporarily inaccessible repository, timeout) is not that proof.
+        invariant(exit != 1) { message }
+        available(exit == 0) { "Root workspace ancestry inspection unavailable" }
+    }
+
+    /** A common ancestor permits an existing branch forked before the adopted baseline. */
+    private fun sharesHistory(root: Path, base: String, head: String, message: String) {
+        val exit = git.run(root, listOf("merge-base", base, head)).exitCode
+        // Exit 1 proves no common history; other non-zero exits leave inspection unavailable.
         invariant(exit != 1) { message }
         available(exit == 0) { "Root workspace ancestry inspection unavailable" }
     }

@@ -257,4 +257,159 @@ describe('NamespaceGitComponent loading and safe updates', () => {
 
     expect(component.selectedNameIsPersonalOnly()).toBe(false)
   })
+
+  describe('Git root and worktrees folder', () => {
+    const located: NamespaceGit = {
+      ...configured,
+      gitRootPath: '{{NAMESPACE_CONFIG_PATH}}/..',
+      resolvedGitRootPath: '/srv/repos/project',
+      worktreesPath: '/srv/worktrees',
+      resolvedWorktreesPath: '/srv/worktrees',
+    }
+
+    it('loads both paths from GET, shows what they resolve to and sends them in PUT', async () => {
+      const component = create()
+      http.expectOne(url).flush(located)
+      fixture.detectChanges()
+      // NgModel writes the control value in a resolved promise.
+      await fixture.whenStable()
+
+      expect(component.gitRootPath()).toBe('{{NAMESPACE_CONFIG_PATH}}/..')
+      expect(component.worktreesPath()).toBe('/srv/worktrees')
+      expect(fixture.nativeElement.querySelector('#git-root-path').value).toBe('{{NAMESPACE_CONFIG_PATH}}/..')
+      expect(fixture.nativeElement.querySelector('#git-root-resolved').textContent).toContain('/srv/repos/project')
+      expect(fixture.nativeElement.querySelector('#git-worktrees-resolved').textContent).toContain('Resolves to')
+
+      component.gitRootPath.set('  /srv/other  ')
+      component.worktreesPath.set(' /srv/other-wt ')
+      component.save()
+      const save = http.expectOne(url)
+      expect(save.request.method).toBe('PUT')
+      expect(save.request.body.gitRootPath).toBe('/srv/other')
+      expect(save.request.body.worktreesPath).toBe('/srv/other-wt')
+      save.flush(located)
+    })
+
+    it('keeps the resolved paths visible while a field is edited, labelled as the saved state', () => {
+      const component = create()
+      http.expectOne(url).flush(located)
+      fixture.detectChanges()
+      const rootText = () => fixture.nativeElement.querySelector('#git-root-resolved').textContent.replace(/\s+/g, ' ')
+      const worktreesText = () =>
+        fixture.nativeElement.querySelector('#git-worktrees-resolved').textContent.replace(/\s+/g, ' ')
+
+      expect(rootText()).toContain('Resolves to: /srv/repos/project')
+      expect(rootText()).not.toContain('(saved)')
+
+      component.gitRootPath.set('/somewhere/else')
+      fixture.detectChanges()
+      expect(rootText()).toContain('Currently resolves to: /srv/repos/project (saved)')
+      // The default worktrees folder derives from the root, but a saved expression is shown as such.
+      expect(worktreesText()).toContain('Currently resolves to: /srv/worktrees (saved)')
+
+      component.gitRootPath.set(located.gitRootPath as string)
+      component.worktreesPath.set('/srv/new-worktrees')
+      fixture.detectChanges()
+      expect(rootText()).toContain('Resolves to: /srv/repos/project')
+      expect(rootText()).not.toContain('(saved)')
+      expect(worktreesText()).toContain('Currently resolves to: /srv/worktrees (saved)')
+    })
+
+    it('labels the default worktrees folder as saved once the field is edited', () => {
+      const component = create()
+      http.expectOne(url).flush({
+        ...located,
+        worktreesPath: undefined,
+        resolvedWorktreesPath: '/srv/repos/project-worktrees',
+      })
+      component.worktreesPath.set('/srv/custom')
+      fixture.detectChanges()
+
+      const text = fixture.nativeElement.querySelector('#git-worktrees-resolved').textContent.replace(/\s+/g, ' ')
+      expect(text).toContain('Currently using the default: /srv/repos/project-worktrees (saved)')
+    })
+
+    it('refreshes the resolved paths from the PUT response after a save', () => {
+      const component = create()
+      http.expectOne(url).flush(located)
+      component.gitRootPath.set('/srv/other')
+      component.save()
+      http.expectOne(url).flush({ ...located, gitRootPath: '/srv/other', resolvedGitRootPath: '/srv/other' })
+      fixture.detectChanges()
+
+      const text = fixture.nativeElement.querySelector('#git-root-resolved').textContent.replace(/\s+/g, ' ')
+      expect(text).toContain('Resolves to: /srv/other')
+      expect(text).not.toContain('(saved)')
+    })
+
+    it('shows the resolved worktrees folder as the default in use when the field is empty', () => {
+      const component = create()
+      http.expectOne(url).flush({
+        ...located,
+        worktreesPath: undefined,
+        resolvedWorktreesPath: '/srv/repos/project-worktrees',
+      })
+      fixture.detectChanges()
+
+      expect(component.worktreesPath()).toBe('')
+      const text = fixture.nativeElement.querySelector('#git-worktrees-resolved').textContent
+      expect(text).toContain('Default in use')
+      expect(text).toContain('/srv/repos/project-worktrees')
+    })
+
+    it('omits empty values from PUT and shows no resolved path', () => {
+      const component = create()
+      http.expectOne(url).flush({ associated: false, autoWorktreeForRootCases: false })
+      component.gitRootPath.set('   ')
+      component.worktreesPath.set('')
+      enterMinimumFields(component)
+
+      expect(fixture.nativeElement.querySelector('#git-root-resolved')).toBeNull()
+      expect(fixture.nativeElement.querySelector('#git-worktrees-resolved')).toBeNull()
+      component.save()
+      const save = http.expectOne(url)
+      expect(save.request.body.gitRootPath).toBeUndefined()
+      expect(save.request.body.worktreesPath).toBeUndefined()
+      save.flush(configured)
+    })
+
+    it('warns that no conversation gets a worktree when automation is on without a Git root', () => {
+      const component = create()
+      http.expectOne(url).flush({ ...configured, autoWorktreeForRootCases: true })
+      fixture.detectChanges()
+
+      expect(component.worktreeWithoutGitRoot()).toBe(true)
+      expect(fixture.nativeElement.querySelector('#git-root-warning').textContent).toContain(
+        'No conversation will get a worktree'
+      )
+
+      component.gitRootPath.set('/srv/repos/project')
+      fixture.detectChanges()
+      expect(fixture.nativeElement.querySelector('#git-root-warning')).toBeNull()
+    })
+
+    it('does not warn when automation is off', () => {
+      const component = create()
+      http.expectOne(url).flush({ ...configured, autoWorktreeForRootCases: false })
+      fixture.detectChanges()
+
+      expect(component.worktreeWithoutGitRoot()).toBe(false)
+      expect(fixture.nativeElement.querySelector('#git-root-warning')).toBeNull()
+    })
+
+    it('shows the server validation message of a rejected path', () => {
+      const component = create()
+      http.expectOne(url).flush(located)
+      component.gitRootPath.set('relative/path')
+      component.save()
+      http
+        .expectOne(url)
+        .flush({ message: 'The Git root must be an absolute path' }, { status: 400, statusText: 'Bad Request' })
+      fixture.detectChanges()
+
+      expect(component.errorMessage()).toBe('The Git root must be an absolute path')
+      expect(fixture.nativeElement.textContent).toContain('The Git root must be an absolute path')
+      expect(component.isSaving()).toBe(false)
+    })
+  })
 })

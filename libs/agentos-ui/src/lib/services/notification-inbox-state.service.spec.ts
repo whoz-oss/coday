@@ -18,6 +18,7 @@ describe('NotificationInboxStateService', () => {
     getNotificationInbox: jest.Mock
     markNotificationRead: jest.Mock
     markAllNotificationsRead: jest.Mock
+    deleteNotifications: jest.Mock
   }
   let service: NotificationInboxStateService
 
@@ -43,6 +44,7 @@ describe('NotificationInboxStateService', () => {
       getNotificationInbox: jest.fn(() => of(page([item('a'), item('b')], 2))),
       markNotificationRead: jest.fn(() => of(undefined)),
       markAllNotificationsRead: jest.fn(() => of({ updated: 2 })),
+      deleteNotifications: jest.fn(() => of({ deleted: 1 })),
     }
     TestBed.configureTestingModule({
       providers: [
@@ -207,6 +209,53 @@ describe('NotificationInboxStateService', () => {
     expect(service.unreadCount()).toBe(0)
     expect(service.items().every((entry) => !!entry.readAt)).toBe(true)
     expect(api.markAllNotificationsRead).toHaveBeenCalledTimes(1)
+  })
+
+  describe('delete', () => {
+    it('removes the entries at once, lowering the count only for the unread ones, then tells the server', () => {
+      api.getNotificationInbox.mockReturnValue(of(page([item('a'), item('b', true), item('c')], 2)))
+      service.setOpen(true)
+
+      service.delete(['a', 'b'])
+
+      expect(service.items().map((entry) => entry.id)).toEqual(['c'])
+      expect(service.unreadCount()).toBe(1)
+      expect(api.deleteNotifications).toHaveBeenCalledWith({ ids: ['a', 'b'] })
+    })
+
+    it('never lowers the count below zero', () => {
+      api.getNotificationInbox.mockReturnValue(of(page([item('a')], 0)))
+      service.setOpen(true)
+
+      service.delete(['a'])
+
+      expect(service.unreadCount()).toBe(0)
+    })
+
+    it('calls nothing for an empty list', () => {
+      service.setOpen(true)
+
+      service.delete([])
+
+      expect(api.deleteNotifications).not.toHaveBeenCalled()
+      expect(service.items()).toHaveLength(2)
+    })
+
+    it('reloads the server truth when the deletion fails', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        service.setOpen(true)
+        api.deleteNotifications.mockReturnValue(throwError(() => new Error('500')) as Observable<never>)
+        api.getNotificationInbox.mockClear()
+
+        service.delete(['a'])
+
+        expect(warn).toHaveBeenCalled()
+        expect(api.getNotificationInbox).toHaveBeenCalledTimes(1)
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 
   it('logs a failure and keeps what it had, never throwing at the view', () => {

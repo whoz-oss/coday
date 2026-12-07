@@ -1,0 +1,20 @@
+<nav class="namespace-badges" aria-label="Namespaces">
+  @for (group of groups(); track $index) {
+    @if ($index > 0) {
+      <div class="namespace-badges__sep" aria-hidden="true"></div>
+    }
+    @for (ns of group; track ns.id) {
+      <button
+        type="button"
+        class="namespace-badges__item"
+        [class.namespace-badges__item--active]="ns.id === selectedId()"
+        [attr.aria-current]="ns.id === selectedId() ? 'true' : null"
+        [title]="ns.name"
+        [attr.aria-label]="ns.name"
+        (click)="namespaceSelected.emit(ns)"
+      >
+        {{ initials(ns.name) }}
+      </button>
+    }
+  }
+</nav>

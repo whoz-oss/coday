@@ -4,12 +4,16 @@ import com.ninjasquad.springmockk.MockkBean
 import com.ninjasquad.springmockk.SpykBean
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.slot
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.CaseService
+import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exchange.ExchangeStorageService
+import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -32,8 +36,6 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart
-import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -41,9 +43,12 @@ import java.nio.file.Path
 import java.util.UUID
 
 /**
- * Real MVC and method-security wiring, with the real root resolver and workspace projection.
+ * Real MVC and method-security wiring, with the real workspace resolver and projection.
  * Permission answers and persistence are controlled fixtures: this verifies routing, filtering
  * and JSON contracts, not the Neo4j implementation of permission inheritance.
+ *
+ * Two rights are never confused: a case's files follow that case's own permission (each case has its own
+ * exchange), and the family's worktree follows the permission on the **root** case that owns it.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
@@ -234,33 +239,7 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                 .andExpect(jsonPath("$[0].rootCaseId").value(listed.id.toString()))
         }
 
-        "a sub-case permission never grants access to its root's Exchange or Git metadata" {
-            val root = Case(namespaceId = UUID.randomUUID())
-            val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
-            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
-                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
-            stubCase(root, binding)
-            stubCase(child)
-            allow(EntityType.CASE, child.id, Action.READ)
-            allow(EntityType.CASE, child.id, Action.WRITE)
-            listOf("manifest", "directory", "content?path=private.txt", "download?path=private.txt").forEach { suffix ->
-                mockMvc.perform(get("/api/cases/${child.id}/files/$suffix")).andExpect(status().isNotFound)
-            }
-            mockMvc.perform(get("/api/cases/${child.id}/workspace")).andExpect(status().isNotFound)
-            listOf("workspace/changes", "workspace/diff?path=private.txt").forEach { suffix ->
-                mockMvc.perform(get("/api/cases/${child.id}/$suffix")).andExpect(status().isForbidden)
-            }
-            mockMvc.perform(delete("/api/cases/${child.id}/files").param("path", "private.txt"))
-                .andExpect(status().isForbidden)
-            mockMvc.perform(multipart("/api/cases/${child.id}/files")
-                .file(MockMultipartFile("file", "new.txt", "text/plain", "new".toByteArray())))
-                .andExpect(status().isForbidden)
-            mockMvc.perform(post("/api/cases/${child.id}/workspace/refresh")).andExpect(status().isForbidden)
-            verify(exactly = 0) { storage.readContent(Path.of("/fixture/exchange/${root.id}"), any()) }
-            verify(exactly = 0) { storage.delete(Path.of("/fixture/exchange/${root.id}"), any()) }
-        }
-
-        "shared Exchange capability requires write on both requested case and owner" {
+        "a sub-case permission never grants access to its root's worktree, and its files are its own" {
             val root = Case(namespaceId = UUID.randomUUID())
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
             val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
@@ -270,17 +249,64 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             every { storage.listManifest(any(), any()) } returns emptyList()
             allow(EntityType.CASE, child.id, Action.READ)
             allow(EntityType.CASE, child.id, Action.WRITE)
+            // The sub-case's files are its own directory, whatever its family looks like: no right on the root is asked.
+            mockMvc.perform(get("/api/cases/${child.id}/files/manifest"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.capability").value("READ_WRITE"))
+            verify { storage.listManifest(Path.of("/fixture/exchange/${child.id}"), any()) }
+            verify(exactly = 0) { storage.listManifest(Path.of("/fixture/exchange/${root.id}"), any()) }
+            // The worktree belongs to the root: holding the sub-case is not enough to see or drive it.
+            mockMvc.perform(get("/api/cases/${child.id}/workspace")).andExpect(status().isNotFound)
+            listOf("workspace/changes", "workspace/diff?path=private.txt").forEach { suffix ->
+                mockMvc.perform(get("/api/cases/${child.id}/$suffix")).andExpect(status().isForbidden)
+            }
+            mockMvc.perform(post("/api/cases/${child.id}/workspace/refresh")).andExpect(status().isForbidden)
+            mockMvc.perform(post("/api/cases/${child.id}/workspace/retry")).andExpect(status().isForbidden)
+            verify(exactly = 0) { lifecycle.retry(any()) }
+            verify(exactly = 0) { storage.readContent(Path.of("/fixture/exchange/${root.id}"), any()) }
+            verify(exactly = 0) { storage.delete(Path.of("/fixture/exchange/${root.id}"), any()) }
+        }
+
+        "holding the root gives the worktree of the family from a sub-case, for reading and for writing" {
+            val root = Case(namespaceId = UUID.randomUUID())
+            val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
+            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
+                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.PREPARING)
+            stubCase(root, binding)
+            stubCase(child)
+            allow(EntityType.CASE, child.id, Action.READ)
             allow(EntityType.CASE, root.id, Action.READ)
+
+            mockMvc.perform(get("/api/cases/${child.id}/workspace"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.equipped").value(true))
+                .andExpect(jsonPath("$.rootCaseId").value(root.id.toString()))
+            mockMvc.perform(get("/api/cases/${child.id}/workspace/changes"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.status").value("PREPARING"))
+            // READ on the root is not WRITE: the sub-case's own WRITE does not fill the gap.
+            allow(EntityType.CASE, child.id, Action.WRITE)
+            mockMvc.perform(post("/api/cases/${child.id}/workspace/refresh")).andExpect(status().isForbidden)
+        }
+
+        "a sub-case's exchange capability follows its own permission, not its root's" {
+            val root = Case(namespaceId = UUID.randomUUID())
+            val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
+            val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
+                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            stubCase(root, binding)
+            stubCase(child)
+            every { storage.listManifest(any(), any()) } returns emptyList()
+            allow(EntityType.CASE, child.id, Action.READ)
             mockMvc.perform(get("/api/cases/${child.id}/files/manifest"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.capability").value("READ"))
             mockMvc.perform(delete("/api/cases/${child.id}/files").param("path", "private.txt"))
                 .andExpect(status().isForbidden)
-            allow(EntityType.CASE, root.id, Action.WRITE)
+            allow(EntityType.CASE, child.id, Action.WRITE)
             mockMvc.perform(get("/api/cases/${child.id}/files/manifest"))
                 .andExpect(status().isOk).andExpect(jsonPath("$.capability").value("READ_WRITE"))
         }
 
-        "surviving children retain authorized shared files when their root is soft-deleted" {
+        "surviving children keep their own files and their family's workspace when their root is soft-deleted" {
             val root = Case(namespaceId = UUID.randomUUID(), metadata = EntityMetadata(removed = true))
             val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
             val binding = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
@@ -292,7 +318,12 @@ class WorkspaceControllersMvcSpec : StringSpec() {
             allow(EntityType.CASE, root.id, Action.READ)
             allow(EntityType.CASE, child.id, Action.READ)
             mockMvc.perform(get("/api/cases/${child.id}/files/manifest")).andExpect(status().isOk)
-            verify { storage.listManifest(Path.of("/fixture/exchange/${root.id}"), any()) }
+            // Its files never needed the root, deleted or not.
+            verify { storage.listManifest(Path.of("/fixture/exchange/${child.id}"), any()) }
+            verify(exactly = 0) { storage.listManifest(Path.of("/fixture/exchange/${root.id}"), any()) }
+            // The worktree still resolves through the removed root.
+            mockMvc.perform(get("/api/cases/${child.id}/workspace"))
+                .andExpect(status().isOk).andExpect(jsonPath("$.equipped").value(true))
             verify { cases.findByIds(listOf(root.id), true) }
         }
 
@@ -350,6 +381,63 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                 verify(exactly = 0) { integrationConfigs.update(match { it.namespaceId == namespaceId }) }
                 verify(exactly = 0) { checkoutProvisioner.requestPreparation(match { it.namespaceId == namespaceId }) }
             }
+        }
+
+        "the Git root and worktrees paths round-trip through PUT then GET, with what they resolve to" {
+            val namespace = namespaces.create(Namespace(name = "Git paths namespace"))
+            val namespaceId = namespace.id
+            allow(EntityType.NAMESPACE, namespaceId, Action.READ)
+            allow(EntityType.NAMESPACE, namespaceId, Action.WRITE)
+            val saved = slot<IntegrationConfig>()
+            every { integrationConfigs.findActiveNamespaceSingleton(namespaceId, GitRepositoryIntegration.TYPE) } returns null
+            every { integrationConfigs.unsecuredCreate(capture(saved)) } answers { saved.captured }
+            every { associations.findSettings(namespaceId) } returns null
+            val authSettingId = UUID.randomUUID()
+            val body = """{"repositoryUrl":"https://example.com/repository.git","serviceAuthSettingId":"$authSettingId",
+                |"gitRootPath":"  /srv/work/clone ","worktreesPath":"/srv/trees"}""".trimMargin()
+
+            mockMvc.perform(put("/api/namespaces/$namespaceId/git").contentType(MediaType.APPLICATION_JSON).content(body))
+
+            saved.captured.parameters!!.get(GitRepositoryIntegration.PARAM_GIT_ROOT_PATH).asText() shouldBe "/srv/work/clone"
+            saved.captured.parameters!!.get(GitRepositoryIntegration.PARAM_WORKTREES_PATH).asText() shouldBe "/srv/trees"
+
+            every { associations.findSettings(namespaceId) } returns GitRepositorySettings(
+                configId = UUID.randomUUID(), namespaceId = namespaceId, repositoryUrl = "https://example.com/repository.git",
+                mainBranch = "main", serviceAuthSettingId = authSettingId, autoWorktreeForRootCases = true, setupCommand = null,
+                gitRootPath = "/srv/work/clone", worktreesPath = "/srv/trees",
+            )
+            mockMvc.perform(get("/api/namespaces/$namespaceId/git"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.gitRootPath").value("/srv/work/clone"))
+                .andExpect(jsonPath("$.worktreesPath").value("/srv/trees"))
+                .andExpect(jsonPath("$.resolvedGitRootPath").value("/srv/work/clone"))
+                .andExpect(jsonPath("$.resolvedWorktreesPath").value("/srv/trees"))
+
+            // Without an explicit worktrees path the default is reported.
+            every { associations.findSettings(namespaceId) } returns GitRepositorySettings(
+                configId = UUID.randomUUID(), namespaceId = namespaceId, repositoryUrl = "https://example.com/repository.git",
+                mainBranch = "main", serviceAuthSettingId = authSettingId, autoWorktreeForRootCases = false, setupCommand = null,
+                gitRootPath = "/srv/work/clone",
+            )
+            mockMvc.perform(get("/api/namespaces/$namespaceId/git"))
+                .andExpect(jsonPath("$.worktreesPath").doesNotExist())
+                .andExpect(jsonPath("$.resolvedWorktreesPath").value("/srv/work/clone-worktrees"))
+        }
+
+        "an invalid Git root path is answered with a 400 and nothing is stored" {
+            val namespace = namespaces.create(Namespace(name = "Git invalid paths namespace"))
+            val namespaceId = namespace.id
+            allow(EntityType.NAMESPACE, namespaceId, Action.WRITE)
+            every { integrationConfigs.findActiveNamespaceSingleton(namespaceId, GitRepositoryIntegration.TYPE) } returns null
+            // The rules live in the save policy of the configuration service (see GitWorkspaceLocationValidationSpec);
+            // this proves the endpoint turns its refusal into a 400.
+            every { integrationConfigs.unsecuredCreate(any()) } throws
+                BadRequestException("'gitRootPath' must resolve to an absolute path, got 'some/repo'")
+            val body = """{"repositoryUrl":"https://example.com/repository.git","serviceAuthSettingId":"${UUID.randomUUID()}",
+                |"gitRootPath":"some/repo"}""".trimMargin()
+
+            mockMvc.perform(put("/api/namespaces/$namespaceId/git").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest)
         }
 
         "an unassociated namespace returns its explicit JSON state" {

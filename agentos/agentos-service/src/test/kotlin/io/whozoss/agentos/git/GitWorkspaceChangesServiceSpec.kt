@@ -42,8 +42,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
     fun makeRoot(
         path: Path = Path.of("/tmp/exchange/case-1"),
         binding: CaseResourceBinding? = null,
-        ownerCaseId: UUID = UUID.randomUUID(),
-    ) = GitExchangeRoot(path = path, binding = binding, ownerCaseId = ownerCaseId)
+    ): CaseWorkspace? = binding?.let { CaseWorkspace(it, Path.of(it.worktreePath ?: "$path/repo")) }
 
     fun makeSettings(mainBranch: String = "main") = GitRepositorySettings(
         configId = UUID.randomUUID(),
@@ -87,13 +86,45 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
 
             result.equipped shouldBe true
             result.status shouldBe pending.name
-            result.path shouldBe root.repositoryPath.toAbsolutePath().normalize().toString()
+            result.path shouldBe root!!.worktreePath.toString()
             result.git shouldBe summary
             result.branch shouldBe null
             result.changes shouldBe null
             verify(exactly = 0) { diffs.branch(any()) }
             verify(exactly = 0) { diffs.changes(any()) }
         }
+    }
+
+    // (b2) The worktree the environment reports and inspects is the binding's own: the frozen path of a
+    // binding that has one, wherever the exchange directory is, and repo/ in it for a legacy binding.
+    "the reported and inspected path is the binding's worktree path, not repo/ in the exchange" {
+        val frozen = Path.of("/srv/clone-worktrees/${UUID.randomUUID()}")
+        val binding = makeBinding(CaseResourceStatus.PREPARING).copy(worktreePath = frozen.toString())
+        val root = makeRoot(binding = binding)
+        val service = GitWorkspaceChangesService(mockk(), mockk())
+
+        root!!.worktreePath shouldBe frozen
+        service.environment(root).path shouldBe frozen.toString()
+
+        val legacy = makeRoot(binding = makeBinding(CaseResourceStatus.PREPARING))
+        legacy!!.worktreePath shouldBe Path.of("/tmp/exchange/case-1/repo")
+    }
+
+    "diff() inspects the binding's worktree path" {
+        val frozen = Path.of("/srv/clone-worktrees/${UUID.randomUUID()}")
+        val binding = makeBinding(CaseResourceStatus.READY).copy(worktreePath = frozen.toString())
+        val root = makeRoot(binding = binding)
+        val status = mockk<GitWorkspaceStatusService> {
+            every { worktreeGitDir(binding) } returns Path.of("/tmp/worktrees/${binding.rootCaseId}")
+            every { commonGitDir(binding) } returns Path.of("/tmp/common.git")
+            every { settings(binding) } returns makeSettings()
+        }
+        val target = slot<ExchangeGitTarget>()
+        val diffs = mockk<ExchangeGitDiff> { every { file(capture(target), "README.md") } returns ExchangeFileDiff(patch = "") }
+
+        GitWorkspaceChangesService(status, diffs).diff(root, "README.md")
+
+        target.captured.path shouldBe frozen
     }
 
     // (c) When the binding is READY and the observed branch matches binding.branchName,
@@ -269,7 +300,7 @@ class GitWorkspaceChangesServiceSpec : StringSpec({
         val binding = makeBinding(CaseResourceStatus.READY, baseSha = baseSha)
         val settings = makeSettings(mainBranch = "main")
         val root = makeRoot(binding = binding)
-        val expectedPath = root.repositoryPath.toAbsolutePath().normalize()
+        val expectedPath = root!!.worktreePath
         val worktreeGitDir = Path.of("/tmp/worktrees/${binding.rootCaseId}")
         val commonGitDir = Path.of("/tmp/common.git")
         val expectedDiff = ExchangeFileDiff(patch = "@@ -1 +1 @@\n-old\n+new")

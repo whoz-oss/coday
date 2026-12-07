@@ -449,6 +449,7 @@ Check that:
 - [Quick Start](QUICKSTART.md) - Get started quickly
 - [Config agent](docs/config-agent.md) - Configure AgentOS through an agent, each change applied from a card the user confirms
 - [Chat bridge](docs/chat-bridge.md) - Let users talk to an agent from a chat platform (Slack, Teams, Google Chat) through a third-party bridge
+- [Skills and agents](docs/skills-and-agents.md) - When to create an agent, when a skill, and how they combine
 
 ## License
 

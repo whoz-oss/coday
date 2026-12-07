@@ -30,6 +30,8 @@ import { StatusChipComponent } from '../../shared/ui/status-chip.component'
 import {
   ActionBarComponent,
   AgentQuestionAnswerIntent,
+  ContinueAgentIntent,
+  CorrectionDecisionIntent,
   CancelIntent,
   ReplyIntent,
   ResearchResumptionIntent,
@@ -320,10 +322,27 @@ export class SessionPageComponent implements OnDestroy {
     )
   }
 
+  protected onCorrectionDecision(intent: CorrectionDecisionIntent): void {
+    const id = this.effectiveRunId()
+    if (id) this.store.decideCorrection(id, intent, this.currentNamespaceId())
+  }
+
+  protected onSubCaseRetry(intent: RetryIntent): void {
+    const id = this.effectiveRunId()
+    if (!id) return
+    this.store.retryFailedStepInSubCase(id, intent, this.currentNamespaceId())
+  }
+
   protected onResearchResumption(intent: ResearchResumptionIntent): void {
     const id = this.effectiveRunId()
     if (!id) return
     this.store.resumeResearch(id, intent, this.currentNamespaceId())
+  }
+
+  protected onContinueAgent(intent: ContinueAgentIntent): void {
+    const id = this.effectiveRunId()
+    if (!id) return
+    this.store.continueAgent(id, intent, this.currentNamespaceId())
   }
 
   protected onCancelAttempt(intent: CancelIntent): void {

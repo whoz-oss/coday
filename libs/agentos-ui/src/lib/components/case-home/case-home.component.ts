@@ -27,12 +27,15 @@ import {
   Subject,
   switchMap,
   takeUntil,
+  tap,
   throwError,
   timeout,
 } from 'rxjs'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   AgentConfig,
+  AiModel,
+  AiProvider,
   CaseControllerService,
   CaseStatusEnum,
   CaseWorkspaceViewStatusEnum,
@@ -77,7 +80,7 @@ import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
-import { chatModelOptions } from '../../services/chat-model.utils'
+import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 
 const GIT_INTEGRATION_TYPE = 'GIT'
@@ -204,7 +207,12 @@ export class CaseHomeComponent implements OnInit {
   /** The reasoning effort chosen for the new case, held here until it is created; null keeps the models' own. */
   protected readonly reasoningEffort = signal<ReasoningEffort | null>(null)
   private readonly modelNamespace = new Subject<string>()
-  private readonly modelChoiceList = computed(() => modelChoices(this.modelOptions()))
+  /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
+  private readonly aiModelList = signal<AiModel[]>([])
+  private readonly modelProviders = signal<AiProvider[]>([])
+  private readonly modelChoiceList = computed(() =>
+    withEffortSupport(modelChoices(this.modelOptions()), this.aiModelList(), this.modelProviders())
+  )
   /** The agent a message without `@mention` reaches in the new case, as the server resolves it; null when unknown. */
   protected readonly defaultAgentName = signal<string | null>(null)
   private readonly defaultAgentNamespace = new Subject<string>()
@@ -270,6 +278,8 @@ export class CaseHomeComponent implements OnInit {
         this.modelName.set(null)
         this.reasoningEffort.set(null)
         this.modelOptions.set([])
+        this.aiModelList.set([])
+        this.modelProviders.set([])
         this.modelNamespace.next(newNs)
         if (newNs !== this.defaultAgentNamespaceId) {
           this.defaultAgentName.set(null)
@@ -301,10 +311,19 @@ export class CaseHomeComponent implements OnInit {
     // still pending for the previous one; a failed read leaves the select with its single "Agent default" entry.
     this.modelNamespace
       .pipe(
-        switchMap((namespaceId) => this.aiModels.listAvailable(namespaceId)),
+        switchMap((namespaceId) =>
+          this.aiModels.listAvailable(namespaceId).pipe(
+            tap((models) => {
+              this.aiModelList.set(models)
+              this.modelOptions.set(chatModelOptions(models))
+            }),
+            // The providers only tell whether the effort applies: the list is usable before they are known.
+            switchMap((models) => this.aiModels.listProvidersOf(models))
+          )
+        ),
         takeUntilDestroyed(this.destroyRef)
       )
-      .subscribe((models) => this.modelOptions.set(chatModelOptions(models)))
+      .subscribe((providers) => this.modelProviders.set(providers))
 
     // The default agent of the namespace, for the placeholder. A namespace switch drops the answer still pending
     // for the previous one, so the placeholder never names the agent of another namespace.
