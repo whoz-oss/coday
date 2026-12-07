@@ -41,6 +41,16 @@
     }
   }
 
+  // The active namespace, folded: its selected case is hidden, so the header carries the marker.
+  &--active-collapsed &__header {
+    background: var(--color-accent-100);
+
+    &:hover,
+    &:focus-within {
+      background: var(--color-accent-200);
+    }
+  }
+
   &__toggle {
     flex: 1;
     min-width: 0;

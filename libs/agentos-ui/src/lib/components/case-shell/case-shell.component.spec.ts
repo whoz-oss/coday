@@ -1094,12 +1094,48 @@ describe('CaseShellComponent', () => {
         return component
       }
 
-      it('does not collapse the active namespace', () => {
+      it('folds and unfolds the active namespace without navigating, and keeps its list', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseWith('c-1')], { namespaces: three, allNamespaces: true })
+        routerMock.navigate.mockClear()
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenLastCalledWith('ns-a', false)
+        expect(section(component, 'ns-a').expanded).toBe(false)
+        expect(section(component, 'ns-a').active).toBe(true)
+        expect(section(component, 'ns-a').cases?.map((item) => item.id)).toEqual(['c-1'])
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenLastCalledWith('ns-a', true)
+        expect(section(component, 'ns-a').expanded).toBe(true)
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+        expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-a', expect.anything())
+      })
+
+      it('can fold every namespace at once', () => {
         const component = makeSections()
 
         component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-b' })
+        TestBed.flushEffects()
 
-        expect(sectionsMock.setExpanded).not.toHaveBeenCalled()
+        expect(component['sections']().every((item) => !item.expanded)).toBe(true)
+      })
+
+      it('folds the active personal namespace too', () => {
+        const component = makeComponent({ ns: 'ns-me' }, [], {
+          namespaces: [{ id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true }, ...three],
+          allNamespaces: true,
+        })
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-me' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-me', false)
+        expect(section(component, 'ns-me').expanded).toBe(false)
       })
 
       it('opens the composer of the namespace a new case is asked in', () => {
