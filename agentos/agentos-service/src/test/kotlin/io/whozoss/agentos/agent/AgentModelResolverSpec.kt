@@ -112,12 +112,13 @@ class AgentModelResolverSpec :
         // -- provider --
 
         "the provider is read by id without a user" {
-            val f = Fixture().withProvider()
+            val expectedProvider = provider()
+            val f = Fixture().withProvider(expectedProvider)
             every { f.models.findAiModel(namespaceId) } returns model("default-api")
 
             val resolved = f.resolver.resolve(null, namespaceId, null, null, null)
 
-            resolved?.provider shouldBe provider()
+            resolved?.provider shouldBe expectedProvider
             verify(exactly = 0) { f.providers.resolveProvider(any(), any(), any()) }
         }
 
