@@ -2,9 +2,11 @@ package io.whozoss.agentos.agent
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.whozoss.agentos.chat.ResponsesReasoning
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.sdk.actor.Actor
@@ -66,7 +68,19 @@ class AgentSimpleReplaySpec :
         fun response(
             text: String,
             vararg calls: AssistantMessage.ToolCall,
-        ) = ChatResponse(listOf(Generation(AssistantMessage.builder().content(text).toolCalls(calls.toList()).build())))
+            reasoning: String? = null,
+        ) = ChatResponse(
+            listOf(
+                Generation(
+                    AssistantMessage
+                        .builder()
+                        .content(text)
+                        .toolCalls(calls.toList())
+                        .properties(reasoning?.let { mapOf<String, Any>(ResponsesReasoning.METADATA_KEY to it) } ?: emptyMap())
+                        .build(),
+                ),
+            ),
+        )
 
         fun call(
             id: String,
@@ -94,6 +108,8 @@ class AgentSimpleReplaySpec :
             roundId: String? = null,
             roundText: String? = null,
             providerCallId: String? = null,
+            roundReasoning: String? = null,
+            requestedBy: UUID = agentId,
         ) = ToolRequestEvent(
             namespaceId = namespaceId,
             caseId = caseId,
@@ -103,7 +119,8 @@ class AgentSimpleReplaySpec :
             roundId = roundId,
             roundText = roundText,
             providerCallId = providerCallId,
-            agentId = agentId,
+            agentId = requestedBy,
+            roundReasoning = roundReasoning,
         )
 
         fun toolResponse(id: String) =
@@ -180,6 +197,28 @@ class AgentSimpleReplaySpec :
 
             replayed.map(::shape) shouldBe
                 livePrompt.map(::shape) + "assistant text=Done. calls=[]" + "user <user name=\"User\">Go on</user>"
+        }
+
+        fun reasoningOf(messages: List<Message>) =
+            messages.filterIsInstance<AssistantMessage>().map { it.metadata[ResponsesReasoning.METADATA_KEY] }
+
+        "the reasoning of each response is recorded on its first call and replayed as in the run" {
+            val requests = CopyOnWriteArrayList<Prompt>()
+            val firstTurn = userMessage("Run the tools")
+            val run =
+                agent(requests) { index ->
+                    when (index) {
+                        0 -> response("Let me look.", call("toolu_a", """{"n":1}"""), call("toolu_b", """{"n":2}"""), reasoning = "opaque-1")
+                        1 -> response("", call("toolu_c", """{"n":3}"""), reasoning = "opaque-2")
+                        else -> response("Done.")
+                    }
+                }.run(listOf(firstTurn)) { true }.toList()
+            val stored = run.filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+
+            stored.filterIsInstance<ToolRequestEvent>().map { it.roundReasoning } shouldBe listOf("opaque-1", null, "opaque-2")
+            val replayed = replayAgent().convertEventsToMessages(listOf(firstTurn) + stored + userMessage("Go on"))
+            reasoningOf(requests[2].instructions) shouldBe listOf("opaque-1", "opaque-2")
+            reasoningOf(replayed) shouldBe listOf("opaque-1", "opaque-2", null)
         }
 
         "a tool with images cuts the call short without repeating the text the model wrote before it" {
@@ -267,6 +306,36 @@ class AgentSimpleReplaySpec :
             val replayed = replayAgent().convertEventsToMessages(events)
 
             replayed.last().let(::shape) shouldBe "assistant text=Let me .Done. calls=[]"
+        }
+
+        "a round replays its reasoning on its assistant message only when it is this agent's own" {
+            val otherAgentId = UUID.randomUUID()
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "Mine.", providerCallId = "toolu_a", roundReasoning = "opaque-1"),
+                    toolResponse("r1"),
+                    request("r2", roundId = "round-2", providerCallId = "toolu_b", roundReasoning = "opaque-2", requestedBy = otherAgentId),
+                    toolResponse("r2"),
+                )
+
+            reasoningOf(replayAgent().convertEventsToMessages(events)) shouldBe listOf("opaque-1", null)
+        }
+
+        "rounds recorded before the reasoning existed are replayed without it" {
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "Let me look.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    request("r2"),
+                    toolResponse("r2"),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            reasoningOf(replayed).forEach { it.shouldBeNull() }
+            replayed.filterIsInstance<AssistantMessage>() shouldHaveSize 2
         }
 
         "calls recorded without their response are grouped up to the next message, under their own ids" {

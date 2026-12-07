@@ -298,6 +298,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 id: String,
                 round: String,
                 text: String? = null,
+                reasoning: String? = null,
             ) = ToolRequestEvent(
                 namespaceId = ns.id,
                 caseId = case.id,
@@ -309,6 +310,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 roundText = text,
                 providerCallId = "toolu_$id",
                 agentId = agentId,
+                roundReasoning = reasoning,
             )
 
             fun response(id: String) =
@@ -336,11 +338,11 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             val recorded =
                 listOf(
                     message(user, "Read a, b and c"),
-                    request("a", "round-1", "Let me look."),
+                    request("a", "round-1", "Let me look.", reasoning = "opaque-1"),
                     response("a"),
                     request("b", "round-1"),
                     response("b"),
-                    request("c", "round-2"),
+                    request("c", "round-2", reasoning = "opaque-2"),
                     response("c"),
                     message(Actor(agentId.toString(), "dev", ActorRole.AGENT), "Let me look.Done."),
                     message(user, "And now?"),
@@ -352,7 +354,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             readBack.map { it.id } shouldBe recorded.map { it.id }
             fun rounds(events: List<CaseEvent>) =
                 events.filterIsInstance<ToolRequestEvent>().map {
-                    listOf(it.roundId, it.roundText, it.providerCallId, it.agentId)
+                    listOf(it.roundId, it.roundText, it.providerCallId, it.agentId, it.roundReasoning)
                 }
             rounds(readBack) shouldBe rounds(recorded)
             val agent =
@@ -366,6 +368,29 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 )
             fun replay(events: List<CaseEvent>) = agent.convertEventsToMessages(events).map { it.toString() }
             replay(readBack) shouldBe replay(recorded)
+        }
+
+        "a ToolRequestEvent stored before the reasoning was recorded reads back without it" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val request =
+                ToolRequestEvent(
+                    namespaceId = ns.id,
+                    caseId = case.id,
+                    toolRequestId = "req-1",
+                    toolName = "repo__readFile",
+                    args = null,
+                    roundId = "round-1",
+                    roundText = "Let me look.",
+                    roundReasoning = "opaque",
+                )
+            repo.save(request)
+            driver.session().use { it.run("MATCH (n:ToolRequestEvent) REMOVE n.roundReasoning").consume() }
+
+            val read = repo.findByIds(listOf(request.id)).single() as ToolRequestEvent
+
+            read.roundReasoning shouldBe null
+            read.roundText shouldBe "Let me look."
         }
     }
 }

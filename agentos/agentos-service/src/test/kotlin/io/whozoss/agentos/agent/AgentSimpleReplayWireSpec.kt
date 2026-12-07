@@ -12,6 +12,7 @@ import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.ChatModelFactory
+import io.whozoss.agentos.chat.OpenAiResponsesProperties
 import io.whozoss.agentos.chat.ProviderStubServer
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.chat.UsageAccumulator
@@ -39,8 +40,9 @@ import java.util.UUID
  *
  * Real chat clients ([ChatModelFactory] + [ChatClientProvider]) talk to the loopback [ProviderStubServer], which plays
  * the model: two tool rounds, an answer, then the answer of the second turn. Each provider path an agent can take is
- * covered: OpenAI-compatible through Requesty (with its cache markers) and Anthropic, each with the tool loop of
- * AgentOS (usage tracking on) and the one of Spring AI (usage tracking off). No API key is involved.
+ * covered: OpenAI-compatible through Requesty, on chat completions (with its cache markers) and on the Responses API
+ * (with the reasoning of the model), and Anthropic, each with the tool loop of AgentOS (usage tracking on) and the one
+ * of Spring AI (usage tracking off). No API key is involved.
  */
 class AgentSimpleReplayWireSpec :
     StringSpec({
@@ -144,9 +146,63 @@ class AgentSimpleReplayWireSpec :
             return events.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
         }
 
+        /**
+         * One streamed Responses API answer: optional reasoning (with the encrypted content that is sent back), optional
+         * text, then function calls, in the order the API gives them.
+         */
+        fun responses(
+            text: String,
+            vararg calls: Call,
+            encryptedReasoning: String? = null,
+        ): String {
+            val items =
+                buildList {
+                    encryptedReasoning?.let {
+                        add(
+                            """{"id":"rs_$it","type":"reasoning","status":"completed","encrypted_content":"$it",""" +
+                                """"summary":[{"type":"summary_text","text":"Thinking about $it"}]}""",
+                        )
+                    }
+                    if (text.isNotEmpty()) {
+                        add(
+                            """{"id":"msg_1","type":"message","role":"assistant","status":"completed",""" +
+                                """"content":[{"type":"output_text","text":${mapper.writeValueAsString(text)}}]}""",
+                        )
+                    }
+                    calls.forEach {
+                        add(
+                            """{"id":"fc_${it.id}","type":"function_call","status":"completed","call_id":"${it.id}",""" +
+                                """"name":"${tool.name}","arguments":${mapper.writeValueAsString(it.args)}}""",
+                        )
+                    }
+                }
+            val events =
+                buildList {
+                    add("response.created" to """{"type":"response.created","response":{"id":"resp_1","status":"in_progress","output":[]}}""")
+                    items.forEachIndexed { index, item ->
+                        if (item.contains(""""type":"message"""")) {
+                            add(
+                                "response.output_text.delta" to
+                                    """{"type":"response.output_text.delta","output_index":$index,"delta":${mapper.writeValueAsString(text)}}""",
+                            )
+                        }
+                        add("response.output_item.done" to """{"type":"response.output_item.done","output_index":$index,"item":$item}""")
+                    }
+                    add(
+                        "response.completed" to
+                            """{"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"m",""" +
+                            """"output":[${items.joinToString(",")}],""" +
+                            """"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}""",
+                    )
+                }
+            return events.joinToString("") { (event, data) -> "event: $event\ndata: $data\n\n" }
+        }
+
         fun chatClient(
             apiType: AiApiType,
             usageTracking: Boolean,
+            openAiResponses: OpenAiResponsesProperties,
+            modelName: String? = null,
         ) = run {
             val usageConfig = UsageConfigProperties(enabled = usageTracking)
             val factory =
@@ -155,6 +211,7 @@ class AgentSimpleReplayWireSpec :
                     AnthropicProperties(promptCachingEnabled = true),
                     usageConfig,
                     RequestyPromptCacheProperties(),
+                    openAiResponses,
                     // The stub stands in for Requesty, so the cache markers of RequestyPromptCache are sent.
                     isRequestyBaseUrl = { true },
                 )
@@ -173,7 +230,8 @@ class AgentSimpleReplayWireSpec :
                     metadata = EntityMetadata(id = UUID.randomUUID()),
                     aiProviderId = providerId,
                     // A Claude model name, so that RequestyPromptCache marks the OpenAI-compatible requests.
-                    apiModelName = if (apiType == AiApiType.Anthropic) "claude-sonnet-4-5" else "anthropic/claude-sonnet-4-5",
+                    apiModelName =
+                        modelName ?: if (apiType == AiApiType.Anthropic) "claude-sonnet-4-5" else "anthropic/claude-sonnet-4-5",
                     maxCompletionTokens = 1024,
                 )
             ChatClientProvider(factory, usageConfig = usageConfig).getChatClient(
@@ -241,7 +299,7 @@ class AgentSimpleReplayWireSpec :
                         AgentSimple(
                             metadata = EntityMetadata(id = UUID.randomUUID()),
                             name = "dev",
-                            chatClient = chatClient(apiType, usageTracking),
+                            chatClient = chatClient(apiType, usageTracking, OpenAiResponsesProperties(enabled = false)),
                             tools = listOf(tool),
                             systemPrompt = "You develop this repository.",
                             llmProvider = "stub",
@@ -266,6 +324,89 @@ class AgentSimpleReplayWireSpec :
                     firstOfSecondTurn.get("tools") shouldBe lastOfFirstTurn.get("tools")
                     firstOfSecondTurn.get("system") shouldBe lastOfFirstTurn.get("system")
                 }
+            }
+        }
+
+        /** The first turn of a case on the Responses API: two tool rounds, with text, reasoning and two calls in one. */
+        fun enqueueResponsesTurn(lastAnswer: String) {
+            val path = ProviderStubServer.RESPONSES_PATH
+            val firstRound = arrayOf(Call("call_a", """{"filePath":"a"}"""), Call("call_b", """{"filePath":"b"}"""))
+            stub.enqueueSse(path, responses("Let me look.", *firstRound, encryptedReasoning = "enc-1"))
+            stub.enqueueSse(path, responses("", Call("call_c", """{"filePath":"c"}"""), encryptedReasoning = "enc-2"))
+            stub.enqueueSse(path, responses("Done.", encryptedReasoning = "enc-3"))
+            stub.enqueueSse(path, responses(lastAnswer))
+        }
+
+        fun responsesAgent(
+            id: UUID,
+            usageTracking: Boolean,
+            modelName: String,
+        ) = AgentSimple(
+            metadata = EntityMetadata(id = id),
+            name = "dev",
+            chatClient = chatClient(AiApiType.OpenAI, usageTracking, OpenAiResponsesProperties(), modelName),
+            tools = listOf(tool),
+            systemPrompt = "You develop this repository.",
+            llmProvider = "stub",
+            llmModel = "m",
+        )
+
+        fun List<JsonNode>.ofType(type: String) = filter { it.path("type").asText() == type }
+
+        for (usageTracking in listOf(true, false)) {
+            val loop = if (usageTracking) "the AgentOS tool loop" else "the Spring AI tool loop"
+            "Responses API, $loop: the second turn starts with the exact request that ended the first one, reasoning included" {
+                enqueueResponsesTurn(lastAnswer = "Next done.")
+                val agent = responsesAgent(UUID.randomUUID(), usageTracking, "openai/gpt-5")
+                val firstTurn = userMessage("Read the three files")
+                val stored =
+                    agent
+                        .run(listOf(firstTurn)) { true }
+                        .toList()
+                        .filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+                agent.run(listOf(firstTurn) + stored + userMessage("And now?")) { true }.toList()
+
+                val bodies = stub.requestBodies(ProviderStubServer.RESPONSES_PATH).map { mapper.readTree(it) }
+                bodies shouldHaveSize 4
+                val lastOfFirstTurn = bodies[2]
+                val firstOfSecondTurn = bodies[3]
+                val previous = lastOfFirstTurn.get("input").toList()
+                val next = firstOfSecondTurn.get("input").toList()
+                // Guards the comparison below: what the model gave back must be in the request it is compared with.
+                previous.ofType("reasoning").map { it.get("encrypted_content").asText() } shouldBe listOf("enc-1", "enc-2")
+                previous.ofType("function_call") shouldHaveSize 3
+                withClue("first turn ended with:\n$previous\nsecond turn started with:\n$next") {
+                    next.take(previous.size) shouldBe previous
+                    next shouldHaveSize previous.size + 2
+                }
+                firstOfSecondTurn.get("instructions") shouldBe lastOfFirstTurn.get("instructions")
+                firstOfSecondTurn.get("tools") shouldBe lastOfFirstTurn.get("tools")
+            }
+        }
+
+        "Responses API: when the case model changed, the next turn sends no reasoning but every call and output" {
+            enqueueResponsesTurn(lastAnswer = "Next done.")
+            val agentId = UUID.randomUUID()
+            val firstTurn = userMessage("Read the three files")
+            val stored =
+                responsesAgent(agentId, usageTracking = true, modelName = "openai/gpt-5")
+                    .run(listOf(firstTurn)) { true }
+                    .toList()
+                    .filter { it is ToolRequestEvent || it is ToolResponseEvent || it is MessageEvent }
+            responsesAgent(agentId, usageTracking = true, modelName = "openai/gpt-5-mini")
+                .run(listOf(firstTurn) + stored + userMessage("And now?")) { true }
+                .toList()
+
+            val bodies = stub.requestBodies(ProviderStubServer.RESPONSES_PATH).map { mapper.readTree(it) }
+            bodies shouldHaveSize 4
+            val previous = bodies[2].get("input").toList()
+            val next = bodies[3].get("input").toList()
+            withClue("second turn started with:\n$next") {
+                next.ofType("reasoning") shouldHaveSize 0
+                val withoutReasoning = previous.filter { it.path("type").asText() != "reasoning" }
+                next.take(withoutReasoning.size) shouldBe withoutReasoning
+                next.ofType("function_call").map { it.get("call_id").asText() } shouldBe listOf("call_a", "call_b", "call_c")
+                next.ofType("function_call_output").map { it.get("call_id").asText() } shouldBe listOf("call_a", "call_b", "call_c")
             }
         }
 
@@ -303,7 +444,7 @@ class AgentSimpleReplayWireSpec :
                     AgentSimple(
                         metadata = EntityMetadata(id = UUID.randomUUID()),
                         name = "dev",
-                        chatClient = chatClient(apiType, usageTracking = true),
+                        chatClient = chatClient(apiType, usageTracking = true, OpenAiResponsesProperties(enabled = false)),
                         tools = listOf(tool),
                         llmProvider = "stub",
                         llmModel = "m",
