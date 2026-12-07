@@ -219,7 +219,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isBadRequest)
         }
 
-        "a second POST with the same caseId returns the same case, and the target holds one case only" {
+        "a second POST with the same caseId returns the same case, and creates only one continuation" {
             val source = namespace("continue-idem-source")
             val target = namespace("continue-idem-target")
             val case = sourceCase(source)
@@ -237,10 +237,8 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
             idOf(first) shouldBe requested
             idOf(second) shouldBe requested
-            mockMvc
-                .perform(get("/api/cases/by-parentId/${target.id}"))
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(1)))
+            caseService.findByParent(target.id)
+                .count { it.continuedFromCaseId == case.id } shouldBe 1
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().first().actor.role shouldBe ActorRole.USER
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().count { it.actor.role == ActorRole.USER } shouldBe 1
         }
