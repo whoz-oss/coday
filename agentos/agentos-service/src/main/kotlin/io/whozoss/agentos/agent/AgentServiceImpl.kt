@@ -740,6 +740,7 @@ class AgentServiceImpl(
                     toolMetricsService = toolMetricsService,
                     maxAttachedImages = agentConfigProperties.maxAttachedImages,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    steeringInbox = context.steeringInbox,
                 )
             }
         }

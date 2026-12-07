@@ -61,6 +61,11 @@ export type TimelineItem =
        */
       pending: boolean
       /**
+       * True for a message written to the agent while it works that the agent has not read yet: pending too, but it
+       * is not in the case log, and the one thing offered on it is to take it back.
+       */
+      steering?: boolean
+      /**
        * What the agent turn this message closes cost, when the turn reported any usage.
        *
        * Set on the last agent message before the turn's `AgentFinishedEvent`, which is where the

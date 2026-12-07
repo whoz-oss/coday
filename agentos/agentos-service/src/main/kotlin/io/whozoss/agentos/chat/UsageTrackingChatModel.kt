@@ -1,6 +1,7 @@
 package io.whozoss.agentos.chat
 
 import io.whozoss.agentos.agent.AgentInterrupt
+import io.whozoss.agentos.agent.SteeringInbox
 import io.whozoss.agentos.agent.ToolImagesProduced
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -40,6 +41,11 @@ import java.util.concurrent.atomic.AtomicReference
  * summary never ends on a dropped tool call, and it carries [MAX_ITERATIONS_REACHED] in its
  * metadata so the agent can tell the user it stopped early. A response without tool calls at
  * that point completes the run normally.
+ *
+ * When the user of the run has sent a message (the run's [SteeringInbox]), a streamed call ends after the tools of its
+ * round instead of sending the next request: the agent starts a new call whose conversation holds the message. Every
+ * tool call of the round has run by then. Only the streamed path is concerned; without this model the agent takes
+ * the message when the model ends its answer.
  *
  * A cost reported by the provider for a request ([providerCost]) replaces the pricing estimate, and the cache writes
  * it reported are counted as such instead of as plain input.
@@ -186,10 +192,21 @@ class UsageTrackingChatModel(
                                         .fromCallable { toolManager.executeToolCalls(prompt, response) }
                                         .subscribeOn(Schedulers.boundedElastic()),
                                 ).flatMapMany { result ->
-                                    if (result.returnDirect()) {
-                                        Flux.just(ChatResponse(ToolExecutionResult.buildGenerations(result)))
-                                    } else {
-                                        streamRound(Prompt(result.conversationHistory(), prompt.options), round + 1)
+                                    when {
+                                        result.returnDirect() -> {
+                                            Flux.just(ChatResponse(ToolExecutionResult.buildGenerations(result)))
+                                        }
+
+                                        // The user sent a message while the tools ran: the agent rebuilds the
+                                        // conversation with it, so no request leaves here. The message is claimed,
+                                        // so that the user cannot take it back once the stream has ended for it.
+                                        steeringInbox(prompt)?.claim() == true -> {
+                                            Flux.empty()
+                                        }
+
+                                        else -> {
+                                            streamRound(Prompt(result.conversationHistory(), prompt.options), round + 1)
+                                        }
                                     }
                                 }
                         }
@@ -292,6 +309,10 @@ class UsageTrackingChatModel(
             listOf(Generation(AssistantMessage(text))),
             ChatResponseMetadata.builder().keyValue(MAX_ITERATIONS_REACHED, maxToolRounds).build(),
         )
+
+    /** The inbox [io.whozoss.agentos.agent.AgentSimple] declared on the prompt's tool context, when the run has one. */
+    private fun steeringInbox(prompt: Prompt): SteeringInbox? =
+        (prompt.options as? ToolCallingChatOptions)?.toolContext?.get(SteeringInbox.TOOL_CONTEXT_KEY) as? SteeringInbox
 
     private fun markFailure(error: Throwable) {
         val interrupted =

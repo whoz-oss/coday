@@ -15,6 +15,7 @@ api/case-controller.service.ts
 api/case-event-rest-controller.service.ts
 api/case-membership-controller.service.ts
 api/case-side-question-controller.service.ts
+api/case-steering-controller.service.ts
 api/case-workspace-controller.service.ts
 api/config-change-controller.service.ts
 api/config-file-controller.service.ts
@@ -209,6 +210,8 @@ model/side-question-request.ts
 model/side-question-response.ts
 model/skill-summary.ts
 model/skill.ts
+model/steering-message-request.ts
+model/steering-message-response.ts
 model/sub-case-finished-event.ts
 model/sub-case-started-event.ts
 model/sync-user-roles-request.ts
