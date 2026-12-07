@@ -13,7 +13,7 @@ import {
   signal,
   WritableSignal,
 } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
+import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import {
   ActorRoleEnum,
@@ -26,6 +26,7 @@ import {
   ExchangeFileEntryScopeEnum,
   MemberItem,
   MessageEvent as CaseMessageEvent,
+  NamespaceEffectiveSettingsControllerService,
   QuestionEvent,
   QuestionEventQuestionTypeEnum,
   ReasoningEffort,
@@ -43,7 +44,11 @@ import { CaseMemberStateService } from '../../services/case-member-state.service
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
-import { EffectiveSettingsQuery, EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
+import {
+  EFFECTIVE_SETTINGS_DEBOUNCE_MS,
+  EffectiveSettingsQuery,
+  EffectiveSettingsStateService,
+} from '../../services/effective-settings-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
@@ -2516,6 +2521,115 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect.objectContaining({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
       )
       ref.destroy()
+    })
+
+    describe('as rendered, with the real state service', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** The server answers per agent and model: the API model name says which query it was resolved for. */
+      const answerFor = (_ns: string, agent?: string, model?: string) =>
+        of({
+          agentName: agent ?? 'Archay',
+          apiModelName: `${agent ?? 'default-agent'}/${model ?? 'own-model'}`,
+          effortApplies: true,
+        })
+
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, {
+          useValue: { getNamespaceEffectiveSettings: jest.fn().mockImplementation(answerFor) },
+        })
+        TestBed.overrideProvider(EffectiveSettingsStateService, {
+          useFactory: () => new EffectiveSettingsStateService(),
+        })
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        TestBed.inject(CaseStateService).cases.set([
+          { id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case,
+          { id: 'c-2', namespaceId: 'ns-1', status: 'IDLE', modelName: 'SMALL' } as Case,
+        ])
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      const text = (chip: HTMLButtonElement): string =>
+        chip.querySelector('.case-settings__chip-value')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      const settle = (ref: ComponentRef<CaseChatComponent>): void => {
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        ref.changeDetectorRef.detectChanges()
+      }
+
+      it('never shows the model of the previous agent when a typed @mention changes', fakeAsync(() => {
+        const { ref, chip } = render()
+        ref.instance['inputValue'].set('@Archay hi')
+        settle(ref)
+        expect(text(chip())).toBe('auto · Archay/own-model')
+
+        ref.instance['inputValue'].set('@Sway hi')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(text(chip())).toBe('default · agent default')
+        expect(chip().title).not.toContain('Archay/own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · Sway/own-model')
+        ref.destroy()
+      }))
+
+      it('never shows the settings of the previous case, with another model, when the case switches', fakeAsync(() => {
+        const { ref, chip } = render()
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/own-model')
+
+        ref.instance['_activeCaseId'].set('c-2')
+        ref.changeDetectorRef.detectChanges()
+
+        // The new case chose SMALL: until its answer, the chip says so, with no model name of the other case.
+        expect(text(chip())).toBe('default · SMALL')
+        expect(chip().title).not.toContain('own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/SMALL')
+        ref.destroy()
+      }))
     })
 
     describe('in a shared case', () => {

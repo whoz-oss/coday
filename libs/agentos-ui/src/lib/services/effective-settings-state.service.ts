@@ -1,4 +1,4 @@
-import { inject, Injectable, Signal } from '@angular/core'
+import { computed, inject, Injectable, Signal } from '@angular/core'
 import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import {
   EffectiveSettings,
@@ -56,16 +56,28 @@ export class EffectiveSettingsStateService {
 
   /**
    * Follows [query] (null = nothing to show): the same query does not call again, a query rests for a moment before
-   * it is sent, and an answer to a query that was replaced never lands. Call it in an injection context.
+   * it is sent, and a late answer never lands.
+   *
+   * An answer is only ever shown for the query it was resolved for: the signal returned reads null the moment [query]
+   * differs from that one, without waiting for the asynchronous pipeline (toObservable emits in an effect), so that
+   * the host never pairs the previous answer with a new choice. Meanwhile the chip shows the choices of the case.
+   * Call it in an injection context.
    */
   follow(query: Signal<EffectiveSettingsQuery | null>): Signal<EffectiveSettings | null> {
-    return toSignal(
+    const answer = toSignal(
       toObservable(query).pipe(
         distinctUntilChanged(sameQuery),
         debounceTime(EFFECTIVE_SETTINGS_DEBOUNCE_MS),
-        switchMap((current) => (current ? this.resolve(current) : of(null)))
+        switchMap((current) =>
+          current ? this.resolve(current).pipe(map((settings) => ({ query: current, settings }))) : of(null)
+        )
       ),
       { initialValue: null }
     )
+    return computed(() => {
+      const current = query()
+      const last = answer()
+      return current && last && sameQuery(last.query, current) ? last.settings : null
+    })
   }
 }

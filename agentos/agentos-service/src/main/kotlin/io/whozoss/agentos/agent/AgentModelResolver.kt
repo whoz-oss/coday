@@ -74,7 +74,7 @@ class AgentModelResolver(
             }
         val modelConfig = caseReasoningEffort?.let { baseModel.copy(reasoningEffort = it) } ?: baseModel
 
-        logger.info {
+        logger.debug {
             "Resolved model '${baseModel.alias ?: baseModel.apiModelName}' " +
                 "-> apiName='${baseModel.apiModelName}' (priority=${baseModel.priority}, " +
                 "reasoningEffort=${modelConfig.reasoningEffort}, " +
@@ -92,10 +92,13 @@ class AgentModelResolver(
         val requested = caseModelName ?: return null
         val model = aiModelService.findAiModel(namespaceId, requested)
         if (model == null) {
-            logger.warn {
+            // Without a case id this is the read-only path of the composer, which asks on every change of the query:
+            // it must not flood the log with a warning the runtime emits anyway.
+            val message = {
                 "Case $caseId: model override '$requested' no longer resolves in namespace " +
                     "$namespaceId, agent '$agentName' falls back to its own model"
             }
+            if (caseId != null) logger.warn { message() } else logger.debug { message() }
         }
         return model
     }

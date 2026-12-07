@@ -141,6 +141,76 @@ describe('EffectiveSettingsStateService', () => {
       expect(api.getNamespaceEffectiveSettings).toHaveBeenCalledTimes(1)
     }))
 
+    describe('the gap between a new query and its answer', () => {
+      const A: EffectiveSettingsQuery = { namespaceId: 'ns-1', modelName: null }
+      const B: EffectiveSettingsQuery = { namespaceId: 'ns-1', modelName: 'SMALL' }
+      const ANSWER_A: EffectiveSettings = { ...SETTINGS, apiModelName: 'claude-opus-4-5' }
+      const ANSWER_B: EffectiveSettings = { ...SETTINGS, apiModelName: 'claude-haiku-4-5' }
+
+      it('reads null at once after a query change, through the debounce and the pending request, then the new answer', fakeAsync(() => {
+        const pending = new Subject<EffectiveSettings>()
+        api.getNamespaceEffectiveSettings.mockReturnValueOnce(of(ANSWER_A)).mockReturnValueOnce(pending)
+        const query = signal<EffectiveSettingsQuery | null>(A)
+        const settings = follow(query)
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        expect(settings()).toBe(ANSWER_A)
+
+        query.set(B)
+        // Read before anything ran: the old answer must not be paired with the new query.
+        expect(settings()).toBeNull()
+
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS - 1)
+        expect(settings()).toBeNull()
+
+        tick(1)
+        expect(api.getNamespaceEffectiveSettings).toHaveBeenCalledTimes(2)
+        expect(settings()).toBeNull()
+
+        pending.next(ANSWER_B)
+        expect(settings()).toBe(ANSWER_B)
+      }))
+
+      it('reads null at once when the query becomes null', fakeAsync(() => {
+        api.getNamespaceEffectiveSettings.mockReturnValue(of(ANSWER_A))
+        const query = signal<EffectiveSettingsQuery | null>(A)
+        const settings = follow(query)
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        expect(settings()).toBe(ANSWER_A)
+
+        query.set(null)
+
+        expect(settings()).toBeNull()
+      }))
+
+      it('reads null at once when the namespace changes', fakeAsync(() => {
+        api.getNamespaceEffectiveSettings.mockReturnValue(of(ANSWER_A))
+        const query = signal<EffectiveSettingsQuery | null>(A)
+        const settings = follow(query)
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+
+        query.set({ ...A, namespaceId: 'ns-2' })
+
+        expect(settings()).toBeNull()
+      }))
+
+      it('shows an answer again for the exact query it was resolved for', fakeAsync(() => {
+        api.getNamespaceEffectiveSettings.mockReturnValue(of(ANSWER_A))
+        const query = signal<EffectiveSettingsQuery | null>(A)
+        const settings = follow(query)
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+
+        // Equal by content (null and absent are the same choice), not by identity.
+        query.set({ namespaceId: 'ns-1' })
+
+        expect(settings()).toBe(ANSWER_A)
+      }))
+    })
+
     it('drops the answer to a query that was replaced', fakeAsync(() => {
       const first = new Subject<EffectiveSettings>()
       const second = new Subject<EffectiveSettings>()
