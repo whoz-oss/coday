@@ -3,6 +3,7 @@ package io.whozoss.agentos.caseFlow
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
@@ -10,7 +11,6 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import io.whozoss.agentos.caseEvent.CaseEventService
-import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
@@ -399,12 +399,42 @@ class CaseContinuationServiceUnitSpec :
             f.created shouldBe emptyList()
         }
 
-        "the namespace of the source itself is refused" {
+        "continues in the namespace of the source" {
             val f = Fixture()
+            f.events = listOf(f.message(author, "Where do we stand?"))
 
-            shouldThrow<BadRequestException> { f.continueCase(target = sourceNamespace.id) }
+            val result = f.continueCase(target = sourceNamespace.id)
 
-            f.created shouldBe emptyList()
+            val case = f.created.single()
+            result.created shouldBe true
+            case.namespaceId shouldBe sourceNamespace.id
+            case.continuedFromCaseId shouldBe f.source.id
+            case.id shouldNotBe f.source.id
+            verify(exactly = 1) {
+                f.permissionService.grantPermission(
+                    caller.id.toString(),
+                    EntityType.CASE,
+                    case.id.toString(),
+                    PermissionRelation.ADMIN,
+                )
+            }
+            f.transcriptOf(case) shouldContain "Where do we stand?"
+            f.sent.single().caseId shouldBe case.id
+            verify(exactly = 1) { f.broadcaster.publishCaseCreated(sourceNamespace.id) }
+            f.cases.getValue(f.source.id) shouldBe f.source
+        }
+
+        "a replay with the same requested id in the namespace of the source returns the same case" {
+            val f = Fixture()
+            val requested = UUID.randomUUID()
+            val first = f.continueCase(target = sourceNamespace.id, requested = requested)
+
+            val second = f.continueCase(target = sourceNamespace.id, requested = requested)
+
+            second.created shouldBe false
+            second.case.id shouldBe first.case.id
+            f.created.size shouldBe 1
+            f.sent.size shouldBe 1
         }
 
         "an unknown source is a not found" {

@@ -184,13 +184,31 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isNotFound)
         }
 
-        "the namespace of the case itself is a 400" {
-            val source = namespace("continue-400-source")
+        "the namespace of the case itself gets a new case" {
+            val source = namespace("continue-same-source")
             val case = sourceCase(source)
+            val eventsBefore = caseEventService.findByParent(case.id).size
+            val statusBefore = caseService.getById(case.id).status
 
+            val newId =
+                idOf(
+                    mockMvc
+                        .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
+                        .andExpect(status().isOk)
+                        .andExpect(jsonPath("$.namespaceId").value(source.id.toString()))
+                        .andExpect(jsonPath("$.role").value("ADMIN"))
+                        .andReturn()
+                        .response.contentAsString,
+                )
+
+            newId shouldNotBe case.id
             mockMvc
-                .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
-                .andExpect(status().isBadRequest)
+                .perform(get("/api/cases/by-parentId/${source.id}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(2)))
+            caseService.getById(case.id).title shouldBe "Billing migration"
+            caseService.getById(case.id).status shouldBe statusBefore
+            caseEventService.findByParent(case.id).size shouldBe eventsBefore
         }
 
         "a body without targetNamespaceId is a 400" {

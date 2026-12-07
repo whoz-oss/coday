@@ -502,7 +502,7 @@ describe('CaseShellComponent', () => {
     })
   })
 
-  describe('Continue in…', () => {
+  describe('Continue in a new case…', () => {
     const R = NamespaceListItemRoleEnum
     const two = [
       { id: NS_ID, name: 'Source', role: R.ADMIN },
@@ -510,17 +510,26 @@ describe('CaseShellComponent', () => {
     ]
     const adminOfCase = [{ ...caseWith('c-1'), role: CaseRoleEnum.ADMIN } as Case]
 
-    it('is offered to who can write the case when another namespace exists, with the personal one first', () => {
+    it('lists the namespace of the case first, then the personal one, then the others alphabetically', () => {
       const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
         namespaces: [
-          ...two,
           { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+          ...two,
           { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
         ],
       })
 
-      expect(component['canContinueActiveCase']()).toBe(true)
-      expect(component['continueTargets']().map((target) => target.id)).toEqual(['ns-me', 'ns-a', 'ns-z'])
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual([NS_ID, 'ns-me', 'ns-a', 'ns-z'])
+    })
+
+    it('is offered with a single namespace: the targets hold the namespace of the case', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual([NS_ID])
     })
 
     it('is not offered when the case cannot be written', () => {
@@ -532,17 +541,6 @@ describe('CaseShellComponent', () => {
       })
 
       expect(component['canWriteActiveCase']()).toBe(false)
-      expect(component['canContinueActiveCase']()).toBe(false)
-    })
-
-    it('is not offered when the namespace of the case is the only one', () => {
-      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
-        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
-      })
-
-      expect(component['canWriteActiveCase']()).toBe(true)
-      expect(component['continueTargets']()).toEqual([])
-      expect(component['canContinueActiveCase']()).toBe(false)
     })
 
     it('opens the dialog on the case the chat asks for, and closes it on cancel', () => {
@@ -589,6 +587,18 @@ describe('CaseShellComponent', () => {
         goTo({ ns: 'ns-a', case: 'new-1' })
 
         expect(component['activeShareOffer']()).toEqual({ namespaceName: 'Alpha' })
+      })
+
+      it('names the namespace of the case itself after a same-namespace continuation', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued']({ id: 'new-1', namespaceId: NS_ID } as unknown as Case)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, case: 'new-1' },
+        })
+        goTo({ ns: NS_ID, case: 'new-1' })
+        expect(component['activeShareOffer']()).toEqual({ namespaceName: 'Source' })
       })
 
       it('makes no offer on the source case while the navigation has not landed', () => {

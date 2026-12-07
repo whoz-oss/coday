@@ -11,9 +11,10 @@ import { ChangeDetectionStrategy, Component, effect, ElementRef, input, output, 
  *   - Esc cancels, Enter confirms (when focus is not on a button, which activate natively).
  *   - The confirm button receives focus when the dialog opens.
  *
- * CSS contract: --color-overlay, --color-bg-secondary, --color-border, --color-shadow,
- * --color-text, --color-text-secondary, --color-text-inverse, --color-primary,
- * --color-primary-hover, --color-bg-hover
+ * CSS contract: --color-overlay, --color-modal-bg, --color-modal-border, --color-modal-shadow,
+ * --color-border, --color-text, --color-text-secondary, --color-text-inverse, --color-primary,
+ * --color-primary-hover, --color-bg-hover. A dialog uses the opaque `--color-modal-*` tokens,
+ * never the translucent `--color-bg-secondary`.
  *
  * @example
  * <ds-confirm-dialog
