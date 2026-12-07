@@ -197,7 +197,7 @@ describe('CaseChatComponent — submit with attachments', () => {
   /** The usage strip preference the chat reads, and the setter the menu calls. */
   let showUsage: WritableSignal<boolean>
   let setShowUsage: jest.Mock
-  let aiModels: { listAvailable: jest.Mock }
+  let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -228,6 +228,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     showUsage = signal(true)
     setShowUsage = jest.fn()
     aiModels = {
+      listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
         of([
           { aiProviderId: 'p', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 },

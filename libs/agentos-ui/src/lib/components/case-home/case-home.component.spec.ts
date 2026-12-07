@@ -23,6 +23,7 @@ import {
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
 import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
@@ -70,7 +71,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
     canWriteNamespace: ReturnType<typeof signal<boolean>>
   }
   let queryParams$: Subject<Record<string, string>>
-  let aiModels: { listAvailable: jest.Mock }
+  let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   let defaultAgents: { resolve: jest.Mock }
   let calls: string[]
   let voiceApi: { postVoiceMessage: jest.Mock; capabilityVoiceMessage: jest.Mock }
@@ -86,6 +87,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
   }
 
   beforeEach(() => {
+    localStorage.clear()
     calls = []
     queryParams$ = new Subject<Record<string, string>>()
     workspaces = { watch: jest.fn().mockReturnValue(of({ view: { equipped: false } })), enabled$: of(true) }
@@ -103,6 +105,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
     }
     router = { navigate: jest.fn() }
     aiModels = {
+      listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
         of([
           { aiProviderId: 'p', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 },
@@ -177,7 +180,10 @@ describe('CaseHomeComponent — first message with attachments', () => {
     })
   })
 
-  afterEach(() => TestBed.resetTestingModule())
+  afterEach(() => {
+    TestBed.resetTestingModule()
+    localStorage.clear()
+  })
 
   describe('placeholder naming the default agent (#1793)', () => {
     const GENERIC = 'Describe your task or ask a question…'
@@ -1155,12 +1161,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       }
       const chip = (host: HTMLElement): HTMLButtonElement =>
         host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
+      const chipText = (host: HTMLElement): string =>
+        chip(host).querySelector('.case-settings__chip-value')?.textContent?.trim() ?? ''
 
       it('shows one chip, with the agent defaults, and no select', () => {
         const { ref, host } = render()
 
         expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
-        expect(chip(host).textContent?.trim()).toBe('default · agent default')
+        expect(chipText(host)).toBe('default · agent default')
         expect(host.querySelector('select')).toBeNull()
         ref.destroy()
       })
@@ -1171,7 +1179,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         await submitText(ref, '/effort xhigh')
         ref.changeDetectorRef.detectChanges()
 
-        expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
+        expect(chipText(host)).toBe('xhigh · BIG')
         ref.destroy()
       })
 
@@ -1183,8 +1191,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         expect(host.querySelector('agentos-model-effort-popover')).not.toBeNull()
         expect(chip(host).getAttribute('aria-expanded')).toBe('true')
 
-        host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
-        ref.changeDetectorRef.detectChanges()
+        // The models are there on opening: no second click to reach them.
         const labels = Array.from(host.querySelectorAll('agentos-model-effort-popover [role="option"]')).map((o) =>
           o.querySelector('.ds-option-list__label')?.textContent?.trim()
         )
@@ -1192,24 +1199,52 @@ describe('CaseHomeComponent — first message with attachments', () => {
         ref.destroy()
       })
 
-      it('holds the entry picked from the popover list, the way back included', () => {
+      it('holds the entry picked from the popover list, the way back included, and closes the popover', () => {
         const { ref, host } = render()
         const pick = (index: number): void => {
           chip(host).click()
           ref.changeDetectorRef.detectChanges()
-          host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
-          ref.changeDetectorRef.detectChanges()
           host.querySelectorAll<HTMLElement>('agentos-model-effort-popover [role="option"]')[index]!.click()
           ref.changeDetectorRef.detectChanges()
-          // Done with the popover: the next pick opens it again from the chip.
-          chip(host).click()
-          ref.changeDetectorRef.detectChanges()
+          // A pick closes the popover by itself: nothing to close here.
+          expect(host.querySelector('agentos-model-effort-popover')).toBeNull()
         }
 
         pick(1)
         expect(ref.instance['modelName']()).toBe('BIG')
+        // BIG is now the model in use, so it is no recent one: the list is plain again, Default first.
         pick(0)
         expect(ref.instance['modelName']()).toBeNull()
+        ref.destroy()
+      })
+
+      it('greys out the slider when the held model runs on a provider that takes no effort', async () => {
+        aiModels.listAvailable.mockReturnValue(
+          of([{ aiProviderId: 'p-claude', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 }])
+        )
+        aiModels.listProvidersOf.mockReturnValue(of([{ id: 'p-claude', name: 'Claude', apiType: 'Anthropic' }]))
+        const { ref, host } = render()
+        await submitText(ref, '/model BIG')
+
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+
+        const slider = host.querySelector('agentos-model-effort-popover [role="slider"]')!
+        expect(slider.getAttribute('aria-disabled')).toBe('true')
+        expect(slider.getAttribute('tabindex')).toBe('-1')
+        ref.destroy()
+      })
+
+      it('keeps the slider usable while the providers are unknown', async () => {
+        const { ref, host } = render()
+        await submitText(ref, '/model BIG')
+
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+
+        const slider = host.querySelector('agentos-model-effort-popover [role="slider"]')!
+        expect(slider.hasAttribute('aria-disabled')).toBe(false)
+        expect(localStorage.getItem(RECENT_MODELS_KEY)).toBeNull()
         ref.destroy()
       })
 

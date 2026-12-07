@@ -4,6 +4,7 @@ import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { of } from 'rxjs'
 import { AgentStateService } from '../../services/agent-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
+import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { EffortOption } from '../composer-autocomplete/effort-command'
 import { ModelChoice, modelChoices } from '../composer-autocomplete/model-command'
@@ -13,6 +14,11 @@ const CHOICES = modelChoices([
   { value: 'BIG', label: 'BIG (claude-opus)' },
   { value: 'SMALL', label: 'SMALL (claude-haiku)' },
 ])
+
+/** The choices as a host with provider knowledge gives them: BIG is an Anthropic model, which takes no effort. */
+const CHOICES_WITH_PROVIDERS: ModelChoice[] = CHOICES.map((choice) =>
+  choice.model === 'BIG' ? { ...choice, effortSupported: false } : choice
+)
 
 interface Rendered {
   ref: ComponentRef<CaseSettingsComponent>
@@ -31,6 +37,7 @@ describe('CaseSettingsComponent', () => {
       effort?: ReasoningEffort | null
       disabled?: boolean
       disabledHint?: string | null
+      choices?: ModelChoice[]
     } = {},
     gates: { effort?: () => boolean; model?: () => boolean } = {}
   ): Rendered {
@@ -42,7 +49,7 @@ describe('CaseSettingsComponent', () => {
       ],
     })
     const autocomplete = TestBed.inject(ComposerAutocompleteService)
-    autocomplete.enableModelCommand(gates.model ?? (() => true), () => CHOICES)
+    autocomplete.enableModelCommand(gates.model ?? (() => true), () => inputs.choices ?? CHOICES)
     autocomplete.enableEffortCommand(gates.effort ?? (() => true))
     const fixture = TestBed.createComponent(CaseSettingsComponent)
     fixture.componentRef.setInput('model', inputs.model ?? null)
@@ -71,10 +78,12 @@ describe('CaseSettingsComponent', () => {
 
   const chip = (host: HTMLElement): HTMLButtonElement =>
     host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
+  const chipText = (host: HTMLElement): string =>
+    chip(host).querySelector('.case-settings__chip-value')?.textContent?.trim() ?? ''
   const popover = (host: HTMLElement): HTMLElement | null => host.querySelector('agentos-model-effort-popover')
   const slider = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('[role="slider"]')!
-  const subtitle = (host: HTMLElement): HTMLButtonElement =>
-    host.querySelector<HTMLButtonElement>('.model-effort__model')!
+  const search = (host: HTMLElement): HTMLInputElement =>
+    host.querySelector<HTMLInputElement>('agentos-model-effort-popover input[role="combobox"]')!
   const options = (host: HTMLElement): HTMLElement[] =>
     Array.from(host.querySelectorAll<HTMLElement>('agentos-model-effort-popover [role="option"]'))
 
@@ -104,20 +113,23 @@ describe('CaseSettingsComponent', () => {
   afterEach(() => {
     TestBed.resetTestingModule()
     document.body.innerHTML = ''
+    localStorage.clear()
   })
+
+  beforeEach(() => localStorage.clear())
 
   describe('the chip', () => {
     it('is the only chip, and names the agent defaults when nothing is chosen', () => {
       const { host } = render()
 
       expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
-      expect(chip(host).textContent?.trim()).toBe('default · agent default')
+      expect(chipText(host)).toBe('default · agent default')
     })
 
     it('names the effort and the model in use', () => {
       const { host } = render({ model: 'BIG', effort: ReasoningEffort.XHIGH })
 
-      expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
+      expect(chipText(host)).toBe('xhigh · BIG')
     })
 
     it('has an accessible name that contains the text it shows, and announces a dialog', () => {
@@ -125,9 +137,18 @@ describe('CaseSettingsComponent', () => {
 
       expect(chip(host).getAttribute('aria-label')).toBe('Model and reasoning effort: high · BIG')
       // WCAG 2.5.3: the value shown is part of the name.
-      expect(chip(host).getAttribute('aria-label')).toContain(chip(host).textContent!.trim())
+      expect(chip(host).getAttribute('aria-label')).toContain(chipText(host))
       expect(chip(host).getAttribute('aria-haspopup')).toBe('dialog')
       expect(chip(host).hasAttribute('role')).toBe(false)
+    })
+
+    it('has an icon, a brain, that assistive technologies do not read, and a name that is still the text', () => {
+      const { host } = render({ model: 'BIG', effort: ReasoningEffort.HIGH })
+
+      const icon = chip(host).querySelector('.case-settings__chip-icon')!
+      expect(icon.textContent?.trim()).toBe('psychology')
+      expect(icon.getAttribute('aria-hidden')).toBe('true')
+      expect(chip(host).getAttribute('aria-label')).toBe('Model and reasoning effort: high · BIG')
     })
 
     it('is inert when disabled', () => {
@@ -182,7 +203,7 @@ describe('CaseSettingsComponent', () => {
       expect(chip(rendered.host).hasAttribute('aria-controls')).toBe(false)
     })
 
-    it.each(['ArrowDown', 'Enter', ' '])('opens on %j without a click, and moves the focus to the slider', (name) => {
+    it.each(['ArrowDown', 'Enter', ' '])('opens on %j without a click, and moves the focus to the search field', (name) => {
       const rendered = render()
       chip(rendered.host).focus()
 
@@ -191,15 +212,35 @@ describe('CaseSettingsComponent', () => {
 
       expect(event.defaultPrevented).toBe(true)
       expect(popover(rendered.host)).not.toBeNull()
-      expect(document.activeElement).toBe(slider(rendered.host))
+      expect(document.activeElement).toBe(search(rendered.host))
     })
 
-    it('moves the focus to the slider when opened by a click', () => {
+    it('moves the focus to the search field when opened by a click', () => {
       const rendered = render()
 
       openByClick(rendered)
 
-      expect(document.activeElement).toBe(slider(rendered.host))
+      expect(document.activeElement).toBe(search(rendered.host))
+    })
+
+    it('opens just above the chip: the popover and the chip share the same anchor', () => {
+      const rendered = render()
+      openByClick(rendered)
+
+      const anchor = rendered.host.querySelector('.case-settings__anchor')!
+      expect(anchor.contains(chip(rendered.host))).toBe(true)
+      expect(anchor.querySelector('agentos-model-effort-popover')).not.toBeNull()
+    })
+
+    it('keeps the inline pickers of the typed commands out of the anchor of the chip', () => {
+      const rendered = render()
+
+      rendered.autocomplete.showEffortLevels()
+      rendered.settle()
+
+      const anchor = rendered.host.querySelector('.case-settings__anchor')!
+      expect(rendered.host.querySelector('agentos-effort-autocomplete')).not.toBeNull()
+      expect(anchor.querySelector('agentos-effort-autocomplete')).toBeNull()
     })
 
     it('does not open the keys it does not handle, nor on Ctrl', () => {
@@ -244,17 +285,15 @@ describe('CaseSettingsComponent', () => {
 
       openByClick(rendered)
 
-      expect(rendered.host.querySelector('.model-effort__title')?.textContent?.trim()).toBe('low')
-      expect(subtitle(rendered.host).textContent).toContain('SMALL')
+      expect(rendered.host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('low')
+      expect(search(rendered.host).placeholder).toBe('SMALL')
       expect(slider(rendered.host).getAttribute('aria-valuenow')).toBe('1')
     })
 
-    it('lists Default first, then the models, with the checkmark on the one in use', () => {
+    it('lists Default first, then the models, with the checkmark on the one in use, without a second click', () => {
       const rendered = render({ model: 'BIG' })
-      openByClick(rendered)
 
-      subtitle(rendered.host).click()
-      rendered.settle()
+      openByClick(rendered)
 
       expect(options(rendered.host).map((o) => o.querySelector('.ds-option-list__label')?.textContent?.trim())).toEqual(
         ['Default', 'BIG', 'SMALL']
@@ -267,22 +306,86 @@ describe('CaseSettingsComponent', () => {
       ])
     })
 
-    it('emits the model picked, Default included, and goes back to the slider', () => {
-      const rendered = render({ model: 'BIG' })
-      openByClick(rendered)
-      subtitle(rendered.host).click()
-      rendered.settle()
+    describe('picking a model', () => {
+      it('emits it, Default included, remembers it, closes the popover and focuses the chip', () => {
+        const rendered = render({ model: 'BIG' })
+        openByClick(rendered)
 
-      options(rendered.host)[2]!.click()
-      rendered.settle()
-      subtitle(rendered.host).click()
-      rendered.settle()
-      options(rendered.host)[0]!.click()
-      rendered.settle()
+        options(rendered.host)[2]!.click()
+        rendered.settle()
 
-      expect(rendered.models.map((choice) => choice.model)).toEqual(['SMALL', null])
-      expect(slider(rendered.host)).not.toBeNull()
-      expect(options(rendered.host)).toEqual([])
+        expect(rendered.models.map((choice) => choice.model)).toEqual(['SMALL'])
+        expect(popover(rendered.host)).toBeNull()
+        expect(document.activeElement).toBe(chip(rendered.host))
+        expect(JSON.parse(localStorage.getItem(RECENT_MODELS_KEY)!)).toEqual(['SMALL'])
+
+        openByClick(rendered)
+        // SMALL is now a recent model, so it comes first: Default is the second option.
+        options(rendered.host)[1]!.click()
+        rendered.settle()
+
+        expect(rendered.models.map((choice) => choice.model)).toEqual(['SMALL', null])
+        // Default is not a recent model.
+        expect(JSON.parse(localStorage.getItem(RECENT_MODELS_KEY)!)).toEqual(['SMALL'])
+      })
+
+      it('is done with Enter after typing in the field', () => {
+        const rendered = render({ model: 'BIG' })
+        openByClick(rendered)
+        search(rendered.host).value = 'sma'
+        search(rendered.host).dispatchEvent(new Event('input', { bubbles: true }))
+        rendered.settle()
+
+        const enter = keydown(search(rendered.host), 'Enter')
+        rendered.settle()
+
+        expect(enter.defaultPrevented).toBe(true)
+        expect(rendered.models.map((choice) => choice.model)).toEqual(['SMALL'])
+        expect(popover(rendered.host)).toBeNull()
+        expect(document.activeElement).toBe(chip(rendered.host))
+      })
+
+      it('shows the models picked before in a Recent group, the model in use left out', () => {
+        localStorage.setItem(RECENT_MODELS_KEY, JSON.stringify(['SMALL', 'BIG']))
+        const rendered = render({ model: 'SMALL' })
+
+        openByClick(rendered)
+
+        expect(rendered.host.querySelector('.ds-option-list__group')?.textContent?.trim()).toBe('Recent')
+        expect(options(rendered.host)[0]!.querySelector('.ds-option-list__label')?.textContent?.trim()).toBe('BIG')
+        expect(options(rendered.host)).toHaveLength(3)
+      })
+    })
+
+    describe('the effort that does not apply', () => {
+      it('greys out the slider, skips it for Tab, when the model in use is known to take no effort', () => {
+        const rendered = render({ model: 'big', choices: CHOICES_WITH_PROVIDERS })
+
+        openByClick(rendered)
+
+        expect(slider(rendered.host).getAttribute('aria-disabled')).toBe('true')
+        expect(slider(rendered.host).getAttribute('tabindex')).toBe('-1')
+      })
+
+      it('keeps the slider usable for a model that takes effort, an unknown one and Default', () => {
+        for (const model of ['SMALL', 'unknown', null]) {
+          const rendered = render({ model, choices: CHOICES_WITH_PROVIDERS })
+
+          openByClick(rendered)
+
+          expect(slider(rendered.host).hasAttribute('aria-disabled')).toBe(false)
+          expect(slider(rendered.host).getAttribute('tabindex')).toBe('0')
+          TestBed.resetTestingModule()
+        }
+      })
+
+      it('keeps the slider usable when the host knows nothing about the providers', () => {
+        const rendered = render({ model: 'BIG' })
+
+        openByClick(rendered)
+
+        expect(slider(rendered.host).hasAttribute('aria-disabled')).toBe(false)
+      })
     })
 
     it('closes the popover when a typed command opens its inline picker', () => {
@@ -347,8 +450,8 @@ describe('CaseSettingsComponent', () => {
       move(rendered.host, 'End')
       rendered.settle()
 
-      expect(rendered.host.querySelector('.model-effort__title')?.textContent?.trim()).toBe('max')
-      expect(chip(rendered.host).textContent?.trim()).toBe('max · agent default')
+      expect(rendered.host.querySelector('.model-effort__level')?.textContent?.trim()).toBe('max')
+      expect(chipText(rendered.host)).toBe('max · agent default')
       flush()
     }))
 
@@ -443,37 +546,34 @@ describe('CaseSettingsComponent', () => {
       expect(popover(rendered.host)).toBeNull()
     })
 
-    it('closes the popover on Escape, and gives the focus back to the chip', () => {
-      const rendered = render()
+    it('closes the popover on Escape, changes no model, and gives the focus back to the chip', () => {
+      const rendered = render({ model: 'BIG' })
       openByClick(rendered)
-      expect(document.activeElement).toBe(slider(rendered.host))
+      expect(document.activeElement).toBe(search(rendered.host))
 
-      const event = keydown(slider(rendered.host), 'Escape')
+      const event = keydown(search(rendered.host), 'Escape')
       rendered.settle()
 
       expect(event.defaultPrevented).toBe(true)
       expect(popover(rendered.host)).toBeNull()
       expect(document.activeElement).toBe(chip(rendered.host))
+      expect(rendered.models).toEqual([])
     })
 
-    it('goes back from the models to the slider on Escape, the popover staying open', () => {
-      const rendered = render()
+    it('closes the popover on Escape from the list too, with a model moved to and typed text', () => {
+      const rendered = render({ model: 'BIG' })
       openByClick(rendered)
-      subtitle(rendered.host).click()
+      search(rendered.host).value = 'sma'
+      search(rendered.host).dispatchEvent(new Event('input', { bubbles: true }))
       rendered.settle()
-      expect(options(rendered.host).length).toBeGreaterThan(0)
+      rendered.host.querySelector<HTMLElement>('agentos-model-effort-popover [role="listbox"]')!.focus()
 
-      const event = keydown(document.body, 'Escape')
+      keydown(document.activeElement!, 'Escape')
       rendered.settle()
 
-      expect(event.defaultPrevented).toBe(true)
-      expect(popover(rendered.host)).not.toBeNull()
-      expect(slider(rendered.host)).not.toBeNull()
-      expect(document.activeElement).toBe(subtitle(rendered.host))
-
-      keydown(document.body, 'Escape')
-      rendered.settle()
       expect(popover(rendered.host)).toBeNull()
+      expect(rendered.models).toEqual([])
+      expect(document.activeElement).toBe(chip(rendered.host))
     })
 
     it('leaves Escape alone while nothing is open, so that a surrounding drawer gets it', () => {
@@ -492,7 +592,7 @@ describe('CaseSettingsComponent', () => {
       openByClick(rendered)
 
       slider(rendered.host).dispatchEvent(
-        new FocusEvent('focusout', { bubbles: true, relatedTarget: subtitle(rendered.host) })
+        new FocusEvent('focusout', { bubbles: true, relatedTarget: search(rendered.host) })
       )
       expect(popover(rendered.host)).not.toBeNull()
 
@@ -513,7 +613,7 @@ describe('CaseSettingsComponent', () => {
 
       expect(mousedown(rendered.host.querySelector('.case-settings__picker--popover')!).defaultPrevented).toBe(true)
       expect(mousedown(slider(rendered.host)).defaultPrevented).toBe(false)
-      expect(mousedown(subtitle(rendered.host)).defaultPrevented).toBe(false)
+      expect(mousedown(search(rendered.host)).defaultPrevented).toBe(false)
     })
 
     it('keeps the backdrop out of the accessibility tree and of the tab order', () => {
@@ -563,7 +663,7 @@ describe('CaseSettingsComponent', () => {
       expect(rendered.host.querySelector('agentos-model-autocomplete')).toBeNull()
     })
 
-    it('emits the model picked, the way back to each agent included', () => {
+    it('emits the model picked, the way back to each agent included, and remembers it', () => {
       const rendered = render({ model: 'BIG' })
       rendered.autocomplete.showModelChoices()
       settleRef(rendered)
@@ -573,6 +673,7 @@ describe('CaseSettingsComponent', () => {
       items[0]!.click()
 
       expect(rendered.models.map((choice) => choice.model)).toEqual(['SMALL', null])
+      expect(JSON.parse(localStorage.getItem(RECENT_MODELS_KEY)!)).toEqual(['SMALL'])
     })
 
     it('emits the effort picked, the way back to the default included', () => {

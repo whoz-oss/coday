@@ -1,25 +1,41 @@
 <div class="model-effort" role="dialog" aria-label="Model and reasoning effort" [id]="dialogId()">
-  @if (view() === 'effort') {
-    <div class="model-effort__head">
-      <div class="model-effort__titles">
-        <span class="model-effort__title">{{ title() }}</span>
-        <button
-          #subtitle
-          type="button"
-          class="model-effort__model"
-          [attr.aria-label]="'AI model: ' + modelName() + '. Change the model'"
-          (click)="showModels()"
-        >
-          <span class="model-effort__model-name">{{ modelName() }}</span>
-          <span class="material-icons model-effort__chevron" aria-hidden="true">chevron_right</span>
-        </button>
-      </div>
-      <ds-icon-button
-        icon="restart_alt"
-        title="Reset effort to default"
-        [disabled]="effort() === null"
-        (action)="effortChange.emit(null)"
-      />
+  <div class="model-effort__search-box">
+    <span class="material-icons model-effort__search-icon" aria-hidden="true">search</span>
+    <input
+      #search
+      type="text"
+      class="model-effort__search"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded="true"
+      aria-label="Search a model"
+      autocomplete="off"
+      spellcheck="false"
+      [attr.aria-controls]="listboxId()"
+      [attr.aria-activedescendant]="activeOptionId()"
+      [placeholder]="placeholder()"
+      [value]="query()"
+      (input)="onInput($event)"
+      (keydown)="onSearchKeydown($event)"
+    />
+  </div>
+  @if (items().length > 0) {
+    <ds-option-list
+      label="AI model"
+      [idPrefix]="idPrefix() + '-models'"
+      [options]="items()"
+      [selected]="model()"
+      [compareWith]="sameModel"
+      [(active)]="active"
+      (optionSelected)="pick($event)"
+    />
+  } @else {
+    <p class="model-effort__empty" role="status">No model matches</p>
+  }
+  <div class="model-effort__effort" [class.model-effort__effort--disabled]="effortDisabled()">
+    <div class="model-effort__effort-head">
+      <span class="model-effort__effort-name">Effort</span>
+      <span class="model-effort__level">{{ level() }}</span>
     </div>
     <ds-slider
       class="model-effort__slider"
@@ -27,25 +43,20 @@
       unsetText="default"
       [steps]="steps"
       [value]="effort()"
+      [disabled]="effortDisabled()"
       (valueChange)="effortChange.emit($event)"
     />
     <div class="model-effort__scale" aria-hidden="true">
       <span>{{ steps[0]?.label }}</span>
       <span>{{ steps[steps.length - 1]?.label }}</span>
     </div>
-    <p class="model-effort__note">Not applied to Anthropic and Gemini models.</p>
-  } @else {
-    <div class="model-effort__models-head">
-      <ds-icon-button icon="arrow_back" title="Back" (action)="back()" />
-      <span class="model-effort__models-title">Select a model</span>
-    </div>
-    <ds-option-list
-      label="AI model"
-      [idPrefix]="idPrefix() + '-models'"
-      [options]="listItems()"
-      [selected]="model()"
-      [compareWith]="sameModel"
-      (optionSelected)="onModelPicked($event)"
+    <!-- After the slider in the DOM (Tab goes list, slider, reset), shown in the head row by the grid. -->
+    <ds-icon-button
+      class="model-effort__reset"
+      icon="restart_alt"
+      title="Reset effort to default"
+      [disabled]="effort() === null || effortDisabled()"
+      (action)="effortChange.emit(null)"
     />
-  }
+  </div>
 </div>
