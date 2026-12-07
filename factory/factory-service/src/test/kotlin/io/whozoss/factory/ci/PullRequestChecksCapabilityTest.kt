@@ -86,6 +86,57 @@ class PullRequestChecksCapabilityTest {
     private fun refusedCode(outcome: CapabilityOutcome) = (outcome as CapabilityOutcome.CodeRefused).code
 
     @Test
+    fun `remote facts resolve repository and branch without trusting cached head`() {
+        val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
+        val context = PullRequestChecksContext("ns", "root", "alice")
+        val properties = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}")
+        val remote = PullRequestChecksCapability(properties, GitHubChecksClient(properties), proxy)
+        io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf(
+            "equipped" to true, "status" to "READY", "branch" to "feat/ci", "git" to mapOf("headSha" to "f".repeat(40)))
+        serve(runs = listOf(run(1, "a", "completed", "success")))
+        listOf("https://github.com/acme/widgets.git", "git@github.com:acme/widgets.git").forEach { url ->
+            io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to url)
+            val outcome = remote.check("ci", repo, context) as CapabilityOutcome.CiChecksCompleted
+            assertThat(outcome.passed).isTrue()
+            assertThat(outcome.headSha).isEqualTo(sha)
+        }
+        serve(pull = pull(state = "closed", mergedAt = "2026-11-27T21:00:00Z"))
+        assertThat((remote.check("ci", repo, context) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY", "error" to "inspection failed")
+        assertThat(pendingReason(remote.check("ci", repo, context))).isEqualTo("CI_AGENTOS_TRANSIENT")
+        io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY")
+        assertThat(refusedCode(remote.check("ci", repo, context))).isEqualTo("CI_BRANCH_UNRESOLVED")
+        io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } throws IllegalStateException("unavailable")
+        assertThat(pendingReason(remote.check("ci", repo, context))).isEqualTo("CI_AGENTOS_TRANSIENT")
+    }
+
+    @Test fun `remote check uses current PR head and local git takes precedence`() {
+        val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
+        val context = PullRequestChecksContext("ns", "root", "alice")
+        val props = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}")
+        val remote = PullRequestChecksCapability(props, GitHubChecksClient(props), proxy)
+        io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "https://github.com/acme/widgets.git")
+        io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY", "branch" to "feat/ci", "git" to mapOf("headSha" to "f".repeat(40)))
+        serve(runs = listOf(run(1, "a", "completed", "success")))
+        assertThat((remote.check("ci", repo, context) as CapabilityOutcome.CiChecksCompleted).headSha).isEqualTo(sha)
+        assertThat(requests.map { it.first }).contains("/repos/acme/widgets/commits/$sha/check-runs")
+        io.mockk.clearMocks(proxy, answers = false)
+        git()
+        assertThat((remote.check("ci", repo, context) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        io.mockk.verify(exactly = 0) { proxy.fetchNamespaceGit(any(), any()) }
+        io.mockk.verify(exactly = 0) { proxy.fetchWorkspaceChanges(any(), any()) }
+    }
+
+    @Test fun `remote repository outside allow list is refused before GitHub`() {
+        val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
+        io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "git@github.com:other/repo.git")
+        val props = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}", allowedRepositories = listOf("acme/widgets"))
+        val outcome = PullRequestChecksCapability(props, GitHubChecksClient(props), proxy).check("ci", repo, PullRequestChecksContext("ns", "root", "alice"))
+        assertThat(refusedCode(outcome)).isEqualTo("CI_REPOSITORY_NOT_ALLOWED")
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
     fun `all checks green passes and binds the verdict to the PR head`() {
         git(); serve(runs = listOf(run(1, "validate-ts", "completed", "success"), run(2, "validate-jvm", "completed", "skipped"), run(3, "merge-gate", "completed", "neutral")))
         val outcome = check() as CapabilityOutcome.CiChecksCompleted

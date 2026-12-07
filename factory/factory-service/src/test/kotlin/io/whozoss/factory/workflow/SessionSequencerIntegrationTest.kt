@@ -794,6 +794,7 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
             }
         }
         val capability = mockk<CapabilityExecutionService>()
+        every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } answers { arg<WorkflowStepDefinition>(3).responsibility.name }
         val runner = SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
             runWorktreeResolver = io.whozoss.factory.workspace.RunWorktreeResolver(io.whozoss.factory.workspace.WorkspaceStateWaiter(port)))
 
@@ -830,15 +831,16 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
                 CapabilityExecution(CapabilityOutcome.CodeRefused("build", "build", "VERIFICATION_MANIFEST_MISSING", "missing"))
             }
         }
+        every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } answers { arg<WorkflowStepDefinition>(3).responsibility.name }
         val resolver = mockk<io.whozoss.factory.workspace.RunWorktreeResolver>()
-        every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any()) } answers {
+        every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             assertThat(invocation.args[5]).isEqualTo("fresh-root")
             io.whozoss.factory.workspace.CodeWorkspaceBinding(repoRoot, "run-environment", workflowId)
         }
         val runner = SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
             runWorktreeResolver = resolver)
         assertThat(runner.runSession(scope, namespace, workflowId, repoRoot).status).isEqualTo(WorkflowStatuses.FAILED)
-        verify(exactly = 1) { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 1) { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
