@@ -82,8 +82,11 @@ describe('CaseShellComponent', () => {
   let casesMock: ReturnType<typeof signal<Case[]>>
   let caseStateMock: {
     cases: ReturnType<typeof signal<Case[]>>
+    sharedCases: ReturnType<typeof signal<Case[]>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
+    refreshSharedCases: jest.Mock
+    getCase: jest.Mock
     deleteCase: jest.Mock
     setStarred: jest.Mock
     renameCase: jest.Mock
@@ -127,8 +130,11 @@ describe('CaseShellComponent', () => {
     casesMock = signal(cases)
     caseStateMock = {
       cases: casesMock,
+      sharedCases: signal<Case[]>([]),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
+      refreshSharedCases: jest.fn(),
+      getCase: jest.fn().mockReturnValue(throwError(() => new Error('not found'))),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       setStarred: jest.fn().mockReturnValue(of(undefined)),
       renameCase: jest.fn().mockReturnValue(of(undefined)),
@@ -671,8 +677,11 @@ describe('CaseShellComponent', () => {
             provide: CaseStateService,
             useValue: {
               cases: signal<Case[]>([]),
+              sharedCases: signal<Case[]>([]),
               loadCases: jest.fn(),
               refreshCases: jest.fn(),
+              refreshSharedCases: jest.fn(),
+              getCase: jest.fn().mockReturnValue(throwError(() => new Error('not found'))),
               listMode: signal<'mine' | 'all'>('mine'),
               setListMode: jest.fn(),
             },
