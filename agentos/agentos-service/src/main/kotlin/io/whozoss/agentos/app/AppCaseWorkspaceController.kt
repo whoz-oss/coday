@@ -1,8 +1,8 @@
 package io.whozoss.agentos.app
 
-import io.whozoss.agentos.exchange.ExchangeCapabilityService
 import io.whozoss.agentos.git.CaseResourceStatus
-import io.whozoss.agentos.git.GitExchangeRootResolver
+import io.whozoss.agentos.git.CaseWorkspaceAccess
+import io.whozoss.agentos.git.CaseWorkspaceResolver
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.user.User
 import mu.KLogging
@@ -25,7 +25,7 @@ import java.util.UUID
  *
  * The public `GET /api/cases/{caseId}/workspace` view deliberately carries no filesystem path; this one
  * does, so it takes the same gates as an app tool call: a registered app key whose registration has
- * `caseWorkspaces: true`, and a caller who can read the case (and the family's owner case).
+ * `caseWorkspaces: true`, and a caller who can read the case (and the family's root case).
  *
  * [AppCaseWorkspace.repositoryPath] is set only while the workspace is READY: a caller must never be
  * handed a directory that is still being prepared, or failed, and fall back to running there.
@@ -34,8 +34,8 @@ import java.util.UUID
 @RequestMapping("/api/apps", produces = [MediaType.APPLICATION_JSON_VALUE])
 class AppCaseWorkspaceController(
     private val appProperties: AppProperties,
-    private val roots: ObjectProvider<GitExchangeRootResolver>,
-    private val capabilities: ExchangeCapabilityService,
+    private val workspaces: ObjectProvider<CaseWorkspaceResolver>,
+    private val workspaceAccess: ObjectProvider<CaseWorkspaceAccess>,
 ) {
     @GetMapping("/case-workspaces/{caseId}")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
@@ -53,17 +53,17 @@ class AppCaseWorkspaceController(
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "App '${app.name}' may not read case workspaces")
         }
         // Git workspaces disabled: no family is ever equipped.
-        val resolver = roots.ifAvailable ?: return AppCaseWorkspace(caseId = caseId, equipped = false)
-        val root = resolver.resolveGit(caseId)
-        capabilities.requireCaseAccess(user.id.toString(), caseId, root.exchange, Action.READ)
-        val binding = root.binding ?: return AppCaseWorkspace(caseId = caseId, equipped = false)
+        val resolver = workspaces.ifAvailable ?: return AppCaseWorkspace(caseId = caseId, equipped = false)
+        val workspace = resolver.resolve(caseId) ?: return AppCaseWorkspace(caseId = caseId, equipped = false)
+        workspaceAccess.ifAvailable?.require(user.id.toString(), workspace, Action.READ)
+        val binding = workspace.binding
         logger.info { "[AppCaseWorkspace] app=${app.name} user=${user.id} case=$caseId status=${binding.status}" }
         return AppCaseWorkspace(
             caseId = caseId,
             equipped = true,
             rootCaseId = binding.rootCaseId,
             status = binding.status,
-            repositoryPath = if (binding.status == CaseResourceStatus.READY) root.repositoryPath.toAbsolutePath().normalize().toString() else null,
+            repositoryPath = if (binding.status == CaseResourceStatus.READY) workspace.worktreePath.toString() else null,
             branchName = binding.branchName,
             baseSha = binding.baseSha,
             failureReason = binding.failureReason,
