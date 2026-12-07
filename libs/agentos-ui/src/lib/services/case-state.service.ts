@@ -7,7 +7,7 @@ import {
   ReasoningEffort,
 } from '@whoz-oss/agentos-api-client'
 import { CaseContinuationApiService } from './case-continuation-api.service'
-import { SHARED_WITH_ME_NS } from '../components/case-shell/shared-with-me'
+import { SHARED_WITH_ME_NS } from './shared-with-me'
 import {
   catchError,
   concatMap,
@@ -165,6 +165,15 @@ export class CaseStateService {
       this.refreshPending = false
       this.startLoad(namespaceId)
     }
+  }
+
+  /**
+   * Read one case by id, without touching the list held here. Used to learn the namespace of a case that is not in
+   * the list: a link to a case of a namespace the user cannot see, or a case that just left the "Shared with me" list.
+   * Errors (404 for a case that does not exist or is hidden) are passed on to the caller.
+   */
+  getCase(caseId: string): Observable<Case> {
+    return this.caseController.getByIdCase(caseId)
   }
 
   /**

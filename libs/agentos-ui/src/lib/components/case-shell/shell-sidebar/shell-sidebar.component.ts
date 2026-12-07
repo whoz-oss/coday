@@ -17,7 +17,7 @@ import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
-import { SHARED_WITH_ME_LABEL } from '../shared-with-me'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
 let nextSearchInputId = 0

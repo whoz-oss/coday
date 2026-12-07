@@ -1,5 +1,5 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { SHARED_WITH_ME_LABEL } from '../shared-with-me'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /** What the namespace menu shows: the personal namespace first (then a separator), the others below. */
 export interface NamespaceMenuModel {

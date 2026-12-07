@@ -10,6 +10,7 @@ describe('CaseStateService', () => {
     listMineByParentCase: jest.Mock
     listByParentCase: jest.Mock
     listSharedWithMeCase: jest.Mock
+    getByIdCase: jest.Mock
     deleteCase: jest.Mock
     starCase: jest.Mock
     unstarCase: jest.Mock
@@ -25,6 +26,7 @@ describe('CaseStateService', () => {
       listMineByParentCase: listMineMock ?? jest.fn().mockReturnValue(of([])),
       listByParentCase: jest.fn().mockReturnValue(of([])),
       listSharedWithMeCase: jest.fn().mockReturnValue(of([])),
+      getByIdCase: jest.fn().mockReturnValue(of(caseWith('read'))),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       starCase: jest.fn().mockReturnValue(of(undefined)),
       unstarCase: jest.fn().mockReturnValue(of(undefined)),
@@ -356,6 +358,31 @@ describe('CaseStateService', () => {
       svc.deleteCase('a').subscribe()
 
       expect(controllerMock.listSharedWithMeCase).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  describe('getCase', () => {
+    it('reads one case by id and leaves the list as it is', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('a')])))
+      svc.loadCases('ns-1')
+      controllerMock.getByIdCase.mockReturnValue(of(caseWith('other')))
+      let result: Case | undefined
+
+      svc.getCase('other').subscribe((c) => (result = c))
+
+      expect(controllerMock.getByIdCase).toHaveBeenCalledWith('other')
+      expect(result).toEqual(caseWith('other'))
+      expect(svc.cases()).toEqual([caseWith('a')])
+    })
+
+    it('passes the error of the server on (404 for a hidden case)', () => {
+      const svc = makeService()
+      controllerMock.getByIdCase.mockReturnValue(throwError(() => ({ status: 404 })))
+      let status: number | undefined
+
+      svc.getCase('gone').subscribe({ error: (err) => (status = err.status) })
+
+      expect(status).toBe(404)
     })
   })
 

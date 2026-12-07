@@ -22,7 +22,7 @@ import {
   isFormatViewable,
 } from '../../services/exchange-content.utils'
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
-import { isSharedWithMe } from '../case-shell/shared-with-me'
+import { isSharedWithMe } from '../../services/shared-with-me'
 import {
   ExchangeFileRef,
   ExchangeOpenRequest,

@@ -102,11 +102,17 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 
 ## Case listing and the namespace setting for admins
 
-Three endpoints list the cases of a namespace, with different reach (none of them changed by the setting below):
+Four endpoints list cases, with different reach (none of them changed by the setting below):
+
+- `GET /api/cases/shared-with-me`: the cases someone else shared with the caller, across namespaces, with `sharedBy`, `guest` and `namespaceName` (null when the caller cannot read the namespace). Own-only: it takes no user parameter, and `CaseService.findSharedWithUser` is guarded so that nobody can ask for another user's list. A case is listed when the caller holds a direct ADMIN or MEMBER relation on it and is not its creator.
 
 - `GET /api/cases/by-parentId/{id}/mine`: only the cases the caller has a direct ADMIN or MEMBER relation on. It is the default source of the case list, and every case it returns can be starred.
 - `GET /api/cases/by-parentId/{id}`: a namespace ADMIN gets every case of the namespace (unfiltered fast path); anyone else gets the cases they can read.
 - Opening a case by id is gated by Case READ, which includes namespace-ADMIN transitivity.
+
+**Creator of a case.** The creator is the user who got the automatic ADMIN grant at creation, and is recorded in `Case.metadata.createdBy` in every creation path (REST create, continuation, case starter, scheduled prompt, sub-case). "Shared with me" relies on it. A legacy case, created before this was recorded, has no `createdBy`: it counts as shared with the caller only when the caller holds no direct ADMIN or MEMBER relation on its namespace, since it cannot be told apart from their own case otherwise. No backfill is done.
+
+**Security of the `by-user` endpoints.** `GET /api/cases/by-user/{userId}` and `/by-user/external/{externalId}` carry no `@PreAuthorize` on the controller: the guard is on `CaseServiceImpl.findConcerningUser` (`hasRole('SUPER_ADMIN') or #userId.toString() == authentication.name`), so a regular user asking for another user's list gets a 403.
 
 **Namespace setting `adminCaseListing`.** It decides which cases the administrators of a namespace see in their case list. Members always see only their own. It is only a list feature: it grants nothing and removes nothing, who may read which case is decided by the permission model alone.
 

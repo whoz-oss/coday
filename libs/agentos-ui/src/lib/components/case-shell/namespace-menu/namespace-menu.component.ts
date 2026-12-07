@@ -12,7 +12,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { buildNamespaceMenu, showsSharedEntry } from './namespace-menu'
-import { SHARED_WITH_ME_LABEL } from '../shared-with-me'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /**
  * NamespaceMenuComponent — the content of the namespace picker, shared by the expanded sidebar, the compact rail and

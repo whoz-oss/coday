@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
-import { SHARED_WITH_ME_LABEL } from '../shared-with-me'
+import { SHARED_WITH_ME_LABEL } from '../../../services/shared-with-me'
 
 /**
  * ShellTopbarMobileComponent — mobile top bar.

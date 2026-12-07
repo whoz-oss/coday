@@ -5,7 +5,6 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   AdminCaseListing,
   Case,
-  CaseControllerService,
   CaseRoleEnum,
   NamespaceControllerService,
   NamespaceListItemRoleEnum,
@@ -56,10 +55,10 @@ describe('CaseShellComponent', () => {
     renameCase: jest.Mock
     listMode: ReturnType<typeof signal<'mine' | 'all'>>
     setListMode: jest.Mock
+    getCase: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
   let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
-  let caseControllerMock: { getByIdCase: jest.Mock }
   let caseListUpdates$: Subject<string>
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
@@ -76,6 +75,8 @@ describe('CaseShellComponent', () => {
       listMode?: 'mine' | 'all'
       /** What `GET /api/cases/{id}` answers, for the cases opened without namespace access. Default: a 404. */
       caseById?: Observable<Case>
+      /** Replaces the answer to the namespace list, to hold it back (a Subject) and release it later. */
+      namespaceList$?: Observable<unknown[]>
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -99,6 +100,7 @@ describe('CaseShellComponent', () => {
       renameCase: jest.fn().mockReturnValue(of(undefined)),
       listMode: signal<'mine' | 'all'>(access.listMode ?? 'mine'),
       setListMode: jest.fn(),
+      getCase: jest.fn().mockReturnValue(access.caseById ?? throwError(() => ({ status: 404 }))),
     }
     userStateMock = {
       currentUser: jest.fn().mockReturnValue(access.isAdmin ? { isAdmin: true } : null),
@@ -128,12 +130,10 @@ describe('CaseShellComponent', () => {
       starNamespace: jest.fn().mockReturnValue(of(undefined)),
       unstarNamespace: jest.fn().mockReturnValue(of(undefined)),
     }
+    if (access.namespaceList$) namespaceControllerMock.listAllNamespace.mockReturnValue(access.namespaceList$)
     themeMock = {
       theme: jest.fn().mockReturnValue('light'),
       setTheme: jest.fn(),
-    }
-    caseControllerMock = {
-      getByIdCase: jest.fn().mockReturnValue(access.caseById ?? throwError(() => ({ status: 404 }))),
     }
 
     TestBed.configureTestingModule({
@@ -153,7 +153,6 @@ describe('CaseShellComponent', () => {
         { provide: CaseStateService, useValue: caseStateMock },
         { provide: UserStateService, useValue: userStateMock },
         { provide: NamespaceControllerService, useValue: namespaceControllerMock },
-        { provide: CaseControllerService, useValue: caseControllerMock },
         { provide: GlobalStreamService, useValue: globalStreamMock },
         { provide: THEME_PORT, useValue: themeMock },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
@@ -543,6 +542,7 @@ describe('CaseShellComponent', () => {
               refreshCases: jest.fn(),
               listMode: signal<'mine' | 'all'>('mine'),
               setListMode: jest.fn(),
+              getCase: jest.fn(),
             },
           },
           {
@@ -559,7 +559,6 @@ describe('CaseShellComponent', () => {
                 ]),
             },
           },
-          { provide: CaseControllerService, useValue: { getByIdCase: jest.fn() } },
           { provide: GlobalStreamService, useValue: { caseListInvalidations$: EMPTY, connected$: EMPTY } },
           {
             provide: THEME_PORT,
@@ -698,7 +697,7 @@ describe('CaseShellComponent', () => {
       })
 
       expect(component['chatNamespaceId']()).toBe('ns-x')
-      expect(caseControllerMock.getByIdCase).not.toHaveBeenCalled()
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
     })
 
     it('follows a switch of case, inside the shared view, to the namespace of the other case', () => {
@@ -721,10 +720,24 @@ describe('CaseShellComponent', () => {
       })
       TestBed.flushEffects()
 
-      expect(caseControllerMock.getByIdCase).toHaveBeenCalledTimes(1)
-      expect(caseControllerMock.getByIdCase).toHaveBeenCalledWith('c-9')
+      expect(caseStateMock.getCase).toHaveBeenCalledTimes(1)
+      expect(caseStateMock.getCase).toHaveBeenCalledWith('c-9')
       expect(component['chatNamespaceId']()).toBe('ns-hidden')
       expect(component['sharedCaseGone']()).toBe(false)
+    })
+
+    it('reads the case again when it leaves the list while open (the share was revoked)', () => {
+      const component = makeComponent({ ns: 'shared', case: 'c-1' }, [sharedCase('c-1', 'ns-x')], {
+        namespaces: listed,
+      })
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
+
+      casesMock.set([])
+      TestBed.flushEffects()
+
+      expect(caseStateMock.getCase).toHaveBeenCalledTimes(1)
+      expect(caseStateMock.getCase).toHaveBeenCalledWith('c-1')
+      expect(component['sharedCaseGone']()).toBe(true)
     })
 
     it('says the case is gone when it is neither listed nor readable (the share was revoked)', () => {
@@ -754,7 +767,7 @@ describe('CaseShellComponent', () => {
     it('lands under "Shared with me" when the namespace of the case is not in the list', () => {
       makeComponent({ ns: 'ns-unknown', case: 'c-1' }, [], { namespaces: listed, caseById: found('ns-hidden') })
 
-      expect(caseControllerMock.getByIdCase).toHaveBeenCalledWith('c-1')
+      expect(caseStateMock.getCase).toHaveBeenCalledWith('c-1')
       expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
         queryParams: { ns: 'shared', case: 'c-1' },
         replaceUrl: true,
@@ -790,31 +803,69 @@ describe('CaseShellComponent', () => {
       expect(component['chatNamespaceId']()).toBeNull()
     })
 
+    it('shows no chat once the case is found either: the route moves first, so the chat never keeps the unlisted namespace', () => {
+      const component = makeComponent({ ns: 'ns-unknown', case: 'c-1' }, [], {
+        namespaces: listed,
+        caseById: found('ns-hidden'),
+      })
+
+      expect(routerMock.navigate).toHaveBeenCalled()
+      expect(component['chatNamespaceId']()).toBeNull()
+    })
+
     it('asks once per link, however often the shell re-renders', () => {
       makeComponent({ ns: 'ns-unknown', case: 'c-1' }, [], { namespaces: listed, caseById: found('ns-hidden') })
       TestBed.flushEffects()
       TestBed.flushEffects()
 
-      expect(caseControllerMock.getByIdCase).toHaveBeenCalledTimes(1)
+      expect(caseStateMock.getCase).toHaveBeenCalledTimes(1)
     })
 
     it('does nothing for a namespace of the list', () => {
       makeComponent({ ns: 'ns-x', case: 'c-1' }, [], { namespaces: listed })
 
-      expect(caseControllerMock.getByIdCase).not.toHaveBeenCalled()
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
     })
 
     it('does nothing for a link without a case', () => {
       makeComponent({ ns: 'ns-unknown' }, [], { namespaces: listed })
 
-      expect(caseControllerMock.getByIdCase).not.toHaveBeenCalled()
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
     })
 
     it('does not wait for the namespace list: with none, the namespace of the URL is kept', () => {
       jest.spyOn(console, 'error').mockImplementation(() => undefined)
       makeComponent({ ns: 'ns-unknown', case: 'c-1' }, [], { namespacesError: true })
 
-      expect(caseControllerMock.getByIdCase).not.toHaveBeenCalled()
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
+    })
+
+    it('asks for no list while the namespace list loads, then none for the unlisted namespace, and reads the case', () => {
+      const list$ = new Subject<unknown[]>()
+      makeComponent({ ns: 'ns-unknown', case: 'c-1' }, [], { namespaceList$: list$, caseById: found('ns-hidden') })
+
+      // The list is still on its way: the namespace of the link is not vouched for, a guest would be refused.
+      expect(caseStateMock.loadCases).not.toHaveBeenCalled()
+      expect(caseStateMock.getCase).not.toHaveBeenCalled()
+
+      list$.next(listed)
+      list$.complete()
+      TestBed.flushEffects()
+
+      expect(caseStateMock.loadCases).not.toHaveBeenCalledWith('ns-unknown')
+      expect(caseStateMock.getCase).toHaveBeenCalledWith('c-1')
+    })
+
+    it('loads the list of a namespace of the list only once the list has answered', () => {
+      const list$ = new Subject<unknown[]>()
+      makeComponent({ ns: 'ns-x' }, [], { namespaceList$: list$ })
+      expect(caseStateMock.loadCases).not.toHaveBeenCalled()
+
+      list$.next(listed)
+      list$.complete()
+      TestBed.flushEffects()
+
+      expect(caseStateMock.loadCases).toHaveBeenCalledWith('ns-x')
     })
   })
 

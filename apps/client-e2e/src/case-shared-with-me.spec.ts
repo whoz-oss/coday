@@ -28,14 +28,23 @@ const SHARED = {
 }
 
 interface Requests {
-  /** The namespace ids the app asked something of, in `/api/agentos/namespaces/{id}/...` and by-parentId paths. */
-  namespaceIds: string[]
+  /** Every path the app asked of the API (without the `/api/agentos` prefix), as sent: nothing is parsed or filtered. */
+  paths: string[]
   sharedListCalls: number
+}
+
+/** The requests of [requests] that carry [fragment] in their path. */
+const pathsWith = (requests: Requests, fragment: string): string[] =>
+  requests.paths.filter((path) => path.includes(fragment))
+
+/** The pseudo-namespace never reaches the server as a namespace: no `/shared` path segment, whatever the route. */
+const expectNoSharedNamespaceRequest = (requests: Requests): void => {
+  expect(requests.paths.filter((path) => /\/shared(\/|$)/.test(path))).toEqual([])
 }
 
 /** Mocks the AgentOS API. `sharedList` is what `GET /cases/shared-with-me` answers, read at each call. */
 async function mockApi(page: Page, sharedList: () => unknown[]): Promise<Requests> {
-  const requests: Requests = { namespaceIds: [], sharedListCalls: 0 }
+  const requests: Requests = { paths: [], sharedListCalls: 0 }
   await page.addInitScript(() => {
     class FakeEventSource extends EventTarget {
       readonly readyState = 1
@@ -56,8 +65,10 @@ async function mockApi(page: Page, sharedList: () => unknown[]): Promise<Request
     const json = (status: number, body: unknown) => route.fulfill({ status, json: body })
     if (request.method() !== 'GET') return json(405, { message: `Unexpected ${request.method()} ${path}` })
 
-    const namespaceId = /\/(?:namespaces|by-parentId)\/([0-9a-f-]{36})/.exec(path)?.[1]
-    if (namespaceId) requests.namespaceIds.push(namespaceId)
+    requests.paths.push(path)
+
+    // The case list of a namespace the user has no role on is refused, as the server does for a guest.
+    if (path.includes(`/by-parentId/${HIDDEN_NS}`)) return json(403, { message: 'Forbidden' })
 
     if (path.endsWith('/users/me')) {
       return json(200, {
@@ -73,7 +84,11 @@ async function mockApi(page: Page, sharedList: () => unknown[]): Promise<Request
       return json(200, sharedList())
     }
     if (path.endsWith('/namespaces')) return json(200, NAMESPACES)
-    if (path.endsWith('/mine')) return json(200, [])
+    // Only the namespaces of the user have a case list: any other (`shared` included) is refused.
+    if (path.endsWith('/mine')) {
+      const known = [WORK_NS, PERSONAL_NS].some((id) => path.includes(`/by-parentId/${id}/`))
+      return known ? json(200, []) : json(403, { message: 'Forbidden' })
+    }
     if (path.endsWith(`/cases/${SHARED_CASE}`)) return json(200, SHARED)
     if (path.endsWith(`/cases/${GONE_CASE}`)) return json(404, { message: 'Case not found' })
     // The namespace of a guest answers 404 on everything: nothing of it may be asked, see the assertions below.
@@ -131,8 +146,7 @@ test('shared with me: the entry lists the shared cases with who shared them', as
   await expect(page.locator('button.shell-sidebar__new-case-btn')).toBeDisabled()
   await expect(page.locator('.case-shell__shared-empty')).toContainText('Pick one in the list')
   expect(requests.sharedListCalls).toBeGreaterThan(0)
-  // The pseudo-namespace never reaches the server as a namespace.
-  expect(requests.namespaceIds).not.toContain('shared')
+  expectNoSharedNamespaceRequest(requests)
 })
 
 test('shared with me: a link to a shared case of an unseen namespace lands on it, under "Shared with me"', async ({
@@ -146,8 +160,9 @@ test('shared with me: a link to a shared case of an unseen namespace lands on it
   await expect(page.locator('.shell-sidebar__ns-name')).toHaveText('Shared with me')
   await expect(page.locator('agentos-case-chat')).toBeVisible()
   await expect(page.locator('.case-chat__header-title')).toHaveText('Quarterly review')
-  // Nothing of the hidden namespace is listed: its case list would be refused.
-  expect(requests.namespaceIds).not.toContain('shared')
+  // Nothing of the hidden namespace is listed, whenever the namespace list answered: its case list would be refused.
+  expect(pathsWith(requests, `/by-parentId/${HIDDEN_NS}`)).toEqual([])
+  expectNoSharedNamespaceRequest(requests)
 })
 
 test('shared with me: a case that is gone shows the not-found message', async ({ page }) => {
