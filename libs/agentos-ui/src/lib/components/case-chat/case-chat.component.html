@@ -833,13 +833,6 @@
             @if (sendError()) {
               <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
             }
-            <agentos-voice-recorder
-              [state]="voice.state()"
-              [elapsedMs]="voice.elapsedMs()"
-              [error]="voice.error()"
-              [sendKey]="sendKeyLabel"
-              (keyPressed)="onRecordingKeydown($event)"
-            />
             <div class="case-chat__actions">
               <!-- Right next to the send button, on its left -->
               @if (voiceCapability.available() && !isGuest()) {

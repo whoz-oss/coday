@@ -299,6 +299,17 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
     expect(root().querySelector('agentos-case-usage')).not.toBeNull()
   })
 
+  it('renders the voice recorder once, after the input and outside the action bar (#2004)', async () => {
+    await openChat()
+    await respond(notPaused())
+
+    // The recorder is an unknown element under NO_ERRORS_SCHEMA: it is in the DOM whatever the voice capability.
+    const recorders = root().querySelectorAll('.case-chat__composer agentos-voice-recorder')
+    expect(recorders.length).toBe(1)
+    expect(recorders[0]!.closest('.case-chat__actions')).toBeNull()
+    expect(recorders[0]!.previousElementSibling?.tagName).toBe('TEXTAREA')
+  })
+
   it('shows no decision anywhere while the run is not paused', async () => {
     await openChat()
     await respond(notPaused())
